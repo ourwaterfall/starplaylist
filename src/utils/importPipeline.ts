@@ -16,7 +16,8 @@ import { transcribeResilient } from './transcribeRequest';
 import { runPool, transcribeConcurrency, withAiSlot } from './runPool';
 import { STEP_LIMITS } from './importLimits';
 import { localWhisperSupported, transcribeLocally } from './localWhisper';
-import { browserWorkerUrl, buildBrowserProviders, transcribeStretchWithWhisper, type OfficialCandidate } from './sttClient';
+import { browserWorkerUrl, buildBrowserProviders, buildEnsembleAdapters, buildIsolator, transcribeStretchWithWhisper, type OfficialCandidate } from './sttClient';
+import { loadSttStatus, noteSourceLimit, type SttStatusSnapshot } from './sttStatus';
 import { STT_PROVIDER_LABEL, type SttProvider } from './sttLadder';
 import { sttWindowWav } from './sttAudio';
 import { childController, withTimeout } from './stepTimeout';
@@ -482,7 +483,26 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     }
     const byWords = await lrclibGet(`lyrics=${encodeURIComponent(text)}`);
     for (const t of byWords?.tracks || []) out.push(toCandidate(t));
+    // 2026-12-26: NetEase lyric-text search + QQ / Kugou / lyrics.ovh (server, cached), ranked by
+    // how much of the heard text each song's lyrics contain; the ≥ 60 % match guard still decides
+    try {
+      const q = new URLSearchParams({ heard: text, title: guessTitle || '', artist: effectiveArtistHint || agentArtist || agentGuessArtist || fileHint.artist || '' });
+      const r = await fetch(`/api/free-lyrics/search?${q.toString()}`, { headers: { Accept: 'application/json' } });
+      if (r.ok) {
+        const j = (await r.json()) as { lyrics?: Array<{ title: string; artist: string; durationSec?: number; synced: string | null; plain: string | null }> };
+        for (const l of j.lyrics || []) out.push({ title: l.title, artist: l.artist, syncedLyrics: l.synced, plainLyrics: l.plain, songDurationSec: l.durationSec ?? null });
+      }
+    } catch {
+      /* the LRCLIB candidates above still count */
+    }
     return out;
+  };
+  /** Models-list status (keys, Worker models, Gemini), read once per import. */
+  let sttStatusSnap: SttStatusSnapshot | null = null;
+  const sttStatusOnce = async (): Promise<SttStatusSnapshot | null> => {
+    if (sttStatusSnap) return sttStatusSnap;
+    sttStatusSnap = await Promise.race([loadSttStatus(), new Promise<null>((r) => window.setTimeout(() => r(null), 5000))]).catch(() => null);
+    return sttStatusSnap;
   };
   /** Which Whisper service made the words (label -> words), for the project's badge. */
   const sttProviderCounts = new Map<string, number>();
@@ -691,8 +711,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     };
     if (providerPrefs.transcription === 'local-whisper' && localWhisperSupported()) return await onDevice();
 
-    // Default (2026-12-26): Whisper on Cloudflare -> OVH -> Groq -> this device, ~30 s windows,
-    // the official lyrics as each window's prompt. Gemini is not called here.
+    // Default (2026-12-26): the free models ensemble (Gemini + Whisper on Cloudflare + the next
+    // free model per window, merged by vote), ~30 s windows, the official lyrics as each window's
+    // prompt; the old Whisper ladder when no ensemble model is available.
     let ladderTriedLocal = false;
     if (useWhisperLadder) {
       try {
@@ -710,7 +731,20 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
             }
           : null;
         const providers = buildBrowserProviders({ fetchFn: (u, i) => fetch(u, i), workerUrl: browserWorkerUrl(), groqAvailable: Boolean(apiKeyStatus?.groq), authHeaders: () => providerAuthHeaders(), local });
+        // Ensemble (2026-12-26): Gemini's free models + Whisper turbo (+ the next free model) hear
+        // each window side by side and vote; the Models list decides who and in which order
+        const snap = await sttStatusOnce();
+        const adapters = buildEnsembleAdapters({
+          prefs: providerPrefs.freeSources,
+          ctx: snap?.ctx || { workerModels: ['whisper-large-v3-turbo', 'whisper'] },
+          fetchFn: (u, i) => fetch(u, i),
+          workerUrl: browserWorkerUrl(),
+          geminiAllowed,
+          authHeaders: () => providerAuthHeaders(),
+          local,
+        });
         const out = await transcribeStretchWithWhisper({
+          ensemble: adapters.length ? { adapters, parallel: providerPrefs.freeSources.parallel, isolate: buildIsolator(providerPrefs.freeSources, (u, i) => fetch(u, i)), onCool: noteSourceLimit } : null,
           startSec: chunk.startSec,
           endSec: chunk.endSec,
           providers,

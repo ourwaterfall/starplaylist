@@ -32,7 +32,7 @@ test('one-time migration: a save from the Gemini-default days moves to "Free mod
   assert.equal(normalizeProviderPrefs({ transcription: 'deepgram' }).transcription, 'deepgram');
   // after the move (version 2) Gemini is a deliberate choice
   const migrated = normalizeProviderPrefs({ transcription: 'gemini' });
-  assert.equal(migrated.defaultsVersion, 2);
+  assert.equal(migrated.defaultsVersion, 3);
   assert.equal(normalizeProviderPrefs({ ...migrated, transcription: 'gemini' }).transcription, 'gemini');
   assert.equal(migrateTranscriptionDefault('gemini-transcribe-1', 2), 'gemini-transcribe-1');
   assert.equal(migrateTranscriptionDefault('nonsense', 2), 'free-auto');

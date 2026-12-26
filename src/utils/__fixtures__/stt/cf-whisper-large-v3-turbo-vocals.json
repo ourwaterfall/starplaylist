@@ -1,0 +1,268 @@
+{
+ "ok": true,
+ "model": "@cf/openai/whisper-large-v3-turbo",
+ "result": {
+  "transcription_info": {
+   "language": "en",
+   "language_probability": 0.85986328125,
+   "duration": 12.678125,
+   "duration_after_vad": 7.990125
+  },
+  "text": "I want it. I want it to be too much. I want it to be too much. Let's get Molly. I want it to be too much. I want it to be too much.",
+  "word_count": 34,
+  "segments": [
+   {
+    "start": 1.36,
+    "end": 2.06,
+    "text": " I want it.",
+    "temperature": 0.2,
+    "avg_logprob": -0.6083933313687643,
+    "compression_ratio": 2.381818181818182,
+    "no_speech_prob": 0,
+    "words": [
+     {
+      "word": " I",
+      "start": 1.36,
+      "end": 1.8
+     },
+     {
+      "word": " want",
+      "start": 1.8,
+      "end": 1.8
+     },
+     {
+      "word": " it.",
+      "start": 1.8,
+      "end": 2.06
+     }
+    ],
+    "word_count": 3
+   },
+   {
+    "start": 2.28,
+    "end": 3.78,
+    "text": " I want it to be too much.",
+    "temperature": 0.2,
+    "avg_logprob": -0.6083933313687643,
+    "compression_ratio": 2.381818181818182,
+    "no_speech_prob": 0,
+    "words": [
+     {
+      "word": " I",
+      "start": 2.28,
+      "end": 2.4
+     },
+     {
+      "word": " want",
+      "start": 2.4,
+      "end": 2.68
+     },
+     {
+      "word": " it",
+      "start": 2.68,
+      "end": 2.8
+     },
+     {
+      "word": " to",
+      "start": 2.8,
+      "end": 2.9
+     },
+     {
+      "word": " be",
+      "start": 2.9,
+      "end": 3.02
+     },
+     {
+      "word": " too",
+      "start": 3.02,
+      "end": 3.22
+     },
+     {
+      "word": " much.",
+      "start": 3.22,
+      "end": 3.78
+     }
+    ],
+    "word_count": 7
+   },
+   {
+    "start": 4.28,
+    "end": 5.86,
+    "text": " I want it to be too much.",
+    "temperature": 0.2,
+    "avg_logprob": -0.6083933313687643,
+    "compression_ratio": 2.381818181818182,
+    "no_speech_prob": 0,
+    "words": [
+     {
+      "word": " I",
+      "start": 4.28,
+      "end": 4.42
+     },
+     {
+      "word": " want",
+      "start": 4.42,
+      "end": 4.66
+     },
+     {
+      "word": " it",
+      "start": 4.66,
+      "end": 4.76
+     },
+     {
+      "word": " to",
+      "start": 4.76,
+      "end": 4.96
+     },
+     {
+      "word": " be",
+      "start": 4.96,
+      "end": 4.96
+     },
+     {
+      "word": " too",
+      "start": 4.96,
+      "end": 5.2
+     },
+     {
+      "word": " much.",
+      "start": 5.2,
+      "end": 5.86
+     }
+    ],
+    "word_count": 7
+   },
+   {
+    "start": 6.2,
+    "end": 7.22,
+    "text": " Let's get Molly.",
+    "temperature": 0.2,
+    "avg_logprob": -0.6083933313687643,
+    "compression_ratio": 2.381818181818182,
+    "no_speech_prob": 0,
+    "words": [
+     {
+      "word": " Let's",
+      "start": 6.2,
+      "end": 6.54
+     },
+     {
+      "word": " get",
+      "start": 6.54,
+      "end": 6.66
+     },
+     {
+      "word": " Molly.",
+      "start": 6.66,
+      "end": 7.22
+     }
+    ],
+    "word_count": 3
+   },
+   {
+    "start": 10.75,
+    "end": 11.73,
+    "text": " I want it to be too much.",
+    "temperature": 0.2,
+    "avg_logprob": -0.6083933313687643,
+    "compression_ratio": 2.381818181818182,
+    "no_speech_prob": 0,
+    "words": [
+     {
+      "word": " I",
+      "start": 10.75,
+      "end": 10.75
+     },
+     {
+      "word": " want",
+      "start": 10.75,
+      "end": 10.89
+     },
+     {
+      "word": " it",
+      "start": 10.89,
+      "end": 11.05
+     },
+     {
+      "word": " to",
+      "start": 11.05,
+      "end": 11.17
+     },
+     {
+      "word": " be",
+      "start": 11.17,
+      "end": 11.31
+     },
+     {
+      "word": " too",
+      "start": 11.31,
+      "end": 11.31
+     },
+     {
+      "word": " much.",
+      "start": 11.31,
+      "end": 11.73
+     }
+    ],
+    "word_count": 7
+   },
+   {
+    "start": 11.99,
+    "end": 12.65,
+    "text": " I want it to be too much.",
+    "temperature": 0.2,
+    "avg_logprob": -0.6083933313687643,
+    "compression_ratio": 2.381818181818182,
+    "no_speech_prob": 0,
+    "words": [
+     {
+      "word": " I",
+      "start": 11.99,
+      "end": 12.07
+     },
+     {
+      "word": " want",
+      "start": 12.07,
+      "end": 12.65
+     },
+     {
+      "word": " it",
+      "start": 12.65,
+      "end": 12.65
+     },
+     {
+      "word": " to",
+      "start": 12.65,
+      "end": 12.65
+     },
+     {
+      "word": " be",
+      "start": 12.65,
+      "end": 12.65
+     },
+     {
+      "word": " too",
+      "start": 12.65,
+      "end": 12.65
+     },
+     {
+      "word": " much.",
+      "start": 12.65,
+      "end": 12.65
+     }
+    ],
+    "word_count": 7
+   }
+  ],
+  "vtt": "WEBVTT\n\n00:01.360 --> 00:01.800\n I\n\n00:01.800 --> 00:01.800\n want\n\n00:01.800 --> 00:02.060\n it.\n\n00:02.280 --> 00:02.400\n I\n\n00:02.400 --> 00:02.680\n want\n\n00:02.680 --> 00:02.800\n it\n\n00:02.800 --> 00:02.900\n to\n\n00:02.900 --> 00:03.020\n be\n\n00:03.020 --> 00:03.220\n too\n\n00:03.220 --> 00:03.780\n much.\n\n00:04.280 --> 00:04.420\n I\n\n00:04.420 --> 00:04.660\n want\n\n00:04.660 --> 00:04.760\n it\n\n00:04.760 --> 00:04.960\n to\n\n00:04.960 --> 00:04.960\n be\n\n00:04.960 --> 00:05.200\n too\n\n00:05.200 --> 00:05.860\n much.\n\n00:06.200 --> 00:06.540\n Let's\n\n00:06.540 --> 00:06.660\n get\n\n00:06.660 --> 00:07.220\n Molly.\n\n00:10.750 --> 00:10.750\n I\n\n00:10.750 --> 00:10.890\n want\n\n00:10.890 --> 00:11.050\n it\n\n00:11.050 --> 00:11.170\n to\n\n00:11.170 --> 00:11.310\n be\n\n00:11.310 --> 00:11.310\n too\n\n00:11.310 --> 00:11.730\n much.\n\n00:11.990 --> 00:12.070\n I\n\n00:12.070 --> 00:12.650\n want\n\n00:12.650 --> 00:12.650\n it\n\n00:12.650 --> 00:12.650\n to\n\n00:12.650 --> 00:12.650\n be\n\n00:12.650 --> 00:12.650\n too\n\n00:12.650 --> 00:12.650\n much.\n\n",
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "neurons": 9.853066373183749
+  }
+ }
+}
