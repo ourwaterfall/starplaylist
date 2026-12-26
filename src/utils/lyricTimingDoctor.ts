@@ -49,7 +49,7 @@ export interface TimingDoctorOptions {
   mergeDuplicates?: boolean;
 }
 
-export type TimingChangeKind = 'order' | 'duplicate' | 'stray' | 'overlap' | 'short' | 'lineEnd' | 'backing';
+export type TimingChangeKind = 'order' | 'duplicate' | 'stray' | 'overlap' | 'short' | 'lineEnd' | 'backing' | 'crammed';
 
 export interface TimingChange {
   kind: TimingChangeKind;
@@ -75,6 +75,31 @@ export const DOCTOR_MIN_WORD_SEC = 0.14;
  */
 export const STRAY_GAP_SEC = 2.5;
 export const STRAY_PAUSE_SEC = 1.5;
+/**
+ * A first word pinned at the very start of the clip (<= CLIP_START_SEC) is stray already when it
+ * sits CLIP_START_GAP_SEC before the second word with CLIP_START_PAUSE_SEC of silence after it: times
+ * that fell before the clip start are clamped to 0 by the import / shift steps, so the word did not
+ * start there (clip 1000033806: "hands" on screen alone from 0.00 s, "off, Gabriela" at 3.0 s).
+ */
+export const CLIP_START_SEC = 0.05;
+/** A first word whose own sung time is at least this long (or 0.35 s a syllable) is a held note, not a stray stamp. */
+export const STRAY_HELD_SEC = 1.2;
+const vowelGroups = (w: string) => Math.max(1, (String(w || '').toLowerCase().match(/[aeiouyàáâäãåèéêëìíîïòóôöõùúûü]+/g) || []).length);
+export const CLIP_START_GAP_SEC = 1.2;
+export const CLIP_START_PAUSE_SEC = 0.6;
+/**
+ * Crammed words (2026-12-25, clip 1000033805): a run of at least CRAM_MIN_WORDS words whose starts are
+ * under CRAM_GAP_SEC apart cannot be sung (it is ~10+ words a second): it is what a clamp leaves when
+ * times fell past the clip end or the next line (the whole "love you, love you…" hook stacked into
+ * the last 1.9 s, every word on screen for 1-3 frames, after 4.6 s of empty screen while it was
+ * sung). When the run has no room to be spread forward, it is spread back over the empty time before
+ * it, at a natural pace (CRAM_PACE_SEC per word at most), ending where it ended. (The only case where
+ * a word may show before its stamp: the stamp is a clamp, not the voice. The first words of a song
+ * never move earlier.)
+ */
+export const CRAM_GAP_SEC = 0.1;
+export const CRAM_MIN_WORDS = 4;
+export const CRAM_PACE_SEC = 0.3;
 const EPS = 1e-6;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -181,7 +206,11 @@ function fixLineWords(line: LyricLine, o: Required<TimingDoctorOptions>, hi: num
     const a = words[0];
     const b = words[1];
     const pause = b.start - a.end;
-    if (b.start - a.start > o.strayGapSec && pause > STRAY_PAUSE_SEC) {
+    const pinnedAtStart = a.start <= CLIP_START_SEC && b.start - a.start > CLIP_START_GAP_SEC && pause > CLIP_START_PAUSE_SEC;
+    // a long word that is really held ("Neutralize" sung 2.4 s, then a 2.9 s break before "every man in
+    // sight", clip 1000033805) is not stray: a mis-stamped first word has a short time of its own
+    const held = a.end - a.start >= Math.max(STRAY_HELD_SEC, 0.35 * vowelGroups(a.text));
+    if ((b.start - a.start > o.strayGapSec && pause > STRAY_PAUSE_SEC && !held) || pinnedAtStart) {
       const d = Math.min(0.45, Math.max(o.minWordSec, Math.min(a.end - a.start, 0.45)));
       const ns = Math.max(a.start, b.start - d);
       changes.push({ kind: 'stray', lineId: line.id, at: ns, words: [a.text], label: `"${a.text}" was ${(ns - a.start).toFixed(1)} s early: moved next to "${b.text}"` });
@@ -252,6 +281,78 @@ function pullWords(words: LyricWord[], cut: number, min: number, floor: number):
 }
 
 /**
+ * Crammed runs (see CRAM_GAP_SEC): words of consecutive lines, in time order, whose starts are under
+ * CRAM_GAP_SEC apart, CRAM_MIN_WORDS or more of them, with no room ahead (the next word / line / clip
+ * end) to give each minWordSec. They are re-spaced evenly, ending where the run ended, back into the
+ * empty time before them (never before the previous word, which keeps at least minWordSec and its
+ * sung time up to 2 s). Locked lines are never touched (a run stops at them). In place on `out`.
+ */
+function unsqueezeRuns(out: LyricLine[], o: Required<TimingDoctorOptions>, frozen: (l: LyricLine) => boolean, changes: TimingChange[]): void {
+  type F = { li: number; wi: number; w: LyricWord };
+  const flat: F[] = [];
+  out.forEach((l, li) => {
+    if (!l || !Number.isFinite(l.start) || !Array.isArray(l.words) || !l.words.length || !l.words.every(finiteWord)) return;
+    l.words.forEach((w, wi) => flat.push({ li, wi, w }));
+  });
+  flat.sort((a, b) => a.w.start - b.w.start || a.li - b.li || a.wi - b.wi);
+  const moved = new Map<number, Map<number, { start: number; end: number }>>();
+  let i = 0;
+  while (i < flat.length) {
+    let j = i;
+    while (j + 1 < flat.length && flat[j + 1].w.start - flat[j].w.start < CRAM_GAP_SEC - EPS && !frozen(out[flat[j + 1].li]) && !frozen(out[flat[i].li])) j++;
+    const n = j - i + 1;
+    if (n < CRAM_MIN_WORDS || frozen(out[flat[i].li])) {
+      i = j + 1;
+      continue;
+    }
+    const first = flat[i].w.start;
+    const lastS = flat[j].w.start;
+    // room ahead: up to the next word, else the clip end
+    const after = j + 1 < flat.length ? flat[j + 1].w.start : o.durationSec > 0 ? o.durationSec : Number.POSITIVE_INFINITY;
+    const hiLimit = Math.max(lastS, after - o.minWordSec);
+    if (hiLimit - first >= (n - 1) * o.minWordSec - EPS) {
+      // the forward spread (fixLineWords / the overlap pass) gives every word its time
+      i = j + 1;
+      continue;
+    }
+    // the very first words of the song have no neighbour to measure the empty time from: they keep the
+    // forward-only spread (never before they are sung)
+    const prev = i > 0 ? flat[i - 1].w : null;
+    if (!prev) {
+      i = j + 1;
+      continue;
+    }
+    const floor = Math.max(prev.start + o.minWordSec, Math.min(Math.max(prev.end, prev.start), prev.start + 2));
+    const end = Math.min(hiLimit, Math.max(lastS, first));
+    const span = Math.min((n - 1) * CRAM_PACE_SEC, Math.max(0, end - floor));
+    if (span <= lastS - first + 0.2) {
+      i = j + 1;
+      continue;
+    }
+    const step = span / (n - 1);
+    const s0 = end - span;
+    for (let k = 0; k < n; k++) {
+      const f = flat[i + k];
+      const st = r3(s0 + step * k);
+      const en = r3(k + 1 < n ? s0 + step * (k + 1) : Math.max(st + Math.min(o.minWordSec, Math.max(0, after - st)), Math.min(f.w.end, after)));
+      if (!moved.has(f.li)) moved.set(f.li, new Map());
+      moved.get(f.li)!.set(f.wi, { start: st, end: Math.max(st, en) });
+    }
+    const texts = flat.slice(i, j + 1).map((f) => f.w.text);
+    changes.push({ kind: 'crammed', lineId: out[flat[i].li].id, at: r3(s0), words: texts, label: `${n} words were crammed into ${(lastS - first).toFixed(2)} s (they flashed): spread over ${span.toFixed(1)} s` });
+    i = j + 1;
+  }
+  for (const [li, m] of moved) {
+    const l = out[li];
+    const words = l.words.map((w, wi) => (m.has(wi) ? { ...w, ...m.get(wi)! } : w));
+    // text order is the truth: keep starts in order inside the line
+    for (let k = 1; k < words.length; k++) if (words[k].start < words[k - 1].start) words[k] = { ...words[k], start: words[k - 1].start, end: Math.max(words[k - 1].start, words[k].end) };
+    const start = words[0].start;
+    out[li] = { ...l, start: r3(Math.min(l.start, start)), end: r3(Math.max(l.end, words[words.length - 1].end, start)), words };
+  }
+}
+
+/**
  * The whole song's lyrics, made safe to render (see file comment). Returns the same array when
  * nothing needed a change.
  */
@@ -270,6 +371,8 @@ export function doctorLyricTiming(input: LyricLine[], opts: TimingDoctorOptions 
   const valid = (l: LyricLine | null | undefined): l is LyricLine => Boolean(l && typeof l === 'object' && Number.isFinite(l.start) && Number.isFinite(l.end));
   const frozen = (l: LyricLine) => Boolean(l.locked) && !o.includeLocked;
   const out: LyricLine[] = input.slice();
+  // 0. crammed runs (stacked against the clip end or the next line) spread back into the empty time before them
+  unsqueezeRuns(out, o, frozen, changes);
   const order = out.map((_, i) => i).filter((i) => valid(out[i])).sort((a, b) => out[a].start - out[b].start || a - b);
 
   // 1. inside each line: order, duplicates, stray first word, minimum word time
@@ -400,7 +503,7 @@ export function measureTimingHealth(lines: ReadonlyArray<LyricLine>, opts: { min
       if (until - w.start < min - 1e-6) h.flashing++;
       if (i > 0 && w.start < ws[i - 1].start - 1e-6) h.disorder++;
     });
-    if (ws.length >= 2 && ws[1].start - ws[0].start > stray && ws[1].start - ws[0].end > STRAY_PAUSE_SEC) h.strays++;
+    if (ws.length >= 2 && ws[1].start - ws[0].start > stray && ws[1].start - ws[0].end > STRAY_PAUSE_SEC && ws[0].end - ws[0].start < Math.max(STRAY_HELD_SEC, 0.35 * vowelGroups(ws[0].text))) h.strays++;
     if (next && ws.length) {
       const nws = (Array.isArray(next.words) ? next.words : []).filter(finiteWord);
       if (nws.length && nws[0].start < ws[ws.length - 1].start - 1e-6) h.overlaps++;
