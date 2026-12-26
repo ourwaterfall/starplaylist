@@ -27,10 +27,13 @@ import {
   type RainWmMode,
   type RainWmPlace,
   type RainWeightKey,
-  type RainTypoFont,
+  type RainScriptFont,
+  type RainSerifFont,
+  RAIN_SCRIPT_FONTS,
+  RAIN_SERIF_FONTS,
   RAIN_WEIGHT_KEYS,
 } from '../utils/rainLyricsV1Style';
-import { RAIN_TYPO_HINTS, RAIN_TYPO_LABELS, type RainTypoEffect } from '../utils/rainTypo';
+import { RAIN_BASIC_HINTS, RAIN_BASIC_LABELS, type RainBasicEffect } from '../utils/rainBasic';
 import type { UserFont } from '../utils/fontStore';
 import { CensorToggle, PColor, PSection, PSeg, PSlider, PToggle, PaletteGrid, WatermarkTextField, panelBtn, panelHint } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -44,14 +47,17 @@ interface Props {
   onUploadFont?: (file: File) => void;
 }
 
-/** The six typography compositions and their "how often" setting. */
-const RAIN_TYPO_SWITCHES: ReadonlyArray<[RainTypoEffect, RainWeightKey]> = [
-  ['split', 'wSplit'],
-  ['stack', 'wStack'],
-  ['iris', 'wIris'],
-  ['grid', 'wGrid'],
-  ['slash', 'wSlash'],
-  ['tunnel', 'wTunnel'],
+/** The basic typography effects and their "how often" setting, in panel order. */
+const RAIN_BASIC_SWITCHES: ReadonlyArray<[RainBasicEffect, RainWeightKey]> = [
+  ['build', 'wBuild'],
+  ['highlight', 'wHighlight'],
+  ['fade', 'wFade'],
+  ['script', 'wScript'],
+  ['outline', 'wOutline'],
+  ['backdrop', 'wBackdrop'],
+  ['oneword', 'wOneWord'],
+  ['walk', 'wWalk'],
+  ['band', 'wBand'],
 ];
 
 const selectCls = 'w-full h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]';
@@ -75,6 +81,105 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         {children}
       </PToggle>
     );
+  };
+
+  const tallFont = (
+    <label className="flex flex-col gap-1">
+      <span className="text-[11px] text-[var(--text-muted)]">Tall words font</span>
+      <select className={selectCls} value={s.bxTallFont} onChange={(ev) => set({ bxTallFont: ev.target.value })}>
+        {RAIN_BIG_FONTS.map((f) => (
+          <option key={f.id} value={f.id}>
+            {f.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const basicControls = (e: RainBasicEffect): React.ReactNode => {
+    switch (e) {
+      case 'build':
+      case 'oneword':
+      case 'walk':
+        return <Grid>{sl('bxSize', 'Word size', '%', 1)}</Grid>;
+      case 'highlight':
+        return (
+          <Grid>
+            {sl('bxSize', 'Word size', '%', 1)}
+            {sl('bxDim', 'Other words', '%')}
+          </Grid>
+        );
+      case 'fade':
+        return (
+          <>
+            <Grid>
+              {sl('bxSize', 'Word size', '%', 1)}
+              {sl('bxFadeSec', 'Fade-in', ' s', 2)}
+            </Grid>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-[var(--text-muted)]">Serif font</span>
+              <select className={selectCls} value={s.bxSerif} onChange={(ev) => set({ bxSerif: ev.target.value as RainSerifFont })}>
+                {RAIN_SERIF_FONTS.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <PToggle label="Longest word in an accent colour" checked={s.bxAccentOn} onChange={(v) => set({ bxAccentOn: v })}>
+              <PColor label="Accent" value={s.bxAccent} onChange={(v) => set({ bxAccent: v })} />
+            </PToggle>
+          </>
+        );
+      case 'script':
+        return (
+          <>
+            <Grid>
+              {sl('bxTall', 'Word size', '%')}
+              {sl('bxMuted', 'Soft tone', '%')}
+              {sl('bxTilt', 'Script tilt', '°')}
+            </Grid>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-[var(--text-muted)]">Script font</span>
+              <select className={selectCls} value={s.bxScript} onChange={(ev) => set({ bxScript: ev.target.value as RainScriptFont })}>
+                {RAIN_SCRIPT_FONTS.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {tallFont}
+          </>
+        );
+      case 'outline':
+        return (
+          <>
+            <Grid>
+              {sl('bxTall', 'Word size', '%')}
+              {sl('bxStroke', 'Outline weight', '', 1)}
+            </Grid>
+            {tallFont}
+          </>
+        );
+      case 'backdrop':
+        return (
+          <>
+            <Grid>
+              {sl('bxSize', 'Line size', '%', 1)}
+              {sl('bxTall', 'Backdrop size', '%')}
+              {sl('bxMuted', 'Soft tone', '%')}
+            </Grid>
+            {tallFont}
+          </>
+        );
+      case 'band':
+        return (
+          <Grid>
+            {sl('bxSize', 'Word size', '%', 1)}
+            {sl('bxBand', 'Band height', '%')}
+          </Grid>
+        );
+    }
   };
 
   return (
@@ -154,7 +259,7 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             </option>
           ))}
         </select>
-        <p className={panelHint}>Long lines get random words, short ones big words; the circle, the bars and the typography compositions take lines of a few words. Switched-off effects hand their lines to the others.</p>
+        <p className={panelHint}>Long lines get random words, short ones big words; the circle, the bars and most typography effects take lines of a few words. Switched-off effects hand their lines to the others.</p>
         {weightSwitch(
           'wRandom',
           'Random words',
@@ -240,33 +345,19 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           </Grid>
         )}
         <span className="text-[11px] text-[var(--text-muted)] pt-1">Typography</span>
-        {RAIN_TYPO_SWITCHES.map(([e, wk]) => (
+        {RAIN_BASIC_SWITCHES.map(([e, wk]) => (
           <React.Fragment key={e}>
             {weightSwitch(
               wk,
-              RAIN_TYPO_LABELS[e],
+              RAIN_BASIC_LABELS[e],
               <>
-                <p className={panelHint}>{RAIN_TYPO_HINTS[e]}</p>
-                <Grid>
-                  {sl('typoSize', 'Word size', '%', 1)}
-                  {sl('typoSec', 'Motion time', ' s', 2)}
-                  {(e === 'grid' || e === 'tunnel' || e === 'iris') && sl('typoStroke', 'Line weight', '', 1)}
-                  {e === 'slash' && sl('slashAngle', 'Angle', '°')}
-                </Grid>
+                <p className={panelHint}>{RAIN_BASIC_HINTS[e]}</p>
+                {basicControls(e)}
               </>,
             )}
           </React.Fragment>
         ))}
-        <label className="flex flex-col gap-1">
-          <span className="text-[11px] text-[var(--text-muted)]">Typography font</span>
-          <select className={selectCls} value={s.typoFont} onChange={(ev) => set({ typoFont: ev.target.value as RainTypoFont })}>
-            <option value="narrow">Random-word font (Arial Narrow)</option>
-            <option value="big">Big-word font</option>
-            <option value="small">Small-line font</option>
-          </select>
-        </label>
-        <PToggle label="Typography in capitals" checked={s.typoUpper} onChange={(v) => set({ typoUpper: v })} />
-        <p className={panelHint}>Colours follow the palette: shapes take the ink opposite the background, the words on them are knocked out. Word size, motion time and font are shared by the six typography effects; Iris sets its giant word in the big-word font.</p>
+        <p className={panelHint}>Colours follow the palette. Small words use the circle / bar words font; sizes, the tall-word font and the soft tone are shared by the typography effects that use them.</p>
         <div className="flex gap-1.5 flex-wrap">
           <button type="button" className={panelBtn} onClick={() => set({ seed: Math.floor(Math.random() * 99999) })}>
             <Shuffle className="w-3 h-3" /> New mix

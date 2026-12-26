@@ -93,8 +93,8 @@ test('plan: deterministic, "only" forces an effect, the reference mix comes out 
   assert.deepEqual(planRain(REF, S({ seed: 5 })), planRain(JSON.parse(JSON.stringify(REF)), S({ seed: 5 })));
   for (const e of RAIN_EFFECTS) for (const sg of planRain(REF, S({ only: e })).segs) assert.equal(sg.effect, e);
   // short lines lean to big words, long lines to random words / circle (the reference's four effects;
-  // the typography compositions, v4, are switched off here)
-  const four = { wSplit: 0, wStack: 0, wIris: 0, wGrid: 0, wSlash: 0, wTunnel: 0 };
+  // the basic typography effects, v5, are switched off here)
+  const four = { wBuild: 0, wHighlight: 0, wFade: 0, wScript: 0, wOutline: 0, wBackdrop: 0, wOneWord: 0, wWalk: 0, wBand: 0 };
   let bigShort = 0;
   for (let seed = 0; seed < 100; seed++) if (planRain(REF, S({ seed, ...four })).segs[2].effect === 'big') bigShort++;
   assert.ok(bigShort >= 40, String(bigShort));
@@ -378,7 +378,7 @@ test('v2 settings: old v1 saves lose the glitch and take the measured motion, us
   assert.equal(old.barTilt, 2.5); // changed by the user: kept
   assert.equal(old.bigFont, 'anton');
   assert.equal(old.randomExit, 'auto');
-  assert.equal(old.v, 4);
+  assert.equal(old.v, 5);
   assert.ok(!('slices' in old) && !('circleTear' in old));
   // a v2 save keeps Bebas when picked
   assert.equal(rainLyricsV1Settings({ rainLyricsV1: { v: 2, bigFont: 'bebas' } as never }).bigFont, 'bebas');
