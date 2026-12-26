@@ -173,7 +173,7 @@ test('settings migration v5 -> v6: sizes move with the new scale, hidden advance
   // saved again as v6 nothing moves a second time
   const again = rainLyricsV1Settings({ rainLyricsV1: b as never });
   assert.deepEqual(again, b);
-  assert.equal(again.v, 6);
+  assert.equal(again.v, 7);
   // a v6 save is read as is (no re-scaling of a size the user picked at 4.6)
   assert.equal(rainLyricsV1Settings({ rainLyricsV1: { v: 6, bxSize: 4.6 } as never }).bxSize, 4.6);
   // the Effects list's "Colour swap on every word" (flipWords) still switches it

@@ -51,13 +51,12 @@ import {
   rainBigFace,
   rainBigFit,
   rainCircleRadius,
-  rainClusterFit,
+  rainClusterFitted,
   rainClusterOrigin,
   rainBandColors,
   rainColors,
   rainDissolveAt,
   rainExitZoom,
-  rainLayoutCluster,
   rainLightAt,
   rainLyricsV1Settings,
   rainRandomFace,
@@ -72,6 +71,7 @@ import {
   RAIN_SCRIPT_FONTS,
   RAIN_SERIF_FONTS,
   rainWmSpot,
+  rainCase,
   type RainBox,
   type RainCluster,
   type RainLyricsV1Settings,
@@ -128,6 +128,12 @@ interface FgInfo {
   anchor?: RainBox;
   anchorCap?: number;
   wmBand?: { y0: number; y1: number; ink: string; alpha: number };
+  /**
+   * Circle / bars: the shape the handle may straddle (its path, and the handle colour inside it). The
+   * handle is drawn twice, clipped inside and outside the shape, so a handle half on the disc / band and
+   * half on the background reads all the way along (it was one colour, picked at its centre).
+   */
+  split?: { path: (c: Ctx) => void; ink: string };
 }
 
 type Ctx = CanvasRenderingContext2D | ScratchCtx;
@@ -167,6 +173,11 @@ const clusterCache = new Map<string, { c: RainCluster; fit: number }>();
 
 function clean(text: string, style: LyricStyleConfig): string {
   return style.blurProfanity !== false && shouldBlurLyricWord(text, true) ? maskCurseWord(text) : text;
+}
+
+/** A normal (small) word as drawn: censored, then lowercase unless "Normal words: as written" (the capital effects upper-case it again). */
+function normWord(text: string, style: LyricStyleConfig, s: RainLyricsV1Settings): string {
+  return rainCase(clean(text, style), s);
 }
 
 function rgb(hex: string): [number, number, number] {
@@ -380,10 +391,12 @@ function wmSprite(txt: string, H: number, s: RainLyricsV1Settings, color: string
  * inside the Band's band, and step out of the paw print's way.
  */
 function basicWmSpot(fg: FgInfo, place: Exclude<RainLyricsV1Settings['wmPlace'], 'gaps'>, w: number, h: number, W: number, H: number, index: number, s: RainLyricsV1Settings): { x: number; y: number; ink?: string } {
-  if (!fg.anchor) return rainWmSpot(place, fg.box, w, h, W, H, index, s.seed);
   const a = fg.anchor;
   let p: { x: number; y: number; ink?: string };
-  if (fg.wmBand) {
+  // (the four original effects key off the text box of this frame; they stepped over the paw print too:
+  // a 9:16 random-words line put the handle right on it)
+  if (!a) p = rainWmSpot(place, fg.box, w, h, W, H, index, s.seed);
+  else if (fg.wmBand) {
     // inside the band, a little above its lower edge, at the spot's side of the line
     const q = rainWmSpot(place, a, w, h, W, H, index, s.seed);
     p = { x: q.x, y: fg.wmBand.y1 - 1.6 * h, ink: fg.wmBand.ink };
@@ -432,6 +445,34 @@ function drawRainWatermark(c: Ctx, seg: RainSeg | null, fg: FgInfo | null, t: nu
   if (!m0) return;
   const place = s.wmPlace === 'gaps' ? 'jump' : s.wmPlace;
   const p = basicWmSpot(fg, place, m0.w, m0.h, W, H, seg.index, s);
+  if (fg.split) {
+    // circle / bars: the part of the handle on the shape in the shape's text colour, the rest in the
+    // background's, so a handle straddling the edge reads all the way along
+    const inner = fg.split.ink === fg.ink ? m0 : wmSprite(txt, H, s, fg.split.ink, 0.036);
+    const outInk = fg.inkAt(-1e6, -1e6);
+    const outer = outInk === fg.ink ? m0 : wmSprite(txt, H, s, outInk, 0.036);
+    c.save();
+    c.globalAlpha = a * 0.9;
+    if (inner) {
+      c.save();
+      c.beginPath();
+      fg.split.path(c);
+      c.clip();
+      drawCentered(c, inner.sp, p.x, p.y, inner.px);
+      c.restore();
+    }
+    if (outer) {
+      c.save();
+      c.beginPath();
+      c.rect(0, 0, W, H);
+      fg.split.path(c);
+      c.clip('evenodd');
+      drawCentered(c, outer.sp, p.x, p.y, outer.px);
+      c.restore();
+    }
+    c.restore();
+    return;
+  }
   const ink = p.ink ?? fg.inkAt(p.x, p.y);
   const m = ink === fg.ink ? m0 : wmSprite(txt, H, s, ink, 0.036);
   if (!m) return;
@@ -516,27 +557,62 @@ function drawSceneFg(c: Ctx, tc: Ctx, seg: RainSeg | null, t: number, W: number,
     if (!d) return null;
     const cx = W / 2;
     const cy = (s.textY / 100) * H;
-    return { box: d.box, cap: d.cap, alpha: 1, ink: d.txt, under: d.shape, inkAt: (x, y) => (Math.hypot(x - cx, y - cy) < d.r ? d.txt : ink) };
+    return {
+      box: d.box,
+      cap: d.cap,
+      alpha: 1,
+      ink: d.txt,
+      under: d.shape,
+      inkAt: (x, y) => (Math.hypot(x - cx, y - cy) < d.r ? d.txt : ink),
+      split: { path: (pc) => pc.arc(cx, cy, d.r, 0, Math.PI * 2), ink: d.txt },
+    };
   }
   const d = drawBars(c, tc, seg, t, W, H, s, style, light, col);
   if (!d) return null;
   const cy = (s.textY / 100) * H;
-  return { box: d.box, cap: d.cap, alpha: 1, ink: d.txt, under: d.shape, inkAt: (_x, y) => (Math.abs(y - cy) < d.r ? d.txt : ink) };
+  const deg = rainBarTilt(seg, t, s);
+  return {
+    box: d.box,
+    cap: d.cap,
+    alpha: 1,
+    ink: d.txt,
+    under: d.shape,
+    inkAt: (_x, y) => (Math.abs(y - cy) < d.r ? d.txt : ink),
+    split: {
+      path: (pc) => {
+        const a = (deg * Math.PI) / 180;
+        const bw = Math.hypot(W, H) * 1.1;
+        const cs = Math.cos(a);
+        const sn = Math.sin(a);
+        const pts: Array<[number, number]> = [
+          [-bw / 2, -d.r],
+          [bw / 2, -d.r],
+          [bw / 2, d.r],
+          [-bw / 2, d.r],
+        ];
+        pts.forEach(([px, py], k) => {
+          const X = W / 2 + px * cs - py * sn;
+          const Y = cy + px * sn + py * cs;
+          if (k === 0) pc.moveTo(X, Y);
+          else pc.lineTo(X, Y);
+        });
+        pc.closePath();
+      },
+      ink: d.txt,
+    },
+  };
 }
 
 function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, ink: string): { box: RainBox; cap: number; alpha: number } | null {
   const { n, part } = rainShownAt(seg, t);
   if (n <= 0) return null;
   const face = rainRandomFace(s.randomFont);
-  const texts = seg.words.map((w) => clean(w.text, style));
+  const texts = seg.words.map((w) => normWord(w.text, style, s));
   const key = `${seg.index}|${W}x${H}|${texts.join(' ')}|${s.randomFont}|${s.randomSize}|${s.randomSmall}|${s.randomSmallShare}|${s.randomJitter}|${s.randomRowWidth}|${s.randomTwoRows}|${s.seed}`;
   let cl = clusterCache.get(key);
   if (!cl) {
-    const c0 = rainLayoutCluster(texts, W, H, s, seg.index, (txt, px) => measureAdvance(txt, face.family, face.weight, px, -0.01));
-    const fit = rainClusterFit(c0, W, H);
-    // a cluster too big for the frame is laid out again smaller (never leaves the frame)
-    const c1 = fit < 1 ? rainLayoutCluster(texts, W, H, { ...s, randomSize: s.randomSize * fit }, seg.index, (txt, px) => measureAdvance(txt, face.family, face.weight, px, -0.01)) : c0;
-    cl = { c: c1, fit };
+    const f = rainClusterFitted(texts, W, H, s, seg.index, (txt, px) => measureAdvance(txt, face.family, face.weight, px, -0.01));
+    cl = { c: f.c, fit: f.scale };
     if (clusterCache.size > 64) clusterCache.clear();
     clusterCache.set(key, cl);
   }
@@ -558,7 +634,7 @@ function drawRandom(c: Ctx, seg: RainSeg, t: number, W: number, H: number, s: Ra
     const p = cl.c.words[i];
     // one sprite per word; the exit zoom scales it up (fast motion, no new sprites per frame)
     // the last word may still be a syllable ("ba" of "baby,"): drawn from the word's left edge
-    const txt = i === n - 1 && part && part !== seg.words[i].text ? clean(part, style) : texts[i];
+    const txt = i === n - 1 && part && part !== seg.words[i].text ? normWord(part, style, s) : texts[i];
     const sp = textSprite({ text: txt, family: face.family, weight: face.weight, px: p.px * 1.6, color: ink, tracking: -0.01, tight: true });
     if (!sp) continue;
     const k = p.px / sp.px;
@@ -658,14 +734,26 @@ function drawCircle(c: Ctx, tc: Ctx, seg: RainSeg, t: number, W: number, H: numb
   const txtColor = light ? mix(col.cloudLo, col.cloudHi, 0.75) : col.dark;
   const cx = W / 2;
   const cy = (s.textY / 100) * H;
-  const r = rainCircleRadius(seg, t, s, W, H);
+  // the words keep one size for the whole line (they were shrunk to the circle, so the text jumped smaller
+  // on every word and a long line ended tiny); the circle instead always holds the words shown: never
+  // smaller than the box they need, easing out to a new word's box over 0.12 s
+  const L = smallLineLayout(seg, n, t, W, H, s, style, 0.8 * W);
+  const need = (k: number) => {
+    if (k <= 0) return 0;
+    const Lk = smallLineLayout(seg, k, seg.words[k - 1].start + 1e-6, W, H, s, style, 0.8 * W);
+    const b = smallBox(Lk.L);
+    return Math.hypot(Math.max(cx - b.x0, b.x1 - cx), Math.max(cy - b.y0, b.y1 - cy)) * 1.06 + 0.35 * Lk.L.cap;
+  };
+  const landed = seg.words[n - 1].start;
+  const fit = need(n - 1) + (need(n) - need(n - 1)) * smoothIn((t - landed) / 0.12);
+  const r = Math.max(rainCircleRadius(seg, t, s, W, H), fit);
   c.save();
   c.fillStyle = disc;
   c.beginPath();
   c.arc(cx, cy, r, 0, Math.PI * 2);
   c.fill();
   c.restore();
-  const b = drawSmallLine(tc, seg, n, t, cx, cy, H, s, style, txtColor, Math.min(W * 0.9, r * 1.7));
+  const b = drawSmallLayout(tc, L, txtColor);
   return b ? { ...b, txt: txtColor, shape: disc, r } : null;
 }
 
@@ -684,29 +772,60 @@ function drawBars(c: Ctx, tc: Ctx, seg: RainSeg, t: number, W: number, H: number
   const bw = Math.hypot(W, H) * 1.1;
   c.fillRect(-bw / 2, (-h * H) / 2, bw, h * H);
   c.restore();
-  const b = drawSmallLine(tc, seg, n, t, cx, cy, H, s, style, txtColor, W * 0.86);
+  const b = drawSmallLayout(tc, smallLineLayout(seg, n, t, W, H, s, style, 0.86 * W), txtColor);
   return b ? { ...b, txt: txtColor, shape: band, r: (h * H) / 2 } : null;
 }
 
-/** The small Coolvetica line (circle / bars), centred, shrunk to fit maxW. */
-function drawSmallLine(c: Ctx, seg: RainSeg, n: number, tNow: number, cx: number, cy: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, color: string, maxW: number): { box: RainBox; cap: number } | null {
+const smoothIn = (u: number) => {
+  const x = Math.max(0, Math.min(1, u));
+  return x * x * (3 - 2 * x);
+};
+
+interface SmallLine {
+  L: BasicWrap;
+  words: string[];
+  face: { family: string; weight: number };
+}
+
+/**
+ * The small Coolvetica line (circle / bars) as it builds: the size and the rows are decided on the whole
+ * line (basicLineLayout, like the typography effects), so the words never change size while the line
+ * builds; a line too long for one row wraps into balanced rows instead of shrinking to a sliver (a 9:16
+ * frame drew "these days i think are so strange" at a few pixels). The size is a share of the frame
+ * scale, equal to the old share of the height at 16:9.
+ */
+function smallLineLayout(seg: RainSeg, n: number, tNow: number, W: number, H: number, s: RainLyricsV1Settings, style: LyricStyleConfig, maxW: number): SmallLine {
   const face = rainSmallFace(s.smallFont);
   const { part } = rainShownAt(seg, tNow);
-  const text = seg.words
-    .slice(0, n)
-    .map((w, i) => clean(i === n - 1 && part ? part : w.text, style))
-    .join(' ');
+  const full = seg.words.map((w) => normWord(w.text, style, s));
+  const words = full.slice(0, n).map((tx, i) => (i === n - 1 && part && part !== seg.words[i].text ? normWord(part, style, s) : tx));
+  const adv1 = (tx: string) => measureAdvance(tx, face.family, face.weight, 100, -0.02) / 100;
   const capEm = capOf(face.family, face.weight, 0.7);
-  let px = ((s.smallSize / 1000) * H) / capEm;
-  const adv = measureAdvance(text, face.family, face.weight, px, -0.02);
-  if (adv > maxW) px *= maxW / adv;
-  const sp = textSprite({ text, family: face.family, weight: face.weight, px, color, tracking: -0.02, tight: true });
-  if (!sp) return null;
-  drawCentered(c, sp, cx, cy, px);
-  const k = px / sp.px;
-  const hw = (sp.adv * k) / 2;
-  const hh = (sp.cap * k) / 2;
-  return { box: { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh }, cap: hh * 2 };
+  const space = Math.max(0.18, adv1('n n') - 2 * adv1('n'));
+  const cap0 = (s.smallSize / 1000) * 0.75 * basicFrameScale(W, H);
+  const cy = (s.textY / 100) * H;
+  const key = `small|${seg.index}|${W}x${H}|${face.family}|${s.smallSize}|${s.textY}|${maxW.toFixed(1)}|${full.join('\u0001')}|${words.join('\u0001')}`;
+  const L = bCached(key, () => basicLineLayout(full.map(adv1), words.map(adv1), space, capEm, W, H, cap0, cy, maxW, 1.4));
+  return { L, words, face };
+}
+
+function smallBox(L: BasicWrap): RainBox {
+  const b = bEmpty();
+  for (const p of L.words) bGrow(b, p.x - p.w / 2, p.y - L.cap / 2, p.x + p.w / 2, p.y + L.cap / 2);
+  return b;
+}
+
+function drawSmallLayout(c: Ctx, sl: SmallLine, color: string): { box: RainBox; cap: number } | null {
+  const box = bEmpty();
+  const { L, words, face } = sl;
+  for (let i = 0; i < words.length; i++) {
+    const p = L.words[i];
+    const sp = textSprite({ text: words[i], family: face.family, weight: face.weight, px: L.px, color, tracking: -0.02, tight: true });
+    if (!sp) continue;
+    drawCentered(c, sp, p.x, p.y, L.px);
+    bGrow(box, p.x - p.w / 2, p.y - L.cap / 2, p.x + p.w / 2, p.y + L.cap / 2);
+  }
+  return box.x1 > box.x0 ? { box, cap: L.cap } : null;
 }
 
 // ---- basic typography (Word build, Word highlight, Stacked fade-in, Script over caps, Outline words, --------
@@ -839,7 +958,7 @@ function drawBasic(c: Ctx, tc: Ctx, seg: RainSeg, e: RainBasicEffect, t: number,
   const ink = light ? col.inkLight : col.inkDark;
   const bg = light ? mix(col.cloudLo, col.cloudHi, 0.55) : col.dark;
   const fx = bxFaces(s, tc);
-  const texts = seg.words.map((w) => clean(w.text, style));
+  const texts = seg.words.map((w) => normWord(w.text, style, s));
   const x: BCtx = {
     c,
     tc,
@@ -900,7 +1019,7 @@ function drawBasic(c: Ctx, tc: Ctx, seg: RainSeg, e: RainBasicEffect, t: number,
 function bShownTexts(x: BCtx, upTo = Infinity): string[] {
   const { n, part } = rainShownAt(x.seg, x.t);
   const m = Math.min(n, upTo);
-  return x.texts.slice(0, m).map((tx, i) => (i === n - 1 && part && part !== x.seg.words[i].text ? clean(part, x.style) : tx));
+  return x.texts.slice(0, m).map((tx, i) => (i === n - 1 && part && part !== x.seg.words[i].text ? normWord(part, x.style, x.s) : tx));
 }
 
 /**
@@ -972,13 +1091,16 @@ function bxHighlight(x: BCtx): BOut {
 /** Stacked fade-in: serif rows of 1-3 words in their final place, each word fading in as it is sung. */
 function bxFade(x: BCtx): BOut {
   const f = x.fx.serif;
-  const words = x.texts.map((w) => w.toLowerCase());
+  // lowercase by default like every normal word (texts follow "Normal words"; the reference is lowercase)
+  const words = x.texts;
   // rows as wide as the longest word (reference: "scared / i'll die of / uncertainty", "you / love / me / again")
   // (a wide frame gets rows of a few words, not a tall stack of single words)
   const cap0 = bSmallCap(x, 1.3);
   const px0 = cap0 / Math.max(0.1, bCapEm(f));
   const longest = Math.max(...words.map((w) => bAdv1(w, f))) * px0;
-  const L = bLine(x, words, f, cap0, Math.min(0.86 * x.W, Math.max(longest * 1.04, 0.3 * x.S, 0.42 * x.W)), 'fade', 1.32);
+  // (a 16:9 frame takes rows of two or three words: at 0.42 W "these days i think are so strange" stacked
+  // five rows from the top of the frame into the paw print)
+  const L = bLine(x, words, f, cap0, Math.min(0.86 * x.W, Math.max(longest * 1.04, 0.3 * x.S, (x.W > x.H ? 0.62 : 0.42) * x.W)), 'fade', 1.32);
   const acc = x.s.bxAccentOn ? basicAccentIndex(words) : -1;
   const a0 = x.tc.globalAlpha;
   const box = bEmpty();
@@ -1001,7 +1123,9 @@ function bTall(x: BCtx, word: string): { px: number; sx: number; cap: number; w:
   const f = x.fx.tall;
   return bCached(`${x.key}|tall|${word}`, () => {
     const a = bAdv1(word, f);
-    const fit = basicTallFit(a, bCapEm(f), (x.s.bxTall / 100) * x.S, 0.9 * x.W, 0.82 * f.squeeze);
+    // never taller than 0.64 H: on a 16:9 frame 75 % of the short side ran from the top edge into the paw
+    // print and the handle
+    const fit = basicTallFit(a, bCapEm(f), Math.min((x.s.bxTall / 100) * x.S, 0.64 * x.H), 0.9 * x.W, 0.82 * f.squeeze);
     const sx = Math.min(fit.sx, f.squeeze);
     return { ...fit, sx, w: a * fit.px * sx };
   });
@@ -1042,7 +1166,8 @@ function bxScript(x: BCtx): BOut {
     x.tc.save();
     // the script's lowercase sits low in its cap box: lifted onto the middle of the caps
     x.tc.translate(cx, x.cy - spx * 0.12);
-    x.tc.rotate((x.s.bxTilt * Math.PI) / 180);
+    // a script line right after another one tilts the other way
+    x.tc.rotate(((x.seg.variant % 2 === 1 ? -x.s.bxTilt : x.s.bxTilt) * Math.PI) / 180);
     drawCentered(x.tc, ss, 0, 0, spx);
     x.tc.restore();
   }
@@ -1073,7 +1198,8 @@ function bxOutline(x: BCtx): BOut {
     const up = p.parts.map((q) => clean(q, x.style).toUpperCase());
     return { starts: p.partStarts, prefix: up.map((q) => bAdv1(q, f)) };
   });
-  if (basicOutlineSolid(i, parts.prefix.length)) {
+  // an outline line right after another one starts solid instead (the two never open the same way)
+  if (basicOutlineSolid(i + (x.seg.variant % 2), parts.prefix.length)) {
     if (solid) drawCentered(x.tc, solid, cx, x.cy, T.px, T.sx);
     return bOut(x, box, T.cap, extra);
   }
@@ -1111,7 +1237,7 @@ function bxBackdrop(x: BCtx): BOut {
   let anchor: RainBox = { x0: x.W / 2 - fullT.w / 2, y0: x.cy - fullT.cap / 2, x1: x.W / 2 + fullT.w / 2, y1: x.cy + fullT.cap / 2 };
   if (n - 1 === last) {
     const T = fullT;
-    const shown = (part && part !== x.seg.words[last].text ? clean(part, x.style) : x.texts[last]).toUpperCase();
+    const shown = (part && part !== x.seg.words[last].text ? normWord(part, x.style, x.s) : x.texts[last]).toUpperCase();
     const sp = bSprite(shown, x.fx.tall, T.px, x.muted);
     if (sp) drawCentered(x.c, sp, x.W / 2, x.cy, T.px, T.sx);
     const w = bAdv1(shown, x.fx.tall) * T.px * T.sx;
@@ -1164,7 +1290,7 @@ function bxWalk(x: BCtx): BOut {
     if (a <= 0) continue;
     const p = L.words[k];
     // the sung word may be a syllable step: it grows from its slot's left end
-    const text = k === i && part && part !== x.seg.words[k].text ? clean(part, x.style) : x.texts[k];
+    const text = k === i && part && part !== x.seg.words[k].text ? normWord(part, x.style, x.s) : x.texts[k];
     const w = text === x.texts[k] ? p.w : bAdv1(text, f) * L.px;
     const cx = p.x - p.w / 2 + w / 2;
     const sp = bSprite(text, f, L.px, x.ink);
@@ -1179,47 +1305,58 @@ function bxWalk(x: BCtx): BOut {
 
 const base0 = (x: BCtx) => Math.min(x.H, 0.9 * x.W);
 
-/** Band: a solid band eases open across the middle; the line builds above it, the whole line sits under it. */
+/**
+ * Band: a solid band eases open across the middle; the line builds above it, the whole line sits under it.
+ * A line too long for one row wraps into balanced rows (both blocks) instead of shrinking to a sliver (a
+ * 9:16 frame drew a seven-word line a few pixels tall); the block above grows upward from the band.
+ */
 function bxBand(x: BCtx): BOut {
   const { band, text: onBand } = rainBandColors(x.col, x.light);
-  // the band's height is a share of the frame height, but never taller than the frame is wide (a tall
-  // 9:16 frame got a band filling most of it)
   const f = x.fx.italic;
   const cap0 = bSmallCap(x, 1.0);
-  // one row each (shrunk to fit): above the band the line so far, under it the whole line
-  const whole = bLine(x, [x.texts.join(' ')], f, cap0, 0.86 * x.W, 'band-all');
-  // ...and narrower when the lines around it would leave the frame or run into the paw print at the
-  // bottom (both lines stay inside 6-84 % of the height)
-  const room = 2 * Math.min(0.84 * x.H - x.cy, x.cy - 0.06 * x.H) - 2 * 1.75 * whole.cap;
-  const frac = Math.max(0.05, Math.min(x.s.bxBand / 100, room / base0(x)));
+  const pitchEm = 1.42;
+  // the whole line, wrapped on its own (size and rows decided on the whole line)
+  const whole = bLine(x, x.texts, f, cap0, 0.86 * x.W, 'band', pitchEm);
+  const blockH = (whole.rows - 1) * whole.pitch + whole.cap;
+  // the band's height is a share of the frame height, but never taller than the frame is wide (a tall
+  // 9:16 frame got a band filling most of it), and narrower when the blocks around it would leave the
+  // frame or run into the paw print at the bottom (both stay inside 6-84 % of the height)
+  const room = 2 * Math.min(0.84 * x.H - x.cy, x.cy - 0.06 * x.H) - 2 * (blockH + 0.75 * whole.cap);
   const base = base0(x);
+  const frac = Math.max(0.05, Math.min(x.s.bxBand / 100, room / base));
   const full = frac * base;
   const h = basicBandHeight(x.t - x.seg.start, 0.35, base, frac);
   x.c.fillStyle = band;
   x.c.fillRect(0, x.cy - h / 2, x.W, h);
   const gap = whole.cap * 0.75;
-  const yTop = x.cy - full / 2 - gap - whole.cap / 2;
-  const yBot = x.cy + full / 2 + gap + whole.cap / 2;
+  // whole-line block under the band: its first row just under the band's lower edge
+  const firstRowY = whole.words.length ? Math.min(...whole.words.map((p) => p.y)) : x.cy;
+  const dyBot = x.cy + full / 2 + gap + whole.cap / 2 - firstRowY;
   const box = bEmpty();
-  const sofar = bShownTexts(x).join(' ');
-  const spT = bSprite(sofar, f, whole.px, x.ink);
-  if (spT) {
-    drawCentered(x.tc, spT, x.W / 2, yTop, whole.px);
-    const w = bAdv1(sofar, f) * whole.px;
-    bGrow(box, x.W / 2 - w / 2, yTop - whole.cap / 2, x.W / 2 + w / 2, yTop + whole.cap / 2);
+  const drawAt = (L: BasicWrap, words: string[], dy: number, grow: boolean) => {
+    for (let i = 0; i < words.length; i++) {
+      const p = L.words[i];
+      const sp = bSprite(words[i], f, L.px, x.ink);
+      if (!sp) continue;
+      drawCentered(x.tc, sp, p.x, p.y + dy, L.px);
+      if (grow) bGrow(box, p.x - p.w / 2, p.y + dy - L.cap / 2, p.x + p.w / 2, p.y + dy + L.cap / 2);
+    }
+  };
+  // the line so far above the band: same size and row breaks as the whole line, its last row just over
+  // the band's upper edge
+  const sofar = bShownTexts(x);
+  if (sofar.length) {
+    const L = bLine(x, sofar, f, cap0, 0.86 * x.W, 'band', pitchEm, x.texts);
+    const lastRowY = Math.max(...L.words.map((p) => p.y));
+    drawAt(L, sofar, x.cy - full / 2 - gap - whole.cap / 2 - lastRowY, true);
   }
-  const all = x.texts.join(' ');
-  const spB = bSprite(all, f, whole.px, x.ink);
-  const w = whole.words[0].w;
-  if (spB) {
-    drawCentered(x.tc, spB, x.W / 2, yBot, whole.px);
-    bGrow(box, x.W / 2 - w / 2, yBot - whole.cap / 2, x.W / 2 + w / 2, yBot + whole.cap / 2);
-  }
+  drawAt(whole, x.texts, dyBot, true);
+  const wb = bBoxOf(whole);
   const cyB = x.cy;
   return bOut(x, box, whole.cap, {
     inkAt: (_px, py) => (Math.abs(py - cyB) < h / 2 ? onBand : x.ink),
     // the handle sits inside the band (in the band's text colour), not crowding the line under it
-    anchor: { x0: x.W / 2 - w / 2, y0: x.cy - h / 2, x1: x.W / 2 + w / 2, y1: x.cy + h / 2 },
+    anchor: { x0: wb.x0, y0: x.cy - h / 2, x1: wb.x1, y1: x.cy + h / 2 },
     anchorCap: whole.cap,
     // (shown once the band has opened over its spot)
     wmBand: { y0: x.cy - full / 2, y1: x.cy + full / 2, ink: onBand, alpha: full > 0 ? Math.max(0, Math.min(1, (h / full - 0.75) / 0.25)) : 0 },

@@ -64,6 +64,7 @@ import {
   type RainWm2Place,
   type RainWmMode,
   type RainWmPlace,
+  type RainWordCase,
 } from '../utils/rainLyricsV1Style';
 import { RAIN_BASIC_HINTS, isRainBasic } from '../utils/rainBasic';
 import { EffectPicker, type PickerRow } from './EffectPicker';
@@ -488,8 +489,17 @@ export const RainLyricsV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       {/* ---------------- text ---------------- */}
-      <PSection group="text" testId="rainlyricsv1-text" keywords="font size arial narrow bebas coolvetica upload height words per line">
+      <PSection group="text" testId="rainlyricsv1-text" keywords="font size arial narrow bebas coolvetica upload height words per line lowercase uppercase case capitals as written">
         {sl('bxSize', 'Text size', '%', 1)}
+        <PSeg<RainWordCase>
+          label="Normal words"
+          value={s.wordCase}
+          options={[
+            ['lower', 'lowercase'],
+            ['asis', 'As written'],
+          ]}
+          onChange={(v) => set({ wordCase: v })}
+        />
         <FacePicker
           id="rainlyricsv1-small-font"
           label="Font"
