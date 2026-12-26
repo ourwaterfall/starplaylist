@@ -929,7 +929,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
       boxedNarrowMotionBlurEnabled: false,
       riri: {
         camV: 2,
-        player: 'discman',
+        player: 'classic',
         tint: 'purple',
         tintColor: '#B07CC6',
         spinRpm: 4.45,

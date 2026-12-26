@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RIRI_DEFAULTS, RIRI_PLAYER_IDS, RIRI_REAL_PLAYERS, ririArtBounds, ririPlayerGeometry, ririSettings, ririTextZone, unitReveal } from './ririStyle';
 
-test('players: realistic four + Classic; removed case designs migrate to a realistic player', () => {
+test('players: reference Discman (default) + realistic four; removed case designs migrate to a realistic player', () => {
   assert.deepEqual([...RIRI_PLAYER_IDS].sort(), ['classic', 'crystal', 'deck', 'discman', 'jewel']);
-  assert.equal(RIRI_DEFAULTS.player, 'discman');
+  assert.equal(RIRI_DEFAULTS.player, 'classic');
   assert.equal(ririSettings({ riri: { player: 'chrome-mech' as never } }).player, 'deck');
   assert.equal(ririSettings({ riri: { player: 'glitter' as never } }).player, 'jewel');
   assert.equal(ririSettings({ riri: { player: 'minidisc' as never } }).player, 'crystal');
-  assert.equal(ririSettings({ riri: { player: 'nope' as never } }).player, 'discman');
-  assert.equal(ririSettings({ riri: { player: 'classic' } }).player, 'classic');
+  assert.equal(ririSettings({ riri: { player: 'nope' as never } }).player, 'classic');
+  assert.equal(ririSettings({ riri: { player: 'discman' } }).player, 'discman');
   assert.equal('caseColor' in ririSettings({ riri: { caseColor: '#FF0000' } as never }), false);
   assert.equal(RIRI_DEFAULTS.spinRpm, 4.45);
   assert.equal(RIRI_DEFAULTS.spinDirection, 'cw');
