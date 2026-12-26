@@ -15,6 +15,7 @@ import {
   ilhamV5ResetToReference,
   ilhamV5Settings,
   type IlhamV5Case,
+  type IlhamV5InvertBy,
   type IlhamV5Mark,
   type IlhamV5NumKey,
   type IlhamV5PopMode,
@@ -207,6 +208,27 @@ export const IlhamV5Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           {sl('fadeOutSec', 'Fade out', ' s', 2)}
         </Grid>
         <p className={panelHint}>A line with the next one right behind it smears out; otherwise it stays a moment after its last word, then fades.</p>
+      </PSection>
+
+      {/* ---------------- auto invert ---------------- */}
+      <PSection group="effects" title="Auto invert" order={9} testId="ilhamv5-invert" keywords="invert swap negative reverse light dark background video colours word syllable finisher">
+        {tg('autoInvert', 'Auto invert on every word')}
+        {s.autoInvert && (
+          <PSeg<IlhamV5InvertBy>
+            label="Invert by"
+            value={s.invertBy}
+            options={[
+              ['word', 'Word'],
+              ['line', 'Line'],
+            ]}
+            onChange={(v) => set({ invertBy: v })}
+          />
+        )}
+        <p className={panelHint} data-testid="ilhamv5-invert-hint">
+          {s.invertBy === 'word'
+            ? 'Every word swaps everything to its negative — background and video go light, the words, glow, shadow and watermark go dark — then back on the next word. Each syllable as it types in and each word-finisher step swaps too. The first word stays normal.'
+            : 'Every line swaps everything to its negative — background and video go light, the words, glow, shadow and watermark go dark — then back on the next line. The first line stays normal.'}
+        </p>
       </PSection>
 
       {/* ---------------- text ---------------- */}
