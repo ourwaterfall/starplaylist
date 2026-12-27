@@ -11,7 +11,9 @@ test('picker: Auto + every provider, Auto checkboxes, and models without a key a
   for (const label of ['Auto (recommended)', 'Shazam', 'Genius', 'LRCLIB', 'Gemini web search', 'Auto uses']) assert.ok(html.includes(label), label);
   assert.match(html, /<option value="groq-whisper" disabled="">Groq Whisper large-v3 — needs key<\/option>/);
   assert.match(html, /<option value="whisperx">WhisperX/);
-  assert.match(html, /<option value="gemini" selected="">Gemini \(default\)/);
+  // The default transcription model is now the free ensemble; Gemini stays available as an option.
+  assert.match(html, /<option value="free-auto" selected="">Free models together \(default\)/);
+  assert.match(html, /<option value="gemini">Gemini/);
 });
 
 test('picker: a specific choice for both hides the Auto checkboxes', () => {
