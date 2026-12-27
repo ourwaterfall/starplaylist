@@ -9,6 +9,7 @@
  * (computers) decode at a time even when 3 songs are being worked on; the rest of each song's work
  * (song search, transcription, sync, all network) runs fully side by side.
  */
+import { rateGuard } from '../rateGuard';
 import type { LyricProject, LyricStyleConfig } from '../../types/studio';
 import type { ApiKeyProvider, SongProviderPrefs } from '../songProviders';
 import { runImportPipeline } from '../importPipeline';
@@ -259,7 +260,7 @@ let instance: BatchQueue | null = null;
 
 export function batchQueue(): BatchQueue {
   if (!instance) {
-    instance = new BatchQueue({ files: idbFileStore, persist: lsPersist });
+    instance = new BatchQueue({ files: idbFileStore, persist: lsPersist, pausedUntil: () => rateGuard.pausedUntil() });
   }
   return instance;
 }

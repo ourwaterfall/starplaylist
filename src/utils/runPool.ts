@@ -3,10 +3,17 @@
  * Promise.allSettled). Used to transcribe a song's parts side by side (2026-12-22): a 3-minute song
  * in 4 parts used to wait for each part in turn.
  */
-export async function runPool<T>(tasks: ReadonlyArray<() => Promise<T>>, limit: number): Promise<PromiseSettledResult<T>[]> {
+export async function runPool<T>(
+  tasks: ReadonlyArray<() => Promise<T>>,
+  limit: number,
+  opts: { staggerMs?: number } = {}
+): Promise<PromiseSettledResult<T>[]> {
   const out: PromiseSettledResult<T>[] = new Array(tasks.length);
   let next = 0;
-  const worker = async () => {
+  const stagger = Math.max(0, opts.staggerMs ?? 0);
+  const worker = async (k: number) => {
+    // workers start a little apart so parts / windows never hit the server in one burst
+    if (stagger && k > 0) await new Promise((r) => setTimeout(r, k * stagger));
     while (next < tasks.length) {
       const i = next++;
       try {
@@ -16,9 +23,12 @@ export async function runPool<T>(tasks: ReadonlyArray<() => Promise<T>>, limit: 
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, tasks.length)) }, worker));
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, tasks.length)) }, (_, k) => worker(k)));
   return out;
 }
+
+/** Gap between the start of each parallel part / window (2026-12-26, no request bursts). */
+export const PART_STAGGER_MS = 400;
 
 /** How many parts to send at once: fewer on a phone (memory, radio), never more than 3 (AI rate limits). */
 export function transcribeConcurrency(): number {
@@ -34,7 +44,7 @@ export function transcribeConcurrency(): number {
  * `AI_SLOTS` run at once across all songs; a song waiting for one calls `onWait` every 20 s so
  * the queue knows it is alive.
  */
-export const AI_SLOTS = 4;
+export const AI_SLOTS = 3;
 let aiBusy = 0;
 const aiWaiters: Array<() => void> = [];
 

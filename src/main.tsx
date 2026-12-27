@@ -17,6 +17,10 @@ import { reloadForFreshCode } from './utils/moduleLoad';
 import { applyThemeVars } from './theme/accentThemes';
 import { dismissIntroNow, installIntro } from './utils/introController';
 import { installMotionMode } from './utils/motionPref';
+import { installFetchGuard } from './utils/rateGuard';
+
+// pace same-origin /api requests and back off when the preview proxy says "Rate exceeded."
+installFetchGuard();
 
 window.addEventListener('vite:preloadError', (event) => {
   if (reloadForFreshCode()) {

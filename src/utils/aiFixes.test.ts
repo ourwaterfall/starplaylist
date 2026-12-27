@@ -106,10 +106,11 @@ test('batch: one pick adds at most 50 supported files; the rest are counted, not
   assert.equal(planBatchAdd(files.slice(0, 50)).overLimit, 0);
 });
 
-test('batch: at most 3 songs are worked on at once', () => {
-  assert.equal(MAX_CONCURRENCY, 3);
-  assert.equal(sanitizeBatchSettings({ concurrency: 4 }).concurrency, 3);
-  assert.equal(sanitizeBatchSettings({ concurrency: 50 }).concurrency, 3);
+test('batch: at most 2 songs are worked on at once (no request bursts, 2026-12-26)', () => {
+  assert.equal(MAX_CONCURRENCY, 2);
+  assert.equal(sanitizeBatchSettings({ concurrency: 3 }).concurrency, 2);
+  assert.equal(sanitizeBatchSettings({ concurrency: 50 }).concurrency, 2);
+  assert.equal(sanitizeBatchSettings({}).concurrency, 2);
   assert.equal(sanitizeBatchSettings({ concurrency: 1 }).concurrency, 1);
 });
 

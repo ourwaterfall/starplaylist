@@ -9,7 +9,7 @@ import type { Span } from './lyricCoverage';
 import { findMissingSpans, heardWordsOf, unfinishedRanges, insertWords, listenWindows, mergeFilledLines, pickBestFill, wordsToAdd, type ExistingLine, type FillLine, type FillWord } from './missingWords';
 import { tokenMatch } from './lyricReconcile';
 import { appendTranscriptionFlags, providerAuthHeaders } from './providerClient';
-import { runPool } from './runPool';
+import { runPool, PART_STAGGER_MS } from './runPool';
 
 export interface AddMissingRun<T extends ExistingLine> {
   lines: T[];
@@ -122,7 +122,8 @@ async function runFullListen<T extends ExistingLine>(run: AddMissingRun<T>): Pro
       stage(`Heard ${done} of ${windows.length} ${windows.length === 1 ? 'part' : 'parts'}…`, 0.08 + 0.82 * (done / windows.length));
       return answers;
     }),
-    Math.max(1, run.parallel ?? 2)
+    Math.max(1, run.parallel ?? 2),
+    { staggerMs: PART_STAGGER_MS }
   );
   if (run.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const heard: FillWord[] = [];
@@ -211,7 +212,8 @@ async function runGaps<T extends ExistingLine>(run: AddMissingRun<T>): Promise<A
         }))
         .filter((l) => (l.words.length ? true : (l.start + l.end) / 2 >= lo && (l.start + l.end) / 2 <= hi));
     }),
-    3
+    3,
+    { staggerMs: PART_STAGGER_MS }
   );
   if (run.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const all = heard.flatMap((h) => (h.status === 'fulfilled' ? h.value : []));

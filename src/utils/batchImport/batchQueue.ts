@@ -84,6 +84,11 @@ export interface BatchQueueOptions {
   createId?: () => string;
   /** Called with the item when it finishes (done or failed for good). */
   onSettled?: (item: BatchItem) => void;
+  /**
+   * When the app's own server asked everyone to slow down ("Rate exceeded." from the preview proxy,
+   * src/utils/rateGuard.ts), no new song starts before this time.
+   */
+  pausedUntil?: () => number;
 }
 
 export interface BatchState {
@@ -125,6 +130,7 @@ export class BatchQueue {
   private readonly clearTimer: (h: unknown) => void;
   private readonly createId: () => string;
   private readonly onSettled?: (item: BatchItem) => void;
+  private readonly pausedUntil?: () => number;
   private readonly active = new Map<string, Active>();
   private readonly retryTimers = new Map<string, unknown>();
   private cooldownTimer: unknown = null;
@@ -135,6 +141,7 @@ export class BatchQueue {
 
   constructor(opts: BatchQueueOptions) {
     this.runner = opts.runner ?? null;
+    this.pausedUntil = opts.pausedUntil;
     this.files = opts.files;
     this.persist = opts.persist;
     this.now = opts.now ?? (() => Date.now());
@@ -355,8 +362,9 @@ export class BatchQueue {
   private pump(): void {
     if (!this.runner) return;
     const now = this.now();
-    if (this.cooldownUntil > now) {
-      this.armCooldown(this.cooldownUntil - now);
+    const holdUntil = Math.max(this.cooldownUntil, this.pausedUntil?.() ?? 0);
+    if (holdUntil > now) {
+      this.armCooldown(holdUntil - now);
       return;
     }
     while (runningCount(this.items) < this.settings.concurrency) {
