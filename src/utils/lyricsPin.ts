@@ -14,6 +14,7 @@
 import { alignExcerpt, heardWordsOf, lineTokens, localAlign, placeLrcOnClip, syllableWeight, type TimedWordIn } from './excerptAlign';
 import type { VocalAnalysis } from './audioRefine';
 import type { ReferenceLyrics } from './songFinder';
+import type { LrcEntry } from './syncCore';
 
 export interface PinnedWord {
   text: string;
@@ -181,4 +182,59 @@ export function pinReferenceLyrics(p: {
     }
   }
   return null;
+}
+
+/**
+ * Line starts checked against the synced lyrics placed by Shazam's position (2026-12-27, the
+ * user's recording: a repeated "Rage, love, lust, on fire" spread over 8 s, starting 1.6 s early and
+ * its last words 3.8 s late). A line more than `maxOff` s away from where the synced lyrics put the
+ * same words, or stretched to over 0.9 s a word, is moved to the synced time with a natural pace
+ * (never past the next line). Lines that agree are left exactly as they are.
+ */
+export function anchorLinesToLrc<T extends PinnedLine>(lines: T[], entries: LrcEntry[], songSecAtClipStart: number, speed: number, durationSec: number, maxOff = 1.2): { lines: T[]; moved: number } {
+  const sp = speed > 0.5 && speed < 2 ? speed : 1;
+  const norm = (t: string) => lineTokens(t).map((w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).join(' ');
+  const refs = entries
+    .map((e, i) => {
+      const next = entries.slice(i + 1).find((x) => x.time > e.time + 0.05);
+      return { key: norm(e.text), ct: (e.time - songSecAtClipStart) / sp, nextCt: next ? (next.time - songSecAtClipStart) / sp : null };
+    })
+    .filter((r) => r.key && r.ct > -1 && r.ct < durationSec);
+  const used = new Set<number>();
+  let moved = 0;
+  const out = lines.map((l) => ({ ...l, words: l.words.map((w) => ({ ...w })) }));
+  for (let i = 0; i < out.length; i++) {
+    const l = out[i];
+    const key = norm(l.text);
+    let best = -1;
+    let bestD = Infinity;
+    refs.forEach((r, k) => {
+      if (used.has(k) || r.key !== key) return;
+      const d = Math.abs(r.ct - l.start);
+      if (d < bestD && d <= 5) {
+        bestD = d;
+        best = k;
+      }
+    });
+    if (best < 0) continue;
+    used.add(best);
+    const r = refs[best];
+    const perWord = (l.end - l.start) / Math.max(1, l.words.length);
+    if (bestD <= maxOff && perWord <= 0.9) continue;
+    const syl = l.words.reduce((n, w) => n + syllableWeight(w.text), 0);
+    const natural = syl * 0.28 + 0.3;
+    const prevEnd = i > 0 ? out[i - 1].end : 0;
+    const nextStart = i + 1 < out.length ? out[i + 1].start : durationSec;
+    const start = Math.max(prevEnd, Math.max(0, r.ct));
+    const roomEnd = Math.min(nextStart - 0.02, r.nextCt ?? durationSec, durationSec);
+    const end = Math.min(roomEnd, start + Math.max(natural * 1.15, 0.3 * l.words.length));
+    if (end - start < 0.12 * l.words.length) continue;
+    const ws = spreadWords(l.words.map((w) => w.text).join(' '), start, end);
+    if (ws.length !== l.words.length) continue;
+    l.words = l.words.map((w, k) => ({ ...w, start: ws[k].start, end: ws[k].end }));
+    l.start = l.words[0].start;
+    l.end = l.words[l.words.length - 1].end;
+    moved++;
+  }
+  return { lines: out, moved };
 }

@@ -31,8 +31,10 @@ export const MIN_WORD_SEC = 0.12;
 /** Below this average per word a line reads as "rapid text". */
 export const CRAMMED_WORD_SEC = 0.14;
 export const MIN_VISIBLE_SEC = 0.35;
-export const MAX_LINE_WORDS = 12;
-export const MAX_LINE_SEC = 7;
+export const MAX_LINE_WORDS = 16;
+export const MAX_LINE_SEC = 9;
+/** Natural pace used to decide how many words fit at a clip edge. */
+export const NATURAL_WORD_SEC = 0.22;
 
 export interface ReviewWord {
   text: string;
@@ -281,9 +283,10 @@ export function autoReviewLyrics<L extends ReviewLine>(input: ReviewInput<L>): R
     if (l.locked) continue;
     const ws = l.words;
     const span = ws[ws.length - 1].end - ws[0].start;
-    if (ws.length <= MAX_LINE_WORDS && !(span > MAX_LINE_SEC && ws.length >= 4)) continue;
-    const lo = Math.max(1, Math.floor(ws.length / 3));
-    const hi = Math.min(ws.length - 1, Math.ceil((2 * ws.length) / 3));
+    if (ws.length <= MAX_LINE_WORDS && !(span > MAX_LINE_SEC && ws.length >= 6)) continue;
+    const lo = Math.max(3, Math.floor(ws.length / 3));
+    const hi = Math.min(ws.length - 3, Math.ceil((2 * ws.length) / 3));
+    if (hi < lo) continue;
     let cut = Math.round(ws.length / 2);
     let gap = -1;
     for (let k = lo; k <= hi; k++) {
@@ -302,20 +305,35 @@ export function autoReviewLyrics<L extends ReviewLine>(input: ReviewInput<L>): R
   lines.sort((a, b) => a.words[0].start - b.words[0].start);
   let clamped = 0;
   let ordered = 0;
-  lines = lines.map((l) => {
-    const ws = l.words.map((w) => {
-      let s = w.start;
-      let e = w.end;
-      if (s < 0 || e > dur || s > dur) clamped++;
-      s = Math.max(0, Math.min(dur - MIN_WORD_SEC, s));
-      e = Math.max(s, Math.min(dur, e));
-      return { ...w, start: s, end: e };
-    });
-    const sorted = ws.slice().sort((a, b) => a.start - b.start);
-    if (sorted.some((w, k) => w !== ws[k])) ordered++;
-    return { ...l, words: sorted };
-  });
+  lines = lines
+    .map((l) => {
+      // words that start after the audio ends are dropped (never piled up at the last frame)
+      const ws = l.words
+        .filter((w) => {
+          if (w.start < dur - 0.05) return true;
+          clamped++;
+          return false;
+        })
+        .map((w) => {
+          let s = w.start;
+          let e = w.end;
+          if (s < 0 || e > dur) clamped++;
+          s = Math.max(0, s);
+          e = Math.max(s, Math.min(dur, e));
+          return { ...w, start: s, end: e };
+        });
+      const sorted = ws.slice().sort((a, b) => a.start - b.start);
+      if (sorted.some((w, k) => w !== ws[k])) ordered++;
+      return { ...l, words: sorted };
+    })
+    .filter((l) => l.words.length);
   if (clamped) fixes.push({ kind: 'clamp', at: 0, detail: `${clamped} time${clamped === 1 ? '' : 's'} outside the audio` });
+
+  // piles of words at the clip's start / end, across lines (the user's recording, 2026-12-27:
+  // nine words in the first 0.57 s, fourteen in the last 1.3 s): only what fits at a natural pace
+  // stays - the last words of a start pile (the clip came in mid-line; the rest were made-up
+  // repeats), the first words of an end pile (the clip cut the line)
+  lines = fitEdgePiles(lines, dur, fixes);
 
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
@@ -342,6 +360,44 @@ export function autoReviewLyrics<L extends ReviewLine>(input: ReviewInput<L>): R
       t = w.end;
     }
     if (overlapFixed) ordered++;
+    // a long hold followed by rushed words ("rage," held 3.6 s then "love, lust, on" rushed):
+    // the line keeps its start and end, the words share it by syllables
+    if (!l.locked && ws.length >= 3) {
+      const durs = ws.map((w) => w.end - w.start);
+      const longest = Math.max(...durs);
+      const k = durs.indexOf(longest);
+      const others = ws.length - 1;
+      const restSec = durs.reduce((a, b) => a + b, 0) - longest;
+      const rest = durs.filter((_, j) => j !== k).sort((a, b) => a - b);
+      const median = rest[Math.floor(rest.length / 2)] || 0;
+      const rushedAfter = durs.slice(k + 1).some((d) => d < CRAMMED_WORD_SEC);
+      if (longest > 1.4 && others > 0 && k < ws.length - 1 && (restSec / others < CRAMMED_WORD_SEC || (longest > 6 * median && rushedAfter))) {
+        const re = spread(ws.map((w) => w.text), ws[0].start, ws[ws.length - 1].end);
+        ws = ws.map((w, j) => ({ ...w, start: re[j].start, end: re[j].end }));
+        fixes.push({ kind: 'crammed', at: r3(ws[0].start), detail: `evened a ${longest.toFixed(1)} s hold followed by rushed words` });
+      }
+    }
+    // a line squeezed against the clip's start or end: the clip cuts it, so only the words that
+    // fit at a natural pace stay (the last ones at the start, the first ones at the end) - no
+    // pile of words in the first / last half second, no made-up repeats at the clip start
+    if (!l.locked && ws.length >= 2) {
+      const span0 = ws[ws.length - 1].end - ws[0].start;
+      const atStart = i === 0 && ws[0].start < 0.6;
+      const atEnd = i === lines.length - 1 && ws[ws.length - 1].end > dur - 0.6;
+      if ((atStart || atEnd) && span0 / ws.length < CRAMMED_WORD_SEC) {
+        const winStart = atStart ? 0 : Math.max(prevEnd, ws[0].start);
+        const winEnd = atEnd ? dur : Math.min(Math.max(0, nextStart - 0.02), ws[ws.length - 1].end);
+        // collapse stuttered repeats first ("don't don't don't", "let let")
+        let kept = ws.filter((w, j) => j === 0 || norm(w.text) !== norm(ws[j - 1].text));
+        const fit = Math.max(1, Math.floor((winEnd - winStart) / NATURAL_WORD_SEC));
+        if (kept.length > fit) kept = atStart ? kept.slice(kept.length - fit) : kept.slice(0, fit);
+        if (kept.length < ws.length) {
+          const re = spread(kept.map((w) => w.text), winStart, Math.max(winStart + kept.length * MIN_WORD_SEC, winEnd - (atEnd ? 0.02 : 0)));
+          ws = kept.map((w, j) => ({ ...w, start: re[j].start, end: re[j].end }));
+          fixes.push({ kind: 'crammed', at: r3(winStart), detail: `kept the ${kept.length} word${kept.length === 1 ? '' : 's'} that fit at the clip ${atStart ? 'start' : 'end'}` });
+        }
+      }
+    }
     // crammed (rapid text) or pushed past the next line: widen into free time, spread evenly
     const lineStart = ws[0].start;
     const lineEnd = ws[ws.length - 1].end;
@@ -380,6 +436,50 @@ export function autoReviewLyrics<L extends ReviewLine>(input: ReviewInput<L>): R
   if (ordered) fixes.push({ kind: 'order', at: 0, detail: `${ordered} overlap${ordered === 1 ? '' : 's'} / order fix${ordered === 1 ? '' : 'es'}` });
   lines = lines.filter((l) => l.words.length && l.end > l.start);
   return { lines, fixes, note: describeFixes(fixes) };
+}
+
+function fitEdgePiles<L extends ReviewLine>(lines: L[], dur: number, fixes: ReviewFix[]): L[] {
+  type Ref = { li: number; w: ReviewWord };
+  const flat: Ref[] = [];
+  lines.forEach((l, li) => l.words.forEach((w) => flat.push({ li, w })));
+  if (flat.length < 4) return lines;
+  const drop = new Set<ReviewWord>();
+  const retime = new Map<ReviewWord, { start: number; end: number }>();
+  const fitPile = (pile: Ref[], winStart: number, winEnd: number, keepLast: boolean, where: string) => {
+    if (pile.length < 3 || pile.some((x) => lines[x.li].locked)) return;
+    let kept = pile.filter((x, j) => j === 0 || norm(x.w.text) !== norm(pile[j - 1].w.text));
+    const fit = Math.max(1, Math.floor((winEnd - winStart) / NATURAL_WORD_SEC));
+    if (kept.length > fit) kept = keepLast ? kept.slice(kept.length - fit) : kept.slice(0, fit);
+    if (kept.length === pile.length && (winEnd - winStart) / pile.length >= CRAMMED_WORD_SEC) return;
+    const re = spread(kept.map((x) => x.w.text), winStart, Math.max(winStart + kept.length * MIN_WORD_SEC, winEnd));
+    const keptSet = new Set(kept.map((x) => x.w));
+    for (const x of pile) if (!keptSet.has(x.w)) drop.add(x.w);
+    kept.forEach((x, j) => retime.set(x.w, { start: re[j].start, end: re[j].end }));
+    fixes.push({ kind: 'crammed', at: r3(winStart), detail: `${pile.length} words piled at the clip ${where}: kept ${kept.length} at a natural pace` });
+  };
+  // start pile
+  if (flat[0].w.start < 0.6) {
+    let k = 0;
+    while (k + 1 < flat.length && flat[k + 1].w.start - flat[k].w.start < CRAMMED_WORD_SEC) k++;
+    const pile = flat.slice(0, k + 1);
+    const winEnd = k + 1 < flat.length ? flat[k + 1].w.start - 0.02 : dur;
+    fitPile(pile, 0, winEnd, true, 'start');
+  }
+  // end pile
+  const last = flat[flat.length - 1];
+  if (last.w.end > dur - 0.6 || last.w.start > dur - 1.5) {
+    let j = flat.length - 1;
+    while (j - 1 >= 0 && flat[j].w.start - flat[j - 1].w.start < CRAMMED_WORD_SEC) j--;
+    const pile = flat.slice(j);
+    if (!pile.some((x) => drop.has(x.w) || retime.has(x.w))) fitPile(pile, pile[0].w.start, dur - 0.02, false, 'end');
+  }
+  if (!drop.size && !retime.size) return lines;
+  return lines
+    .map((l) => {
+      const ws = l.words.filter((w) => !drop.has(w)).map((w) => (retime.has(w) ? { ...w, ...retime.get(w)! } : w));
+      return ws.length ? ({ ...l, words: ws, text: lineText(ws) } as L) : null;
+    })
+    .filter((l): l is L => Boolean(l));
 }
 
 const KIND_LABEL: Record<ReviewFixKind, [string, string]> = {

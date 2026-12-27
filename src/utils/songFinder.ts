@@ -88,9 +88,13 @@ export function songKey(title: string, artist: string): string {
 export function looksLikeFileId(s: string): boolean {
   const t = String(s || '').trim();
   if (!t) return true;
-  const letters = t.replace(/[^a-z]/gi, '');
-  if (/^[0-9a-f\s_-]+$/i.test(t) && /\d/.test(t)) return true;
-  return letters.length < 2 || /^(snaptik|ssstik|tiktok|video|audio|recording|vid|img)[\s_-]*\d*/i.test(t) && letters.length < 12;
+  // downloader names and hex / number ids carry no song name
+  const rest = t
+    .replace(/\b(snaptik|ssstik|snaptick|tiktok|musicaldown|savetik|dot|tech|com|net|video|audio|recording|vid|img|download|mp3|mp4|720p|1080p|60fps|16x9|9x16)\b/gi, ' ')
+    .replace(/\b[0-9a-f]{6,}\b/gi, ' ')
+    .replace(/\b\d+\b/g, ' ')
+    .replace(/[^a-z\u00c0-\uffff]+/gi, '');
+  return rest.length < 2;
 }
 
 /** Combine votes: independent signals add up (1 - Π(1 - w)); the user's own name always wins. */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BatchQueue, memoryFileStore, type BatchRunner, type RunContext } from './batchImport/batchQueue';
-import { backoffDelayMs, DEFAULT_BATCH_SETTINGS, isPermanentError, isRateLimitError, moveItem, restoreBatch, summarize, type BatchItem, type PersistedBatch } from './batchImport/queueModel';
+import { backoffDelayMs, DEFAULT_BATCH_SETTINGS, sanitizeBatchSettings, isPermanentError, isRateLimitError, moveItem, restoreBatch, summarize, type BatchItem, type PersistedBatch } from './batchImport/queueModel';
 
 /** Fake clock + timers: `advance(ms)` fires due timers in time order. */
 function fakeTime() {
@@ -93,8 +93,8 @@ test('batch queue: runs at most `concurrency` songs at once, in queue order, and
   assert.equal(m.calls.length, 3);
   assert.equal(q.get('it1')?.status, 'done');
   assert.equal(q.get('it1')?.projectId, 'p1');
-  // asking for more than the cap (2 at once) is clamped: nothing extra starts
-  q.setSettings({ concurrency: 4 });
+  // setting the same cap again starts nothing extra (asking past the max is clamped: see the backoff test)
+  q.setSettings({ concurrency: 2 });
   assert.equal(q.getState().settings.concurrency, 2);
   await flush();
   assert.equal(m.calls.length, 3);
@@ -319,7 +319,8 @@ test('batch queue: backoff doubles, is capped, jitters within +-15 %', () => {
   assert.deepEqual([1, 2, 3, 4, 5].map((a) => backoffDelayMs(a, s, { random: 0.5 })), [1000, 2000, 4000, 8000, 10_000]);
   assert.equal(backoffDelayMs(1, s, { random: 0 }), 850);
   assert.equal(backoffDelayMs(1, s, { random: 1 }), 1150);
-  assert.equal(DEFAULT_BATCH_SETTINGS.concurrency, 2);
+  assert.equal(DEFAULT_BATCH_SETTINGS.concurrency, 5);
+  assert.equal(sanitizeBatchSettings({ ...DEFAULT_BATCH_SETTINGS, concurrency: 99 }).concurrency, 5);
   assert.equal(DEFAULT_BATCH_SETTINGS.maxAttempts, 3);
 });
 
@@ -420,6 +421,7 @@ test('batch queue: no new song starts while the server asked to slow down ("Rate
     createId: () => `it${++n}`,
     pausedUntil: () => pausedUntil,
   });
+  q.setSettings({ concurrency: 2 }); // (the default is 5 since 2026-12-27; this test is about the pause)
   const m = manualRunner();
   q.attach(m.runner);
   await q.add(['a.mp3', 'b.mp3', 'c.mp3'].map(file), { syncEffort: 'fastest' });
@@ -461,6 +463,8 @@ function guardedSetup(opts: { persisted?: unknown } = {}) {
     pausedUntil: () => guard.pausedUntil(),
     pauseControl: { subscribe: (fn) => guard.subscribe(fn), clear: () => guard.clear() },
   });
+  // these tests are about pauses, written with 2 at once (the default is 5 since 2026-12-27)
+  if (!opts.persisted) q.setSettings({ concurrency: 2 });
   const m = manualRunner();
   return { q, t, guard, m, files, saved: () => saved };
 }

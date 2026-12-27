@@ -6,7 +6,7 @@
  */
 import { autoReviewLyrics, describeFixes, type ReviewFix } from './autoReview';
 import { fetchReferenceLyrics, findSong, looksLikeFileId, confidenceWithLyrics, type FetchLike, type FoundSong, type ReferenceLyrics } from './songFinder';
-import { pinReferenceLyrics, type PinHow } from './lyricsPin';
+import { anchorLinesToLrc, pinReferenceLyrics, type PinHow } from './lyricsPin';
 import { heardWordsOf, type TimedWordIn } from './excerptAlign';
 import type { VocalAnalysis } from './audioRefine';
 import type { LyricLine } from '../types/studio';
@@ -80,6 +80,8 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
   let lines: LyricLine[] = p.lines;
   let song: SongInfo | null = null;
   let reference: ReferenceLyrics | null = null;
+  let songSecAt: number | undefined;
+  let songSpeed: number | undefined;
   let referenceLines: string[] | null = p.wordsAreOfficial && p.lines.length ? p.lines.map((l) => l.text) : null;
   try {
     const userNamed = Boolean(p.titleHint?.trim() && !looksLikeFileId(p.titleHint));
@@ -106,6 +108,8 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
       tried.push(...r.tried);
       found = r.found;
     }
+    songSecAt = found?.songSecAtClipStart;
+    songSpeed = found?.speed;
     if (found && found.confidence >= 0.35 && !p.signal?.aborted) {
       song = { title: found.title, artist: found.artist, confidence: found.confidence, signals: found.signals, alternatives: found.alternatives };
       if (!pipelineSure) {
@@ -158,11 +162,21 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
     if (p.signal?.aborted) throw err;
     console.warn('Song pin skipped:', err instanceof Error ? err.message : String(err));
   }
+  // line starts checked against the synced lyrics at Shazam's position (when both are known)
+  let lrcMoved = 0;
+  if (reference?.entries && song && Number.isFinite(songSecAt as number) && lines.length) {
+    const a = anchorLinesToLrc(lines, reference.entries, songSecAt as number, songSpeed || 1, p.durationSec);
+    if (a.moved) {
+      lines = a.lines;
+      lrcMoved = a.moved;
+    }
+  }
   if (!referenceLines && p.officialText && p.wordsAreOfficial) referenceLines = p.officialText.split(/\r?\n/).filter((l) => l.trim());
   p.onStage?.('Auto-review: checking missing lines, timing and words…');
   const rv = autoReviewLyrics({ lines, durationSec: p.durationSec, reference: referenceLines, heardWords: referenceLines ? null : heard, newId: p.newId });
   // the pin itself counts as a fix when it changed the words
   const fixes = rv.fixes.slice();
+  if (lrcMoved) fixes.unshift({ kind: 'order', at: 0, detail: `${lrcMoved} line${lrcMoved === 1 ? '' : 's'} moved to where the song's synced lyrics put ${lrcMoved === 1 ? 'it' : 'them'}` });
   if (song?.pinned) {
     const changed = before.map((l) => l.text.toLowerCase()).join('\n') !== rv.lines.map((l) => l.text.toLowerCase()).join('\n');
     if (changed) fixes.unshift({ kind: 'words', at: 0, detail: `official lyrics pinned from ${song.lyricsSource}` });
