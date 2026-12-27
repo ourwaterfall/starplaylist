@@ -241,3 +241,33 @@ export function anchorLinesToLrc<T extends PinnedLine>(lines: T[], entries: LrcE
   }
   return { lines: out, moved };
 }
+
+/**
+ * Where the clip starts in the song, estimated from lines whose words match a synced line (used when
+ * Shazam gave no position; user recording "Devil In Disguise", 2026-12-27: no Shazam, and two lines
+ * started 1.3-1.8 s early on a held first word). The median of (synced time - line start) over at
+ * least 3 matched lines, only when they agree (median absolute deviation under 1.2 s); else null.
+ */
+export function estimateSongSecAtClipStart(lines: Array<{ text: string; start: number }>, entries: LrcEntry[]): number | null {
+  const norm = (t: string) => lineTokens(t).map((w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).join(' ');
+  const keyed = entries.map((e) => ({ key: norm(e.text), time: e.time })).filter((e) => e.key);
+  const offs: number[] = [];
+  let from = 0;
+  for (const l of lines) {
+    const key = norm(l.text);
+    if (!key) continue;
+    const k = keyed.findIndex((e, i) => i >= from && e.key === key);
+    if (k < 0) continue;
+    from = k + 1;
+    offs.push(keyed[k].time - l.start);
+  }
+  if (offs.length < 3) return null;
+  const med = (a: number[]) => {
+    const b = a.slice().sort((x, y) => x - y);
+    const m = b.length >> 1;
+    return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+  };
+  const m = med(offs);
+  const mad = med(offs.map((o) => Math.abs(o - m)));
+  return mad < 1.2 ? m : null;
+}

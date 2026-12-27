@@ -6,7 +6,7 @@
  */
 import { autoReviewLyrics, describeFixes, type ReviewFix } from './autoReview';
 import { fetchReferenceLyrics, findSong, looksLikeFileId, confidenceWithLyrics, type FetchLike, type FoundSong, type ReferenceLyrics } from './songFinder';
-import { anchorLinesToLrc, pinReferenceLyrics, type PinHow } from './lyricsPin';
+import { anchorLinesToLrc, estimateSongSecAtClipStart, pinReferenceLyrics, type PinHow } from './lyricsPin';
 import { heardWordsOf, type TimedWordIn } from './excerptAlign';
 import type { VocalAnalysis } from './audioRefine';
 import type { LyricLine } from '../types/studio';
@@ -164,6 +164,14 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
   }
   // line starts checked against the synced lyrics at Shazam's position (when both are known)
   let lrcMoved = 0;
+  if (reference?.entries && song?.pinned && !Number.isFinite(songSecAt as number) && lines.length) {
+    // no Shazam position: estimate it from the lines that match the synced lyrics
+    const est = estimateSongSecAtClipStart(lines, reference.entries);
+    if (est != null) {
+      songSecAt = est;
+      songSpeed = 1;
+    }
+  }
   if (reference?.entries && song && Number.isFinite(songSecAt as number) && lines.length) {
     const a = anchorLinesToLrc(lines, reference.entries, songSecAt as number, songSpeed || 1, p.durationSec);
     if (a.moved) {

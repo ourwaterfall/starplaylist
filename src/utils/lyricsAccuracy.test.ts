@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { autoReviewLyrics, describeFixes, timingProblems, CRAMMED_WORD_SEC, MIN_VISIBLE_SEC, MIN_WORD_SEC, type ReviewLine } from './autoReview';
-import { anchorLinesToLrc, pinReferenceLyrics, retimeWithHeard, spreadWords } from './lyricsPin';
+import { anchorLinesToLrc, estimateSongSecAtClipStart, pinReferenceLyrics, retimeWithHeard, spreadWords } from './lyricsPin';
 import { confidenceWithLyrics, fetchReferenceLyrics, withoutBackingVocals, findSong, looksLikeFileId, lyricSnippet, songKey, voteSongs } from './songFinder';
 import { parseSyncedLrc } from './syncCore';
 import { BatchQueue, type BatchPersist, type FileStore } from './batchImport/batchQueue';
@@ -377,4 +377,20 @@ test('lyrics: bracketed backing-vocal echoes are dropped from sung lines (Devil 
   assert.equal(withoutBackingVocals('(Shine bright like a diamond)'), 'Shine bright like a diamond');
   assert.equal(withoutBackingVocals("You're the devil in disguise"), "You're the devil in disguise");
   assert.equal(withoutBackingVocals(''), '');
+});
+
+test('pin: with no Shazam position, the clip offset is estimated from matched lines and held first words move (Devil In Disguise)', () => {
+  const entries = parseSyncedLrc(`[00:38.95] You're not the way you seemed\n[00:42.89] You look like an angel\n[00:47.22] Walk like an angel\n[00:51.26] Talk like an angel\n[00:53.67] But I got wise\n[00:57.35] You're the devil in disguise\n[01:00.16] Oh, yes, you are, devil in disguise`);
+  const mk = (t: string, s: number, e: number, first?: number) => {
+    const ws = spreadWords(t, first ?? s, e);
+    if (first != null) ws[0] = { ...ws[0], start: s };
+    return { text: t, start: s, end: e, words: ws };
+  };
+  const lines = [mk('You look like an angel', 3.16, 5.86), mk('Walk like an angel', 6.19, 9.88, 8.47), mk('Talk like an angel', 10.24, 13.91, 12.33), mk('But I got wise', 14.58, 17.21), mk("You're the devil in disguise", 18.59, 20.41)];
+  const est = estimateSongSecAtClipStart(lines, entries)!;
+  assert.ok(Math.abs(est - 39.73) < 0.01, `${est}`);
+  const r = anchorLinesToLrc(lines, entries, est, 1, 21.4);
+  assert.ok(r.lines[1].start > 7.3 && r.lines[2].start > 11.3, `${r.lines[1].start} ${r.lines[2].start}`);
+  assert.equal(r.lines[0].start, 3.16);
+  assert.equal(estimateSongSecAtClipStart(lines.slice(0, 2), entries), null, 'needs 3 lines');
 });
