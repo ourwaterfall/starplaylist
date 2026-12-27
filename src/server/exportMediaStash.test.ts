@@ -50,7 +50,7 @@ function idFor(bytes: Buffer): string {
 async function put(id: string, bytes: Buffer, auth = 'Bearer ok') {
   let last: Response | null = null;
   for (let i = 0, off = 0; off < bytes.length; i++, off += STASH_CHUNK_BYTES) {
-    last = await fetch(`${base}/api/export-media/${id}/chunk?index=${i}`, { method: 'PUT', headers: { Authorization: auth, 'Content-Type': 'application/octet-stream' }, body: bytes.subarray(off, off + STASH_CHUNK_BYTES) });
+    last = await fetch(`${base}/api/export-media/${id}/chunk?index=${i}`, { method: 'PUT', headers: { Authorization: auth, 'Content-Type': 'application/octet-stream' }, body: new Uint8Array(bytes.subarray(off, off + STASH_CHUNK_BYTES)) });
     if (!last.ok) return last;
   }
   return last!;
@@ -66,7 +66,7 @@ test('a song uploads in pieces and reads back byte for byte', async () => {
   assert.equal(g.status, 200);
   assert.ok(Buffer.from(await g.arrayBuffer()).equals(bytes));
   // a second upload of the same file is answered at once
-  const again = await fetch(`${base}/api/export-media/${id}/chunk?index=0`, { method: 'PUT', headers: { Authorization: 'Bearer ok' }, body: bytes.subarray(0, 10) });
+  const again = await fetch(`${base}/api/export-media/${id}/chunk?index=0`, { method: 'PUT', headers: { Authorization: 'Bearer ok' }, body: new Uint8Array(bytes.subarray(0, 10)) });
   assert.deepEqual(await again.json(), { received: bytes.length, done: true });
 });
 
@@ -82,7 +82,7 @@ test('bad ids, missing sign-in and out-of-order pieces are refused', async () =>
   const id = idFor(bytes);
   assert.equal((await put('..%2F..%2Fetc', bytes)).status, 400);
   assert.equal((await put(id, bytes, 'Bearer nope')).status, 401);
-  const r = await fetch(`${base}/api/export-media/${id}/chunk?index=3`, { method: 'PUT', headers: { Authorization: 'Bearer ok' }, body: bytes });
+  const r = await fetch(`${base}/api/export-media/${id}/chunk?index=3`, { method: 'PUT', headers: { Authorization: 'Bearer ok' }, body: new Uint8Array(bytes) });
   assert.equal(r.status, 409);
   assert.equal((await fetch(`${base}/api/export-media/not-an-id`)).status, 404);
 });
