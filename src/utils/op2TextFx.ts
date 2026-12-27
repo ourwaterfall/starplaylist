@@ -3,15 +3,18 @@
  * the same code for the live preview and the export (ourplaylist2Renderer.ts). This file is the pure,
  * DOM-free part (settings, which lines / words, timing and easing), unit-tested in op2TextFx.test.ts.
  *
- *  1. Line sweep: a clean, thin light bar sweeps once across a normal line (once it is complete) and /
- *     or a big word (once it is fully shown), eased, timed to fit before the line / word leaves. The
- *     bar and its soft glow are one cached gradient sprite (no blur), drawn anti-aliased at any angle.
+ *  1. Line sweep (v21, 2026-12-26 feedback): a deep, glowing band of light passes INSIDE the letters
+ *     only (clipped to the glyphs, nothing drawn outside them): a bright core with a wide soft falloff,
+ *     one cached gradient (no blur at draw time). It crosses a normal line once it is complete and / or
+ *     a big word once it is fully shown, eased in-out, and always finishes at least 150 ms before the
+ *     line / word leaves (shortened, or started earlier on a short one). Colour: the opposite colour of
+ *     the two-colour combo (default), white, or an own colour.
  *  2. Text spacing (big words): each big word's letter spacing (tracking) animates smoothly, wide to
  *     normal or normal to wide, over the word's own sung length (a quick word settles fast, a held word
  *     opens up slowly). Sub-pixel glyph positions keep the font's own kerning.
- *  3. Random font (big words): elegant faces (Italianno, Great Vibes, Playfair Display Italic, Cormorant
- *     Garamond Italic, Allura, Parisienne) on the first / last big word of a big screen or every Nth big
- *     word, picked per word deterministically, never the same face twice in a row.
+ *  3. Random font (big words): elegant faces (v21: 50 script / serif italic / display faces the user
+ *     picks from, op2Fonts.ts) on the first / last big word of a big screen or every Nth big word,
+ *     picked per word deterministically (random or in turn), never the same face twice in a row.
  *  4. Fade in text (normal lines): on every Nth normal line each word fades (and rises a touch) in as
  *     it is revealed.
  *
@@ -19,20 +22,25 @@
  * get Line sweep and Text spacing off; new projects get both on).
  */
 
+import { OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT } from './op2Fonts';
+
 // ---- Settings ----------------------------------------------------------------------------------------
 
 export type Op2SweepTarget = 'normal' | 'big' | 'both';
 export const OP2_SWEEP_TARGETS: readonly Op2SweepTarget[] = ['normal', 'big', 'both'];
-/** 'shine' = the light runs through the letters (with a faint glow around them); 'line' = a thin line passes over the text. */
-export type Op2SweepLook = 'shine' | 'line';
-export const OP2_SWEEP_LOOKS: readonly Op2SweepLook[] = ['shine', 'line'];
 /**
- * Sweep colour: 'auto' keeps the style's two colours (the bar is the text colour over the background
- * and the background colour through the letters: a light sliver on the dark screens, a light cut
- * through the dark letters on the light ones); 'custom' = sweepColor (e.g. white: a third colour).
+ * 'shine' = the light runs inside the letters only (v21: the one look; the old 'line over the text'
+ * reads as 'shine' so an old save gets the inside sweep).
  */
-export type Op2SweepColorMode = 'auto' | 'custom';
-export const OP2_SWEEP_COLOR_MODES: readonly Op2SweepColorMode[] = ['auto', 'custom'];
+export type Op2SweepLook = 'shine';
+export const OP2_SWEEP_LOOKS: readonly Op2SweepLook[] = ['shine'];
+/**
+ * Sweep colour (inside the letters): 'opposite' = the other colour of the two-colour combo (the
+ * background colour: the style stays two colours; default), 'white', or 'custom' = sweepColor.
+ * Saves from before v21 ('auto') read as 'opposite' (the same colour inside the letters).
+ */
+export type Op2SweepColorMode = 'opposite' | 'white' | 'custom';
+export const OP2_SWEEP_COLOR_MODES: readonly Op2SweepColorMode[] = ['opposite', 'white', 'custom'];
 /** Text spacing direction: 'out' = normal to wide, 'in' = wide to normal, 'alternate' = in / out by turns. */
 export type Op2SpacingDir = 'out' | 'in' | 'alternate';
 export const OP2_SPACING_DIRS: readonly Op2SpacingDir[] = ['out', 'in', 'alternate'];
@@ -109,44 +117,22 @@ export const OP2_TEXTFX_RANGES = {
   fadeRise: [0, 100],
 } as const;
 
-/** The elegant faces (SIL OFL, Latin subsets as woff2 in public/fonts; @font-face in src/index.css). */
-export interface Op2ElegantFont {
-  id: string;
-  label: string;
-  /** CSS family (quoted) + fallbacks. */
-  stack: string;
-  weight: number;
-  /** document.fonts.load string. */
-  load: string;
-  /** Joined script: letter spacing would break the joins, so Text spacing leaves it alone. */
-  connected: boolean;
-}
-const SCRIPT_FALLBACK = '"Snell Roundhand", "Apple Chancery", cursive';
-const SERIF_FALLBACK = '"Playfair Display", Georgia, "Times New Roman", serif';
-export const OP2_ELEGANT_FONTS: readonly Op2ElegantFont[] = [
-  { id: 'italianno', label: 'Italianno', stack: `"Thunder Script", ${SCRIPT_FALLBACK}`, weight: 400, load: '400 96px "Thunder Script"', connected: true },
-  { id: 'greatvibes', label: 'Great Vibes', stack: `"Op2 Great Vibes", ${SCRIPT_FALLBACK}`, weight: 400, load: '400 96px "Op2 Great Vibes"', connected: true },
-  { id: 'playfair', label: 'Playfair Display Italic', stack: `"Op2 Playfair Italic", ${SERIF_FALLBACK}`, weight: 500, load: '500 96px "Op2 Playfair Italic"', connected: false },
-  { id: 'cormorant', label: 'Cormorant Garamond Italic', stack: `"Op2 Cormorant Italic", ${SERIF_FALLBACK}`, weight: 500, load: '500 96px "Op2 Cormorant Italic"', connected: false },
-  { id: 'allura', label: 'Allura', stack: `"Op2 Allura", ${SCRIPT_FALLBACK}`, weight: 400, load: '400 96px "Op2 Allura"', connected: true },
-  { id: 'parisienne', label: 'Parisienne', stack: `"Op2 Parisienne", ${SCRIPT_FALLBACK}`, weight: 400, load: '400 96px "Op2 Parisienne"', connected: true },
-];
-export const OP2_ELEGANT_IDS: readonly string[] = OP2_ELEGANT_FONTS.map((f) => f.id);
-export const op2ElegantFont = (id: string | null | undefined): Op2ElegantFont | undefined => OP2_ELEGANT_FONTS.find((f) => f.id === id);
+// The elegant faces (v21: 50, lazy-loaded): src/utils/op2Fonts.ts
+export { OP2_ELEGANT_FONTS, OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT, OP2_FONTS_V20, OP2_FONT_GROUPS, op2ElegantFont, type Op2ElegantFont, type Op2FontGroup } from './op2Fonts';
 
 export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   // on for NEW projects (migrateOp2 turns them off for saves made before v20)
   sweepOn: true,
   sweepTarget: 'both',
   sweepEvery: 3,
-  sweepMs: 700,
+  sweepMs: 1000,
   sweepWidth: 100,
-  sweepOpacity: 85,
-  sweepGlow: 45,
+  sweepOpacity: 88,
+  sweepGlow: 70,
   sweepAngle: 14,
   sweepLook: 'shine',
-  // the style is exactly two colours (the user's rule since v10): the sweep keeps to them by default
-  sweepColorMode: 'auto',
+  // the opposite colour of the two-colour combo (the style stays two colours, the user's rule since v10)
+  sweepColorMode: 'opposite',
   sweepColor: '#FFFFFF',
   sweepReverse: false,
   spacingOn: true,
@@ -156,7 +142,9 @@ export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   fontRandOn: false,
   fontRandApply: 'every',
   fontRandEvery: 3,
-  fontRandList: [...OP2_ELEGANT_IDS],
+  // a curated eight of the 50 for new projects (a save keeps its own selection; v20 saves that never
+  // chose keep the v20 six: migrateOp2)
+  fontRandList: [...OP2_FONTS_DEFAULT],
   fontRandPick: 'random',
   fontRandCase: 'lower',
   fontRandSize: 100,
@@ -183,7 +171,7 @@ function hex(v: unknown, d: string): string {
   return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : d;
 }
 
-/** The face list as saved: known ids, in the list's order, no repeats; empty or missing = the default (all). */
+/** The face list as saved: known ids (in the catalogue's order, no repeats); empty or missing = the default. */
 export function sanitizeFontList(v: unknown, d: readonly string[]): string[] {
   if (!Array.isArray(v)) return [...d];
   const set = new Set(v.filter((x): x is string => typeof x === 'string'));
@@ -203,7 +191,7 @@ export function sanitizeOp2TextFx(r: Record<string, unknown>, D: Op2TextFxSettin
     sweepGlow: num(r.sweepGlow, R.sweepGlow[0], R.sweepGlow[1], D.sweepGlow),
     sweepAngle: num(r.sweepAngle, R.sweepAngle[0], R.sweepAngle[1], D.sweepAngle),
     sweepLook: pick(r.sweepLook, OP2_SWEEP_LOOKS, D.sweepLook),
-    sweepColorMode: pick(r.sweepColorMode, OP2_SWEEP_COLOR_MODES, D.sweepColorMode),
+    sweepColorMode: r.sweepColorMode === 'auto' ? 'opposite' : pick(r.sweepColorMode, OP2_SWEEP_COLOR_MODES, D.sweepColorMode),
     sweepColor: hex(r.sweepColor, D.sweepColor),
     sweepReverse: bool(r.sweepReverse, D.sweepReverse),
     spacingOn: bool(r.spacingOn, D.spacingOn),
@@ -312,13 +300,18 @@ export interface SweepWindow {
   t0: number;
   t1: number;
 }
-const SWEEP_MIN_SEC = 0.18;
+/** The shortest sweep worth showing, s (shorter would read as a flash: the line / word gets none). */
+export const OP2_SWEEP_MIN_SEC = 0.25;
+/** The sweep is over at least this long before the line / word leaves, s. */
+export const OP2_SWEEP_END_GAP = 0.15;
 
 /**
  * When the sweep crosses a normal line (word = null: once the line is complete) or big word `word`
- * (once it is fully shown), or null when that line / word takes no sweep. It is shortened to fit in
- * the time left on screen (90 %), and when even the shortest sweep does not fit after the text is
- * complete, it runs as late as it still fits.
+ * (once it is fully shown), or null when that line / word takes no sweep. It always ends at least
+ * OP2_SWEEP_END_GAP before the text leaves: with room it runs its own length right after the text is
+ * complete; with less it is shortened (it travels faster) down to OP2_SWEEP_MIN_SEC; on a short line /
+ * word it starts before the text is complete (as late as still fits, never before it shows). When not
+ * even the shortest sweep fits in the time on screen, there is none.
  */
 export function op2SweepWindow(plan: FxPlan, line: FxLine, word: number | null, s: Pick<Op2TextFxSettings, 'sweepOn' | 'sweepTarget' | 'sweepEvery' | 'sweepMs'>): SweepWindow | null {
   if (!s.sweepOn) return null;
@@ -339,43 +332,51 @@ export function op2SweepWindow(plan: FxPlan, line: FxLine, word: number | null, 
     until = line.end;
     earliest = line.start;
   }
-  if (!(until > earliest)) return null;
-  const want = s.sweepMs / 1000;
-  const room = (until - from) * 0.9;
-  if (room >= SWEEP_MIN_SEC) return { t0: from, t1: from + Math.min(want, room) };
-  const dur = Math.min(want, Math.max(SWEEP_MIN_SEC, (until - earliest) * 0.9));
-  const t1 = until - (until - earliest) * 0.05;
-  return { t0: Math.max(earliest, t1 - dur), t1 };
+  const endBy = until - OP2_SWEEP_END_GAP;
+  if (!(endBy - earliest >= OP2_SWEEP_MIN_SEC)) return null;
+  from = Math.min(Math.max(from, earliest), endBy);
+  const want = Math.max(OP2_SWEEP_MIN_SEC, s.sweepMs / 1000);
+  const room = endBy - from;
+  if (room >= OP2_SWEEP_MIN_SEC) return { t0: from, t1: from + Math.min(want, room) };
+  // a short line / word: the sweep starts during the reveal (mid-way or later) and ends by endBy
+  const dur = Math.min(want, Math.max(OP2_SWEEP_MIN_SEC, (endBy - earliest) * 0.6));
+  return { t0: Math.max(earliest, endBy - dur), t1: endBy };
 }
 
 /**
- * The sweep at `t`: p = the bar's eased position (0 = just off the start side, 1 = just off the end
- * side), a = its opacity (eases in over the first 15 % and out over the last 15 %). Null outside.
+ * The sweep at `t`: p = the band's eased position (0 = clear of the start side, 1 = clear of the end
+ * side: in-out sine, so it glides in and out with no speed spike in the middle), a = its opacity (eases in over the first 10 % and out
+ * over the last 10 %; the band is off the letters there anyway). Null outside the window.
  */
 export function op2SweepAt(t: number, win: SweepWindow | null): { p: number; a: number } | null {
   if (!win || !(t >= win.t0) || !(t < win.t1)) return null;
   const x = (t - win.t0) / (win.t1 - win.t0);
-  return { p: easeInOutCubic(x), a: smoothstep(x / 0.15) * smoothstep((1 - x) / 0.15) };
-}
-
-/** The sweep's colours: over the background and through the letters (see Op2SweepColorMode). */
-export function op2SweepColors(s: Pick<Op2TextFxSettings, 'sweepColorMode' | 'sweepColor'>, ink: string, bg: string): { over: string; inside: string } {
-  return s.sweepColorMode === 'custom' ? { over: s.sweepColor, inside: s.sweepColor } : { over: ink, inside: bg };
+  return { p: easeInOutSine(x), a: smoothstep(x / 0.1) * smoothstep((1 - x) / 0.1) };
 }
 
 /**
- * Bar geometry for a text of cap height `cap`: core thickness and glow reach, px. Proportional to the
- * text (so the preview and a bigger export look the same): 6 % of the cap on a normal line, 4 % on a
- * big word (thin next to huge letters), at least 1.2 px.
+ * The sweep's colour inside the letters: 'opposite' = the other colour of the combo (the background
+ * colour `bg`, the inverse of the text colour `ink` in the pair), 'white', or the own colour.
+ */
+export function op2SweepColor(s: Pick<Op2TextFxSettings, 'sweepColorMode' | 'sweepColor'>, ink: string, bg: string): string {
+  void ink;
+  return s.sweepColorMode === 'custom' ? s.sweepColor : s.sweepColorMode === 'white' ? '#FFFFFF' : bg;
+}
+
+/**
+ * Band geometry for a text of cap height `cap`: bright core thickness and glow reach (each side), px.
+ * Proportional to the text (so the preview and a bigger export look the same): the core is 12 % of the
+ * cap on a normal line, 6 % on a big word, at least 1.2 px; the soft glow reaches 1.4 cap on a normal
+ * line (its letters are small: the light spans a few of them) and 0.75 cap on a big word at 100 %.
  */
 export function op2SweepBar(cap: number, s: Pick<Op2TextFxSettings, 'sweepWidth' | 'sweepGlow'>, big = false): { core: number; glow: number; half: number } {
-  const core = Math.max(1.2, cap * (big ? 0.04 : 0.06) * (s.sweepWidth / 100));
-  const glow = cap * 0.34 * (s.sweepGlow / 100);
+  const core = Math.max(1.2, cap * (big ? 0.06 : 0.12) * (s.sweepWidth / 100));
+  const glow = cap * (big ? 0.75 : 1.4) * (s.sweepGlow / 100);
   return { core, glow, half: core / 2 + glow };
 }
 
 /**
- * The bar's centre x at position p across a box (x0..x1, height h), tilted `angleDeg`: it starts with
+ * The band's centre x at position p across a box (x0..x1, height h), tilted `angleDeg`: it starts with
  * its whole band (and its tilt) clear of the start edge and ends clear of the end edge.
  */
 export function op2SweepX(p: number, x0: number, x1: number, h: number, half: number, angleDeg: number, reverse: boolean): number {
@@ -387,16 +388,18 @@ export function op2SweepX(p: number, x0: number, x1: number, h: number, half: nu
 }
 
 /**
- * The gradient sprite's alpha profile across the band, u in [-1, 1] (0 = centre): a flat core of
- * half-width `coreFrac` with a one-sample soft edge, plus a Gaussian glow of strength `glow01`.
- * (The renderer bakes this once into a small canvas and stretches it: no blur at draw time.)
+ * The band's alpha profile, u in [-1, 1] (0 = centre): a flat bright core of half-width `coreFrac`
+ * with a one-sample soft edge, then a deep glow of strength `glow01` (two Gaussians: a tight bloom
+ * next to the core and a wide soft tail), tapering to 0 at the band's edge. Monotonic from the centre.
+ * (The renderer bakes it once into a cached gradient: no blur at draw time.)
  */
 export function op2SweepProfile(u: number, coreFrac: number, glow01: number, samples = 128): number {
   const d = Math.abs(u);
   const edge = 2 / samples;
   const core = coreFrac <= 0 ? 0 : clamp01((coreFrac + edge / 2 - d) / edge);
-  const sigma = Math.max(1e-3, (1 - coreFrac) * 0.42);
-  const g = glow01 > 0 ? 0.55 * glow01 * Math.exp(-Math.pow(Math.max(0, d - coreFrac) / sigma, 2)) * clamp01((1 - d) / 0.08) : 0;
+  if (glow01 <= 0) return core;
+  const x = Math.max(0, d - coreFrac) / Math.max(1e-3, 1 - coreFrac);
+  const g = glow01 * (0.66 * Math.exp(-Math.pow(x / 0.26, 2)) + 0.34 * Math.exp(-Math.pow(x / 0.62, 2))) * clamp01((1 - d) / 0.12);
   return Math.max(core, g);
 }
 
@@ -542,7 +545,8 @@ export function op2TextFxPreviewPatch(id: 'sweep' | 'spacing' | 'font' | 'fade')
     case 'spacing':
       return { spacingOn: true };
     case 'font':
-      return { fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1 };
+      // the selected faces in turn, so the preview shows the variety of the selection
+      return { fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'cycle' };
     case 'fade':
       return { fadeOn: true, fadeEvery: 1 };
   }

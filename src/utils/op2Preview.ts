@@ -72,6 +72,8 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
  */
 export function op2ThumbFocus(id: Op2EffectId): Partial<Ourplaylist2Settings> {
   switch (id) {
+    // v21: the Line sweep thumbnail shows the inside glow on big words (it reads at thumbnail size)
+    case 'sweep':
     case 'spacing':
     case 'font':
     case 'script':

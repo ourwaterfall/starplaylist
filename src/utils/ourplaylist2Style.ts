@@ -98,6 +98,7 @@ import {
 } from './ourplaylistShared';
 import { OP2_LIQUID_DEFAULTS, op2SongWordMedian, sanitizeOp2Liquid, type Op2LiquidSettings } from './op2LiquidFx';
 import { OP2_TEXTFX_DEFAULTS, migrateOp2TextFx, sanitizeOp2TextFx, type Op2TextFxSettings } from './op2TextFx';
+import { OP2_FONTS_V20 } from './op2Fonts';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -520,7 +521,7 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
   wipe: 'Mask wipe',
 };
 
-export const OP2_VERSION = 20;
+export const OP2_VERSION = 21;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -873,6 +874,9 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
   // v20 (2026-12-26): Line sweep and Text spacing are on by default for NEW projects; a save made
   // before (it has keys) gets them off so it keeps its look. Random font / Fade in text read as off.
   if (v < 20) migrateOp2TextFx(r, Object.keys(raw).length > 0);
+  // v21 (2026-12-26): Random font has 50 faces and new projects start on a curated eight; a save made
+  // before that never chose its faces keeps picking from the v20 six (its look does not change).
+  if (v < 21 && Object.keys(raw).length > 0 && r.fontRandList === undefined) r.fontRandList = [...OP2_FONTS_V20];
   r.v = OP2_VERSION;
   return r;
 }
