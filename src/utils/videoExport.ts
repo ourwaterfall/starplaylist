@@ -23,6 +23,7 @@ import { backdropResyncAction } from './playbackClock';
 import { pinVocalOnsetsForExport } from './vocalOnsetStore';
 import { getSyllableTimingSettings } from './syllableTiming';
 import { preloadThunder1 } from './thunder1Lazy';
+import { preloadSirErokV2Art } from './sirErokV2Renderer';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
@@ -166,7 +167,7 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1' && animationStyle !== 'vibey-v1' && animationStyle !== 'rincvz-v1' && animationStyle !== 'ezret-v1' && animationStyle !== 'sir-erok-v1' && animationStyle !== 'rain-lyrics-v1' && animationStyle !== 'ilham-v5' && !String(animationStyle).startsWith('typography-edit-v')) return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1' && animationStyle !== 'vibey-v1' && animationStyle !== 'rincvz-v1' && animationStyle !== 'ezret-v1' && animationStyle !== 'sir-erok-v1' && animationStyle !== 'sir-erok-v2' && animationStyle !== 'rain-lyrics-v1' && animationStyle !== 'ilham-v5' && !String(animationStyle).startsWith('typography-edit-v')) return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 
@@ -188,6 +189,7 @@ async function loadExportFontsInner(project: LyricProject, exportFonts: readonly
     loadFontsPaced(exportFonts),
     ...(project.style.animationStyle === 'thunderclouds-v1' ? [preloadThunder1()] : []),
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),
+    ...(project.style.animationStyle === 'sir-erok-v2' ? [preloadSirErokV2Art()] : []),
   ]);
 }
 

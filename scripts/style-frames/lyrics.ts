@@ -251,6 +251,7 @@ export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'ilham5long') return ILHAM5_LONG_LYRICS;
   if (name === 'ilham5') return ILHAM5_LYRICS;
   if (name === 'sirerok') return SIR_EROK_LYRICS;
+  if (name === 'erok2') return EROK2_LYRICS;
   if (name === 'vibey3') return VIBEY3_LYRICS;
   if (name === 'rincvz1') return RINCVZ1_LYRICS;
   if (name === 'ezret1') return EZRET_V1_LYRICS;
@@ -334,4 +335,19 @@ export const OP2FX_LYRICS: LyricLine[] = [
   timed('forever tonight', [7.7, 9.3], 10.6),
   timed('we keep on dancing', [10.7, 11.0, 11.3, 11.6], 13.0),
   timed('so good', [13.1, 13.45], 15.2),
+];
+
+export const EROK2_LYRICS: LyricLine[] = [
+  timed('Too high', [0.55, 0.93], 1.7),
+  timed("Can't come down", [1.75, 2.1, 2.5], 2.6),
+  timed("Losing my head spinnin'", [4.1, 4.5, 4.8, 5.2], 6.1),
+  timed("'Round and 'round", [5.7, 6.0, 6.3], 8.5),
+  timed('Do you feel me now?', [9.1, 9.5, 9.8, 10.4, 10.8], 12.0),
+  timed('...', [13.8], 16.8),
+  timed("Don't cha wish your girlfriend", [17.0, 17.2, 17.4, 17.6, 17.9], 18.2),
+  timed('Was hot like me?', [18.6, 18.8, 19.0, 19.2], 19.3),
+  timed("Don't cha wish your girlfriend", [19.4, 19.6, 19.8, 20.0, 20.3], 21.0),
+  timed('Was freak like me?', [21.6, 21.8, 22.0, 22.2], 24.2),
+  timed("Don't cha?", [24.4, 24.7], 26.8),
+  timed("Don't cha?", [27.0, 27.2], 28.8),
 ];

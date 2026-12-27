@@ -1914,6 +1914,14 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
   font-display: swap;
 }
 
+/* sir.erok v2: the handle above the case is a heavy slab serif (Zilla Slab SemiBold, SIL OFL; see public/fonts/README-fonts.md) */
+@font-face {
+  font-family: 'Erok2 Slab';
+  src: local('Zilla Slab SemiBold'), local('ZillaSlab-SemiBold'), url('/fonts/ZillaSlab-600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
 @font-face {
   font-family: 'Liberation Sans Narrow';
   src: local('Liberation Sans Narrow'), local('LiberationSansNarrow-Regular'),

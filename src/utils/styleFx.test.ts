@@ -35,6 +35,7 @@ import { EvxPanel } from '../components/EvxPanel';
 import { RincvzV1Panel } from '../components/RincvzV1Panel';
 import { EzretV1Panel } from '../components/EzretV1Panel';
 import { SirErokV1Panel } from '../components/SirErokV1Panel';
+import { SirErokV2Panel } from '../components/SirErokV2Panel';
 import { IlhamV5Panel } from '../components/IlhamV5Panel';
 import { Thunder2Panel } from '../components/Thunder2Panel';
 import { Thunder1Panel } from '../components/Thunder1Panel';
@@ -76,6 +77,7 @@ const PANELS: Record<string, React.ComponentType<any>> = {
   'rincvz-v1': RincvzV1Panel,
   'ezret-v1': EzretV1Panel,
   'sir-erok-v1': SirErokV1Panel,
+  'sir-erok-v2': SirErokV2Panel,
   'ilham-v5': IlhamV5Panel,
   'thunderclouds-v2': Thunder2Panel,
   'thunderclouds-v1': Thunder1Panel,
@@ -101,10 +103,10 @@ const PANELS: Record<string, React.ComponentType<any>> = {
 
 const ctlsOf = (a: AnyAdapter): FxCtl[] => [...(a.more ?? []), ...a.groups.flatMap((g) => [...(g.more ?? []), ...g.rows.flatMap((r) => [...(r.main ?? []), ...(r.more ?? [])])])];
 
-test('effect picker: 26 styles are converted (rain lyrics v1 and ourplaylist v2 keep their own pickers)', () => {
+test('effect picker: 27 styles are converted (rain lyrics v1 and ourplaylist v2 keep their own pickers)', () => {
   const ids = allAdapters().map((x) => x.a.styleId);
   assert.equal(new Set(ids).size, ids.length, 'one adapter per style');
-  assert.equal(ids.length, 26);
+  assert.equal(ids.length, 27);
   assert.ok(!ids.includes('rain-lyrics-v1') && !ids.includes('ourplaylist-v2'));
   for (const id of ids) assert.ok(PANELS[id], `${id} has its panel in this test`);
 });

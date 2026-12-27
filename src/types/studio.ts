@@ -14,6 +14,7 @@ import type { VibeyV1Settings } from '../utils/vibeyV1Style';
 import type { RincvzV1Settings } from '../utils/rincvzV1Style';
 import type { EzretV1Settings } from '../utils/ezretV1Style';
 import type { SirErokV1Settings } from '../utils/sirErokV1Style';
+import type { SirErokV2Settings } from '../utils/sirErokV2Style';
 import type { RainLyricsV1Settings } from '../utils/rainLyricsV1Style';
 import type { IlhamV5Settings } from '../utils/ilhamV5Style';
 import type { TypographyEditV1Settings } from '../utils/typographyEditV1Style';
@@ -87,6 +88,7 @@ export type LyricAnimationStyle =
   | 'vibey-v1'
   | 'rincvz-v1'
   | 'sir-erok-v1'
+  | 'sir-erok-v2'
   | 'rain-lyrics-v1'
   | 'ezret-v1';
 
@@ -588,6 +590,8 @@ export interface LyricStyleConfig {
   ezretV1?: Partial<EzretV1Settings>;
   /** sir.erok v1 settings (nested in ONE field for the Firestore 80-key cap; see sirErokV1Style.ts). */
   sirErokV1?: Partial<SirErokV1Settings>;
+  /** sir.erok v2 settings (nested in ONE field for the Firestore 80-key cap; see sirErokV2Style.ts). */
+  sirErokV2?: Partial<SirErokV2Settings>;
   /** rain lyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see rainLyricsV1Style.ts). */
   rainLyricsV1?: Partial<RainLyricsV1Settings>;
   /** ilham v5 settings (nested in ONE field for the Firestore 80-key cap; see ilhamV5Style.ts). */

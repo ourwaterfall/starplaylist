@@ -118,7 +118,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       const crispStyle = ['kenn-v1', 'natlusmd-v1', 'evxlyrics-v1'].includes(styleId);
       // sir.erok v1 / rain lyrics v1 only copy cached sprites (~5 ms a frame on a 4x-throttled phone
       // canvas), so they can afford a sharper buffer on HiDPI phones (still capped at the native size)
-      const spriteStyle = styleId === 'sir-erok-v1' || styleId === 'rain-lyrics-v1';
+      const spriteStyle = styleId === 'sir-erok-v1' || styleId === 'sir-erok-v2' || styleId === 'rain-lyrics-v1';
       const rect = el.getBoundingClientRect();
       // the phone preview (compact) is small, so it can afford up to 2x: as sharp as the screen allows
       // within ~1.2 MP, which keeps a full-screen or large preview from costing more than before

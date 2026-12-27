@@ -36,7 +36,7 @@ const STYLES: LyricAnimationStyle[] = [
   'rain-lyrics-v1',
 ];
 
-const OPT_IN_STAMP: LyricAnimationStyle[] = ['ilham-v5', 'sir-erok-v1'];
+const OPT_IN_STAMP: LyricAnimationStyle[] = ['ilham-v5', 'sir-erok-v1', 'sir-erok-v2'];
 
 test('the 16 styles have Watermark v3 (TikTok stamp), on by default (ourplaylist v2 / rain lyrics v1: when v3 is picked); other styles never do', () => {
   // ilham v5 (Watermark position "Near the lyrics") and sir.erok v1 (switched on) have it opt-in: see lyricStamp.test.ts
