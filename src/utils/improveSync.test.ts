@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { revealPaceFloor, RUN_MAX_SHIFT, RUN_NEIGHBOUR_SHIFT } from './renderTimings';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { LyricLine } from '../types/studio';
@@ -153,17 +154,24 @@ test('the ourplaylist v2 renderer shows each word exactly when its time says (ti
   };
   // Per screen: on time, except words sung faster than the minimum screen time (2026-12-25: no word
   // flashes for a frame any more), which follow the word before by DEFAULT_DISPLAY_HOLD.minWordSec
+  // 2026-12-27 (the user's recording: whole sections racing at 1-4 frames a word): a run sung faster
+  // than the song's own pace floor borrows time from the holds around it (renderTimings.ts
+  // limitRevealPace), so those words may show up to RUN_MAX_SHIFT early or late; every other word is
+  // still on time
+  const F = revealPaceFloor(lyrics, DEFAULT_DISPLAY_HOLD.minWordSec);
+  const crammed = sung.map((t, j) => (j > 0 && t - sung[j - 1] < F) || (j + 1 < sung.length && sung[j + 1] - t < F));
+  const slack = (j: number) => (crammed[j] ? RUN_MAX_SHIFT : RUN_NEIGHBOUR_SHIFT) + 0.06;
   const ps = shownBy({ ...OP2_DEFAULTS, invertMode: 'screen', flipOnWords: false });
   ps.forEach((t, j) => {
-    assert.ok(t >= sung[j] - 0.06, `word ${j}: shown ${t} before sung ${sung[j]}`);
-    assert.ok(t <= Math.max(sung[j] + 0.06, (ps[j - 1] ?? -Infinity) + DEFAULT_DISPLAY_HOLD.minWordSec + 0.01), `word ${j}: shown ${t} sung ${sung[j]}`);
+    assert.ok(t >= sung[j] - slack(j), `word ${j}: shown ${t} before sung ${sung[j]}`);
+    assert.ok(t <= Math.max(sung[j] + slack(j), (ps[j - 1] ?? -Infinity) + Math.max(F, DEFAULT_DISPLAY_HOLD.minWordSec) + 0.02), `word ${j}: shown ${t} sung ${sung[j]}`);
   });
   // the default (Smart, every step inverts): on time, except words sung almost together, which are
   // spread OP2_MIN_REVEAL_GAP (or the display's minimum word time, if longer) apart
   const st = shownBy(OP2_DEFAULTS);
   st.forEach((t, j) => {
-    assert.ok(t >= sung[j] - 0.06, `word ${j}: shown ${t} before sung ${sung[j]}`);
-    assert.ok(t <= Math.max(sung[j] + 0.06, (st[j - 1] ?? -Infinity) + Math.max(OP2_MIN_REVEAL_GAP, DEFAULT_DISPLAY_HOLD.minWordSec) + 0.01), `word ${j}: shown ${t} sung ${sung[j]}`);
+    assert.ok(t >= sung[j] - slack(j), `word ${j}: shown ${t} before sung ${sung[j]}`);
+    assert.ok(t <= Math.max(sung[j] + slack(j), (st[j - 1] ?? -Infinity) + Math.max(OP2_MIN_REVEAL_GAP, F, DEFAULT_DISPLAY_HOLD.minWordSec) + 0.02), `word ${j}: shown ${t} sung ${sung[j]}`);
   });
 });
 
