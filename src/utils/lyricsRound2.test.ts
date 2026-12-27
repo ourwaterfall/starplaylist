@@ -229,3 +229,44 @@ test('pin stage: a mashup without its own lyrics is pinned from its songs', asyn
   assert.match(texts, /Dale a tu cuerpo/);
   assert.doesNotMatch(texts, /I love you/);
 });
+
+test('pin stage runs even when the song agent "verified" the words (the deployed Gemini path used to skip it)', async () => {
+  const entries = DIAMONDS_LRC;
+  // Gemini's instant sync: album-chorus words, verified at 0.9
+  const gem = [
+    { text: "We're beautiful like diamonds in the sky", start: 0.4, end: 3.6 },
+    { text: 'Shine bright like a diamond', start: 4.2, end: 6.0 },
+    { text: 'Shining bright like a diamond', start: 6.6, end: 8.4 },
+    { text: "We're beautiful like diamonds in the sky", start: 9.0, end: 12.0 },
+  ].map((l, i) => ({ id: 'g' + i, ...l, words: l.text.split(' ').map((w, k, a) => ({ text: w, start: l.start + ((l.end - l.start) * k) / a.length, end: l.start + ((l.end - l.start) * (k + 1)) / a.length })) }));
+  const fetchFn = async (url: string) => {
+    const u = decodeURIComponent(url);
+    if (u.startsWith('/api/providers/shazam')) return resp({ match: { title: 'Diamonds (Remix) [feat. Kanye West]', artist: 'Rihanna', speed: 1 }, offsetSec: DIAMONDS_AT + 2, sample: { atSec: 2, speed: 1 } });
+    if (u.startsWith('/api/providers/lrclib/get')) return resp({ track: { trackName: 'Diamonds (Remix) [feat. Kanye West]', artistName: 'Rihanna', syncedLyrics: entries, plainLyrics: null } });
+    return resp({}, 404);
+  };
+  let n = 0;
+  const r = await runPinStage({
+    fetchFn,
+    lines: gem,
+    heardLines: gem,
+    durationSec: DIAMONDS_DUR,
+    fileName: 'clip.mp4',
+    shazamSamples: [{ uri: 'x', atSec: 2 }],
+    pipelineSong: { title: 'Diamonds', artist: 'Rihanna', confidence: 0.9 },
+    wordsAreOfficial: true,
+    newId: () => `l${n++}`,
+  });
+  assert.equal(r.song?.pinned, 'shazam-lrc');
+  const texts = r.lines.map((l) => l.text);
+  assert.equal(texts.filter((t) => t === 'Shine bright like a diamond').length, 7, texts.join(' | '));
+  assert.ok(!texts.some((t) => /Shining/.test(t)));
+  assert.match(r.status, /Pinned ✓/);
+  assert.match(r.status, /Lyrics: LRCLIB synced/);
+});
+
+test('status line says why nothing was pinned', async () => {
+  const fetchFn = async () => resp({}, 404);
+  const r = await runPinStage({ fetchFn, lines: [], heardLines: [], durationSec: 10, fileName: 'x.mp4', titleHint: 'Some Song', artistHint: 'Someone', newId: () => 'x' });
+  assert.match(r.status, /Not pinned: no lyrics found for "Some Song"/);
+});

@@ -105,7 +105,7 @@ export interface BatchItem {
   /** The speech model that made the lyrics, e.g. "Whisper (Cloudflare)". */
   provider?: string;
   /** The song as identified (title, artist, 0..1 confidence, which signals agreed, lyrics source). */
-  song?: { title: string; artist: string; confidence: number; signals: string[]; lyricsSource?: string; pinned?: string; alternatives?: Array<{ title: string; artist: string; confidence: number }> } | null;
+  song?: { title: string; artist: string; confidence: number; signals: string[]; lyricsSource?: string; pinned?: string; lyricsSynced?: boolean; note?: string; alternatives?: Array<{ title: string; artist: string; confidence: number }> } | null;
   /** The automatic review after the song: how many fixes, and the one-line note. */
   review?: { count: number; note: string; undone?: boolean } | null;
   startedAt?: number;

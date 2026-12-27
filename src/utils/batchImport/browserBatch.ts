@@ -239,7 +239,7 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       durationSec: project.durationSec,
       ...(res.quality ? { quality: { level: res.quality.level, note: res.quality.note, ...(res.quality.tried?.length ? { tried: res.quality.tried } : {}) } } : {}),
       ...(project.transcribedBy ? { provider: project.transcribedBy } : {}),
-      ...(res.song ? { song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, ...(res.song.lyricsSource ? { lyricsSource: res.song.lyricsSource } : {}), ...(res.song.pinned ? { pinned: res.song.pinned } : {}), ...(res.song.alternatives?.length ? { alternatives: res.song.alternatives } : {}) } } : {}),
+      ...(res.song ? { song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, ...(res.song.lyricsSource ? { lyricsSource: res.song.lyricsSource } : {}), ...(res.song.pinned ? { pinned: res.song.pinned } : {}), ...(res.song.lyricsSynced ? { lyricsSynced: true } : {}), ...(res.song.note ? { note: res.song.note } : {}), ...(res.song.alternatives?.length ? { alternatives: res.song.alternatives } : {}) } } : {}),
       ...(res.review ? { review: { count: res.review.count, note: res.review.note } } : {}),
     };
   } catch (err) {

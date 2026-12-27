@@ -122,6 +122,7 @@ import { MotionBlurSection } from './MotionBlurSection';
 import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { QualityBadge, SttTriedList } from './QualityBadge';
+import { loadAutoReview, pinStatusLine } from '../utils/pinStage';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
 
@@ -375,6 +376,23 @@ interface LyricsInspectorProps {
   className?: string;
 }
 
+
+/**
+ * What the last import did with the official lyrics, always visible (2026-12-27: the user could not
+ * tell whether the song finder / pin ran): "Song: X – Artist (94%) · Lyrics: LRCLIB synced · Pinned ✓ ·
+ * Auto-review: N fixes", or why it did not pin.
+ */
+const PinStatusLine: React.FC<{ projectId: string }> = ({ projectId }) => {
+  const saved = React.useMemo(() => loadAutoReview(projectId), [projectId]);
+  if (!saved) return null;
+  const text = saved.status || pinStatusLine(saved.song, { count: saved.count });
+  const ok = Boolean(saved.song?.pinned);
+  return (
+    <div className={`text-[11px] leading-snug break-words ${ok ? 'text-[var(--success,#3fb950)]' : 'text-[var(--warning,#d29922)]'}`} data-testid="pin-status-line" title={saved.note}>
+      {text}
+    </div>
+  );
+};
 
 export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   activeTab: rawActiveTab,
@@ -1002,6 +1020,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
         >
         {activeTab === 'lyrics' && (
           <div className="p-3 space-y-3">
+            <PinStatusLine projectId={project.id} />
             {/* Quick toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-1">
