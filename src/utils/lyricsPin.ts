@@ -11,7 +11,7 @@
  *   4. nothing reliable: null (the caller keeps what it has; showing another verse is worse).
  * Pure and deterministic.
  */
-import { alignExcerpt, heardWordsOf, lineTokens, localAlign, placeLrcOnClip, syllableWeight, type TimedWordIn } from './excerptAlign';
+import { alignExcerpt, bestTempoFit, heardWordsOf, lineTokens, localAlign, placeLrcOnClip, refLinesFromEntries, refWordsOf, syllableWeight, type TimedWordIn } from './excerptAlign';
 import type { VocalAnalysis } from './audioRefine';
 import type { ReferenceLyrics } from './songFinder';
 import type { LrcEntry } from './syncCore';
@@ -28,7 +28,7 @@ export interface PinnedLine {
   words: PinnedWord[];
 }
 
-export type PinHow = 'aligned' | 'shazam-lrc' | 'heard-order-lrc' | 'whole-song-lrc';
+export type PinHow = 'aligned' | 'shazam-lrc' | 'heard-order-lrc' | 'whole-song-lrc' | 'mashup';
 
 export interface PinResult {
   lines: PinnedLine[];
@@ -37,6 +37,9 @@ export interface PinResult {
   confidence: number;
   /** Official words whose time came from a heard word. */
   heardTimed: number;
+  /** The clip's position / speed in the song after refining Shazam's on the heard words (skeleton pins). */
+  songSecAtClipStart?: number;
+  speed?: number;
 }
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -46,7 +49,7 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
  * matches a heard word within `maxShift` s of its place takes the heard time; the words between
  * two such anchors are spread by syllables between them.
  */
-export function retimeWithHeard(lines: PinnedLine[], heard: TimedWordIn[], maxShift = 2): { lines: PinnedLine[]; anchored: number } {
+export function retimeWithHeard(lines: PinnedLine[], heard: TimedWordIn[], maxShift = 2, decaySec = Infinity, withinLine = false): { lines: PinnedLine[]; anchored: number } {
   const flat: Array<{ li: number; w: PinnedWord }> = [];
   lines.forEach((l, li) => l.words.forEach((w) => flat.push({ li, w: { ...w } })));
   if (!flat.length || heard.length < 2) return { lines, anchored: 0 };
@@ -72,17 +75,37 @@ export function retimeWithHeard(lines: PinnedLine[], heard: TimedWordIn[], maxSh
     if (a.s < last) anchor[i] = null;
     else last = a.s;
   }
+  // `withinLine`: an unheard first word keeps the line's LRC start (its own pseudo-anchor), so words of
+  // a held line are not dragged by a syllable-spread guess (e2e Devil In Disguise, 2026-12-27: "Walk"
+  // moved 0.5 s early off "like an angel")
+  if (withinLine) {
+    for (let i = 0; i < flat.length; i++) {
+      if (anchor[i] || (i > 0 && flat[i - 1].li === flat[i].li)) continue;
+      const before = anchor.slice(0, i).reverse().find((a) => a);
+      const after = anchor.slice(i + 1).find((a) => a);
+      const t = flat[i].w.start;
+      if ((!before || before.s < t - 0.05) && (!after || after.s > t + 0.05)) anchor[i] = { s: t, e: flat[i].w.end };
+    }
+  }
   // shift between anchors: interpolate the offset (anchor time - LRC time) for the words between
   const idx = anchor.map((a, i) => (a ? i : -1)).filter((i) => i >= 0);
+  // offsets against the ORIGINAL (LRC) times: the loop below overwrites starts as it goes, and an
+  // anchor read after it was moved used to give offset 0 to every word after it
+  const orig = flat.map((x) => x.w.start);
   const offsetAt = (i: number): number => {
-    const prev = [...idx].reverse().find((k) => k <= i);
-    const next = idx.find((k) => k >= i);
-    const off = (k: number) => (anchor[k] as { s: number }).s - flat[k].w.start;
-    if (prev === undefined) return off(next as number);
-    if (next === undefined) return off(prev);
+    // `withinLine`: only anchors of the word's own line move it (the gap between two lines is the LRC's)
+    const prev = [...idx].reverse().find((k) => k <= i && (!withinLine || flat[k].li === flat[i].li));
+    const next = idx.find((k) => k >= i && (!withinLine || flat[k].li === flat[i].li));
+    if (withinLine && prev === undefined && next === undefined) return 0;
+    const off = (k: number) => (anchor[k] as { s: number }).s - orig[k];
+    // `decaySec`: a word far from every anchor keeps its own (LRC) time instead of inheriting an offset
+    const near = Math.min(prev === undefined ? Infinity : Math.abs(orig[i] - orig[prev]), next === undefined ? Infinity : Math.abs(orig[next] - orig[i]));
+    const w = Number.isFinite(decaySec) ? Math.max(0, 1 - near / decaySec) : 1;
+    if (prev === undefined) return off(next as number) * w;
+    if (next === undefined) return off(prev) * w;
     if (prev === next) return off(prev);
-    const t = (flat[i].w.start - flat[prev].w.start) / Math.max(1e-3, flat[next].w.start - flat[prev].w.start);
-    return off(prev) + (off(next) - off(prev)) * Math.max(0, Math.min(1, t));
+    const t = (orig[i] - orig[prev]) / Math.max(1e-3, orig[next] - orig[prev]);
+    return (off(prev) + (off(next) - off(prev)) * Math.max(0, Math.min(1, t))) * w;
   };
   for (let i = 0; i < flat.length; i++) {
     const a = anchor[i];
@@ -94,6 +117,53 @@ export function retimeWithHeard(lines: PinnedLine[], heard: TimedWordIn[], maxSh
       const len = flat[i].w.end - flat[i].w.start;
       flat[i].w.start += d;
       flat[i].w.end = flat[i].w.start + len;
+    }
+  }
+  // words between two anchors stay in order: when the interpolated times cross an anchor (or each
+  // other), they are spread by syllables between the anchors instead (e2e Flashlight, 2026-12-27:
+  // "I look around me" came out "I look and around see a me" after sorting by time)
+  for (let a = -1; a < idx.length; a++) {
+    const i0 = a >= 0 ? idx[a] : -1;
+    const i1 = a + 1 < idx.length ? idx[a + 1] : flat.length;
+    if (i1 - i0 <= 1) continue;
+    const lo = i0 >= 0 ? flat[i0].w.start : -Infinity;
+    const hi = i1 < flat.length ? flat[i1].w.start : Infinity;
+    let ok = true;
+    let prev = lo;
+    for (let i = i0 + 1; i < i1; i++) {
+      if (!(flat[i].w.start > prev + 0.04) || !(flat[i].w.start < hi - 0.04)) ok = false;
+      prev = flat[i].w.start;
+    }
+    if (ok || i0 < 0 || i1 >= flat.length) continue;
+    const from = Math.min(flat[i0].w.end, lo + (hi - lo) * 0.5);
+    const wts = flat.slice(i0 + 1, i1).map((x) => syllableWeight(x.w.text));
+    const tot = wts.reduce((x, y) => x + y, 0) + syllableWeight(flat[i0].w.text) * 0;
+    let acc = 0;
+    for (let i = i0 + 1; i < i1; i++) {
+      const k = i - i0 - 1;
+      const s0 = from + ((hi - from) * acc) / tot;
+      acc += wts[k];
+      flat[i].w.start = s0;
+      flat[i].w.end = from + ((hi - from) * acc) / tot;
+    }
+  }
+  // before the first / after the last anchor the words only shift; keep them on their side of it
+  if (idx.length) {
+    for (let i = idx[idx.length - 1] + 1; i < flat.length; i++) {
+      const prev = flat[i - 1].w;
+      if (flat[i].w.start < prev.start + 0.1) {
+        const len = Math.max(0.1, flat[i].w.end - flat[i].w.start);
+        flat[i].w.start = Math.max(prev.end, prev.start + 0.12);
+        flat[i].w.end = flat[i].w.start + len;
+      }
+    }
+    for (let i = idx[0] - 1; i >= 0; i--) {
+      const next = flat[i + 1].w;
+      if (flat[i].w.start > next.start - 0.1) {
+        const len = Math.max(0.1, flat[i].w.end - flat[i].w.start);
+        flat[i].w.start = next.start - Math.max(0.12, Math.min(len, 0.3));
+        flat[i].w.end = Math.min(next.start, flat[i].w.start + len);
+      }
     }
   }
   const out = lines.map((l) => ({ ...l, words: [] as PinnedWord[] }));
@@ -133,6 +203,179 @@ export function lineAgreement(lines: Array<{ text: string }>, entries: LrcEntry[
   return D[win.length][got.length] / win.length;
 }
 
+/**
+ * Does the synced LRC cover the whole clip at Shazam's position? (the lyrics going on past its end,
+ * at least 2 sung lines inside).
+ */
+export function lrcCoversClip(entries: LrcEntry[], songSecAtClipStart: number, speed: number, durationSec: number): boolean {
+  const sp = speed > 0.5 && speed < 2 ? speed : 1;
+  const ct = (t: number) => (t - songSecAtClipStart) / sp;
+  const timed = entries.filter((e) => Number.isFinite(e.time));
+  if (!timed.length) return false;
+  const inside = timed.filter((e) => e.text.trim() && ct(e.time) > -1.5 && ct(e.time) < durationSec - 0.35);
+  if (inside.length < 2) return false;
+  // the lyrics must go on past the clip (a truncated LRC would leave its end unsung); a clip that starts
+  // before the first line is an intro, still covered
+  return ct(timed[timed.length - 1].time) >= durationSec - 3;
+}
+
+/**
+ * The clip's rate refined on the heard words (2026-12-27, remixes / sped-up edits): heard words that
+ * match an official line's FIRST word near where Shazam puts that line give (song time, clip time)
+ * anchors; a tempo + offset is fitted on them (common edit speeds first). A new speed is kept only when
+ * it differs from Shazam's by 3 % or more, fits clearly better, and stays within 2 s of Shazam's
+ * position. Otherwise Shazam's position is kept (a fingerprint offset is good to ~0.1 s) and the
+ * median lead / lag of the heard line starts is returned as `bias`: the transcriber's own delay
+ * (e2e Diamonds remix: every heard line start 0.4 s late), not a reason to move the lyrics.
+ */
+export function refineShazamPlacement(entries: LrcEntry[], heard: TimedWordIn[], songSecAtClipStart: number, speed: number, durationSec: number): { songSecAtClipStart: number; speed: number; anchors: number; refined: boolean; bias: number } {
+  const sp = speed > 0.5 && speed < 2 ? speed : 1;
+  const keep = { songSecAtClipStart, speed: sp, anchors: 0, refined: false, bias: 0 };
+  const lines = refLinesFromEntries(entries).filter((l) => ((l.time as number) - songSecAtClipStart) / sp > -4 && ((l.time as number) - songSecAtClipStart) / sp < durationSec + 2);
+  if (lines.length < 2 || heard.length < 3) return keep;
+  const ref = refWordsOf(lines);
+  const toClip = (t: number) => (t - songSecAtClipStart) / sp;
+  const { pairs } = localAlign(
+    heard.map((h) => h.text),
+    ref.map((r) => r.text)
+  );
+  const pts: Array<[number, number]> = [];
+  const firstOf = new Set<number>();
+  ref.forEach((r, i) => {
+    if (i === 0 || ref[i - 1].line !== r.line) firstOf.add(i);
+  });
+  for (const pr of pairs) {
+    if (!firstOf.has(pr.r)) continue;
+    const songT = ref[pr.r].t as number;
+    const hs = heard[pr.h].start;
+    if (Math.abs(hs - toClip(songT)) > 1.5) continue; // another repeat of the same words
+    pts.push([songT, hs]);
+  }
+  if (pts.length < 3) return { ...keep, anchors: pts.length };
+  const med = (xs: number[]) => {
+    const b = xs.slice().sort((x, y) => x - y);
+    const m = b.length >> 1;
+    return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+  };
+  const lags = pts.map(([x, y]) => y - toClip(x));
+  const bias = med(lags);
+  const kept = { ...keep, anchors: pts.length, bias: Math.abs(bias) <= 0.6 ? Math.round(bias * 1000) / 1000 : 0 };
+  // a tempo needs enough line starts over a long enough stretch (3 points "proved" 1.1x on Devil In Disguise)
+  const span = Math.max(...pts.map((q) => q[0])) - Math.min(...pts.map((q) => q[0]));
+  if (pts.length < 5 || span < 10) return kept;
+  const fit = bestTempoFit(pts);
+  if (!fit) return kept;
+  const newSpeed = 1 / fit.scale;
+  if (Math.abs(newSpeed - sp) / sp < 0.03 || !(newSpeed > 0.6 && newSpeed < 1.7)) return kept;
+  const at = -fit.offset / fit.scale;
+  const shazamRes = med(lags.map((l) => Math.abs(l - bias)));
+  if (Math.abs(at - songSecAtClipStart) > 2 || !(fit.residual < shazamRes - 0.08)) return kept;
+  return { songSecAtClipStart: Math.round(at * 1000) / 1000, speed: Math.round(newSpeed * 10000) / 10000, anchors: pts.length, refined: true, bias: 0 };
+}
+
+/**
+ * Heard words whose times were made up rather than heard: most gaps between word starts are the same
+ * to 20 ms (an even-spacing fallback; the e2e Diamonds and mashup runs, 2026-12-27, had words every
+ * 0.727 s / 1.97 s). Their order is still useful, their times are not.
+ */
+export function heardTimesSynthetic(heard: TimedWordIn[]): boolean {
+  if (heard.length < 8) return false;
+  const gaps: number[] = [];
+  for (let i = 1; i < heard.length; i++) gaps.push(Math.round((heard[i].start - heard[i - 1].start) * 50) / 50);
+  const counts = new Map<number, number>();
+  for (const g of gaps) if (g > 0.05) counts.set(g, (counts.get(g) || 0) + 1);
+  const top = Math.max(0, ...counts.values());
+  return top >= gaps.length * 0.45;
+}
+
+/** Share of a line's span where the voice is active (vocal analysis), or null without analysis. */
+function voicedShare(a: VocalAnalysis | null | undefined, start: number, end: number): number | null {
+  if (!a || !a.energy || !(a.hopSec > 0)) return null;
+  const f0 = Math.max(0, Math.floor(start / a.hopSec));
+  const f1 = Math.min(a.energy.length, Math.ceil(end / a.hopSec));
+  if (f1 - f0 < 5) return null;
+  let v = 0;
+  for (let f = f0; f < f1; f++) if (a.energy[f] >= a.activeThreshold) v++;
+  return v / (f1 - f0);
+}
+
+/**
+ * Word starts at least `minGap` s apart inside each line (the user's pass rule: no runs faster than
+ * ~0.15 s a word), pushed forward, then pulled back from the next line's start when they overrun it.
+ * A line too short for its words at that pace is spread evenly over its room instead.
+ */
+export function paceLines(lines: PinnedLine[], durationSec: number, minGap = 0.16): PinnedLine[] {
+  const out = lines.map((l) => ({ ...l, words: l.words.map((w) => ({ ...w })) }));
+  out.forEach((l, i) => {
+    const ws = l.words;
+    if (ws.length < 2) return;
+    const limit = Math.min(i + 1 < out.length ? out[i + 1].start - 0.05 : durationSec, durationSec);
+    for (let k = 1; k < ws.length; k++) if (ws[k].start < ws[k - 1].start + minGap) ws[k].start = ws[k - 1].start + minGap;
+    const over = ws[ws.length - 1].start - (limit - minGap);
+    if (over > 0) {
+      for (let k = ws.length - 1; k >= 1; k--) {
+        const cap = k === ws.length - 1 ? limit - minGap : ws[k + 1].start - minGap;
+        if (ws[k].start > cap) ws[k].start = Math.max(ws[0].start + (minGap * k) / 2, cap);
+      }
+    }
+    for (let k = 0; k < ws.length; k++) {
+      const next = k + 1 < ws.length ? ws[k + 1].start : Math.max(ws[k].end, ws[k].start + 0.1);
+      ws[k].end = Math.max(ws[k].start + 0.05, Math.min(ws[k].end, next));
+    }
+    l.start = ws[0].start;
+    l.end = Math.max(ws[ws.length - 1].end, l.start + 0.2);
+  });
+  return out;
+}
+
+/**
+ * Shazam-placed synced lyrics as the line skeleton (2026-12-27, the user's Diamonds remix recording:
+ * the heard-word alignment pulled album-chorus lines - "Shining bright…", an extra "We're
+ * beautiful…" - into a part that only repeats "Shine bright like a diamond"). The lines are exactly
+ * the synced lines Shazam's position covers (rate refined on the heard words); heard words only move
+ * each official word onto its heard time (within 1 s). A line no heard word supports, sung over
+ * silence by the vocal analysis, is dropped.
+ */
+export function shazamSkeleton(p: { entries: LrcEntry[]; durationSec: number; songSecAtClipStart: number; speed?: number | null; heard: TimedWordIn[]; analysis?: VocalAnalysis | null }): { lines: PinnedLine[]; anchored: number; dropped: number; refined: boolean; speed: number; songSecAtClipStart: number } | null {
+  const dur = p.durationSec;
+  const sp = p.speed && p.speed > 0.5 && p.speed < 2 ? p.speed : 1;
+  if (!lrcCoversClip(p.entries, p.songSecAtClipStart, sp, dur)) return null;
+  const heard0 = heardTimesSynthetic(p.heard) ? [] : p.heard;
+  const pos = refineShazamPlacement(p.entries, heard0, p.songSecAtClipStart, sp, dur);
+  const placed = placeLrcOnClip({ entries: p.entries, durationSec: dur, songSecAtClipStart: pos.songSecAtClipStart, speed: pos.speed });
+  if (!placed || !placed.lines.length) return null;
+  // a last line that starts in the clip's final 0.8 s cannot be sung in it: its words would be squeezed
+  // or pulled early onto the previous line's heard words (e2e Odetari, 2026-12-27: "I'm heartless, I'm
+  // nobody" 0.8 s early in the last second)
+  const lastRef = refLinesFromEntries(p.entries)
+    .map((l) => ({ key: lineTokens(l.text).join(' ').toLowerCase(), ct: ((l.time as number) - pos.songSecAtClipStart) / pos.speed }))
+    .filter((l) => l.ct < dur - 0.35)
+    .pop();
+  const sk = placed.lines.filter((l, i) => !(i === placed.lines.length - 1 && i > 0 && lastRef && lastRef.ct > dur - 0.8 && lineTokens(l.text).join(' ').toLowerCase() === lastRef.key));
+  // heard times without the transcriber's steady delay: the official words move only for what differs line to line
+  const heard = pos.bias ? heard0.map((h) => ({ ...h, start: h.start - pos.bias, end: h.end - pos.bias })) : heard0;
+  const re = retimeWithHeard(sk, heard, 1.0, 1.5, true);
+  // which lines a heard word supports
+  const lines = re.lines;
+  let dropped = 0;
+  const kept: PinnedLine[] = [];
+  const supported = lines.map((l) => {
+    const toks = new Set(l.words.map((w) => w.text.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '')));
+    return heard.some((h) => h.start >= l.start - 1 && h.start <= l.end + 1 && toks.has(h.text.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '')));
+  });
+  lines.forEach((l, i) => {
+    if (!supported[i] && heard.length >= 6) {
+      const v = voicedShare(p.analysis, l.start, Math.max(l.end, l.start + 0.6));
+      if (v != null && v < 0.2) {
+        dropped++;
+        return;
+      }
+    }
+    kept.push(l);
+  });
+  return { lines: paceLines(kept, dur), anchored: re.anchored, dropped, refined: pos.refined, speed: pos.speed, songSecAtClipStart: pos.songSecAtClipStart };
+}
+
 export function pinReferenceLyrics(p: {
   heardLines: unknown;
   durationSec: number;
@@ -142,6 +385,8 @@ export function pinReferenceLyrics(p: {
   analysis?: VocalAnalysis | null;
   /** Words heard while finding the song, untimed (used when no timed words exist). */
   heardText?: string | null;
+  /** Shazam matched this song (the position is its fingerprint's, not a guess): its synced lines are the skeleton. */
+  shazamSure?: boolean;
 }): PinResult | null {
   const dur = p.durationSec;
   if (!(dur > 0)) return null;
@@ -152,6 +397,12 @@ export function pinReferenceLyrics(p: {
       .filter((l) => l.words.length)
       .map((l) => ({ ...l, text: l.words.map((w) => w.text).join(' '), start: l.words[0].start, end: Math.min(dur, Math.max(l.words[l.words.length - 1].end, l.words[0].start + 0.2)) }));
 
+  // 0. a sure Shazam match + synced lyrics covering the clip: those lines, timed on the heard words
+  if (p.shazamSure && p.ref.entries && Number.isFinite(p.songSecAtClipStart as number)) {
+    const sk = shazamSkeleton({ entries: p.ref.entries, durationSec: dur, songSecAtClipStart: p.songSecAtClipStart as number, speed: p.speed, heard, analysis: p.analysis });
+    const lines = sk ? clamp(sk.lines) : [];
+    if (sk && lines.length) return { lines, how: 'shazam-lrc', confidence: r3(0.8 + Math.min(0.15, sk.anchored / 40)), heardTimed: sk.anchored, songSecAtClipStart: sk.songSecAtClipStart, speed: sk.speed };
+  }
   // 1. heard words aligned to the reference words
   if (heard.length >= 3) {
     const tries: Array<{ entries?: typeof p.ref.entries; plainLines?: string[] }> = [];

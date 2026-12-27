@@ -8,6 +8,7 @@ import { autoReviewLyrics, describeFixes, type ReviewFix } from './autoReview';
 import { fetchReferenceLyrics, findSong, looksLikeFileId, confidenceWithLyrics, type FetchLike, type FoundSong, type ReferenceLyrics } from './songFinder';
 import { anchorLinesToLrc, estimateSongSecAtClipStart, pinReferenceLyrics, type PinHow } from './lyricsPin';
 import { heardWordsOf, type TimedWordIn } from './excerptAlign';
+import { artistForPart, dropUnsupportedLines, mashupParts, pinMashup } from './mashupPin';
 import type { VocalAnalysis } from './audioRefine';
 import type { LyricLine } from '../types/studio';
 
@@ -123,6 +124,8 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
           const usable = conf >= 0.5 || found.signals.includes('user');
           if (usable) {
             p.onStage?.('Pinning the official lyrics to the singing…');
+            // Shazam's fingerprint placed the clip in THIS song (not a name / lyric-search guess)
+            const shazamSure = found.signals.includes('shazam') && Number.isFinite(found.songSecAtClipStart as number);
             let pin = pinReferenceLyrics({
               heardLines: p.heardLines,
               durationSec: p.durationSec,
@@ -131,16 +134,30 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
               speed: found.speed ?? null,
               analysis: p.analysis,
               heardText,
+              shazamSure,
             });
-            if ((!pin || pin.how !== 'aligned') && p.rawHeardLines && heardWordsOf(p.rawHeardLines).length >= 3) {
-              const raw = pinReferenceLyrics({ heardLines: p.rawHeardLines, durationSec: p.durationSec, ref: reference, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText });
+            // Shazam-placed skeleton: the synced version whose lines the heard words land on best (a remix's
+            // own LRC, not the album version's: e2e Diamonds remix, 2026-12-27, BetterLyrics' album LRC ranked first)
+            if (shazamSure) {
+              for (const alt of refs.all) {
+                if (alt === reference || !alt.entries) continue;
+                const other = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText, shazamSure });
+                if (other?.how !== 'shazam-lrc') continue;
+                if (!pin || pin.how !== 'shazam-lrc' || other.heardTimed > pin.heardTimed + 1) {
+                  pin = other;
+                  reference = alt;
+                }
+              }
+            }
+            if ((!pin || (pin.how !== 'aligned' && pin.how !== 'shazam-lrc')) && p.rawHeardLines && heardWordsOf(p.rawHeardLines).length >= 3) {
+              const raw = pinReferenceLyrics({ heardLines: p.rawHeardLines, durationSec: p.durationSec, ref: reference, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText, shazamSure });
               if (raw && (!pin || raw.how === 'aligned')) pin = raw;
             }
             // the best-matching version had no timestamps: another version's synced lines can still place it
             if (!pin) {
               for (const alt of refs.all) {
                 if (alt === reference || !alt.entries) continue;
-                pin = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText });
+                pin = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText, shazamSure });
                 if (pin) {
                   reference = alt;
                   break;
@@ -151,11 +168,36 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
               lines = toLyricLines(pin.lines, p.newId);
               referenceLines = pin.lines.map((l) => l.text);
               song = { ...song, lyricsSource: reference.source, pinned: pin.how };
+              if (Number.isFinite(pin.songSecAtClipStart as number)) {
+                songSecAt = pin.songSecAtClipStart;
+                songSpeed = pin.speed;
+              }
             }
           }
         }
       } else {
         song = { ...song, lyricsSource: 'verified by the song agent' };
+      }
+      // a mashup with no lyrics of its own: its songs' lyrics, line by line (mashupPin.ts)
+      const parts = !pipelineSure && !song.pinned ? mashupParts(found.title, found.artist) : [];
+      if (parts.length >= 2 && !p.signal?.aborted) {
+        p.onStage?.(`Mashup: getting the lyrics of ${parts.map((x) => `"${x}"`).join(' and ')}…`);
+        const named = [...(found.alternatives || []), { title: found.title, artist: found.artist }];
+        const got = await Promise.all(parts.map((part) => fetchReferenceLyrics({ fetchFn: p.fetchFn, title: part, artist: artistForPart(part, named), heardText, signal: p.signal }).catch(() => null)));
+        const partRefs = got.map((g, i) => ({ part: parts[i], ref: g?.best || null })).filter((x): x is { part: string; ref: ReferenceLyrics } => Boolean(x.ref));
+        for (const g of got) if (g) tried.push(...g.tried);
+        if (partRefs.length) {
+          const mp = pinMashup({ heardLines: p.heardLines, durationSec: p.durationSec, parts: partRefs, analysis: p.analysis });
+          if (mp && mp.lines.length) {
+            lines = toLyricLines(mp.lines, p.newId);
+            referenceLines = mp.lines.map((l) => l.text);
+            song = { ...song, lyricsSource: [...new Set(partRefs.map((r) => r.ref.source))].join(' + '), pinned: 'mashup' };
+          } else {
+            // nothing could be pinned: at least the heard lines no song's lyrics contain go
+            const kept = dropUnsupportedLines(lines, partRefs.map((r) => r.ref));
+            if (kept.length && kept.length < lines.length) lines = kept;
+          }
+        }
       }
     }
   } catch (err) {

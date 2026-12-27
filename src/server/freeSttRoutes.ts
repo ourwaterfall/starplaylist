@@ -328,7 +328,9 @@ export function createFreeSttRouter(deps: FreeSttDeps): express.Router {
     const heard = String(req.query.heard || '').replace(/\s+/g, ' ').trim().slice(0, 600);
     const durationSec = Number(req.query.duration) || undefined;
     if (!title && heard.split(' ').length < 3) return void res.status(400).json({ error: 'title or heard words needed' });
-    const key = JSON.stringify([title.toLowerCase(), artist.toLowerCase(), heard.toLowerCase().slice(0, 200), Math.round(durationSec || 0)]);
+    // more=0: the caller asks the extra sources itself (songFinder calls /api/free-lyrics/more), so they are not asked twice
+    const askMore = String(req.query.more ?? '') !== '0';
+    const key = JSON.stringify([title.toLowerCase(), artist.toLowerCase(), heard.toLowerCase().slice(0, 200), Math.round(durationSec || 0), askMore]);
     const cached = searchCache.get(key, now());
     if (cached) return void res.json({ ...(cached as object), cached: true });
     if (!searchBudget.take(ip(req))) return void res.status(429).set('Retry-After', '60').json({ error: 'Too many searches, wait a minute.', code: 'rate_limit' });
@@ -336,7 +338,7 @@ export function createFreeSttRouter(deps: FreeSttDeps): express.Router {
     let ranked = rankSongHits(hits, { title, artist, heard, durationSec });
     // lyrics for the best few; with heard words, re-rank by how much of them each song contains
     const lyrics = new Map<SongHit, LyricsHit[]>();
-    await Promise.all(ranked.slice(0, 3).map(async (r, i) => lyrics.set(r.hit, await fetchFreeLyrics(deps.fetchFn, r.hit, hits, { more: i === 0 }))));
+    await Promise.all(ranked.slice(0, 3).map(async (r, i) => lyrics.set(r.hit, await fetchFreeLyrics(deps.fetchFn, r.hit, hits, { more: askMore && i === 0 }))));
     if (heard) ranked = rankSongHits(hits, { title, artist, heard, durationSec }, (h) => lyrics.get(h)?.[0]?.plain || null);
     const body = { hits: ranked.slice(0, 8), lyrics: ranked.slice(0, 3).flatMap((r) => lyrics.get(r.hit) || []) };
     searchCache.set(key, body, now());
