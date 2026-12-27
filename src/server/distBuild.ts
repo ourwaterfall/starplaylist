@@ -357,7 +357,12 @@ export class DistBuilder {
       this.log(`dist/ built in ${(ms / 1000).toFixed(1)}s`);
       return { ok: true, built: true, fresh: true, ms };
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const error = (err instanceof Error ? err.message : String(err))
+        .split('\n')
+        .filter((l) => !/^\s+at /.test(l))
+        .join('\n')
+        .trim()
+        .slice(0, 800);
       rmrf(nextDir);
       // a crash between the two renames leaves only .dist-prev: put it back
       if (!fs.existsSync(this.distPath) && fs.existsSync(prevDir)) {
