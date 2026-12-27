@@ -1,16 +1,18 @@
 /**
- * thunderclouds v1: the six CD case looks, the disc and the stickers, drawn in code (no copied
- * artwork) into cached bitmaps. Per frame the renderer only composites three bitmaps (case back,
- * rotated disc, case front) plus the sticker.
+ * thunderclouds v1: the six CD case looks, the disc and the stickers, as cached bitmaps.
  *
- * Every bitmap is drawn in "case local" design px: (0, 0) = the case's top-left corner
- * (THUNDER1_CASE), at `res` bitmap px per design px, with PAD design px of margin on every side
- * for parts that stick out (the amethyst crest, the chrome bevel, glows).
+ * The looks are sampled from their reference clips (src/assets/thunder/*.webp, the same approach as
+ * riri v1): one front bitmap per look covering the case in design space, the disc print annulus
+ * transparent so the user's picture shows on the spinning disc, the user's picture printed in that
+ * annulus at render time. Brand marks and handle text were inpainted out of the bitmaps. If the
+ * bitmaps cannot be loaded, the original procedural drawings (kept below) are used instead: they
+ * are drawn in "case local" design px, (0, 0) = the case's top-left corner (THUNDER1_CASE), at
+ * `res` bitmap px per design px, with PAD design px of margin on every side.
  *
- * Looks (one per reference clip): smoke (dark grey tray, round holes, clear corner window), frost
- * (the same tray in light grey), gold (the same tray in amber), amethyst (purple tray with a
- * spiky crest and a gear hub), chrome (black case in a thick bevelled chrome frame with a barcode
- * strip) and outline (clear case drawn as white double outlines with clips and a barcode label).
+ * Looks (one per reference clip): smoke (dark grey tray, label sticker with a photo window), frost
+ * (light grey tray, warning sticker), gold (amber tray, warning sticker), amethyst (purple tray,
+ * thorn wreath round the hub), chrome (black case in a bevelled chrome frame with a barcode strip)
+ * and outline (clear case drawn as white double outlines with clips and a barcode label).
  */
 import { THUNDER1_CASE, THUNDER1_DISC, THUNDER1_STICKER, type Thunder1Case, type Thunder1Settings } from './thunder1Style';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
@@ -61,6 +63,202 @@ function cached(key: string, w: number, h: number, draw: (ctx: Ctx) => void): Sc
 /** Drop cached bitmaps (tests). */
 export function clearThunder1Art() {
   cache.clear();
+}
+
+// ---- Reference-sampled artwork (the six looks as in the reference clips) --------------------------
+//
+// Each look's case is a bitmap sampled from its reference clip (src/assets/thunder/front_<look>.webp,
+// 750 x 720 design px covering THUNDER1_ART_BOX): tray, frames, crests, holes, stickers, advisory
+// badges, barcodes, wear and bevels as in the clip. The disc print annulus is transparent so the
+// user's picture shows on the disc; the hub and every static decoration over the annulus stay in
+// the bitmap. The label sticker's photo window is see-through, so the spinning disc shows through
+// it as in the clip. Each look's own sticker is cut out of the front and drawn as its overlay bitmap
+// (the label carries the user's text in its text row, the advisory badge as sampled), so the Sticker
+// setting 'none' hides it and the disc shows through. When a bitmap cannot be loaded the procedural
+// drawings below are used.
+
+/** Design-space box of the sampled front bitmaps (design px). */
+export const THUNDER1_ART_BOX = { x: 1090, y: 160, w: 750, h: 720 };
+/** Extra radius around the disc print radius in the sampled disc bitmap (design px). */
+const SAMPLED_DISC_PAD = 2;
+
+type Thunder1StickerAsset = 'sticker_label' | 'sticker_advisory_gold' | 'sticker_advisory_frost';
+
+export interface Thunder1LookArt {
+  /** Front bitmap box (design px). */
+  box: { x: number; y: number; w: number; h: number };
+  /** Disc print annulus measured on the clip: centre, outer radius r, hub radius rIn (design px). */
+  disc: { cx: number; cy: number; r: number; rIn: number };
+  /** Sticker that belongs to the look's artwork. */
+  sticker?: {
+    kind: 'label' | 'advisory';
+    asset: Thunder1StickerAsset;
+    box: { x: number; y: number; w: number; h: number };
+    /** Corner radius of the card (design px). */
+    r: number;
+    /** Label card: see-through photo window and the text row (design px). */
+    window?: { x: number; y: number; w: number; h: number };
+    text?: { x: number; y: number; w: number; h: number };
+  };
+}
+
+/** Per-look geometry measured on the reference clips (design px). */
+export const THUNDER1_LOOK_ART: Record<Thunder1Case, Thunder1LookArt> = {
+  smoke: {
+    box: THUNDER1_ART_BOX,
+    disc: { cx: 1493.65, cy: 514.3, r: 271, rIn: 138 },
+    sticker: {
+      kind: 'label',
+      asset: 'sticker_label',
+      box: { x: 1215, y: 445, w: 153, h: 135 },
+      r: 8,
+      window: { x: 1217, y: 488, w: 149, h: 90 },
+      text: { x: 1215, y: 461, w: 152, h: 26 },
+    },
+  },
+  chrome: { box: THUNDER1_ART_BOX, disc: { cx: 1489.59, cy: 519.27, r: 225, rIn: 90 } },
+  outline: { box: THUNDER1_ART_BOX, disc: { cx: 1471.58, cy: 524.36, r: 207, rIn: 60 } },
+  gold: {
+    box: THUNDER1_ART_BOX,
+    disc: { cx: 1493.09, cy: 515.09, r: 271, rIn: 96 },
+    sticker: { kind: 'advisory', asset: 'sticker_advisory_gold', box: { x: 1181, y: 433, w: 214, h: 161 }, r: 6 },
+  },
+  amethyst: { box: THUNDER1_ART_BOX, disc: { cx: 1498.28, cy: 516.63, r: 272, rIn: 102 } },
+  frost: {
+    box: THUNDER1_ART_BOX,
+    disc: { cx: 1493.09, cy: 513.98, r: 271, rIn: 91 },
+    sticker: { kind: 'advisory', asset: 'sticker_advisory_frost', box: { x: 1204, y: 431, w: 191, h: 169 }, r: 6 },
+  },
+};
+
+const ART_URLS: Record<Thunder1Case, string> = {
+  smoke: new URL('../assets/thunder/front_smoke.webp', import.meta.url).href,
+  chrome: new URL('../assets/thunder/front_chrome.webp', import.meta.url).href,
+  outline: new URL('../assets/thunder/front_outline.webp', import.meta.url).href,
+  gold: new URL('../assets/thunder/front_gold.webp', import.meta.url).href,
+  amethyst: new URL('../assets/thunder/front_amethyst.webp', import.meta.url).href,
+  frost: new URL('../assets/thunder/front_frost.webp', import.meta.url).href,
+};
+const STICKER_URLS: Record<Thunder1StickerAsset, string> = {
+  sticker_label: new URL('../assets/thunder/sticker_label.webp', import.meta.url).href,
+  sticker_advisory_gold: new URL('../assets/thunder/sticker_advisory_gold.webp', import.meta.url).href,
+  sticker_advisory_frost: new URL('../assets/thunder/sticker_advisory_frost.webp', import.meta.url).href,
+};
+
+interface ArtImage {
+  img: HTMLImageElement | null;
+  ready: boolean;
+  failed: boolean;
+  promise: Promise<void>;
+}
+const artImages = new Map<string, ArtImage>();
+function loadArtImage(url: string): ArtImage {
+  const hit = artImages.get(url);
+  if (hit) return hit;
+  const st: ArtImage = { img: null, ready: false, failed: false, promise: Promise.resolve() };
+  if (typeof Image === 'undefined') {
+    st.failed = true;
+    artImages.set(url, st);
+    return st;
+  }
+  const img = new Image();
+  img.decoding = 'async';
+  st.img = img;
+  st.promise = new Promise<void>((resolve) => {
+    img.onload = () => {
+      st.ready = true;
+      resolve();
+      try {
+        window.dispatchEvent(new Event('cadence-art-ready'));
+      } catch {
+        /* ignore */
+      }
+    };
+    img.onerror = () => {
+      st.failed = true;
+      resolve();
+    };
+  });
+  img.src = url;
+  artImages.set(url, st);
+  return st;
+}
+
+/** Starts loading the sampled look bitmaps and stickers (resolves once they are usable or failed). */
+export function preloadThunder1Art(): Promise<void> {
+  const urls = [...Object.values(ART_URLS), ...Object.values(STICKER_URLS)];
+  return Promise.all(urls.map((u) => loadArtImage(u).promise)).then(() => undefined);
+}
+
+/** Where the renderer puts the bitmaps and how it spins the disc, for the active artwork. */
+export interface Thunder1Geom {
+  /** Front (and back) bitmap box in design px. */
+  box: { x: number; y: number; w: number; h: number };
+  /** Disc centre, print radius and the bitmap's extra radius (design px). */
+  disc: { cx: number; cy: number; r: number; pad: number };
+  /** Sticker bitmap box and pad; null: the look has no sticker overlay. */
+  sticker: { x: number; y: number; w: number; h: number; pad: number } | null;
+  /** True while the sampled artwork is the active path (loaded or loading): no drawn specular. */
+  sampled: boolean;
+}
+
+export function thunder1Geom(ps: Pick<Thunder1Settings, 'caseLook'>): Thunder1Geom {
+  const look = ps.caseLook;
+  if (!loadArtImage(ART_URLS[look]).failed) {
+    const art = THUNDER1_LOOK_ART[look];
+    const sk = art.sticker;
+    return {
+      box: art.box,
+      disc: { cx: art.disc.cx, cy: art.disc.cy, r: art.disc.r, pad: SAMPLED_DISC_PAD },
+      sticker: sk ? { x: sk.box.x, y: sk.box.y, w: sk.box.w, h: sk.box.h, pad: THUNDER1_STICKER_PAD } : null,
+      sampled: true,
+    };
+  }
+  return {
+    box: { x: THUNDER1_CASE.x - PAD, y: THUNDER1_CASE.y - PAD, w: W + PAD * 2, h: H + PAD * 2 },
+    disc: { cx: THUNDER1_DISC.cx, cy: THUNDER1_DISC.cy, r: THUNDER1_DISC.r, pad: 6 },
+    sticker: { x: THUNDER1_STICKER.x, y: THUNDER1_STICKER.y, w: THUNDER1_STICKER.w, h: THUNDER1_STICKER.h, pad: THUNDER1_STICKER_PAD },
+    sampled: false,
+  };
+}
+
+/** Tints a sampled bitmap with the user's case colour (luma -> colour ramp, alpha kept). */
+function tintSampled(ctx: Ctx, w: number, h: number, hex: string) {
+  let img: ImageData;
+  try {
+    img = ctx.getImageData(0, 0, w, h);
+  } catch {
+    return;
+  }
+  const c = parseHex(hex);
+  const stops: Array<[number, Rgb]> = [
+    [0, BLACK],
+    [0.3, mix(c, BLACK, 0.65)],
+    [0.55, c],
+    [0.85, mix(c, WHITE, 0.8)],
+    [1, WHITE],
+  ];
+  const lut = new Uint8ClampedArray(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const v = i / 255;
+    let j = 0;
+    while (j < stops.length - 2 && v > stops[j + 1][0]) j++;
+    const [a, ca] = stops[j];
+    const [b, cb] = stops[j + 1];
+    const k = clamp((v - a) / Math.max(1e-6, b - a), 0, 1);
+    lut[i * 3] = ca.r + (cb.r - ca.r) * k;
+    lut[i * 3 + 1] = ca.g + (cb.g - ca.g) * k;
+    lut[i * 3 + 2] = ca.b + (cb.b - ca.b) * k;
+  }
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] === 0) continue;
+    const y = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) * 3;
+    d[i] = lut[y];
+    d[i + 1] = lut[y + 1];
+    d[i + 2] = lut[y + 2];
+  }
+  ctx.putImageData(img, 0, 0);
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -374,8 +572,8 @@ function artKey(part: string, ps: Thunder1Settings, res: number) {
   return `${part}|${ps.caseLook}|${thunder1CaseColor(ps)}|${ps.stickerText}|${res}`;
 }
 
-/** The case parts under the disc. */
-export function getThunder1CaseBack(ps: Thunder1Settings, res: number): ScratchCanvas | null {
+/** Procedural fallback: the case parts under the disc. */
+function procCaseBack(ps: Thunder1Settings, res: number): ScratchCanvas | null {
   return cached(artKey('back', ps, res), (W + PAD * 2) * res, (H + PAD * 2) * res, (ctx) => {
     ctx.scale(res, res);
     ctx.translate(PAD, PAD);
@@ -404,8 +602,8 @@ export function getThunder1CaseBack(ps: Thunder1Settings, res: number): ScratchC
   });
 }
 
-/** The case parts over the disc (rim, holes, frames, strips). */
-export function getThunder1CaseFront(ps: Thunder1Settings, res: number): ScratchCanvas | null {
+/** Procedural fallback: the case parts over the disc (rim, holes, frames, strips). */
+function procCaseFront(ps: Thunder1Settings, res: number): ScratchCanvas | null {
   return cached(artKey('front', ps, res), (W + PAD * 2) * res, (H + PAD * 2) * res, (ctx) => {
     ctx.scale(res, res);
     ctx.translate(PAD, PAD);
@@ -563,8 +761,8 @@ export function thunder1HubStyle(look: Thunder1Case): HubStyle {
   }
 }
 
-/** The disc (picture, rim, hub) as a square bitmap of diameter 2*(r+pad)*res, centre in the middle. */
-export function getThunder1Disc(src: Thunder1DiscSource | null, ps: Thunder1Settings, res: number): ScratchCanvas | null {
+/** Procedural fallback: the disc (picture, rim, hub) as a square bitmap of diameter 2*(r+pad)*res. */
+function procDisc(src: Thunder1DiscSource | null, ps: Thunder1Settings, res: number): ScratchCanvas | null {
   const R = THUNDER1_DISC.r;
   const pad = 6;
   const D = Math.ceil(2 * (R + pad) * res);
@@ -710,9 +908,10 @@ export function getThunder1Disc(src: Thunder1DiscSource | null, ps: Thunder1Sett
 
 // ---- Stickers ------------------------------------------------------------------------------------
 
-/** Sticker bitmap (label or advisory), drawn in sticker-local design px with a small pad. */
+/** Sticker bitmap pad around the sticker box (design px). */
 export const THUNDER1_STICKER_PAD = 8;
-export function getThunder1Sticker(ps: Thunder1Settings, src: Thunder1DiscSource | null, res: number): ScratchCanvas | null {
+/** Procedural fallback: sticker bitmap (label or advisory), in sticker-local design px with a small pad. */
+function procSticker(ps: Thunder1Settings, src: Thunder1DiscSource | null, res: number): ScratchCanvas | null {
   if (ps.sticker === 'none') return null;
   const S = THUNDER1_STICKER;
   const pad = THUNDER1_STICKER_PAD;
@@ -827,4 +1026,128 @@ export function getThunder1Sticker(ps: Thunder1Settings, src: Thunder1DiscSource
     ctx.fillStyle = 'rgba(20,20,20,0.75)';
     for (let i = 0; i < 3; i++) ctx.fillRect(px + 4, py + 6 + i * 12, pw * (0.5 - i * 0.1), 4);
   });
+}
+
+// ---- Sampled bitmaps (the reference clips) -------------------------------------------------------
+
+/** The look's front bitmap, scaled to `res` (design px box -> bitmap px), optionally tinted. */
+function sampledFront(ps: Thunder1Settings, res: number): ScratchCanvas | null {
+  const look = ps.caseLook;
+  const st = loadArtImage(ART_URLS[look]);
+  if (!st.ready || !st.img) return null;
+  const art = THUNDER1_LOOK_ART[look];
+  const w = art.box.w * res;
+  const h = art.box.h * res;
+  const color = ps.caseColor || '';
+  return cached(`sfront|${look}|${color}|${res}`, w, h, (ctx) => {
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(st.img as CanvasImageSource, 0, 0, w, h);
+    if (color) tintSampled(ctx, w, h, color);
+  });
+}
+
+/**
+ * The user's picture printed on the disc: a square bitmap of diameter 2*(r+pad)*res (centre in the
+ * middle) clipped to the look's print radius. The hub and every decoration over the annulus are in
+ * the front bitmap, which is drawn over this.
+ */
+function sampledDisc(src: Thunder1DiscSource | null, ps: Thunder1Settings, res: number): ScratchCanvas | null {
+  const art = THUNDER1_LOOK_ART[ps.caseLook];
+  const R = art.disc.r;
+  const D = Math.ceil(2 * (R + SAMPLED_DISC_PAD) * res);
+  const key = `sdisc|${ps.caseLook}|${src?.id ?? 'plain'}|${ps.mono ? 1 : 0}|${ps.contrast}|${ps.brightness}|${ps.picZoom}|${res}`;
+  return cached(key, D, D, (ctx) => {
+    const c = D / 2;
+    const r = R * res;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(c, c, r, 0, Math.PI * 2);
+    ctx.clip();
+    if (src && src.image.width > 0) {
+      const iw = src.image.width;
+      const ih = src.image.height;
+      const k = (Math.max((2 * r) / iw, (2 * r) / ih) * ps.picZoom) / 100;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src.image, c - (iw * k) / 2, c - (ih * k) / 2, iw * k, ih * k);
+      gradePixels(ctx, D, D, ps);
+    } else {
+      // no picture: a plain dark disc in the print ring, as before
+      const g = ctx.createRadialGradient(c, c, r * 0.3, c, c, r);
+      g.addColorStop(0, '#3a3a3a');
+      g.addColorStop(0.6, '#1c1c1c');
+      g.addColorStop(1, '#2c2c2c');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, D, D);
+      for (let i = 0; i < 9; i++) {
+        ctx.strokeStyle = `rgba(255,255,255,${0.05 + 0.03 * (i % 2)})`;
+        ctx.lineWidth = r * 0.012;
+        ctx.beginPath();
+        ctx.arc(c, c, r * (0.5 + i * 0.055), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  });
+}
+
+/**
+ * The look's own sticker (label card with the user's text, or the advisory badge), in its sampled
+ * box with THUNDER1_STICKER_PAD of margin. Hidden when the sticker setting is 'none'; looks whose
+ * artwork has no sticker return null (the sticker is part of their sampled front).
+ */
+function sampledSticker(ps: Thunder1Settings, _src: Thunder1DiscSource | null, res: number): ScratchCanvas | null {
+  if (ps.sticker === 'none') return null;
+  const sk = THUNDER1_LOOK_ART[ps.caseLook].sticker;
+  if (!sk) return null;
+  const st = loadArtImage(STICKER_URLS[sk.asset]);
+  if (!st.ready || !st.img) return null;
+  const pad = THUNDER1_STICKER_PAD;
+  const key = `ssticker|${ps.caseLook}|${ps.sticker}|${ps.stickerText}|${res}`;
+  return cached(key, (sk.box.w + pad * 2) * res, (sk.box.h + pad * 2) * res, (ctx) => {
+    ctx.scale(res, res);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(st.img as CanvasImageSource, pad, pad, sk.box.w, sk.box.h);
+    if (sk.kind !== 'label' || !sk.text) return;
+    const head = ps.stickerText.trim();
+    if (!head) return;
+    const t = sk.text;
+    const tx = pad + (t.x - sk.box.x);
+    const ty = pad + (t.y - sk.box.y);
+    const maxW = t.w - 6;
+    let size = t.h * 0.88;
+    ctx.save();
+    ctx.fillStyle = '#f1f1f1';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${size}px ${ARIAL_NARROW_STACK}`;
+    const m = ctx.measureText(head).width;
+    if (m > maxW && m > 0) {
+      size = (size * maxW) / m;
+      ctx.font = `700 ${size}px ${ARIAL_NARROW_STACK}`;
+    }
+    ctx.fillText(head, tx + 3, ty + t.h * 0.55);
+    ctx.restore();
+  });
+}
+
+// ---- Public bitmaps: sampled artwork when its images are usable, else the procedural drawings ---
+
+/** The case parts under the disc. The sampled front bitmap has the whole case, so there are none. */
+export function getThunder1CaseBack(ps: Thunder1Settings, res: number): ScratchCanvas | null {
+  return loadArtImage(ART_URLS[ps.caseLook]).failed ? procCaseBack(ps, res) : null;
+}
+
+/** The case front over the disc (rim, holes, frames, strips, stickers, wear). */
+export function getThunder1CaseFront(ps: Thunder1Settings, res: number): ScratchCanvas | null {
+  return loadArtImage(ART_URLS[ps.caseLook]).failed ? procCaseFront(ps, res) : sampledFront(ps, res);
+}
+
+/** The spinning disc: the user's picture clipped to the look's print radius, graded. */
+export function getThunder1Disc(src: Thunder1DiscSource | null, ps: Thunder1Settings, res: number): ScratchCanvas | null {
+  return loadArtImage(ART_URLS[ps.caseLook]).failed ? procDisc(src, ps, res) : sampledDisc(src, ps, res);
+}
+
+/** Sticker overlay bitmap (sticker-local design px with THUNDER1_STICKER_PAD of margin). */
+export function getThunder1Sticker(ps: Thunder1Settings, src: Thunder1DiscSource | null, res: number): ScratchCanvas | null {
+  return loadArtImage(ART_URLS[ps.caseLook]).failed ? procSticker(ps, src, res) : sampledSticker(ps, src, res);
 }

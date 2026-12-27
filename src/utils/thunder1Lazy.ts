@@ -3,9 +3,10 @@
  * bundle (and out of the style library's first paint) until a project or a library card uses it.
  *
  * renderLyricFrame is synchronous, so the first frames after a switch draw a plain dark frame while
- * the chunk loads (a few ms from cache); when it arrives the live preview is told to redraw
- * ('cadence-art-ready', the same event the riri CD players use). The export awaits
- * preloadThunder1() before its first frame, so exported videos never contain a placeholder frame.
+ * the chunk and the sampled look bitmaps load (a few ms from cache); when they arrive the live
+ * preview is told to redraw ('cadence-art-ready', the same event the riri CD players use). The
+ * export awaits preloadThunder1() before its first frame, so exported videos never contain a
+ * placeholder frame.
  */
 import type { Thunder1FrameOptions } from './thunder1Renderer';
 
@@ -17,7 +18,9 @@ export function preloadThunder1(): Promise<Mod> {
   if (mod) return Promise.resolve(mod);
   if (!loading) {
     loading = import('./thunder1Renderer').then(
-      (m) => {
+      async (m) => {
+        // the sampled look bitmaps load with the chunk, so the first paint is already the artwork
+        await m.preloadThunder1Art().catch(() => undefined);
         mod = m;
         if (typeof window !== 'undefined') window.dispatchEvent(new Event('cadence-art-ready'));
         return m;
