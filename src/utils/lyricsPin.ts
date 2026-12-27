@@ -365,7 +365,23 @@ export function shazamSkeleton(p: { entries: LrcEntry[]; durationSec: number; so
     .map((l) => ({ key: lineTokens(l.text).join(' ').toLowerCase(), ct: ((l.time as number) - pos.songSecAtClipStart) / pos.speed }))
     .filter((l) => l.ct < dur - 0.35)
     .pop();
-  const sk = placed.lines.filter((l, i) => !(i === placed.lines.length - 1 && i > 0 && lastRef && lastRef.ct > dur - 0.8 && lineTokens(l.text).join(' ').toLowerCase() === lastRef.key));
+  // the mirror at the start: a first line whose synced start is over 0.8 s before the clip was mostly sung
+  // before it; it stays only when a heard word of it falls in the clip before the next line (e2e Get Low,
+  // 2026-12-27: "Let me see you get low" from -1.5 s squeezed into 0-0.9 s)
+  const firstRef = refLinesFromEntries(p.entries)
+    .map((l) => ({ key: lineTokens(l.text).join(' ').toLowerCase(), ct: ((l.time as number) - pos.songSecAtClipStart) / pos.speed }))
+    .find((l) => l.ct > -1.5);
+  const nrm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+  const firstHeard = (l: PinnedLine, until: number) => {
+    const toks = new Set(l.words.map((w) => nrm(w.text)));
+    return heard0.some((h) => h.start - (pos.bias || 0) < until && toks.has(nrm(h.text)));
+  };
+  const sk = placed.lines.filter((l, i) => {
+    if (i === placed.lines.length - 1 && i > 0 && lastRef && lastRef.ct > dur - 0.8 && lineTokens(l.text).join(' ').toLowerCase() === lastRef.key) return false;
+    // (only with real heard times: made-up ones can't say what was sung before the second line)
+    if (i === 0 && heard0.length >= 3 && placed.lines.length > 1 && firstRef && firstRef.ct < -0.8 && lineTokens(l.text).join(' ').toLowerCase() === firstRef.key && !firstHeard(l, placed.lines[1].start)) return false;
+    return true;
+  });
   // heard times without the transcriber's steady delay: the official words move only for what differs line to line
   // heard line starts all over the place against Shazam's placement (an AI's instant sync spreading the
   // lines over the clip, e2e Gemini mock 2026-12-27: worst late 0.96 s): the LRC's own timing is better
