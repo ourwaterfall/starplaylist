@@ -56,6 +56,10 @@ export interface BatchUploadViewProps {
   /** "Publish audio + timing" for one video. */
   onPublishBundle: (projectId: string) => void | Promise<void>;
   onGoToProjects?: () => void;
+  /** Puts back the lyrics a finished song had before the automatic pin + review. */
+  onUndoReview?: (projectId: string, itemId: string) => void | Promise<void>;
+  /** "Wrong song?": pins the named song's official lyrics onto the finished song. */
+  onCorrectSong?: (projectId: string, itemId: string, title: string, artist: string) => Promise<void>;
 }
 
 const STYLE_OPTIONS = ANIMATION_STYLES.map((s) => ({ id: s.id, label: s.label, bg: s.swatchBg, fg: s.swatchFg }));
@@ -163,6 +167,8 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
   onExportProjects,
   onPublishBundle,
   onGoToProjects,
+  onUndoReview,
+  onCorrectSong,
 }) => {
   const state = useBatchState();
   const q = batchQueue();
@@ -313,7 +319,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
             />
             <Upload className="w-6 h-6 mx-auto text-[var(--accent)]" />
             <div className="text-sm font-semibold mt-1.5">Choose songs or videos</div>
-            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Up to 50 at once · 2 are synced at a time, the rest wait their turn · MP3, WAV, M4A, OGG, FLAC, MP4, MOV, WEBM</div>
+            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Up to 50 at once · {state.settings.concurrency} {state.settings.concurrency === 1 ? 'is' : 'are'} synced at a time, the rest wait their turn · MP3, WAV, M4A, OGG, FLAC, MP4, MOV, WEBM</div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <label className="text-[11px] text-[var(--text-muted)]">
@@ -471,6 +477,8 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
                   onOpenProject={onOpenProject}
                   onStyle={(styleId) => applyStyleChoice(new Map([[it.id, styleId]]))}
                   onPublishBundle={onPublishBundle}
+                  onUndoReview={onUndoReview}
+                  onCorrectSong={onCorrectSong}
                 />
               ))}
             </ul>
@@ -578,7 +586,9 @@ const BatchItemCard: React.FC<{
   onOpenProject: (id: string) => void;
   onStyle: (id: LyricAnimationStyle) => void;
   onPublishBundle: (projectId: string) => void | Promise<void>;
-}> = ({ item: it, index, count, now, maxAttempts, selected, onToggle, expanded, onExpand, project, onOpenProject, onStyle, onPublishBundle }) => {
+  onUndoReview?: BatchUploadViewProps['onUndoReview'];
+  onCorrectSong?: BatchUploadViewProps['onCorrectSong'];
+}> = ({ item: it, index, count, now, maxAttempts, selected, onToggle, expanded, onExpand, project, onOpenProject, onStyle, onPublishBundle, onUndoReview, onCorrectSong }) => {
   const q = batchQueue();
   const running = isRunning(it.status);
   const done = it.status === 'done';
@@ -630,6 +640,7 @@ const BatchItemCard: React.FC<{
             {running && it.progress > 0 ? ` · ${it.progress}%` : ''}
           </div>
           {done && it.quality?.tried?.length ? <SttTriedList tried={it.quality.tried} className="mt-0.5" /> : null}
+          {done && it.projectId && <SongAndReview item={it} onUndoReview={onUndoReview} onCorrectSong={onCorrectSong} />}
           {it.error && it.status !== 'done' && (
             <div className="mt-1 text-[11px] text-[var(--danger)] line-clamp-2" role="alert">
               {it.error}
@@ -714,6 +725,106 @@ const BatchItemCard: React.FC<{
       </div>
       {expanded && !done && <ItemOptions item={it} />}
     </li>
+  );
+};
+
+/**
+ * The identified song (title, artist, how sure, where the lyrics came from) with "Wrong song?" to
+ * name the right one, and the automatic review's note with Undo (2026-12-27).
+ */
+const SongAndReview: React.FC<{
+  item: BatchItem;
+  onUndoReview?: BatchUploadViewProps['onUndoReview'];
+  onCorrectSong?: BatchUploadViewProps['onCorrectSong'];
+}> = ({ item: it, onUndoReview, onCorrectSong }) => {
+  const [fixing, setFixing] = useState(false);
+  const [title, setTitle] = useState(it.song?.title || '');
+  const [artist, setArtist] = useState(it.song?.artist || '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const song = it.song;
+  const pct = song ? Math.round(song.confidence * 100) : 0;
+  const tone = pct >= 80 ? 'text-[var(--success,#3fb950)]' : pct >= 50 ? 'text-[var(--text-secondary)]' : 'text-[var(--warning,#d29922)]';
+  return (
+    <div className="mt-1 space-y-0.5" data-testid="batch-song">
+      <div className="flex items-center gap-1.5 min-w-0 text-[11px]">
+        {song ? (
+          <span className="truncate" title={`Found by ${song.signals.join(', ')}${song.lyricsSource ? ` · lyrics from ${song.lyricsSource}` : ''}`}>
+            <span className="text-[var(--text-muted)]">Song: </span>
+            <span className="text-[var(--text-primary)] font-medium">{song.title}</span>
+            {song.artist ? <span className="text-[var(--text-secondary)]"> · {song.artist}</span> : null}
+            <span className={`ml-1 ${tone}`}>{pct}%</span>
+            {song.lyricsSource ? <span className="text-[var(--text-muted)]"> · lyrics: {song.lyricsSource}</span> : null}
+          </span>
+        ) : (
+          <span className="text-[var(--text-muted)] truncate">Song not identified — lyrics are from the audio</span>
+        )}
+        {onCorrectSong && (
+          <button type="button" className="shrink-0 h-7 px-1.5 rounded text-[11px] text-[var(--accent)] hover:underline" onClick={() => setFixing((v) => !v)} aria-expanded={fixing} data-testid="batch-song-fix">
+            {song ? 'Wrong song?' : 'Name the song'}
+          </button>
+        )}
+      </div>
+      {fixing && onCorrectSong && (
+        <form
+          className="flex flex-wrap items-center gap-1"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!title.trim()) return;
+            setBusy(true);
+            setErr('');
+            try {
+              await onCorrectSong(it.projectId!, it.id, title.trim(), artist.trim());
+              setFixing(false);
+            } catch (x) {
+              setErr(x instanceof Error ? x.message : String(x));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {song?.alternatives?.length ? (
+            <select
+              aria-label="Other matches"
+              className="h-8 max-w-full px-1 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px]"
+              value=""
+              onChange={(e) => {
+                const a = song.alternatives?.[Number(e.target.value)];
+                if (a) {
+                  setTitle(a.title);
+                  setArtist(a.artist);
+                }
+              }}
+            >
+              <option value="">Other matches…</option>
+              {song.alternatives.map((a, k) => (
+                <option key={k} value={k}>
+                  {a.title} · {a.artist} ({Math.round(a.confidence * 100)}%)
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <input aria-label="Song title" placeholder="Song title" value={title} onChange={(e) => setTitle(e.target.value)} className="h-8 w-[120px] flex-1 min-w-[96px] px-1.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px]" />
+          <input aria-label="Artist" placeholder="Artist" value={artist} onChange={(e) => setArtist(e.target.value)} className="h-8 w-[96px] flex-1 min-w-[80px] px-1.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px]" />
+          <button type="submit" disabled={busy || !title.trim()} className="h-8 px-2 rounded-md bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-semibold disabled:opacity-40 inline-flex items-center gap-1">
+            {busy && <Loader2 className="w-3 h-3 animate-spin" />} Pin lyrics
+          </button>
+          {err && <span className="w-full text-[11px] text-[var(--danger)]">{err}</span>}
+        </form>
+      )}
+      {it.review && (
+        <div className="flex items-center gap-1.5 text-[11px] min-w-0" data-testid="batch-review">
+          <span className={`truncate ${it.review.undone ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text-secondary)]'}`} title={it.review.note}>
+            {it.review.note}
+          </span>
+          {onUndoReview && it.review.count > 0 && !it.review.undone && (
+            <button type="button" className="shrink-0 h-7 px-1.5 rounded text-[11px] text-[var(--accent)] hover:underline" onClick={() => void onUndoReview(it.projectId!, it.id)} data-testid="batch-review-undo">
+              Undo
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 };
 

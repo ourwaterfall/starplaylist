@@ -184,7 +184,8 @@ import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
 import { useBatchState } from './components/batch/useBatchQueue';
-import { addFilesToBatch, attachBatchApp, describeSkippedFiles } from './utils/batchImport/browserBatch';
+import { addFilesToBatch, attachBatchApp, batchQueue, describeSkippedFiles } from './utils/batchImport/browserBatch';
+import { loadAutoReview, repinWithSong, saveAutoReview } from './utils/pinStage';
 import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
 import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
 import { exportQueue, makeThumbnail } from './utils/exportQueue/browserQueue';
@@ -3996,6 +3997,42 @@ export default function App() {
     );
   }, []);
 
+  // Batch cards (2026-12-27): Undo the automatic pin + review, or pin the right song's lyrics.
+  const handleUndoReview = useCallback(
+    (projectId: string, itemId: string) => {
+      const saved = loadAutoReview(projectId);
+      if (!saved?.before?.length) {
+        showToast('Nothing to undo for this song on this device');
+        return;
+      }
+      updateProjectsById([projectId], (p) => ({ ...p, lyrics: saved.before }));
+      const it = batchQueue().get(itemId);
+      batchQueue().patchResult(itemId, { review: { count: it?.review?.count ?? saved.count, note: it?.review?.note ?? saved.note, undone: true }, lineCount: saved.before.length });
+      showToast('Auto-review undone');
+    },
+    [showToast, updateProjectsById]
+  );
+
+  const handleCorrectSong = useCallback(
+    async (projectId: string, itemId: string, title: string, artist: string) => {
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!proj) throw new Error('Open the project once, then try again.');
+      const res = await repinWithSong({ fetchFn: (u, i) => guardedFetch(u, i), projectId, current: proj.lyrics, durationSec: proj.durationSec, title, artist, newId: () => createSafeId('ln') });
+      if (!res.song?.pinned) throw new Error(res.reference ? 'Found the lyrics, but they do not match what is sung here.' : 'No lyrics found for that song on the free lyric sites.');
+      updateProjectsById([projectId], (p) => ({ ...p, title: title.slice(0, 160), artist: (artist || p.artist).slice(0, 160), lyrics: res.lines }));
+      saveAutoReview(projectId, { note: res.review.note, count: res.review.count, song: res.song, before: res.before, savedAt: Date.now() });
+      batchQueue().patchResult(itemId, {
+        title,
+        artist: artist || proj.artist,
+        lineCount: res.lines.length,
+        song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, lyricsSource: res.song.lyricsSource, pinned: res.song.pinned },
+        review: { count: res.review.count, note: res.review.note },
+      });
+      showToast(`Pinned the lyrics of “${title}”`);
+    },
+    [showToast, updateProjectsById]
+  );
+
   const handleApplyStylesToProjects = useCallback(
     (choice: Map<string, LyricAnimationStyle>) => {
       updateProjectsById(choice.keys(), (p) => applyStyle(p, choice.get(p.id)!));
@@ -5690,6 +5727,8 @@ export default function App() {
           onExportProjects={handleExportProjects}
           onPublishBundle={handlePublishBundle}
           onGoToProjects={() => goToSection('projects')}
+          onUndoReview={handleUndoReview}
+          onCorrectSong={handleCorrectSong}
         />
       )}
 

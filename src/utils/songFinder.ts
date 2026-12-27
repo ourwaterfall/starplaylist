@@ -1,0 +1,316 @@
+/**
+ * Song finder that tries hard, on free sources only (2026-12-27).
+ *
+ * The user: "make it actually look up the songs and pin the exact lyrics ... the ai agent finds the
+ * actual song and puts in full effort". Live test that day (no Gemini key on the server): the Gemini
+ * song agent failed, and with it the Shazam fingerprint result was thrown away, so 2 of 5 real clips
+ * (Nicki Minaj "Beez In the Trap", Jessie J "Flashlight") came out "Unknown Artist" with misheard
+ * words even though Shazam recognised both.
+ *
+ * This finder runs every free signal side by side and votes:
+ *   - the name the user typed (or corrected on the card): pinned, always wins;
+ *   - the pipeline's own answer (Gemini agent / stream), with its confidence;
+ *   - Shazam (fingerprints made in the browser, matched by the server), which also gives WHERE the
+ *     clip sits in the song and its speed;
+ *   - the heard words searched as lyrics (NetEase lyric search + LRCLIB full-text search);
+ *   - the file name / TikTok caption in the file name.
+ * The leading candidate is then checked against the heard words (how many of them its lyrics
+ * contain); lyrics that do not contain what is sung lower the confidence.
+ *
+ * Network goes through an injected fetch (the app passes the rate-guarded one); everything else is
+ * pure so it can be tested with recorded answers.
+ */
+import { heardCoverage } from './lyricsSources';
+import { parseSyncedLrc, type LrcEntry } from './syncCore';
+
+export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+export type SongSignal = 'user' | 'pipeline' | 'shazam' | 'lyrics-search' | 'lrclib-search' | 'file-name';
+
+export interface SongVote {
+  signal: SongSignal;
+  title: string;
+  artist: string;
+  /** How much this signal is trusted on its own (0..1). */
+  weight: number;
+  /** Shazam: song time at the clip's first sample, and the clip's speed vs the release. */
+  songSecAtClipStart?: number;
+  speed?: number;
+  durationSec?: number;
+}
+
+export interface ReferenceLyrics {
+  source: string;
+  title: string;
+  artist: string;
+  /** Synced entries (song time), when the source had timestamps. */
+  entries: LrcEntry[] | null;
+  /** Plain text lines (always set when lyrics were found). */
+  plain: string[];
+  /** Share of the heard words these lyrics contain, in order (0..1); null when nothing was heard. */
+  coverage: number | null;
+}
+
+export interface FoundSong {
+  title: string;
+  artist: string;
+  /** 0..1 */
+  confidence: number;
+  /** The signals that agreed on this song. */
+  signals: SongSignal[];
+  songSecAtClipStart?: number;
+  speed?: number;
+  /** Other songs that got votes (for the "wrong song?" picker). */
+  alternatives: Array<{ title: string; artist: string; confidence: number }>;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Pure helpers                                                                                 */
+/* ------------------------------------------------------------------------------------------ */
+
+const EDIT_TAG_RE = /\s*[([][^)\]]*(feat\.?|ft\.?|with|remix|sped up|slowed|from|version|remaster|edit|live)[^)\]]*[)\]]/gi;
+
+/** Comparable song key: base title (no "(feat. …)", "[Remix …]", "- From …") + first artist word. */
+export function songKey(title: string, artist: string): string {
+  const t = String(title || '')
+    .replace(EDIT_TAG_RE, ' ')
+    .replace(/\s+-\s+.*$/, ' ')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00c0-\uffff]+/g, '');
+  const a = String(artist || '')
+    .toLowerCase()
+    .split(/,|&| and | x | feat\.?| ft\.?/)[0]
+    .replace(/[^a-z0-9\u00c0-\uffff]+/g, '');
+  return `${t}|${a}`;
+}
+
+/** A title made of digits / hex ids ("1000032475 04c54b123d8f") is a file id, not a song name. */
+export function looksLikeFileId(s: string): boolean {
+  const t = String(s || '').trim();
+  if (!t) return true;
+  const letters = t.replace(/[^a-z]/gi, '');
+  if (/^[0-9a-f\s_-]+$/i.test(t) && /\d/.test(t)) return true;
+  return letters.length < 2 || /^(snaptik|ssstik|tiktok|video|audio|recording|vid|img)[\s_-]*\d*/i.test(t) && letters.length < 12;
+}
+
+/** Combine votes: independent signals add up (1 - Π(1 - w)); the user's own name always wins. */
+export function voteSongs(votes: ReadonlyArray<SongVote>): FoundSong | null {
+  const groups = new Map<string, SongVote[]>();
+  for (const v of votes) {
+    if (!v.title || looksLikeFileId(v.title)) continue;
+    const k = songKey(v.title, v.artist);
+    groups.set(k, [...(groups.get(k) || []), v]);
+  }
+  if (!groups.size) return null;
+  const scored = [...groups.values()].map((vs) => {
+    const bySignal = new Map<SongSignal, number>();
+    for (const v of vs) bySignal.set(v.signal, Math.max(bySignal.get(v.signal) || 0, Math.max(0, Math.min(1, v.weight))));
+    let miss = 1;
+    for (const w of bySignal.values()) miss *= 1 - w;
+    const user = vs.find((v) => v.signal === 'user');
+    const conf = user ? 1 : 1 - miss;
+    // the display name: the user's, else Shazam's (official spelling), else the most trusted vote
+    const named = user || vs.find((v) => v.signal === 'shazam') || vs.slice().sort((a, b) => b.weight - a.weight)[0];
+    const sz = vs.find((v) => v.signal === 'shazam' && Number.isFinite(v.songSecAtClipStart));
+    return {
+      title: named.title,
+      artist: named.artist || vs.find((v) => v.artist)?.artist || '',
+      confidence: Math.round(conf * 1000) / 1000,
+      signals: [...bySignal.keys()],
+      ...(sz ? { songSecAtClipStart: sz.songSecAtClipStart, speed: sz.speed } : {}),
+      user: Boolean(user),
+    };
+  });
+  scored.sort((a, b) => Number(b.user) - Number(a.user) || b.confidence - a.confidence);
+  const [best, ...rest] = scored;
+  const { user: _u, ...out } = best;
+  return { ...out, alternatives: rest.slice(0, 4).map((r) => ({ title: r.title, artist: r.artist, confidence: r.confidence })) };
+}
+
+/** Adjust the confidence by how much of what is sung the song's lyrics contain. */
+export function confidenceWithLyrics(found: FoundSong, coverage: number | null, heardWords: number): number {
+  if (coverage == null || heardWords < 6) return found.confidence;
+  if (found.signals.includes('user')) return found.confidence;
+  // strong lyric match confirms; a weak one (another song / version / misheard) lowers it
+  if (coverage >= 0.6) return Math.min(1, found.confidence + (1 - found.confidence) * 0.6);
+  if (coverage >= 0.35) return found.confidence;
+  return found.confidence * (found.signals.includes('shazam') ? 0.85 : 0.5);
+}
+
+/** Plain text lines of a lyrics body (section headers / tags / blank lines removed). */
+export function plainLyricLines(text: string): string[] {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*\[[^\]]*\]\s*/g, '').trim())
+    .filter((l) => l && !/^\(?(verse|chorus|hook|bridge|intro|outro|pre-chorus|refrain)[^)]*\)?:?$/i.test(l));
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Network (through the injected, rate-guarded fetch)                                          */
+/* ------------------------------------------------------------------------------------------ */
+
+async function getJson(f: FetchLike, url: string, init?: RequestInit, timeoutMs = 12_000, signal?: AbortSignal): Promise<unknown> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onAbort = () => ctrl.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const r = await f(url, { ...init, signal: ctrl.signal });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+const q = encodeURIComponent;
+
+export interface FindSongInput {
+  fetchFn: FetchLike;
+  /** Heard words in order (any model). */
+  heardText: string;
+  fileName?: string;
+  titleHint?: string;
+  artistHint?: string;
+  durationSec: number;
+  /** Shazam fingerprints made from the decoded audio (providerClient.shazamSamplesFromAudioBuffer). */
+  shazamSamples?: unknown[];
+  /** A Shazam answer the pipeline already has (skips asking again). */
+  shazam?: { title: string; artist: string; songSecAtClipStart?: number; speed?: number } | null;
+  /** The pipeline's own answer. */
+  pipeline?: { title: string; artist: string; confidence: number } | null;
+  /** File-name parser (songSearch.parseSongHintFromFileName); injected to keep this module light. */
+  parseFileName?: (name: string) => { title: string; artist: string };
+  signal?: AbortSignal;
+  onStage?: (label: string) => void;
+}
+
+/** First words worth searching as lyrics (no "oh / yeah" fillers), at most `n`. */
+export function lyricSnippet(heard: string, n = 9): string {
+  const words = String(heard || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9'\u00c0-\uffff\s]+/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !/^(oh|ooh|ah|yeah|uh|mm|la|na|hey|yo)$/.test(w));
+  // the middle of a clip is usually sung clearest
+  const from = words.length > n + 4 ? Math.floor((words.length - n) / 3) : 0;
+  return words.slice(from, from + n).join(' ');
+}
+
+export async function findSong(p: FindSongInput): Promise<{ found: FoundSong | null; votes: SongVote[]; tried: string[] }> {
+  const f = p.fetchFn;
+  const votes: SongVote[] = [];
+  const tried: string[] = [];
+  if (p.titleHint?.trim() && !looksLikeFileId(p.titleHint)) votes.push({ signal: 'user', title: p.titleHint.trim(), artist: (p.artistHint || '').trim(), weight: 1 });
+  if (p.pipeline?.title && !looksLikeFileId(p.pipeline.title)) votes.push({ signal: 'pipeline', title: p.pipeline.title, artist: p.pipeline.artist, weight: Math.max(0.2, Math.min(0.9, p.pipeline.confidence)) });
+  const jobs: Array<Promise<void>> = [];
+  // Shazam
+  if (p.shazam?.title) {
+    votes.push({ signal: 'shazam', title: p.shazam.title, artist: p.shazam.artist, weight: 0.85, songSecAtClipStart: p.shazam.songSecAtClipStart, speed: p.shazam.speed });
+  } else if (p.shazamSamples?.length) {
+    tried.push('Shazam');
+    jobs.push(
+      (async () => {
+        const j = (await getJson(f, '/api/providers/shazam', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ samples: p.shazamSamples!.slice(0, 6) }) }, 30_000, p.signal)) as {
+          match?: { title?: string; artist?: string; speed?: number } | null;
+          offsetSec?: number;
+          sample?: { atSec: number; speed: number };
+        } | null;
+        if (j?.match?.title) {
+          const speed = j.match.speed || 1;
+          const at = Number.isFinite(j.offsetSec) && j.sample ? Number(((j.offsetSec as number) - j.sample.atSec * speed).toFixed(3)) : undefined;
+          votes.push({ signal: 'shazam', title: j.match.title, artist: j.match.artist || '', weight: 0.85, songSecAtClipStart: at, speed });
+        }
+      })()
+    );
+  }
+  // heard words as lyrics: NetEase lyric search (+ name sources) through the server, and LRCLIB full text
+  const snippet = lyricSnippet(p.heardText);
+  if (snippet.split(' ').length >= 4) {
+    tried.push('Lyric search');
+    jobs.push(
+      (async () => {
+        const j = (await getJson(f, `/api/free-lyrics/search?heard=${q(p.heardText.slice(0, 600))}&duration=${Math.round(p.durationSec)}`, undefined, 15_000, p.signal)) as { hits?: Array<{ hit: { title: string; artist: string; durationSec?: number }; score: number; coverage?: number }> } | null;
+        const top = j?.hits?.[0];
+        if (top?.hit?.title) votes.push({ signal: 'lyrics-search', title: top.hit.title, artist: top.hit.artist, weight: top.coverage != null ? Math.min(0.75, top.coverage) : 0.35 });
+      })()
+    );
+    tried.push('LRCLIB search');
+    jobs.push(
+      (async () => {
+        const j = (await getJson(f, `/api/providers/lrclib/search?q=${q(snippet)}`, undefined, 12_000, p.signal)) as { tracks?: Array<{ trackName: string; artistName: string; plainLyrics?: string | null; duration?: number }> } | null;
+        let best: { t: { trackName: string; artistName: string }; cov: number } | null = null;
+        for (const t of (j?.tracks || []).slice(0, 8)) {
+          const cov = t.plainLyrics ? heardCoverage(p.heardText, t.plainLyrics) : 0;
+          if (!best || cov > best.cov) best = { t, cov };
+        }
+        if (best && best.cov >= 0.3) votes.push({ signal: 'lrclib-search', title: best.t.trackName, artist: best.t.artistName, weight: Math.min(0.7, best.cov * 0.9) });
+      })()
+    );
+  }
+  // file name / TikTok caption
+  if (p.fileName && p.parseFileName) {
+    const h = p.parseFileName(p.fileName);
+    if (h.title && !looksLikeFileId(h.title)) votes.push({ signal: 'file-name', title: h.title, artist: h.artist, weight: h.artist ? 0.45 : 0.25 });
+  }
+  p.onStage?.('Looking the song up (Shazam, lyric search, LRCLIB)…');
+  await Promise.all(jobs.map((j) => j.catch(() => undefined)));
+  return { found: voteSongs(votes), votes, tried };
+}
+
+/**
+ * The song's lyrics from every free source that answers (LRCLIB synced / plain, NetEase, Kugou, QQ,
+ * lyrics.ovh, Genius when the server can reach it), the version containing the most of what is
+ * sung first; synced lyrics are preferred when they match as well.
+ */
+export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: string; artist: string; durationSec?: number; heardText?: string; signal?: AbortSignal }): Promise<{ best: ReferenceLyrics | null; all: ReferenceLyrics[]; tried: string[] }> {
+  const f = p.fetchFn;
+  const all: ReferenceLyrics[] = [];
+  const tried: string[] = ['LRCLIB', 'NetEase / Kugou / QQ / lyrics.ovh', 'Genius'];
+  const heard = String(p.heardText || '');
+  const add = (source: string, title: string, artist: string, synced: string | null | undefined, plain: string | null | undefined) => {
+    const entries = synced ? parseSyncedLrc(synced).filter((e) => Number.isFinite(e.time)) : null;
+    const lines = plain ? plainLyricLines(plain) : entries ? entries.map((e) => e.text).filter(Boolean) : [];
+    if (lines.length < 2) return;
+    const text = lines.join('\n');
+    all.push({ source, title, artist, entries: entries && entries.some((e) => e.text) ? entries : null, plain: lines, coverage: heard.trim() ? heardCoverage(heard, text) : null });
+  };
+  const base = p.title.replace(EDIT_TAG_RE, ' ').replace(/\s+-\s+.*$/, '').replace(/\s+/g, ' ').trim();
+  const artist0 = p.artist.split(/,|&| feat\.?| ft\.?| x /i)[0].trim();
+  await Promise.all([
+    (async () => {
+      for (const t of [p.title, base]) {
+        const j = (await getJson(f, `/api/providers/lrclib/get?track_name=${q(t)}&artist_name=${q(artist0)}${p.durationSec && p.durationSec > 60 ? `&duration=${Math.round(p.durationSec)}` : ''}`, undefined, 12_000, p.signal)) as { track?: { trackName: string; artistName: string; syncedLyrics?: string | null; plainLyrics?: string | null } | null } | null;
+        if (j?.track) {
+          add('LRCLIB', j.track.trackName, j.track.artistName, j.track.syncedLyrics, j.track.plainLyrics);
+          return;
+        }
+        if (t === base) break;
+      }
+      const s = (await getJson(f, `/api/providers/lrclib/search?track_name=${q(base)}&artist_name=${q(artist0)}`, undefined, 12_000, p.signal)) as { tracks?: Array<{ trackName: string; artistName: string; syncedLyrics?: string | null; plainLyrics?: string | null }> } | null;
+      const t = (s?.tracks || []).find((x) => x.syncedLyrics) || s?.tracks?.[0];
+      if (t) add('LRCLIB', t.trackName, t.artistName, t.syncedLyrics, t.plainLyrics);
+    })(),
+    (async () => {
+      const j = (await getJson(f, `/api/free-lyrics/search?title=${q(base)}&artist=${q(artist0)}${heard ? `&heard=${q(heard.slice(0, 600))}` : ''}`, undefined, 15_000, p.signal)) as { lyrics?: Array<{ source: string; title: string; artist: string; synced: string | null; plain: string | null }> } | null;
+      for (const l of (j?.lyrics || []).slice(0, 6)) {
+        if (songKey(l.title, l.artist) !== songKey(base, artist0) && songKey(l.title, '') !== songKey(base, '')) continue;
+        add(l.source, l.title, l.artist, l.synced, l.plain);
+      }
+    })(),
+    (async () => {
+      const s = (await getJson(f, `/api/providers/genius/search?q=${q(`${base} ${artist0}`)}`, undefined, 10_000, p.signal)) as { hits?: Array<{ title: string; artist: string; url: string }> } | null;
+      const hit = (s?.hits || []).find((h) => songKey(h.title, h.artist) === songKey(base, artist0)) || null;
+      if (!hit) return;
+      const l = (await getJson(f, `/api/providers/genius/lyrics?url=${q(hit.url)}`, undefined, 15_000, p.signal)) as { lyrics?: string; text?: string } | null;
+      const text = l?.lyrics || l?.text;
+      if (text) add('Genius', hit.title, hit.artist, null, text);
+    })(),
+  ].map((j) => j.catch(() => undefined)));
+  const score = (r: ReferenceLyrics) => (r.coverage ?? 0.5) + (r.entries ? 0.08 : 0) + (r.source === 'LRCLIB' ? 0.02 : 0);
+  all.sort((a, b) => score(b) - score(a));
+  return { best: all[0] || null, all, tried };
+}

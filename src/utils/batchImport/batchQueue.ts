@@ -57,6 +57,8 @@ export interface RunOutput {
   /** Set when a fallback made the lyrics (badge on the item). */
   quality?: BatchItem['quality'];
   provider?: string;
+  song?: BatchItem['song'];
+  review?: BatchItem['review'];
 }
 
 /** Does the work for one item: the file in, a saved project out. Throws on failure. */
@@ -301,6 +303,12 @@ export class BatchQueue {
   }
 
   /** Changes what the user chose for an item (hints, lyrics, effort, style). */
+  /** A finished song's card after a change made to its project (review undone, song corrected). */
+  patchResult(id: string, patch: Partial<Pick<BatchItem, 'song' | 'review' | 'title' | 'artist' | 'lineCount' | 'wordCount'>>): void {
+    if (!this.get(id)) return;
+    this.update(id, patch);
+  }
+
   updateOptions(id: string, patch: Partial<BatchItemOptions>): void {
     const it = this.get(id);
     if (!it) return;
@@ -515,6 +523,8 @@ export class BatchQueue {
           wordCount: out.wordCount,
           quality: out.quality,
           provider: out.provider,
+          song: out.song,
+          review: out.review,
           durationSec: out.durationSec ?? this.get(item.id)?.durationSec,
           finishedAt: this.now(),
         });
