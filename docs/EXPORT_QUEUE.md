@@ -35,6 +35,19 @@ you keep using Cadence.
   by content (ten variants of one song store it once). Later edits, project switches or deleted
   photos do not change queued jobs. (ourplaylist / thunderclouds clip libraries and GIF backgrounds
   are still read from the asset store by id when the job renders.)
+- **Song files stay reachable until the export finishes** (fix, Dec 27 2026): the queue's store keeps
+  every input file in memory for the session as well as in IndexedDB, so a store that is refused,
+  full or slow (AI Studio's cross-site preview frame, private mode, a busy phone) never loses a song
+  mid-session. A save that hangs makes the store sit out for 60 s instead of for the rest of the
+  session (before, one slow save made every later read of an already-saved song come back empty:
+  "The song file for this export is missing", and Retry failed the same way). Songs the store refuses
+  also get a short-lived server copy (`/api/export-media`, `src/server/exportMediaStash.ts`, 6 h,
+  checked against the file's fingerprint) that a reloaded page reads back. If the queue's copy is gone
+  anyway, rendering and Retry look the song up again: this visit's copy (`src/utils/sessionMedia.ts`,
+  filled by every `saveLocalMediaBlob`, so batch songs whose upload was deleted are covered), the
+  project's local copy, then its cloud copy. The queue's note says which case it is (refused / full /
+  slow) and, inside a frame, offers "Open in its own tab". Settings and the queue show the app build
+  (short commit + build time). Reproduce with `vite --mode harness` and `?harness=export-missing&storage=stall`.
 - **Rendering**: the same `exportLyricVideo` pipeline as before (renderLyricFrame → WebCodecs H.264
   → mediabunny MP4, realtime MediaRecorder fallback) on its own offscreen canvas, never the visible
   preview, so preview == export. One job at a time (phones have one or two hardware encoder sessions

@@ -11,7 +11,7 @@
  * storage=blocked indexedDB.open throws SecurityError (set up by the test's init script, like a
  *                 cross-site iframe with storage access denied).
  * storage=stall   IndexedDB works, then after the first video is done saves to the queue's `jobs`
- *                 store commit slowly for ~30 s (a busy phone: a big video write, a compaction), so
+ *                 store commit slowly for ~60 s (a busy phone: a big video write, a compaction), so
  *                 one small save takes longer than the queue's 8 s limit.
  *
  * Result on window.exportMissing.
@@ -113,8 +113,8 @@ async function run() {
     const jobs = qq.manager.getState().jobs.filter((j) => ids.includes(j.id));
     if (mode === 'stall' && !stalled && jobs.some((j) => j.status === 'done')) {
       stalled = true;
-      log('first video done: saves to the jobs store now commit slowly for 30 s');
-      void slowJobSaves(30_000).then(() => log('jobs store fast again'));
+      log('first video done: saves to the jobs store now commit slowly for 60 s');
+      void slowJobSaves(60_000).then(() => log('jobs store fast again'));
     }
     if (jobs.every((j) => j.status === 'done' || j.status === 'failed' || j.status === 'cancelled')) break;
     if (performance.now() - t0 > 240_000) {

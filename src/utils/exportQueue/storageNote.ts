@@ -6,7 +6,7 @@ import type { StorageTrouble } from './queueStore';
 
 export interface StorageNote {
   text: string;
-  /** Offer "Open in its own tab" (only inside another site's frame, e.g. AI Studio's preview). */
+  /** Offer the app's link to open in its own tab (only inside another site's frame, e.g. AI Studio's preview). */
   offerOwnTab: boolean;
 }
 
@@ -26,7 +26,7 @@ export function storageNoteFor(kind: StorageTrouble | null, embedded: boolean): 
   }
   return embedded
     ? {
-        text: "This preview can't save files on your device (the browser limits storage inside AI Studio's frame). Exports still work while this page stays open, and songs also get a backup copy on the server. To keep the queue after closing the page, open ourstarplaylist in its own tab.",
+        text: "This preview can't save files on your device (the browser limits storage inside AI Studio's frame). Exports still work while this page stays open, and songs are also backed up on the server when possible. To keep the queue after closing the page, open ourstarplaylist in its own Chrome tab.",
         offerOwnTab: true,
       }
     : {

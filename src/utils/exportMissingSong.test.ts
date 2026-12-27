@@ -182,7 +182,7 @@ test('the queue note is accurate and calm, and offers its own tab only inside a 
   const framed = storageNoteFor('refused', true)!;
   assert.ok(framed.offerOwnTab);
   assert.match(framed.text, /Exports still work/);
-  assert.match(framed.text, /own tab/);
+  assert.match(framed.text, /own Chrome tab/);
   assert.equal(storageNoteFor('refused', false)!.offerOwnTab, false);
   assert.match(storageNoteFor('full', true)!.text, /full/);
   assert.doesNotMatch(storageNoteFor('full', true)!.text, /private/);

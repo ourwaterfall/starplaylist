@@ -4,7 +4,7 @@
  * as soon as ourstarplaylist opens.
  */
 import React, { useEffect, useMemo, useRef } from 'react';
-import { AlertCircle, Bell, CheckCircle2, Download, ExternalLink, Info, ListVideo, Share2, X } from 'lucide-react';
+import { AlertCircle, Bell, CheckCircle2, Download, Info, Link2, ListVideo, Share2, X } from 'lucide-react';
 import { exportQueue } from '../../utils/exportQueue/browserQueue';
 import { formatEta, isActiveStatus, isFinishedStatus, sortJobs, summarize } from '../../utils/exportQueue/queueModel';
 import { ExportJobCard } from './ExportJobCard';
@@ -33,11 +33,15 @@ export const ExportQueueHost: React.FC = () => {
   }, [q]);
 
   const storageNote = ui.memoryOnly ? storageNoteFor(ui.storageTrouble ?? 'refused', ui.embedded) : null;
-  const openOwnTab = () => {
+  // The export panel never opens tabs itself (the AI Studio frame strands them), so this copies the
+  // app's own address to paste into a new Chrome tab, or shows it when copying is not allowed.
+  const [appLink, setAppLink] = React.useState<'idle' | 'copied' | 'show'>('idle');
+  const copyAppLink = async () => {
     try {
-      window.open(window.location.href, '_blank', 'noopener');
+      await navigator.clipboard.writeText(window.location.href);
+      setAppLink('copied');
     } catch {
-      /* the frame may not allow pop-ups */
+      setAppLink('show');
     }
   };
 
@@ -179,12 +183,14 @@ export const ExportQueueHost: React.FC = () => {
                   <span className="min-w-0">
                     {storageNote.text}
                     {storageNote.offerOwnTab && (
-                      <>
-                        {' '}
-                        <button type="button" onClick={openOwnTab} className="inline-flex items-center gap-1 font-medium text-[var(--accent)] underline-offset-2 hover:underline">
-                          Open in its own tab <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                      <span className="block mt-1.5">
+                        <button type="button" onClick={() => void copyAppLink()} className="inline-flex items-center gap-1 font-medium text-[var(--accent)] underline-offset-2 hover:underline">
+                          <Link2 className="w-3 h-3" aria-hidden="true" /> {appLink === 'copied' ? 'Link copied: paste it into a new Chrome tab' : 'Copy the app link'}
                         </button>
-                      </>
+                        {appLink === 'show' && (
+                          <input readOnly aria-label="App link" value={window.location.href} onFocus={(e) => e.currentTarget.select()} className="ui-field !h-8 mt-1.5 w-full text-[11px] font-mono" />
+                        )}
+                      </span>
                     )}
                   </span>
                 </div>
