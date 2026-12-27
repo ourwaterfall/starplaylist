@@ -127,8 +127,16 @@ export function voteSongs(votes: ReadonlyArray<SongVote>): FoundSong | null {
   });
   // a sure Shazam fingerprint match beats name / lyric-search votes (they can't tell a cover with the same
   // lyrics from the original: e2e run 2026-12-27, Rihanna's "Diamonds" lost to a "Diamond" cover at 0.96)
-  const sureShazam = (r: (typeof scored)[number]) => (r.signals.includes('shazam') && r.confidence >= 0.8 ? 1 : 0);
-  scored.sort((a, b) => Number(b.user) - Number(a.user) || sureShazam(b) - sureShazam(a) || b.confidence - a.confidence);
+  // Only for a same-named song (a cover / version): a Shazam match with another title is often a
+  // remix or sample of the clip's song (e2e: Beauty And A Beat clip -> Shazam "Fallin In Love" remix).
+  scored.sort((a, b) => Number(b.user) - Number(a.user) || b.confidence - a.confidence);
+  const sz = scored.find((r) => r.signals.includes('shazam') && r.confidence >= 0.8);
+  if (sz && !scored[0].user && scored[0] !== sz && !scored[0].signals.includes('shazam')) {
+    const stems = (t: string) => new Set(String(t).toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2).map((w) => w.replace(/s$/, '')));
+    const a = stems(sz.title);
+    const b = stems(scored[0].title);
+    if ([...b].some((w) => a.has(w))) scored.splice(scored.indexOf(sz), 1), scored.unshift(sz);
+  }
   const [best, ...rest] = scored;
   const { user: _u, ...out } = best;
   return { ...out, alternatives: rest.slice(0, 4).map((r) => ({ title: r.title, artist: r.artist, confidence: r.confidence })) };

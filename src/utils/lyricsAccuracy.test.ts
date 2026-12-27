@@ -406,3 +406,12 @@ test('song finder: a sure Shazam match beats a cover found by name + lyric searc
   const u = voteSongs([{ title: 'Diamond', artist: 'Florian Cassiede', signal: 'user', weight: 1 }, { title: 'Diamonds', artist: 'Rihanna', signal: 'shazam', weight: 0.9 }])!;
   assert.equal(u.artist, 'Florian Cassiede', 'the user still wins');
 });
+
+test('song finder: a Shazam match with another title (a remix / sample) does not beat name + lyric votes', () => {
+  const r = voteSongs([
+    { title: 'Beauty And A Beat', artist: 'Justin Bieber, Nicki Minaj', signal: 'pipeline', weight: 0.9 },
+    { title: 'Beauty And A Beat', artist: 'Justin Bieber, Nicki Minaj', signal: 'lyrics-search', weight: 0.6 },
+    { title: 'Fallin In Love', artist: 'Silvester Corben Music Remix 2024.', signal: 'shazam', weight: 0.85 },
+  ])!;
+  assert.equal(r.title, 'Beauty And A Beat');
+});
