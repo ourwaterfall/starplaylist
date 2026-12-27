@@ -4,10 +4,12 @@
  * as soon as ourstarplaylist opens.
  */
 import React, { useEffect, useMemo, useRef } from 'react';
-import { AlertCircle, Bell, CheckCircle2, Download, Info, ListVideo, Share2, X } from 'lucide-react';
+import { AlertCircle, Bell, CheckCircle2, Download, ExternalLink, Info, ListVideo, Share2, X } from 'lucide-react';
 import { exportQueue } from '../../utils/exportQueue/browserQueue';
 import { formatEta, isActiveStatus, isFinishedStatus, sortJobs, summarize } from '../../utils/exportQueue/queueModel';
 import { ExportJobCard } from './ExportJobCard';
+import { storageNoteFor } from '../../utils/exportQueue/storageNote';
+import { BuildBadge } from '../BuildBadge';
 import { useQueueState, useQueueUi } from './useExportQueue';
 
 const Toggle: React.FC<{ id: string; label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }> = ({ id, label, hint, checked, onChange }) => (
@@ -29,6 +31,15 @@ export const ExportQueueHost: React.FC = () => {
   useEffect(() => {
     q.start();
   }, [q]);
+
+  const storageNote = ui.memoryOnly ? storageNoteFor(ui.storageTrouble ?? 'refused', ui.embedded) : null;
+  const openOwnTab = () => {
+    try {
+      window.open(window.location.href, '_blank', 'noopener');
+    } catch {
+      /* the frame may not allow pop-ups */
+    }
+  };
 
   // Back button / Escape closes the drawer.
   useEffect(() => {
@@ -162,9 +173,20 @@ export const ExportQueueHost: React.FC = () => {
                   ourstarplaylist is open in another tab, and that tab is doing the rendering. Progress shows here too.
                 </div>
               )}
-              {ui.memoryOnly && (
-                <div className="p-2.5 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-[11px] text-[var(--danger)]">
-                  This browser is not letting ourstarplaylist save the queue (private mode?), so it is lost if the page closes.
+              {storageNote && (
+                <div data-testid="export-storage-note" className="p-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] text-[var(--text-secondary)] leading-relaxed flex items-start gap-2">
+                  <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--warning)]" aria-hidden="true" />
+                  <span className="min-w-0">
+                    {storageNote.text}
+                    {storageNote.offerOwnTab && (
+                      <>
+                        {' '}
+                        <button type="button" onClick={openOwnTab} className="inline-flex items-center gap-1 font-medium text-[var(--accent)] underline-offset-2 hover:underline">
+                          Open in its own tab <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+                  </span>
                 </div>
               )}
 
@@ -215,6 +237,9 @@ export const ExportQueueHost: React.FC = () => {
 
               <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
                 Exports keep going while you edit, switch projects or leave the Export screen. Keep ourstarplaylist open for the fastest exports; if you close it or the phone puts the tab to sleep, the browser pauses the work, and unfinished exports resume (from the start of that video) when you come back. Finished videos stay here until you remove them.
+              </p>
+              <p className="text-[10px] text-[var(--text-muted)] flex items-center gap-1.5">
+                App version <BuildBadge />
               </p>
             </div>
 

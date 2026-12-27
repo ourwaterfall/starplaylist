@@ -331,6 +331,11 @@ export class ExportQueueManager {
     void this.persist([getJob(next, id)!]);
   }
 
+  /** Puts a recovered input file back under its key (a song found again after the queue lost it). */
+  async restoreInput(key: string, blob: Blob): Promise<void> {
+    await this.storage.putBlob(key, blob).catch((e) => this.hooks.log?.('could not keep the recovered file', e));
+  }
+
   /** The finished video (read from disk-backed storage; never kept in the page's memory). */
   async getOutput(id: string): Promise<Blob | null> {
     const mem = this.memOutputs.get(id);

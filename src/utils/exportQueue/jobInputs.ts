@@ -15,6 +15,8 @@ import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from '
 import { riri3Settings } from '../riri3Style';
 import { switchProjectStyle } from '../styleSettings';
 import { loadLocalMediaBlob, saveLocalMediaBlob } from '../audioStore';
+import { sessionMedia } from '../sessionMedia';
+import { blobFingerprint } from './queueStore';
 import { fetchPublicMediaBlob } from '../../firebase';
 import type { ExportJob } from './queueModel';
 import type { EnqueueItem } from './queueManager';
@@ -145,11 +147,54 @@ export interface JobRenderInputs {
   dispose(): void;
 }
 
+export const SONG_MISSING_ERROR =
+  "This export's song file could not be found on this device any more. Open the song's project once (so its song loads) and tap Retry.";
+
+/**
+ * Finds a queued job's song again when the queue's own copy is gone (storage refused or lost it, a
+ * reload in a frame without storage): the song kept for this visit, the project's local copy, then
+ * its cloud copy. The one with the same content wins; otherwise the project's current song is used,
+ * which is exactly what "remove it and add it to the queue again" would have queued.
+ */
+export async function recoverSongBlob(
+  snapshot: Pick<LyricProject, 'id' | 'mediaId'>,
+  key: string,
+  sources: {
+    session?: (projectId: string, mediaId?: string) => Blob | null;
+    local?: (projectId: string, mediaId?: string) => Promise<Blob | null>;
+    cloud?: (mediaId: string) => Promise<Blob | null>;
+    fingerprint?: (blob: Blob) => Promise<string>;
+  } = {}
+): Promise<Blob | null> {
+  const session = sources.session ?? sessionMedia;
+  const local = sources.local ?? (async (id: string, mediaId?: string) => (await loadLocalMediaBlob(id, mediaId).catch(() => null))?.blob ?? null);
+  const cloud = sources.cloud ?? (async (mediaId: string) => (await fetchPublicMediaBlob(mediaId).catch(() => null))?.blob ?? null);
+  const fingerprint = sources.fingerprint ?? ((b: Blob) => blobFingerprint(b));
+  const mediaId = snapshot.mediaId || undefined;
+  const found: Blob[] = [];
+  const consider = async (b: Blob | null | undefined): Promise<Blob | null> => {
+    if (!b || b.size === 0) return null;
+    found.push(b);
+    return (await fingerprint(b).catch(() => '')) === key ? b : null;
+  };
+  const exact =
+    (await consider(session(snapshot.id, mediaId))) ??
+    (await consider(await local(snapshot.id, mediaId))) ??
+    (mediaId ? await consider(await cloud(mediaId)) : null);
+  return exact ?? found[0] ?? null;
+}
+
 /** Rebuilds the renderer inputs from the queue's own copies (falls back to the asset store). */
-export async function loadJobInputs(job: ExportJob, getBlob: (key: string) => Promise<Blob | null>, signal: AbortSignal): Promise<JobRenderInputs> {
+export async function loadJobInputs(
+  job: ExportJob,
+  getBlob: (key: string) => Promise<Blob | null>,
+  signal: AbortSignal,
+  recoverSong?: (job: ExportJob) => Promise<Blob | null>
+): Promise<JobRenderInputs> {
   const style = job.snapshot.style;
-  const mediaBlob = job.inputs.mediaKey ? await getBlob(job.inputs.mediaKey) : null;
-  if (job.inputs.mediaKey && !mediaBlob) throw new Error('The song file for this export is missing. Remove it and add it to the queue again.');
+  let mediaBlob = job.inputs.mediaKey ? await getBlob(job.inputs.mediaKey) : null;
+  if (job.inputs.mediaKey && !mediaBlob && recoverSong) mediaBlob = await recoverSong(job).catch(() => null);
+  if (job.inputs.mediaKey && !mediaBlob) throw new Error(SONG_MISSING_ERROR);
 
   let backdropVideoBlob: Blob | null = null;
   const moving = movingBgOf(style);

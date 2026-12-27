@@ -23,6 +23,7 @@ import { createPool } from './src/server/presetDb.ts';
 import { createPresetRoutes } from './src/server/presetRoutes.ts';
 import { createProjectRoutes } from './src/server/projectRoutes.ts';
 import { createExportFileRoutes } from './src/server/exportFiles.ts';
+import { createExportMediaStash } from './src/server/exportMediaStash.ts';
 import { clearGzipCache, distBuilderFor, isDistFresh, mountGzipStaticDist } from './src/server/staticServe.ts';
 import { hasDist } from './src/server/distBuild.ts';
 import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
@@ -1866,6 +1867,12 @@ const exportFileRoutes = createExportFileRoutes({
   verifyUser: adminApp ? (req) => verifyBearerUser(req, false) : undefined,
 });
 app.use(exportFileRoutes.router);
+
+// ---- Backup copy of queued exports' songs, for browsers that will not keep them (AI Studio's frame)
+const exportMediaStash = createExportMediaStash({
+  verifyUser: adminApp ? (req) => verifyBearerUser(req, false) : undefined,
+});
+app.use(exportMediaStash.router);
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY), db: presetRoutes.status() });
