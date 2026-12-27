@@ -49,11 +49,16 @@ test('new project: Line sweep and Text spacing on; an old save: off (keeps its l
   assert.match(rowOf(old, 'spacing'), /data-on="0"/);
 });
 
-test('settings: essentials + a closed Advanced group; Random font lists its faces as checkboxes', () => {
+test('settings: essentials + a closed Advanced group; Random font lists its 50 faces as checkboxes', () => {
   const html = render({ v: 20, fontRandOn: true, fontRandList: ['italianno', 'allura'] });
   for (const id of ['sweep', 'spacing', 'font', 'fade']) assert.ok(html.includes(`data-testid="op2-${id}-advanced"`), `${id} advanced`);
   assert.ok(html.includes('aria-label="Sweep on"') && html.includes('aria-label="How often (every N)"'));
-  const list = /data-testid="op2-font-list"[\s\S]*?<\/div>/.exec(html)?.[0] ?? '';
+  // v21: a searchable list of 50 faces grouped Script / Serif italic / Display, a count, Select all / None, Only this
+  const list = /data-testid="op2-font-list"[\s\S]*?Pick from the selected faces/.exec(html)?.[0] ?? '';
+  assert.ok(html.includes('aria-label="Search fonts"'));
+  assert.ok(/data-testid="op2-font-count"[^>]*>2<!-- --> selected/.test(html) || html.includes('>2 selected<'), 'count');
+  for (const g of ['Script', 'Serif italic', 'Display']) assert.ok(list.includes(`<span>${g}</span>`), g);
+  assert.equal((list.match(/>Only this</g) ?? []).length, OP2_ELEGANT_FONTS.length);
   for (const f of OP2_ELEGANT_FONTS) assert.ok(list.includes(`aria-label="${f.label}"`), f.label);
   assert.equal((list.match(/type="checkbox"/g) ?? []).length, OP2_ELEGANT_FONTS.length);
   assert.equal((list.match(/checked=""/g) ?? []).length, 2);

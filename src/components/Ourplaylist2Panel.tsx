@@ -19,13 +19,14 @@ import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
 import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2FxTarget, type Op2Liq2Timing, type Op2PopTarget } from '../utils/op2LiquidFx';
-import { OP2_ELEGANT_FONTS, OP2_TEXTFX_RANGES, type Op2FontApply, type Op2FontCase, type Op2FontPick, type Op2SpacingDir, type Op2SweepColorMode, type Op2SweepTarget } from '../utils/op2TextFx';
+import { OP2_TEXTFX_RANGES, type Op2FontApply, type Op2FontCase, type Op2SpacingDir, type Op2SweepColorMode, type Op2SweepTarget } from '../utils/op2TextFx';
 import { OP2_PREVIEW_SCOPE, op2EffectPreview, type Op2EffectId } from '../utils/op2Preview';
 import { op2ThumbRenderer, type Op2ThumbRender } from '../utils/op2PreviewThumb';
 import { getLivePreview, startLivePreview, stopLivePreview, subscribeLivePreview } from '../utils/livePreview';
 import { thumbSize } from '../utils/effectPicker';
 import { applyTextShadowPreset } from '../utils/textShadow';
 import { EffectPicker, type PickerRow } from './EffectPicker';
+import { Op2FontPicker } from './Op2FontPicker';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -57,36 +58,6 @@ function Advanced(p: { children: React.ReactNode; label?: string; testId?: strin
         {p.children}
       </div>
     </div>
-  );
-}
-
-/** Random font: the faces to pick from, each a checkbox with its name written in that face (at least one stays on). */
-function FontChecklist(p: { value: string[]; onChange: (v: string[]) => void }) {
-  const on = new Set(p.value);
-  return (
-    <PickItem label="Random font faces">
-      <div role="group" aria-label="Random font faces" data-testid="op2-font-list" className="grid grid-cols-1 gap-1.5">
-        {OP2_ELEGANT_FONTS.map((f) => {
-          const checked = on.has(f.id);
-          const last = checked && on.size <= 1;
-          return (
-            <label key={f.id} className={`flex items-center gap-2 min-h-10 px-2 rounded-md border ${checked ? 'border-[var(--accent)]/60 bg-[var(--accent)]/[0.08]' : 'border-[var(--border-subtle)]'} ${last ? 'opacity-80' : ''}`} title={last ? 'At least one face stays selected' : undefined}>
-              <input
-                type="checkbox"
-                aria-label={f.label}
-                checked={checked}
-                disabled={last}
-                onChange={() => p.onChange(OP2_ELEGANT_FONTS.map((x) => x.id).filter((id) => (id === f.id ? !checked : on.has(id))))}
-                className="accent-[var(--accent)] w-4 h-4 shrink-0"
-              />
-              <span className="min-w-0 flex-1 truncate text-[19px] leading-tight text-[var(--text-primary)]" style={{ fontFamily: f.stack, fontWeight: f.weight }}>
-                {f.label}
-              </span>
-            </label>
-          );
-        })}
-      </div>
-    </PickItem>
   );
 }
 
@@ -247,7 +218,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     font: {
       label: 'Random font',
-      hint: 'Big words in elegant faces, picked per word (the same every time you play or export), never the same face twice in a row.',
+      hint: 'Big words in elegant faces: choose from 50 script, serif italic and display fonts. Picked per word (the same every time you play or export), never the same face twice in a row.',
       on: s.fontRandOn,
       toggle: () => set({ fontRandOn: !s.fontRandOn }),
       settings: () => (
@@ -264,17 +235,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             onChange={(v) => set({ fontRandApply: v })}
           />
           {s.fontRandApply === 'every' && <PSlider label="Every Nth big word" value={s.fontRandEvery} min={TR.fontRandEvery[0]} max={TR.fontRandEvery[1]} onChange={(v) => set({ fontRandEvery: v })} />}
-          <FontChecklist value={s.fontRandList} onChange={(v) => set({ fontRandList: v })} />
-          <span className={capCls}>Pick from the selected faces</span>
-          <PSeg<Op2FontPick>
-            label="Pick"
-            value={s.fontRandPick}
-            options={[
-              ['random', 'Random'],
-              ['cycle', 'In turn'],
-            ]}
-            onChange={(v) => set({ fontRandPick: v })}
-          />
+          <Op2FontPicker value={s.fontRandList} pick={s.fontRandPick} onChange={(v) => set({ fontRandList: v })} onPick={(v) => set({ fontRandPick: v })} />
           <Advanced testId="op2-font-advanced">
             <PSeg<Op2FontCase>
               label="Letter case (these faces)"
@@ -793,7 +754,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
-      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="line sweep text spacing tracking random font italianno great vibes playfair cormorant allura parisienne fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star">
+      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="line sweep inside glow shine text spacing tracking random font fonts script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star">
         <span className="text-[11px] text-[var(--text-muted)]">Switch = on / off · gear = settings · tap a preview to play it (5 s, not saved)</span>
         <EffectPicker label="ourplaylist v2 effects" testId="op2-fx" mode="multi" thumb={thumb} rows={effectRows} onToggle={(id) => fx[id as Op2EffectId].toggle()} mountClosed={() => true} />
       </PSection>

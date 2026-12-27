@@ -9,6 +9,7 @@
  * Cheap on phones: one fillRect for the background, a handful of fillText calls into a scratch layer
  * the size of the text, one pattern fill (destination-out) for the grunge, one path for the star.
  */
+import { op2EnsureFont } from './op2Fonts';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
@@ -744,19 +745,18 @@ function inkEm(ctx: CanvasRenderingContext2D, font: string, text: string): InkEm
 }
 
 const kickedFonts = new Set<string>();
-/** Starts loading an elegant face the first time it is needed; the preview repaints when it arrives. */
-function kickFont(load: string): void {
-  if (kickedFonts.has(load) || typeof document === 'undefined' || canvasFontReady(load)) return;
-  kickedFonts.add(load);
-  const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
-  if (!fonts?.load) return;
-  void fonts.load(load).then(
-    () => {
-      inkCache.clear();
-      if (typeof window !== 'undefined') window.dispatchEvent(new Event('cadence-art-ready'));
-    },
-    () => undefined
-  );
+/**
+ * Starts loading an elegant face the first time a word needs it (v21: registered on demand, so only
+ * the selected faces that are really drawn are fetched); the preview repaints when it arrives.
+ */
+function kickFont(id: string, load: string): void {
+  if (kickedFonts.has(id) || typeof document === 'undefined' || canvasFontReady(load)) return;
+  kickedFonts.add(id);
+  void op2EnsureFont(id).then((ok) => {
+    if (!ok) return;
+    inkCache.clear();
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('cadence-art-ready'));
+  });
 }
 
 interface BigLayout {
@@ -800,7 +800,7 @@ function bigLayout(ctx: CanvasRenderingContext2D, W: number, H: number, u: numbe
   const emNow = !spaced ? 0 : t === 'peak' ? emPeak : op2SpacingEm(line, w, t, s);
   const gaps = Math.max(0, Array.from(full).length - 1);
   if (ef) {
-    kickFont(ef.load);
+    kickFont(ef.id, ef.load);
     const fontAt = (p: number) => `${ef.weight} ${p.toFixed(2)}px ${ef.stack}`;
     const f100 = fontAt(100);
     // x-height of the face (per px) sets the size: lower-case script letters as tall as 62 % of a block

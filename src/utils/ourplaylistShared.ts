@@ -8,7 +8,8 @@
 
 import { syllableStepAt, syllableSteps } from './syllableTiming';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
-import { OP2_ELEGANT_IDS, op2ElegantFont, sanitizeFontList } from './op2TextFx';
+import { OP2_TEXTFX_DEFAULTS, sanitizeFontList } from './op2TextFx';
+import { OP2_FONTS_V20, op2FontLoadsFor } from './op2Fonts';
 
 // ---- Big-word fonts --------------------------------------------------------------------------------
 
@@ -93,7 +94,9 @@ export function ourplaylistFontLoads(style: { animationStyle?: string; ourplayli
   // (v19's Liquid text v1 Bodoni face is no longer used since v20: the style keeps its own fonts)
   // v20 Random font (big words): the selected elegant faces
   const rf = id === 'ourplaylist-v2' ? (raw as { fontRandOn?: unknown; fontRandList?: unknown } | undefined) : undefined;
-  const elegant = rf?.fontRandOn === true ? sanitizeFontList(rf.fontRandList, OP2_ELEGANT_IDS).map((f) => op2ElegantFont(f)!.load) : [];
+  // (only the selected faces are registered and loaded: v21 has 50; a pre-v21 save that never chose = the v20 six)
+  const oldSave = rf && typeof (rf as { v?: unknown }).v === 'number' && ((rf as { v: number }).v < 21);
+  const elegant = rf?.fontRandOn === true ? op2FontLoadsFor(sanitizeFontList(rf.fontRandList, oldSave ? OP2_FONTS_V20 : OP2_TEXTFX_DEFAULTS.fontRandList)) : [];
   return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...script, ...elegant];
 }
 

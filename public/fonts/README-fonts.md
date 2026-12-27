@@ -189,3 +189,10 @@ replace a font a video style asks for.
   `Parisienne-OFL.txt`, `PlayfairDisplay-OFL.txt`, `CormorantGaramond-OFL.txt`).
 - Sources: https://github.com/google/fonts/tree/main/ofl/greatvibes, .../allura, .../parisienne,
   .../playfairdisplay, .../cormorantgaramond
+
+## ourplaylist v2 Random font (v21, 2026-12-26): 50 faces
+
+Listed in `src/utils/op2Fonts.ts` (id, file, licence). 44 added in v21, fetched as Latin woff2 subsets
+from the Google Fonts CSS API by `scripts/fetch-op2-fonts.py` (not package dependencies). SIL OFL 1.1,
+except Satisfy, Yellowtail and Homemade Apple (Apache 2.0, `*-LICENSE.txt`). Registered on demand
+(FontFace) only when selected / shown, so none is downloaded until it is used.

@@ -59,7 +59,7 @@ const planOf = (s: Ourplaylist2Settings): Op2Plan => buildOp2Plan(SONG, s, 20);
 
 test('new projects: Line sweep and Text spacing on (Normal frequency), Random font and Fade off', () => {
   const s = ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION } } as never);
-  assert.equal(OP2_VERSION, 20);
+  assert.equal(OP2_VERSION, 21);
   assert.equal(s.sweepOn, true);
   assert.equal(s.spacingOn, true);
   assert.equal(s.fontRandOn, false);
@@ -84,7 +84,7 @@ test('saves made before v20 keep their look: the new effects read as off', () =>
   assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 19, sweepOn: true } } as never).sweepOn, true);
   assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 20, sweepOn: false, spacingOn: true } } as never).spacingOn, true);
   const m = migrateOp2({ v: 19, palette: 'cherry' });
-  assert.equal(m.v, 20);
+  assert.equal(m.v, OP2_VERSION);
   assert.equal(m.sweepOn, false);
   assert.equal(m.palette, 'cherry');
   // once saved at v20 with the switches written, it stays as saved

@@ -12,15 +12,17 @@
  *  2. Text spacing (big words): each big word's letter spacing (tracking) animates smoothly, wide to
  *     normal or normal to wide, over the word's own sung length (a quick word settles fast, a held word
  *     opens up slowly). Sub-pixel glyph positions keep the font's own kerning.
- *  3. Random font (big words): elegant faces (Italianno, Great Vibes, Playfair Display Italic, Cormorant
- *     Garamond Italic, Allura, Parisienne) on the first / last big word of a big screen or every Nth big
- *     word, picked per word deterministically, never the same face twice in a row.
+ *  3. Random font (big words): elegant faces (v21: 50 script / serif italic / display faces the user
+ *     picks from, op2Fonts.ts) on the first / last big word of a big screen or every Nth big word,
+ *     picked per word deterministically (random or in turn), never the same face twice in a row.
  *  4. Fade in text (normal lines): on every Nth normal line each word fades (and rises a touch) in as
  *     it is revealed.
  *
  * Old saves keep their look: every key reads as off when missing (migrateOp2: saves from before v20
  * get Line sweep and Text spacing off; new projects get both on).
  */
+
+import { OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT } from './op2Fonts';
 
 // ---- Settings ----------------------------------------------------------------------------------------
 
@@ -115,30 +117,8 @@ export const OP2_TEXTFX_RANGES = {
   fadeRise: [0, 100],
 } as const;
 
-/** The elegant faces (SIL OFL, Latin subsets as woff2 in public/fonts; @font-face in src/index.css). */
-export interface Op2ElegantFont {
-  id: string;
-  label: string;
-  /** CSS family (quoted) + fallbacks. */
-  stack: string;
-  weight: number;
-  /** document.fonts.load string. */
-  load: string;
-  /** Joined script: letter spacing would break the joins, so Text spacing leaves it alone. */
-  connected: boolean;
-}
-const SCRIPT_FALLBACK = '"Snell Roundhand", "Apple Chancery", cursive';
-const SERIF_FALLBACK = '"Playfair Display", Georgia, "Times New Roman", serif';
-export const OP2_ELEGANT_FONTS: readonly Op2ElegantFont[] = [
-  { id: 'italianno', label: 'Italianno', stack: `"Thunder Script", ${SCRIPT_FALLBACK}`, weight: 400, load: '400 96px "Thunder Script"', connected: true },
-  { id: 'greatvibes', label: 'Great Vibes', stack: `"Op2 Great Vibes", ${SCRIPT_FALLBACK}`, weight: 400, load: '400 96px "Op2 Great Vibes"', connected: true },
-  { id: 'playfair', label: 'Playfair Display Italic', stack: `"Op2 Playfair Italic", ${SERIF_FALLBACK}`, weight: 500, load: '500 96px "Op2 Playfair Italic"', connected: false },
-  { id: 'cormorant', label: 'Cormorant Garamond Italic', stack: `"Op2 Cormorant Italic", ${SERIF_FALLBACK}`, weight: 500, load: '500 96px "Op2 Cormorant Italic"', connected: false },
-  { id: 'allura', label: 'Allura', stack: `"Op2 Allura", ${SCRIPT_FALLBACK}`, weight: 400, load: '400 96px "Op2 Allura"', connected: true },
-  { id: 'parisienne', label: 'Parisienne', stack: `"Op2 Parisienne", ${SCRIPT_FALLBACK}`, weight: 400, load: '400 96px "Op2 Parisienne"', connected: true },
-];
-export const OP2_ELEGANT_IDS: readonly string[] = OP2_ELEGANT_FONTS.map((f) => f.id);
-export const op2ElegantFont = (id: string | null | undefined): Op2ElegantFont | undefined => OP2_ELEGANT_FONTS.find((f) => f.id === id);
+// The elegant faces (v21: 50, lazy-loaded): src/utils/op2Fonts.ts
+export { OP2_ELEGANT_FONTS, OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT, OP2_FONTS_V20, OP2_FONT_GROUPS, op2ElegantFont, type Op2ElegantFont, type Op2FontGroup } from './op2Fonts';
 
 export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   // on for NEW projects (migrateOp2 turns them off for saves made before v20)
@@ -162,7 +142,9 @@ export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   fontRandOn: false,
   fontRandApply: 'every',
   fontRandEvery: 3,
-  fontRandList: [...OP2_ELEGANT_IDS],
+  // a curated eight of the 50 for new projects (a save keeps its own selection; v20 saves that never
+  // chose keep the v20 six: migrateOp2)
+  fontRandList: [...OP2_FONTS_DEFAULT],
   fontRandPick: 'random',
   fontRandCase: 'lower',
   fontRandSize: 100,
@@ -189,7 +171,7 @@ function hex(v: unknown, d: string): string {
   return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : d;
 }
 
-/** The face list as saved: known ids, in the list's order, no repeats; empty or missing = the default (all). */
+/** The face list as saved: known ids (in the catalogue's order, no repeats); empty or missing = the default. */
 export function sanitizeFontList(v: unknown, d: readonly string[]): string[] {
   if (!Array.isArray(v)) return [...d];
   const set = new Set(v.filter((x): x is string => typeof x === 'string'));
