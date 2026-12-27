@@ -5,11 +5,13 @@
  * Never fails the import: every step that cannot finish keeps what the pipeline already made.
  */
 import { autoReviewLyrics, describeFixes, type ReviewFix } from './autoReview';
-import { fetchReferenceLyrics, findSong, looksLikeFileId, confidenceWithLyrics, type FetchLike, type FoundSong, type ReferenceLyrics } from './songFinder';
+import { fetchReferenceLyrics, findSong, looksLikeFileId, confidenceWithLyrics, referenceTrust, type FetchLike, type FoundSong, type ReferenceLyrics } from './songFinder';
 import { anchorLinesToLrc, estimateSongSecAtClipStart, pinReferenceLyrics, type PinHow } from './lyricsPin';
 import { heardWordsOf, type TimedWordIn } from './excerptAlign';
 import { artistForPart, dropUnsupportedLines, mashupParts, pinMashup } from './mashupPin';
 import type { VocalAnalysis } from './audioRefine';
+import { heardCoverage } from './lyricsSources';
+import { lrcTimingAgreement, sameVersionTitle } from './lrcAgreement';
 import type { LyricLine } from '../types/studio';
 
 export interface PinStageInput {
@@ -134,6 +136,20 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
             p.onStage?.('Pinning the official lyrics to the singing…');
             // Shazam's fingerprint placed the clip in THIS song (not a name / lyric-search guess)
             const shazamSure = found.signals.includes('shazam') && Number.isFinite(found.songSecAtClipStart as number);
+            // (round 3, 2026-12-27) at Shazam's position, a synced version whose line times disagree with the
+            // other versions (which agree with each other) may not win on text: NetEase's "Get Low" read closest
+            // to the heard words but sat ~3 s off LRCLIB / LyricsPlus / Deezer / Megalobiz (lrcAgreement.ts)
+            const timing = shazamSure ? lrcTimingAgreement(refs.all, { songSecAtClipStart: found.songSecAtClipStart as number, speed: found.speed, durationSec: p.durationSec }) : null;
+            const outlier = (r: ReferenceLyrics | null) => Boolean(r && timing?.[refs.all.indexOf(r)]?.outlier);
+            // the version Shazam named exactly ("No Idea (CHOPNOTSLOP REMIX)") is the recording that was
+            // fingerprinted: its own synced lyrics beat the album version's, whatever the heard words say
+            const exact = shazamSure ? refs.all.find((r) => r.entries && sameVersionTitle(found.title, r.title)) || null : null;
+            if (exact) reference = exact;
+            else if (outlier(reference)) reference = refs.all.find((r) => !outlier(r)) || reference;
+            if (timing) {
+              const out = refs.all.filter((r, i) => timing[i]?.outlier).map((r) => r.source);
+              if (out.length) tried.push(`timing outliers skipped: ${[...new Set(out)].join(', ')}`);
+            }
             let pin = pinReferenceLyrics({
               heardLines: p.heardLines,
               durationSec: p.durationSec,
@@ -148,10 +164,20 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
             // own LRC, not the album version's: e2e Diamonds remix, 2026-12-27, BetterLyrics' album LRC ranked first)
             if (shazamSure) {
               for (const alt of refs.all) {
-                if (alt === reference || !alt.entries) continue;
+                if (alt === reference || !alt.entries || outlier(alt)) continue;
+                // the exact version placed: kept
+                if (exact && reference === exact && pin?.how === 'shazam-lrc') break;
                 const other = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText, shazamSure });
                 if (other?.how !== 'shazam-lrc') continue;
-                if (!pin || pin.how !== 'shazam-lrc' || other.heardTimed > pin.heardTimed + 1) {
+                // no heard times to tell them apart (made-up even spacing): the version whose lines at
+                // Shazam's position read clearly closer to the heard words, in order (e2e No Idea remix,
+                // 2026-12-27: a remix LRC without the sung "I'm feeling like I did too much" lines)
+                // (only for heard words: the song agent's own lines are its idea of the lyrics, not what was heard)
+                const sec = (x: typeof pin) => (x && heardText && !p.wordsAreOfficial ? heardCoverage(heardText, x.lines.map((l) => l.text).join('\n')) : 0);
+                const tie = pin && pin.how === 'shazam-lrc' && Math.abs(other.heardTimed - pin.heardTimed) <= 1;
+                // (a version whose skeleton found the heard times unusable has 0 timed: more "timed" words on another
+                // version then only means its LRC sits closer to the same made-up times, e2e Gemini mock)
+                if (!pin || pin.how !== 'shazam-lrc' || (pin.heardTimed > 0 && other.heardTimed > pin.heardTimed + 1) || (tie && sec(other) + referenceTrust(alt) > sec(pin) + referenceTrust(reference) + 0.1)) {
                   pin = other;
                   reference = alt;
                 }
@@ -164,7 +190,7 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
             // the best-matching version had no timestamps: another version's synced lines can still place it
             if (!pin) {
               for (const alt of refs.all) {
-                if (alt === reference || !alt.entries) continue;
+                if (alt === reference || !alt.entries || outlier(alt)) continue;
                 pin = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText, shazamSure });
                 if (pin) {
                   reference = alt;
@@ -263,7 +289,7 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
 }
 
 /** Which lyric pipeline this build runs (shown by /api/lyrics-diag and the status line's tooltip). */
-export const LYRICS_PIPELINE_VERSION = 'lyrics-round2 (2026-12-27): pin on every path, Shazam skeleton, mashups';
+export const LYRICS_PIPELINE_VERSION = 'lyrics-round3 (2026-12-27): pin on every path, Shazam skeleton, mashups, cross-source timing agreement, exact remix version';
 
 /**
  * One visible line for the card / editor: "Song: Diamonds – Rihanna (94%) · Lyrics: LRCLIB synced ·
@@ -299,6 +325,17 @@ export interface SavedReview {
 }
 
 const KEY = (projectId: string) => `starplaylist.autoReview.v1.${projectId}`;
+
+/**
+ * The project's lyrics are a song's official lyrics pinned by the pin stage (and still read like
+ * them): AI Resync / Improve sync / Re-sync may then only move words in time, never bring back
+ * words the official lyrics do not have (2026-12-27).
+ */
+export function hasPinnedOfficialLyrics(saved: Pick<SavedReview, 'song'> | null | undefined, lines?: ReadonlyArray<{ text: string }>): boolean {
+  if (!saved?.song?.pinned) return false;
+  return !lines || lines.some((l) => l.text.trim());
+}
+
 
 export function saveAutoReview(projectId: string, r: SavedReview): void {
   try {

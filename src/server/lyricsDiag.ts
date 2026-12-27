@@ -37,7 +37,7 @@ import { IpBudget } from './freeSttRoutes.ts';
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 /** Kept in step with src/utils/pinStage.ts LYRICS_PIPELINE_VERSION (the server does not import client code). */
-export const SERVER_LYRICS_PIPELINE = 'lyrics-round2 (2026-12-27): pin on every path, Shazam skeleton, mashups';
+export const SERVER_LYRICS_PIPELINE = 'lyrics-round3 (2026-12-27): pin on every path, Shazam skeleton, mashups, cross-source timing agreement, exact remix version';
 
 export interface DiagRow {
   source: string;
