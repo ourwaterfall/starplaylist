@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { autoReviewLyrics, describeFixes, timingProblems, CRAMMED_WORD_SEC, MIN_VISIBLE_SEC, MIN_WORD_SEC, type ReviewLine } from './autoReview';
-import { anchorLinesToLrc, estimateSongSecAtClipStart, pinReferenceLyrics, retimeWithHeard, spreadWords } from './lyricsPin';
+import { anchorLinesToLrc, estimateSongSecAtClipStart, lineAgreement, pinReferenceLyrics, retimeWithHeard, spreadWords } from './lyricsPin';
 import { confidenceWithLyrics, fetchReferenceLyrics, withoutBackingVocals, findSong, looksLikeFileId, lyricSnippet, songKey, voteSongs } from './songFinder';
 import { parseSyncedLrc } from './syncCore';
 import { BatchQueue, type BatchPersist, type FileStore } from './batchImport/batchQueue';
@@ -414,4 +414,13 @@ test('song finder: a Shazam match with another title (a remix / sample) does not
     { title: 'Fallin In Love', artist: 'Silvester Corben Music Remix 2024.', signal: 'shazam', weight: 0.85 },
   ])!;
   assert.equal(r.title, 'Beauty And A Beat');
+});
+
+test('pin: lines that drop most of the synced lines at Shazam\'s position disagree (Diamonds remix e2e run)', () => {
+  const sb = 'Shine bright like a diamond';
+  const entries = parseSyncedLrc([`[04:20.40] We're beautiful like diamonds in the sky`, ...[264.2, 266.6, 269.1, 272.3, 274.9, 277.4, 279.7].map((t) => `[0${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}] ${sb}`)].join('\n'));
+  const merged = [{ text: "We're beautiful like diamonds in the sky" }, { text: sb }, { text: sb }, { text: sb }, { text: 'So shine bright tonight you and I' }, { text: "We're beautiful like diamonds in the sky" }];
+  assert.ok(lineAgreement(merged, entries, 258.3, 1, 23.47) < 0.6);
+  const full = [{ text: "We're beautiful like diamonds in the sky" }, ...Array.from({ length: 7 }, () => ({ text: sb }))];
+  assert.equal(lineAgreement(full, entries, 258.3, 1, 23.47), 1);
 });

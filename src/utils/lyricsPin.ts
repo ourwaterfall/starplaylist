@@ -121,6 +121,18 @@ export function spreadWords(text: string, start: number, end: number): PinnedWor
   });
 }
 
+/** Share of the synced lines inside the clip (by Shazam's position) that `lines` has, in order; 1 when under 3 lines. */
+export function lineAgreement(lines: Array<{ text: string }>, entries: LrcEntry[], songSecAtClipStart: number, speed: number, durationSec: number): number {
+  const sp = speed > 0.5 && speed < 2 ? speed : 1;
+  const norm = (t: string) => lineTokens(t).map((w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).join(' ');
+  const win = entries.filter((e) => e.text.trim() && (e.time - songSecAtClipStart) / sp >= -0.3 && (e.time - songSecAtClipStart) / sp < durationSec - 0.5).map((e) => norm(e.text));
+  if (win.length < 3) return 1;
+  const got = lines.map((l) => norm(l.text));
+  const D = Array.from({ length: win.length + 1 }, () => new Array<number>(got.length + 1).fill(0));
+  for (let i = 0; i < win.length; i++) for (let j = 0; j < got.length; j++) D[i + 1][j + 1] = win[i] === got[j] ? D[i][j] + 1 : Math.max(D[i][j + 1], D[i + 1][j]);
+  return D[win.length][got.length] / win.length;
+}
+
 export function pinReferenceLyrics(p: {
   heardLines: unknown;
   durationSec: number;
@@ -154,6 +166,10 @@ export function pinReferenceLyrics(p: {
         if (Math.abs(clipStartInSong - (p.songSecAtClipStart as number)) > 6) continue;
       }
       const lines = clamp(r.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words.map((w) => ({ text: w.text, start: w.start, end: w.end })) })));
+      // the lines Shazam's position covers must mostly be there, in order: a repeated chant the
+      // transcriber merged into the song's usual chorus (e2e Diamonds remix, 2026-12-27: 7x "Shine bright
+      // like a diamond" became 3 + "So shine bright tonight") goes to 2. instead
+      if (lines.length && p.ref.entries && Number.isFinite(p.songSecAtClipStart as number) && lineAgreement(lines, p.ref.entries, p.songSecAtClipStart as number, p.speed || 1, dur) < 0.6) continue;
       if (lines.length) return { lines, how: 'aligned', confidence: r.confidence, heardTimed: r.heardWords };
     }
   }
