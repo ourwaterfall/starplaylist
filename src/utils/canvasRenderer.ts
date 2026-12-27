@@ -38,6 +38,7 @@ import { applyDeepGlowToCanvas, getDeepGlowFromStyle, isDeepGlowActive } from '.
 import type { PreparedPhoto } from './photoBackdrop';
 import { drawDarkFlash } from './darkFlash';
 import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
+import { translatedDisplayLyrics, translateSettingsOf } from './lyricTranslate';
 import { heldDisplayLyrics } from './displayHold';
 import { activeBeatsFor } from './beatStore';
 import { noteVocalLyrics } from './vocalOnsetStore';
@@ -481,7 +482,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   // Hold (every style): a line and its last word stay on screen until the next line / word starts
   // (capped for long instrumentals, through the end of the clip after the last line), and words
   // shorter than a frame still get on screen. Display only; the lyric data is untouched.
-  const heldLyrics = heldDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], durationSec);
+  // "Translate lyrics" (display only): the translated words on the original timing, or both
+  const heldLyrics = heldDisplayLyrics(translatedDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], translateSettingsOf(style)), durationSec);
   // 'Follow vocals' syllable timing calibrates the song's vocal onsets against these words (cached)
   noteVocalLyrics(opts.lyrics);
   // Every style shows at most 6 words per on-screen line: long lines are cut into balanced chunks

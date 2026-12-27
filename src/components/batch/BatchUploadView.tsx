@@ -38,6 +38,9 @@ import { DEFAULT_COPY_GROUPS, SETTINGS_GROUPS, spreadStyles, type SettingsGroupI
 import { MEDIA_FILE_ACCEPT } from '../../utils/uploadMedia';
 import { SYNC_EFFORT_LABELS, type SyncEffort } from '../../utils/syncSettings';
 import { formatTimecode } from '../../utils/lyrics';
+import { formatSection } from '../../utils/sectionPlacement';
+import { TRANSLATE_LANGUAGES, loadTranslateDefault, saveTranslateDefault } from '../../utils/lyricTranslate';
+import type { LyricsTranslateSettings } from '../../types/studio';
 import { useBatchState } from './useBatchQueue';
 import { ProgressRing } from '../ui/ProgressRing';
 import { Crystal } from '../ui';
@@ -60,6 +63,10 @@ export interface BatchUploadViewProps {
   onUndoReview?: (projectId: string, itemId: string) => void | Promise<void>;
   /** "Wrong song?": pins the named song's official lyrics onto the finished song. */
   onCorrectSong?: (projectId: string, itemId: string, title: string, artist: string) => Promise<void>;
+  /** "Translate lyrics" for finished videos (the original lyrics are kept). Resolves to a short note. */
+  onTranslateProjects?: (projectIds: string[], cfg: LyricsTranslateSettings) => Promise<string>;
+  /** "Wrong section?": the lyrics of another place in the same song. */
+  onPickSection?: (projectId: string, itemId: string, choice: { songSecAtClipStart: number; speed: number }) => Promise<void>;
 }
 
 const STYLE_OPTIONS = ANIMATION_STYLES.map((s) => ({ id: s.id, label: s.label, bg: s.swatchBg, fg: s.swatchFg }));
@@ -169,8 +176,11 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
   onGoToProjects,
   onUndoReview,
   onCorrectSong,
+  onTranslateProjects,
+  onPickSection,
 }) => {
   const state = useBatchState();
+  const [trDefault, setTrDefault] = useState<LyricsTranslateSettings>(() => loadTranslateDefault());
   const q = batchQueue();
   const items = state.items;
   const s = useMemo(() => summarize(items), [items]);
@@ -364,6 +374,27 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
                 className="mt-1 w-full h-10 sm:h-9 px-2.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
             </label>
+            <label className="text-[11px] text-[var(--text-muted)]">
+              Translate lyrics (new files)
+              <select
+                value={trDefault.on ? trDefault.to : ''}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  const next: LyricsTranslateSettings = v ? { on: true, to: v, show: trDefault.show || 'translated' } : { ...trDefault, on: false };
+                  setTrDefault(next);
+                  saveTranslateDefault(next);
+                }}
+                className="mt-1 w-full h-10 sm:h-9 px-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                data-testid="batch-translate-default"
+              >
+                <option value="">Off (original lyrics)</option>
+                {TRANSLATE_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    To {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </section>
 
@@ -479,6 +510,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
                   onPublishBundle={onPublishBundle}
                   onUndoReview={onUndoReview}
                   onCorrectSong={onCorrectSong}
+                  onPickSection={onPickSection}
                 />
               ))}
             </ul>
@@ -534,6 +566,30 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
               <option value="powerful">Powerful</option>
               <option value="max">Ultra Max</option>
             </select>
+            {onTranslateProjects && (
+              <select
+                aria-label="Translate the selected videos"
+                value=""
+                disabled={doneSelected.length === 0}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (!v) return;
+                  const cfg: LyricsTranslateSettings = v === 'off' ? { ...trDefault, on: false } : { on: true, to: v, show: 'translated' };
+                  setNotice('Translating…');
+                  void onTranslateProjects(doneSelected.map((i) => i.projectId!), cfg).then(setNotice, (x) => setNotice(x instanceof Error ? x.message : String(x)));
+                }}
+                className="h-10 sm:h-9 px-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]"
+                data-testid="batch-translate"
+              >
+                <option value="">Translate…</option>
+                <option value="off">Original lyrics</option>
+                {TRANSLATE_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            )}
             <IconBtn label="Clear selection" onClick={() => setSelected(new Set())}>
               <X className="w-4 h-4" />
             </IconBtn>
@@ -588,7 +644,8 @@ const BatchItemCard: React.FC<{
   onPublishBundle: (projectId: string) => void | Promise<void>;
   onUndoReview?: BatchUploadViewProps['onUndoReview'];
   onCorrectSong?: BatchUploadViewProps['onCorrectSong'];
-}> = ({ item: it, index, count, now, maxAttempts, selected, onToggle, expanded, onExpand, project, onOpenProject, onStyle, onPublishBundle, onUndoReview, onCorrectSong }) => {
+  onPickSection?: BatchUploadViewProps['onPickSection'];
+}> = ({ item: it, index, count, now, maxAttempts, selected, onToggle, expanded, onExpand, project, onOpenProject, onStyle, onPublishBundle, onUndoReview, onCorrectSong, onPickSection }) => {
   const q = batchQueue();
   const running = isRunning(it.status);
   const done = it.status === 'done';
@@ -640,7 +697,7 @@ const BatchItemCard: React.FC<{
             {running && it.progress > 0 ? ` · ${it.progress}%` : ''}
           </div>
           {done && it.quality?.tried?.length ? <SttTriedList tried={it.quality.tried} className="mt-0.5" /> : null}
-          {done && it.projectId && <SongAndReview item={it} onUndoReview={onUndoReview} onCorrectSong={onCorrectSong} />}
+          {done && it.projectId && <SongAndReview item={it} onUndoReview={onUndoReview} onCorrectSong={onCorrectSong} onPickSection={onPickSection} />}
           {it.error && it.status !== 'done' && (
             <div className="mt-1 text-[11px] text-[var(--danger)] line-clamp-2" role="alert">
               {it.error}
@@ -736,8 +793,12 @@ const SongAndReview: React.FC<{
   item: BatchItem;
   onUndoReview?: BatchUploadViewProps['onUndoReview'];
   onCorrectSong?: BatchUploadViewProps['onCorrectSong'];
-}> = ({ item: it, onUndoReview, onCorrectSong }) => {
+  onPickSection?: BatchUploadViewProps['onPickSection'];
+}> = ({ item: it, onUndoReview, onCorrectSong, onPickSection }) => {
   const [fixing, setFixing] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [secBusy, setSecBusy] = useState(false);
+  const [secErr, setSecErr] = useState('');
   const [title, setTitle] = useState(it.song?.title || '');
   const [artist, setArtist] = useState(it.song?.artist || '');
   const [busy, setBusy] = useState(false);
@@ -815,6 +876,53 @@ const SongAndReview: React.FC<{
       {song && (
         <div className={`text-[11px] truncate ${song.pinned ? 'text-[var(--success,#3fb950)]' : 'text-[var(--warning,#d29922)]'}`} data-testid="batch-pin-status" title={song.note || ''}>
           {song.pinned ? `Lyrics: ${song.lyricsSource || '?'}${song.lyricsSynced ? ' synced' : ''} · Pinned ✓` : `Not pinned: ${song.note || 'the official lyrics could not be pinned'}`}
+        </div>
+      )}
+      {song?.pinned && song.section && (
+        <div className="flex items-center gap-1.5 text-[11px] min-w-0" data-testid="batch-section">
+          <span className="truncate text-[var(--text-secondary)]" title={`Placed by ${song.section.how === 'shazam' ? "Shazam's fingerprint" : song.section.how === 'user' ? 'you' : 'the heard words'}${Math.abs(song.section.speed - 1) > 0.02 ? ` · clip at ${song.section.speed}x speed` : ''}`}>
+            Section {formatSection(song.section.fromSec, song.section.toSec)} of song{Math.abs(song.section.speed - 1) > 0.02 ? ` · ${song.section.speed > 1 ? 'sped up' : 'slowed'} ${song.section.speed}x` : ''}
+          </span>
+          {onPickSection && (
+            <button type="button" className="shrink-0 h-7 px-1.5 rounded text-[11px] text-[var(--accent)] hover:underline" onClick={() => setPicking((v) => !v)} aria-expanded={picking} data-testid="batch-section-fix">
+              Wrong section?
+            </button>
+          )}
+        </div>
+      )}
+      {picking && onPickSection && song?.section && (
+        <div className="flex flex-wrap gap-1" data-testid="batch-section-picker">
+          {[
+            ...(song.sectionChoices || []),
+            // nudges: the next / previous stretch of the song (another chorus is usually 20-60 s away)
+            { songSecAtClipStart: Math.max(0, song.section.fromSec - (song.section.toSec - song.section.fromSec)), speed: song.section.speed, label: 'Earlier', preview: '' },
+            { songSecAtClipStart: song.section.toSec, speed: song.section.speed, label: 'Later', preview: '' },
+          ].map((c, k) => (
+            <button
+              key={k}
+              type="button"
+              disabled={secBusy}
+              className="h-8 max-w-full px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-left truncate disabled:opacity-40"
+              title={c.preview}
+              onClick={async () => {
+                setSecBusy(true);
+                setSecErr('');
+                try {
+                  await onPickSection(it.projectId!, it.id, { songSecAtClipStart: c.songSecAtClipStart, speed: c.speed });
+                  setPicking(false);
+                } catch (x) {
+                  setSecErr(x instanceof Error ? x.message : String(x));
+                } finally {
+                  setSecBusy(false);
+                }
+              }}
+            >
+              {c.label}
+              {c.preview ? <span className="text-[var(--text-muted)]"> · {c.preview.slice(0, 32)}</span> : null}
+            </button>
+          ))}
+          {secBusy && <Loader2 className="w-3 h-3 animate-spin self-center" />}
+          {secErr && <span className="w-full text-[11px] text-[var(--danger)]">{secErr}</span>}
         </div>
       )}
       {it.review && (

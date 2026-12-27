@@ -150,6 +150,8 @@ export function switchProjectStyle<P extends Pick<LyricProject, 'style' | 'style
   if (project.aspectRatio) outgoing.aspectRatio = project.aspectRatio;
   nextSettings[cur] = outgoing;
   const nextStyle = settingsForStyle({ style: project.style, styleSettings: nextSettings }, id);
+  // "Translate lyrics" is about the song, not the look: it follows the project to the new style
+  if (project.style?.lyricsTranslate) nextStyle.lyricsTranslate = { ...project.style.lyricsTranslate };
   const next = { ...project, style: nextStyle, styleSettings: nextSettings };
   if (project.aspectRatio && nextStyle.aspectRatio) next.aspectRatio = nextStyle.aspectRatio;
   return next;

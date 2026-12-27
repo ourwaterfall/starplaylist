@@ -40,6 +40,7 @@ import type {
   CommunityPreset,
   ThemeId,
   UserPreferences,
+  LyricsTranslateSettings,
 } from './types/studio';
 import { DEFAULT_PREFERENCES, THEMES, createDemoProject } from './data/presets';
 import { exportFpsUpgradedThisSession, upgradeExportFpsDefault, upgradeExportFpsDefaultOnce } from './utils/exportFpsDefault';
@@ -185,7 +186,8 @@ import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
 import { useBatchState } from './components/batch/useBatchQueue';
 import { addFilesToBatch, attachBatchApp, batchQueue, describeSkippedFiles } from './utils/batchImport/browserBatch';
-import { hasPinnedOfficialLyrics, loadAutoReview, repinWithSong, runPinStage, saveAutoReview } from './utils/pinStage';
+import { hasPinnedOfficialLyrics, loadAutoReview, repinAtSection, repinWithSong, runPinStage, saveAutoReview } from './utils/pinStage';
+import { applyTranslation, mergeTranslations, translateLines } from './utils/lyricTranslate';
 import { parseSongHintFromFileName } from './utils/songSearch';
 import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
 import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
@@ -2360,6 +2362,21 @@ export default function App() {
     [updateActiveProject, queueDefaultStyleSync]
   );
 
+  // "Translate lyrics" (2026-12-27): the setting lives in the style map (follows style switches) and
+  // the translations on the lines; the official lyrics themselves are never replaced
+  const handleTranslateLyrics = useCallback(
+    async (cfg: LyricsTranslateSettings): Promise<string> => {
+      updateActiveProject((p) => ({ ...p, style: { ...p.style, lyricsTranslate: { ...cfg } } }));
+      if (!cfg.on) return 'Showing the original lyrics.';
+      const proj = projectsRef.current.find((p) => p.id === activeProjectIdRef.current);
+      if (!proj || !proj.lyrics.length) return '';
+      const r = await translateLines(proj.lyrics, cfg.to, (u, i) => guardedFetch(u, i));
+      if (r.translated) updateActiveProject((p) => ({ ...p, lyrics: mergeTranslations(p.lyrics, r.lines) }));
+      return r.translated ? `${r.translated} line${r.translated === 1 ? '' : 's'} translated (${r.provider}). The original lyrics are kept.` : 'Already translated.';
+    },
+    [updateActiveProject]
+  );
+
   const handleSwitchStyle = useCallback(
     (id: LyricAnimationStyle) => {
       updateActiveProject((p) => switchProjectStyle(p, id));
@@ -4074,10 +4091,53 @@ export default function App() {
         title,
         artist: artist || proj.artist,
         lineCount: res.lines.length,
-        song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, lyricsSource: res.song.lyricsSource, pinned: res.song.pinned },
+        song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, lyricsSource: res.song.lyricsSource, pinned: res.song.pinned, section: res.song.section, sectionChoices: res.song.sectionChoices },
         review: { count: res.review.count, note: res.review.note },
       });
       showToast(`Pinned the lyrics of “${title}”`);
+    },
+    [showToast, updateProjectsById]
+  );
+
+  const handleTranslateProjects = useCallback(
+    async (projectIds: string[], cfg: LyricsTranslateSettings): Promise<string> => {
+      let n = 0;
+      let failed = 0;
+      for (const id of projectIds) {
+        const proj = projectsRef.current.find((p) => p.id === id);
+        if (!proj) continue;
+        try {
+          const r = await applyTranslation(proj, cfg, (u, i) => guardedFetch(u, i));
+          updateProjectsById([id], (p) => ({ ...p, style: { ...p.style, lyricsTranslate: { ...cfg } }, lyrics: mergeTranslations(p.lyrics, r.project.lyrics) }));
+          n++;
+        } catch {
+          updateProjectsById([id], (p) => ({ ...p, style: { ...p.style, lyricsTranslate: { ...cfg } } }));
+          failed++;
+        }
+      }
+      return cfg.on ? `Translation on for ${n} ${n === 1 ? 'video' : 'videos'}${failed ? ` (${failed} could not be translated right now)` : ''}.` : `Translation off for ${projectIds.length} ${projectIds.length === 1 ? 'video' : 'videos'}.`;
+    },
+    [updateProjectsById]
+  );
+
+  // "Wrong section?" on a batch card: the lyrics of the picked place in the song, on the heard timing
+  const handlePickSection = useCallback(
+    async (projectId: string, itemId: string, choice: { songSecAtClipStart: number; speed: number }) => {
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!proj) throw new Error('Open the project once, then try again.');
+      const saved = loadAutoReview(projectId);
+      const title = saved?.song?.title || proj.title;
+      const artist = saved?.song?.artist || proj.artist;
+      const res = await repinAtSection({ fetchFn: (u: string, i?: RequestInit) => guardedFetch(u, i), projectId, current: proj.lyrics, durationSec: proj.durationSec, title, artist, section: choice, newId: () => createSafeId('ln') });
+      if (!res.song?.pinned) throw new Error('Those lyrics could not be placed here.');
+      updateProjectsById([projectId], (p) => ({ ...p, lyrics: res.lines }));
+      saveAutoReview(projectId, { note: res.review.note, count: res.review.count, song: res.song, before: res.before, savedAt: Date.now(), status: res.status });
+      batchQueue().patchResult(itemId, {
+        lineCount: res.lines.length,
+        song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, lyricsSource: res.song.lyricsSource, pinned: res.song.pinned, section: res.song.section, sectionChoices: res.song.sectionChoices },
+        review: { count: res.review.count, note: res.review.note },
+      });
+      showToast(`Lyrics from ${res.song.section ? `${Math.floor(res.song.section.fromSec / 60)}:${String(Math.round(res.song.section.fromSec % 60)).padStart(2, '0')}` : 'the picked part'} of the song`);
     },
     [showToast, updateProjectsById]
   );
@@ -5113,6 +5173,7 @@ export default function App() {
         onShiftAll={handleShiftAll}
         onStretchAll={handleStretchAll}
         onUpdateStyle={handleUpdateStyle}
+        onTranslateLyrics={handleTranslateLyrics}
         onSwitchStyle={handleSwitchStyle}
         onResetStyle={handleResetStyle}
         backgroundPhotos={backdropPhotosRef.current}
@@ -5791,6 +5852,8 @@ export default function App() {
           onGoToProjects={() => goToSection('projects')}
           onUndoReview={handleUndoReview}
           onCorrectSong={handleCorrectSong}
+          onTranslateProjects={handleTranslateProjects}
+          onPickSection={handlePickSection}
         />
       )}
 

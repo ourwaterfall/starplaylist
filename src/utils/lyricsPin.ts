@@ -594,23 +594,35 @@ export function anchorLinesToLrc<T extends PinnedLine>(lines: T[], entries: LrcE
 export function estimateSongSecAtClipStart(lines: Array<{ text: string; start: number }>, entries: LrcEntry[]): number | null {
   const norm = (t: string) => lineTokens(t).map((w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).join(' ');
   const keyed = entries.map((e) => ({ key: norm(e.text), time: e.time })).filter((e) => e.key);
-  const offs: number[] = [];
-  let from = 0;
+  // every occurrence of each line votes (2026-12-27: the FIRST occurrence used to be taken, so a clip of
+  // the 2nd / last chorus was "estimated" at the first one); the offset most lines agree on wins
+  const per: number[][] = [];
   for (const l of lines) {
     const key = norm(l.text);
     if (!key) continue;
-    const k = keyed.findIndex((e, i) => i >= from && e.key === key);
-    if (k < 0) continue;
-    from = k + 1;
-    offs.push(keyed[k].time - l.start);
+    const offs = keyed.filter((e) => e.key === key).map((e) => e.time - l.start);
+    if (offs.length) per.push(offs);
   }
-  if (offs.length < 3) return null;
+  if (per.length < 3) return null;
+  const all = [...new Set(per.flat().map((o) => Math.round(o * 10) / 10))];
+  let best: { o: number; n: number; spread: number } | null = null;
+  for (const o of all) {
+    const near = per.map((offs) => offs.reduce((b, x) => (Math.abs(x - o) < Math.abs(b - o) ? x : b), Infinity)).filter((x) => Math.abs(x - o) < 1.2);
+    const spread = near.reduce((a, x) => a + Math.abs(x - o), 0);
+    // most lines agreeing; then the tighter fit; then the earlier occurrence (stable)
+    if (!best || near.length > best.n || (near.length === best.n && spread < best.spread - 1e-6)) best = { o, n: near.length, spread };
+  }
+  if (!best || best.n < 3 || best.n < per.length * 0.6) return null;
   const med = (a: number[]) => {
     const b = a.slice().sort((x, y) => x - y);
     const m = b.length >> 1;
     return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
   };
-  const m = med(offs);
-  const mad = med(offs.map((o) => Math.abs(o - m)));
+  // the vote only picks WHICH occurrence of each line; the offset itself is the median over every
+  // matched line (as before), so a sung line that drifts a little still counts
+  const o0 = best.o;
+  const chosen = per.map((offs) => offs.reduce((b, x) => (Math.abs(x - o0) < Math.abs(b - o0) ? x : b), Infinity));
+  const m = med(chosen);
+  const mad = med(chosen.map((o) => Math.abs(o - m)));
   return mad < 1.2 ? m : null;
 }

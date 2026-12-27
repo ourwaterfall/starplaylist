@@ -159,24 +159,66 @@ export function cleanShazamSamples(raw: unknown, max = 14): ShazamSample[] {
  * trustworthy match (see acceptShazamMatch: a wrong song has a large, inconsistent skew). Shazam
  * rate-limits after a few quick tags, so tries are spaced out and a 429 stops the run.
  */
+/**
+ * One Shazam tag at a time for the whole server, at least `gapMs` apart (2026-12-27): a batch of 5
+ * imports each sending 6 signatures got "Shazam is rate limiting this server" after the FIRST tag,
+ * so most clips had no Shazam position and their lyrics were placed by text alone - the wrong
+ * chorus / verse ("it sometimes chooses the wrong song lyrics section even if the song is identified").
+ */
+let shazamGate: Promise<void> = Promise.resolve();
+let shazamLastAt = 0;
+export function shazamTurn<T>(fn: () => Promise<T>, gapMs = 1500): Promise<T> {
+  const run = shazamGate.then(async () => {
+    const wait = shazamLastAt + gapMs - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    try {
+      return await fn();
+    } finally {
+      shazamLastAt = Date.now();
+    }
+  });
+  shazamGate = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+/** How long Shazam asked this server to wait (0 when it did not). */
+export function shazamBackoffMs(): number {
+  const host = 'amp.shazam.com';
+  return Math.max(0, (backoffUntil.get(host) || 0) - Date.now());
+}
+
 export async function shazamRecognize(fetchFn: FetchLike, samples: ShazamSample[], opts: { deadline?: number; spacingMs?: number } = {}): Promise<ShazamResult> {
   let tried = 0;
   let lastError = '';
   let rejected: ShazamParsed['match'] = null;
   const ordered = [...samples.filter((s) => s.speed === 1), ...samples.filter((s) => s.speed !== 1)];
-  for (const s of ordered) {
+  const gap = opts.spacingMs ?? 1500;
+  for (let i = 0; i < ordered.length; i++) {
+    const s = ordered[i];
     if (opts.deadline && Date.now() > opts.deadline) break;
-    if (tried > 0) await new Promise((r) => setTimeout(r, opts.spacingMs ?? 1200));
     tried++;
     try {
       const key = `shazam:${crypto.createHash('sha1').update(s.uri).digest('hex')}`;
-      const r = await cached(key, 6 * 3600_000, () => shazamRecognizeOne(fetchFn, s));
+      const r = await cached(key, 6 * 3600_000, () => shazamTurn(() => shazamRecognizeOne(fetchFn, s), gap));
       const ok = acceptShazamMatch(r, s.speed);
       if (r.match && ok) return { ...r, match: { ...r.match, speed: ok.speed }, tried, sample: { atSec: s.atSec, speed: s.speed } };
       if (r.match && !rejected) rejected = r.match;
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
-      if ((err as ProviderError).status === 429) break;
+      if ((err as ProviderError).status === 429) {
+        // a short "slow down" is waited out (the same sample again) while the deadline allows; a long one ends the run
+        const wait = Math.max(shazamBackoffMs(), 2500);
+        if (opts.deadline && Date.now() + wait + 1500 < opts.deadline && wait <= 12_000) {
+          await new Promise((r) => setTimeout(r, wait));
+          i--;
+          tried--;
+          continue;
+        }
+        break;
+      }
     }
   }
   return {
