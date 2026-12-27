@@ -24,7 +24,7 @@ test('Watermark v3 "Every N lines": offered, saved, clamped on every style that 
   for (const id of TIKTOK_WM_STYLES) {
     const extra = id === 'rain-lyrics-v1' ? { rainLyricsV1: { wmMode: 'v3' } } : id === 'ourplaylist-v2' ? { ourplaylist2: { wmMode: 'v3' } } : id === 'ilham-v5' ? { ilhamV5: { wmPos: 'lyrics' } } : {};
     // sir.erok v1's stamp is opt-in
-    const on = id === 'sir-erok-v1' ? { enabled: true } : {};
+    const on = id === 'sir-erok-v1' || id === 'sir-erok-v2' ? { enabled: true } : {};
     const s = tiktokWmSettings(st({ animationStyle: id, ...extra, tiktokWm: { ...on, show: 'lines', everyLines: 3 } }));
     assert.equal(s.enabled, true, id);
     assert.equal(s.show, 'lines', id);

@@ -196,3 +196,10 @@ Listed in `src/utils/op2Fonts.ts` (id, file, licence). 44 added in v21, fetched 
 from the Google Fonts CSS API by `scripts/fetch-op2-fonts.py` (not package dependencies). SIL OFL 1.1,
 except Satisfy, Yellowtail and Homemade Apple (Apache 2.0, `*-LICENSE.txt`). Registered on demand
 (FontFace) only when selected / shown, so none is downloaded until it is used.
+## Zilla Slab SemiBold (sir.erok v2 handle "@sir.erok")
+- File: `ZillaSlab-600.woff2` — the Zilla Slab SemiBold Latin subset Google Fonts serves (unmodified
+  woff2, 26 KB). Registered as family `Erok2 Slab` (weight 600, src/index.css) and drawn in the handle
+  above the jewel case; the lyric face stays Arial Narrow / Liberation Sans Narrow.
+- Licence: SIL Open Font License 1.1 (see `ZillaSlab-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/zillaslab (upstream:
+  https://github.com/Typotheque/Zilla-Slab)

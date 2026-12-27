@@ -9,6 +9,7 @@ import { vibeyV1FontLoads } from './vibeyV1Style';
 import { rincvzV1FontLoads } from './rincvzV1Style';
 import { ezretV1FontLoads } from './ezretV1Style';
 import { sirErokV1FontLoads } from './sirErokV1Style';
+import { sirErokV2FontLoads } from './sirErokV2Style';
 import { rainLyricsV1FontLoads } from './rainLyricsV1Style';
 import { ilhamV5FontLoads } from './ilhamV5Style';
 import { typographyEditV1FontLoads } from './typographyEditV1Style';
@@ -71,6 +72,7 @@ function baseFontsForStyle(styleId: string | undefined): string[] {
     case 'rincvz-v1':
     case 'ezret-v1':
     case 'sir-erok-v1':
+    case 'sir-erok-v2':
     case 'rain-lyrics-v1':
     case 'ilham-v5':
     case 'typography-edit-v1':
@@ -139,6 +141,7 @@ export function fontsForAnimationStyle(
     ...rincvzV1FontLoads(typedStyle),
     ...ezretV1FontLoads(typedStyle),
     ...sirErokV1FontLoads(typedStyle),
+    ...sirErokV2FontLoads(typedStyle),
     ...rainLyricsV1FontLoads(typedStyle),
     ...ilhamV5FontLoads(typedStyle),
     ...typographyEditV1FontLoads(typedStyle),

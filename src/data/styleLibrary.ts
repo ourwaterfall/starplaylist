@@ -183,6 +183,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
           'Black and vignetted white swapping per line: a serif line builds word by word, re-fitting its box on every word and zooming in slowly, the same line huge and 20 % see-through behind it; the last word of some lines stretches tall in red with a glow, plus red lines, stretching and tilted lines, hair cracks and slices.',
         tags: ['serif', 'word type', 'fit to box', 'red', 'stretch', 'black and white'],
       },
+      {
+        id: 'sir-erok-v2',
+        version: 'v2',
+        description:
+          'A red-swirl CD spinning clockwise in a clear jewel case with white symbols on its rim, the "@sir.erok" slab-serif handle above the case and a dotted baseline whose rounded bars pulse with the audio. Arial Narrow white text on the left builds word by word: every word re-wraps and re-fits the line, letters shrink from left to right, rows fan out and wobble, each word landing with a short smear. A 2.9 s camera loop zooms, tilts and drifts over the scene; a glowing dot opens into an iris with a bright band and a light line sweeps the frame at the start and end. Optional extras: red accent words, hollow outline words, a white background flip, echo of the line behind, block-tear glitch, red dust, star burst and stretched syllables.',
+        tags: ['cd', 'jewel case', 'arial narrow', 'word by word', 'camera', 'audio bars', 'accent', 'outline', 'glitch', 'black'],
+      },
     ],
   },
   {

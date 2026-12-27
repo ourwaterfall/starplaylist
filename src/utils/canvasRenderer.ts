@@ -60,6 +60,7 @@ import { renderVibeyV1Frame } from './vibeyV1Renderer';
 import { renderRincvzV1Frame } from './rincvzV1Renderer';
 import { renderEzretV1Frame } from './ezretV1Renderer';
 import { renderSirErokV1Frame } from './sirErokV1Renderer';
+import { renderSirErokV2Frame } from './sirErokV2Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV5Frame } from './ilhamV5Renderer';
@@ -893,6 +894,27 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         style,
         durationSec,
         exporting: opts.renderQuality === 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
+  if (style.animationStyle === 'sir-erok-v2') {
+    // sir.erok v2: self-contained (spinning CD in a jewel case, handle, audio bars, Arial Narrow text
+    // building word by word with a camera loop and the ring / iris intro); a pure function of the clock.
+    drawWithDeepGlow((target) =>
+      renderSirErokV2Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+        waveformPeaks,
+        beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+        fps: opts.fps,
       })
     );
     ctx.restore();

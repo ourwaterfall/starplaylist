@@ -155,6 +155,7 @@ export interface TikTokWmSettings {
 export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
   'ilham-v5', // when its Watermark position is "Near the lyrics"
   'sir-erok-v1', // opt-in (off until switched on: the style had no stamp)
+  'sir-erok-v2', // opt-in (off until switched on: the style draws its own handle above the case)
   'editorial', // Primo v1
   'kinetic-flip', // Primo v2
   'primo-v1', // primo v1 CD
@@ -330,6 +331,7 @@ export function tiktokWmSettings(style: Pick<LyricStyleConfig, 'tiktokWm' | 'ani
   }
   // sir.erok v1 never had a stamp: off until the user switches it on
   if (style?.animationStyle === 'sir-erok-v1' && r.enabled !== true) out.enabled = false;
+  if (style?.animationStyle === 'sir-erok-v2' && r.enabled !== true) out.enabled = false;
   out.username = typeof r.username === 'string' ? r.username.slice(0, 40) : '';
   out.show = r.show === 'first' || r.show === 'every' || r.show === 'lines' || r.show === 'always' || r.show === 'interval' ? r.show : D.show;
   // saves from before the choice existed (or anything unknown) follow smoothly
@@ -384,6 +386,7 @@ const OWN_WM_FIELD: Partial<Record<LyricAnimationStyle, string>> = {
   'rain-lyrics-v1': 'rainLyricsV1',
   'ilham-v5': 'ilhamV5',
   'sir-erok-v1': 'sirErokV1',
+  'sir-erok-v2': 'sirErokV2',
 };
 
 /** What the user typed in the style's own Watermark text box ('' when blank). */
