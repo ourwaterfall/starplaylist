@@ -545,7 +545,8 @@ export function op2TextFxPreviewPatch(id: 'sweep' | 'spacing' | 'font' | 'fade')
     case 'spacing':
       return { spacingOn: true };
     case 'font':
-      return { fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1 };
+      // the selected faces in turn, so the preview shows the variety of the selection
+      return { fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'cycle' };
     case 'fade':
       return { fadeOn: true, fadeEvery: 1 };
   }
