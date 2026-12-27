@@ -81,3 +81,50 @@ test('rotation run: every model resting → a 429 error', async () => {
   rot.rest('a', 'day');
   await assert.rejects(transcribeWithRotation({ chain: ['a'], rotation: rot, durationSec: 5, call: async () => ({ text: '' }) }), (e: unknown) => (e as { status?: number }).status === 429);
 });
+
+test('parseGeminiWords: global millisecond scaling preserves early words (< 150 ms) instead of clamping everything to clip end', () => {
+  const raw = JSON.stringify({
+    words: [
+      { w: 'first', s: 80, e: 260 },
+      { w: 'second', s: 420, e: 900 },
+      { w: 'third', s: 1200, e: 1650 },
+      { w: 'fourth', s: 14500, e: 15100 },
+    ],
+  });
+  const t = parseGeminiWords(raw, 30, 'gemini:test');
+  assert.deepEqual(t.words.map((w) => w.start), [0.08, 0.42, 1.2, 14.5]);
+  assert.ok(t.words[0].end <= 0.42);
+});
+
+test('parseGeminiWords: single glitch timestamp is interpolated instead of pinning all subsequent words', () => {
+  const raw = JSON.stringify({
+    words: [
+      { w: 'one', s: 0.5, e: 0.8 },
+      { w: 'two', s: 28.5, e: 29.0 }, // bogus spike
+      { w: 'three', s: 1.5, e: 1.8 },
+      { w: 'four', s: 2.0, e: 2.4 },
+      { w: 'five', s: 2.5, e: 2.9 },
+    ],
+  });
+  const t = parseGeminiWords(raw, 30, 'gemini:test');
+  assert.equal(t.words[0].start, 0.5);
+  assert.ok(t.words[1].start > 0.5 && t.words[1].start < 1.5, `interpolated outlier: ${t.words[1].start}`);
+  assert.equal(t.words[2].start, 1.5);
+  assert.equal(t.words[3].start, 2.0);
+  assert.equal(t.words[4].start, 2.5);
+});
+
+test('parseGeminiWords: parses mm:ss, s, ms strings and trims overlapping ends without pushing next starts late', () => {
+  const raw = JSON.stringify({
+    words: [
+      { w: 'hold', s: '0:01.00', e: '0:02.40' },
+      { w: 'me', s: '1.60s', e: '2.10s' },
+      { w: 'close', s: '2100ms', e: '2500ms' },
+    ],
+  });
+  const t = parseGeminiWords(raw, 10, 'gemini:test');
+  assert.equal(t.words[0].start, 1.0);
+  assert.equal(t.words[0].end, 1.6);
+  assert.equal(t.words[1].start, 1.6);
+  assert.equal(t.words[2].start, 2.1);
+});

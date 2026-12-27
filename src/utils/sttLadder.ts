@@ -140,18 +140,34 @@ export function spreadBySyllables(text: string, start: number, end: number): Mod
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
-/** Words in order, no overlaps, each at least 40 ms, inside [0, maxEnd]. */
+/** Words in order, no overlaps, each at least 40 ms, inside [0, maxEnd]. Trims a long previous end rather than pushing the next word's onset late. */
 export function enforceMonotonic(words: ReadonlyArray<ModelWord>, maxEnd = Infinity): ModelWord[] {
   const sorted = words.filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end) && w.text.trim()).slice().sort((a, b) => a.start - b.start);
   const out: ModelWord[] = [];
   for (const w of sorted) {
-    const prevEnd = out.length ? out[out.length - 1].end : 0;
-    const s = Math.max(0, w.start, prevEnd);
+    let s = Math.max(0, w.start);
+    if (out.length) {
+      const prev = out[out.length - 1];
+      const minNext = round3(prev.start + 0.04);
+      if (s < minNext) s = minNext;
+      if (prev.end > s) prev.end = round3(Math.max(minNext, s));
+      if (s < prev.end) s = prev.end;
+    }
     if (s >= maxEnd) break;
     const e = Math.min(maxEnd, Math.max(s + 0.04, w.end));
     out.push({ ...w, start: round3(s), end: round3(e) });
   }
   return out;
+}
+
+/** Transcripts whose word timestamps were synthesized from segment/VTT boundaries (not true acoustic word timestamps). */
+const APPROX_TIMED = new WeakSet<object>();
+export function markApproximateTiming<T extends object>(t: T): T {
+  APPROX_TIMED.add(t);
+  return t;
+}
+export function isApproximateTiming(t: ModelTranscript): boolean {
+  return APPROX_TIMED.has(t);
 }
 
 /* --------------------------------- hallucination filter --------------------------------- */
@@ -210,7 +226,9 @@ export function cleanSttTranscript(t: ModelTranscript, durationSec?: number): Mo
   const joined = words.map((w) => normTok(w.text)).join(' ').trim();
   if (words.length <= 2 && LONE_FILLERS.has(joined)) words = [];
   words = enforceMonotonic(words, maxEnd);
-  return { ...t, words, segments, text: words.map((w) => w.text).join(' ') };
+  const out: ModelTranscript = { ...t, words, segments, text: words.map((w) => w.text).join(' ') };
+  if (isApproximateTiming(t)) markApproximateTiming(out);
+  return out;
 }
 
 /* --------------------------------- provider answers --------------------------------- */
@@ -245,13 +263,17 @@ export function parseCloudflareWhisper(json: unknown): ModelTranscript {
   const r = ((outer.result && typeof outer.result === 'object' ? outer.result : outer) || {}) as Record<string, unknown>;
   const segs = Array.isArray(r.segments) ? (r.segments as Array<Record<string, unknown>>) : [];
   const words: Array<{ word: string; start: number | null; end: number | null }> = [];
+  let hasRealWordTimes = false;
   if (segs.length) {
     for (const s of segs) {
       const sw = Array.isArray(s.words) ? (s.words as Array<Record<string, unknown>>) : [];
-      if (sw.length) for (const w of sw) words.push({ word: String(w.word ?? '').trim(), start: parseOffset(w.start), end: parseOffset(w.end) });
-      else for (const w of spreadBySyllables(String(s.text || ''), Number(s.start) || 0, Number(s.end) || 0)) words.push({ word: w.text, start: w.start, end: w.end });
+      if (sw.length) {
+        hasRealWordTimes = true;
+        for (const w of sw) words.push({ word: String(w.word ?? '').trim(), start: parseOffset(w.start), end: parseOffset(w.end) });
+      } else for (const w of spreadBySyllables(String(s.text || ''), Number(s.start) || 0, Number(s.end) || 0)) words.push({ word: w.text, start: w.start, end: w.end });
     }
-  } else if (Array.isArray(r.words)) {
+  } else if (Array.isArray(r.words) && r.words.length) {
+    hasRealWordTimes = true;
     for (const w of r.words as Array<Record<string, unknown>>) words.push({ word: String(w.word ?? '').trim(), start: parseOffset(w.start), end: parseOffset(w.end) });
   }
   let segments = segs;
@@ -261,8 +283,9 @@ export function parseCloudflareWhisper(json: unknown): ModelTranscript {
     for (const c of cues) for (const w of spreadBySyllables(c.text, c.start, c.end)) words.push({ word: w.text, start: w.start, end: w.end });
   }
   const info = (r.transcription_info || {}) as Record<string, unknown>;
-  const t = parseGroqVerbose({ text: r.text, words: words.filter((w) => w.word), segments, language: info.language });
-  return { ...t, model: 'cf-whisper' };
+  const t: ModelTranscript = { ...parseGroqVerbose({ text: r.text, words: words.filter((w) => w.word), segments, language: info.language }), model: 'cf-whisper' };
+  if (!hasRealWordTimes && t.words.length) markApproximateTiming(t);
+  return t;
 }
 
 /** OVH (OpenAI-compatible verbose_json); segment-only answers get syllable timing. */
@@ -275,7 +298,9 @@ export function parseOpenAiVerbose(json: unknown, model: string): ModelTranscrip
     for (const s of j.segments as Array<Record<string, unknown>>) for (const w of spreadBySyllables(String(s.text || ''), Number(s.start) || 0, Number(s.end) || 0)) words.push({ word: w.text, start: w.start, end: w.end });
     input = { ...j, words };
   }
-  return { ...parseGroqVerbose(input), model };
+  const t: ModelTranscript = { ...parseGroqVerbose(input), model };
+  if (!hasWords && t.words.length) markApproximateTiming(t);
+  return t;
 }
 
 /* ------------------------------------- windows ------------------------------------- */
@@ -348,12 +373,19 @@ export interface OfficialLyricsRef {
   plainLines?: ReadonlyArray<string> | null;
   /** Song length (to tell a full song, sped up / slowed, from a clip). */
   songDurationSec?: number | null;
+  /** Where the stretch starts in the original song (e.g. from Shazam), when known. */
+  songSecAtClipStart?: number | null;
+  /** Playback speed of the clip relative to the original song (e.g. 1.25 for sped-up). */
+  speedHint?: number | null;
+  /** True when `plainLines` has already been narrowed to the clip's sung section. */
+  focused?: boolean;
 }
 
 /**
  * Whisper's initial prompt for one window: title / artist, then the official lines that window
- * most likely sings (synced times scaled when the audio is the whole song, else the window's
- * share of the lyrics with a margin), then the previous window's last words for continuity.
+ * most likely sings (synced times mapped via Shazam offset or scaled when the audio is the whole
+ * song, else the window's share of the lyrics with a margin), then the previous window's last
+ * words for continuity. Never feeds the song's intro onto an unlocated mid-song clip.
  */
 export function buildWindowPrompt(params: {
   title?: string;
@@ -370,19 +402,28 @@ export function buildWindowPrompt(params: {
   const dur = Math.max(1, params.durationSec);
   const songDur = Number(off?.songDurationSec) || 0;
   const wholeSong = songDur > 0 && dur >= songDur * 0.6 && dur <= songDur * 1.6;
-  if (off?.synced?.length && wholeSong) {
+  const clipStart = typeof off?.songSecAtClipStart === 'number' && Number.isFinite(off.songSecAtClipStart) ? off.songSecAtClipStart : null;
+  const speed = off?.speedHint && off.speedHint > 0.5 && off.speedHint < 2 ? off.speedHint : 1;
+  if (off?.synced?.length && clipStart !== null) {
+    const lo = clipStart + params.window.start * speed - 6;
+    const hi = clipStart + params.window.end * speed + 3;
+    lines = off.synced.filter((e) => e.text.trim() && e.time >= lo && e.time <= hi).map((e) => e.text.trim());
+  } else if (off?.synced?.length && wholeSong) {
     const k = dur / songDur;
     lines = off.synced.filter((e) => e.text.trim() && e.time * k >= params.window.start - 6 && e.time * k <= params.window.end + 3).map((e) => e.text.trim());
   }
   if (!lines.length) {
     const plain = (off?.plainLines?.length ? off.plainLines : off?.synced?.map((e) => e.text) || []).map((l) => String(l || '').trim()).filter(Boolean);
     if (plain.length) {
-      if (dur <= 40 && !wholeSong) lines = plain.slice(0, 12);
-      else {
+      if (off?.focused || plain.length <= 14) {
+        lines = plain.slice(0, 14);
+      } else if (wholeSong || dur > 40) {
         const a = Math.max(0, Math.floor((params.window.start / dur) * plain.length) - 3);
         const b = Math.min(plain.length, Math.ceil((params.window.end / dur) * plain.length) + 3);
         lines = plain.slice(a, b);
       }
+      // Short clip (<= 40 s) of a longer song with unknown offset: do NOT feed plain.slice(0, 12)
+      // (the intro), which causes Whisper / Gemini to hallucinate verse 1 on a chorus clip.
     }
   }
   const prev = String(params.previousText || '').trim().split(/\s+/).slice(-12).join(' ');

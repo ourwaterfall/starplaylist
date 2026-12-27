@@ -335,6 +335,38 @@ function linesByPauses(t: ModelTranscript, gapSec = 0.7, maxWords = 10): TimedLi
   return out;
 }
 
+/** Narrow a full song's official lines to the contiguous section matching a short heard clip. */
+function narrowOfficialLines(lines: string[], heardTokens: string[]): string[] {
+  const lineWords = lines.map((l) => lyricWords(l));
+  const totalOff = lineWords.reduce((n, ws) => n + ws.length, 0);
+  if (totalOff <= Math.max(heardTokens.length * 1.8, heardTokens.length + 25)) return lines;
+  const bag = new Map<string, number>();
+  for (const t of heardTokens) {
+    const k = t.toLowerCase().replace(/[^a-z0-9']/g, '');
+    if (k) bag.set(k, (bag.get(k) || 0) + 1);
+  }
+  const scores = lineWords.map((ws) => {
+    let hit = 0;
+    for (const w of ws) if (bag.has(w)) hit++;
+    return ws.length ? hit / Math.sqrt(ws.length) : 0;
+  });
+  // Estimate how many official lines cover the heard word count (+ generous margin)
+  const avgPerLine = Math.max(2, totalOff / Math.max(1, lines.length));
+  const win = Math.min(lines.length, Math.max(6, Math.ceil((heardTokens.length / avgPerLine) * 1.6) + 4));
+  let bestStart = 0;
+  let bestScore = -1;
+  for (let i = 0; i <= lines.length - win; i++) {
+    let s = 0;
+    for (let k = 0; k < win; k++) s += scores[i + k];
+    if (s > bestScore) {
+      bestScore = s;
+      bestStart = i;
+    }
+  }
+  if (bestScore <= 0.5) return [];
+  return lines.slice(bestStart, Math.min(lines.length, bestStart + win));
+}
+
 /**
  * Cut the model's timed words into lines. With official lyrics, the heard word sequence is
  * aligned to the official word sequence and each heard word goes to the official line its match
@@ -344,7 +376,8 @@ function linesByPauses(t: ModelTranscript, gapSec = 0.7, maxWords = 10): TimedLi
 export function wordsToLines(t: ModelTranscript, officialText?: string): TimedLine[] {
   const ws = t.words.filter((w) => w.text.trim());
   if (ws.length === 0) return [];
-  const lines = officialText ? officialLines(officialText) : [];
+  const rawLines = officialText ? officialLines(officialText) : [];
+  const lines = rawLines.length ? narrowOfficialLines(rawLines, ws.map((w) => w.text)) : [];
   if (lines.length === 0) return linesByPauses({ ...t, words: ws });
   const offTokens: string[] = [];
   const offLine: number[] = [];

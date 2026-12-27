@@ -133,7 +133,7 @@ import {
   shazamSamplesFromAudioBuffer,
   type KeyStatus,
 } from './utils/providerClient';
-import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './utils/songProviders';
+import { effectiveTranscriptionModel, geminiTranscriptionAllowed, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './utils/songProviders';
 import type { SongRunOverride } from './components/SongAgentPanel';
 
 // provider / transcription calls carry the sign-in so the server can use keys saved in Settings
@@ -3472,7 +3472,18 @@ export default function App() {
         // of generating its own lyrics and guessing"): the official words of the part this audio sings
         // are timed to the audio word by word (/api/refine-timing keeps every given word); the AI only
         // decides WHEN each word is sung. The transcript path below runs only when this cannot apply.
-        const verifiedChoice = confirmed && verifiedText ? chooseVerifiedLines({ official: verifiedText, heard: heardUsable, durationSec: audio.durationSec, officialDurationSec: lrclib?.duration ?? null }) : null;
+        const verifiedChoice =
+          confirmed && verifiedText
+            ? chooseVerifiedLines({
+                official: verifiedText,
+                heard: heardUsable,
+                durationSec: audio.durationSec,
+                officialDurationSec: lrclib?.duration ?? null,
+                syncedLyrics: lrclib?.syncedLyrics ?? null,
+                songSecAtClipStart: found.providers?.shazam?.songSecAtClipStart ?? null,
+                speedHint: found.providers?.shazam?.speed ?? null,
+              })
+            : null;
         let verifiedTimed: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> | null = null;
         let verifiedLrclib: LrclibPayload | null = null;
         if (verifiedChoice) {
@@ -3528,6 +3539,7 @@ export default function App() {
           form.append('quality', loadSyncSettings().quality);
           // the transcription model the user picked ("Free models first" when its key is missing)
           form.append('transcriptionModel', effectiveTranscriptionModel(songProviderPrefs, apiKeyAvailable || {}));
+          form.append('allowGemini', geminiTranscriptionAllowed(songProviderPrefs) ? '1' : '0');
           return form;
         };
 
@@ -4331,6 +4343,7 @@ export default function App() {
             lrclibId: known?.lrclibId,
             referenceText: official ? sungPartOfLyrics(official, before.map((l) => l.text).join('\n')) : null,
             keepWords: false,
+            skipPrecision: doTiming,
             effort,
             signal: ctrl.signal,
             onStage: stage,

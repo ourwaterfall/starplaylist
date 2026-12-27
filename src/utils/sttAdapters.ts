@@ -15,7 +15,7 @@
  * Pure: fetch is injected.
  */
 import type { ModelTranscript, ModelWord } from './transcriptionModels.ts';
-import { parseCloudflareWhisper, parseOpenAiVerbose, spreadBySyllables, SttError, sttFetch, type FetchFn, type SttRequest } from './sttLadder.ts';
+import { isApproximateTiming, markApproximateTiming, parseCloudflareWhisper, parseOpenAiVerbose, spreadBySyllables, SttError, sttFetch, type FetchFn, type SttRequest } from './sttLadder.ts';
 import { parseGroqVerbose } from './transcriptionModels.ts';
 import type { AsrProviderId } from './sttProviders.ts';
 
@@ -76,7 +76,9 @@ export function parseCloudflareAny(json: unknown, model: string): ModelTranscrip
   const t = parseCloudflareWhisper(json);
   const conf = Array.isArray(r.words) ? (r.words as Array<Record<string, unknown>>).map((w) => (typeof w.confidence === 'number' ? w.confidence : undefined)) : [];
   if (conf.some((c) => c !== undefined) && conf.length === t.words.length) t.words = t.words.map((w, i) => ({ ...w, confidence: conf[i] }));
-  return { ...t, model };
+  const out: ModelTranscript = { ...t, model };
+  if (isApproximateTiming(t)) markApproximateTiming(out);
+  return out;
 }
 
 export function cloudflareAdapter(id: AsrProviderId, opts: { url: string; fetchFn: FetchFn; timeoutMs?: number }): AsrAdapter {
@@ -267,7 +269,7 @@ export function parseWordTimesText(raw: unknown): ModelWord[] {
 /** [{text|word|token, start|start_time|begin, end|end_time}] (any nesting under words/segments/chunks). */
 export function parseTimestampJson(j: unknown): ModelWord[] {
   const list: unknown[] = Array.isArray(j) ? j : j && typeof j === 'object' ? ((j as Record<string, unknown>).words || (j as Record<string, unknown>).chunks || (j as Record<string, unknown>).timestamps || (j as Record<string, unknown>).segments || []) as unknown[] : [];
-  const out: ModelWord[] = [];
+  const raw: Array<{ text: string; start: number; end: number }> = [];
   for (const it of list) {
     if (!it || typeof it !== 'object') continue;
     const o = it as Record<string, unknown>;
@@ -278,15 +280,16 @@ export function parseTimestampJson(j: unknown): ModelWord[] {
       start = num(o.timestamp[0]);
       end = num(o.timestamp[1]);
     }
-    // milliseconds
-    if (start > 1000 && end > 1000 && Number.isInteger(start)) {
-      start /= 1000;
-      end /= 1000;
-    }
-    if (text && Number.isFinite(start) && Number.isFinite(end)) {
-      if (/\s/.test(text) && end > start) out.push(...spreadBySyllables(text, start, end));
-      else out.push({ text, start, end });
-    }
+    if (text && Number.isFinite(start) && Number.isFinite(end)) raw.push({ text, start, end });
+  }
+  // Global millisecond detection (avoid treating early ms values like 400 as 400 seconds)
+  const looksMs = raw.some((w) => w.end > 1000 && Number.isInteger(w.start) && Number.isInteger(w.end)) && raw.every((w) => Number.isInteger(w.start) && Number.isInteger(w.end));
+  const out: ModelWord[] = [];
+  for (const w of raw) {
+    const start = looksMs ? w.start / 1000 : w.start;
+    const end = looksMs ? w.end / 1000 : w.end;
+    if (/\s/.test(w.text) && end > start) out.push(...spreadBySyllables(w.text, start, end));
+    else out.push({ text: w.text, start, end });
   }
   return out;
 }
@@ -383,7 +386,10 @@ export const SPACE_SPECS: Partial<Record<AsrProviderId, SpaceSpec>> = {
     parse: (out) => {
       const segs = parseDataframeSegments(out[0]);
       const words = segs.flatMap((s) => spreadBySyllables(s.text, s.start, s.end));
-      return { model: 'hf-parakeet-v3', text: segs.map((s) => s.text).join(' '), words, segments: segs };
+      const t: ModelTranscript = { model: 'hf-parakeet-v3', text: segs.map((s) => s.text).join(' '), words, segments: segs };
+      UNTIMED.add(t);
+      markApproximateTiming(t);
+      return t;
     },
   },
 };

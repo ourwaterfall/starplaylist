@@ -11,14 +11,21 @@
  *
  * Pure: adapters, audio and timers are injected.
  */
-import { cleanSttTranscript, SttError, stitchWindowTranscripts, type LadderResult, type LadderStep, type SttWindow } from './sttLadder.ts';
+import { cleanSttTranscript, isApproximateTiming, SttError, stitchWindowTranscripts, type LadderResult, type LadderStep, type SttWindow } from './sttLadder.ts';
 import { mergeTranscripts, ensembleBadge, type EnsembleMember } from './sttEnsemble.ts';
 import { isUntimed, type AsrAdapter } from './sttAdapters.ts';
 import { SOURCE_BY_ID, type AsrProviderId } from './sttProviders.ts';
-import type { ModelTranscript } from './transcriptionModels.ts';
+import type { ModelTranscript, ModelWord } from './transcriptionModels.ts';
 
 /** Models that hear the full mix even when isolated vocals are available. */
 const PREFERS_MIX = new Set<string>(['gemini', 'local-whisper']);
+
+export interface MemberTranscriptSummary {
+  source: string;
+  words: ModelWord[];
+  timed: boolean;
+  isolated: boolean;
+}
 
 export interface EnsembleRunResult extends Omit<LadderResult, 'provider' | 'wordsBy' | 'steps'> {
   provider: string | null;
@@ -30,6 +37,8 @@ export interface EnsembleRunResult extends Omit<LadderResult, 'provider' | 'word
   badge: string;
   lowConfidence: number;
   vocalsIsolated: number;
+  /** Stitched per-model transcripts from this run (for downstream Deep Sync timing consensus). */
+  memberTranscripts?: MemberTranscriptSummary[];
 }
 
 export const labelOfSource = (id: string) => SOURCE_BY_ID[id]?.label.replace(/\s*\((?:free models, rotating|Hugging Face demo|Hugging Face, CPU)\)/, '').replace('Hugging Face', 'HF') || id;
@@ -59,6 +68,7 @@ export async function runSttEnsemble(params: {
   const coolUntil = new Map<string, number>();
   const steps: EnsembleRunResult['steps'] = [];
   const parts: Array<{ window: SttWindow; transcript: ModelTranscript | null }> = [];
+  const perMemberParts = new Map<string, { timed: boolean; isolated: boolean; parts: Array<{ window: SttWindow; transcript: ModelTranscript | null }> }>();
   const wordsBy: Record<string, number> = {};
   let low = 0;
   let isolated = 0;
@@ -86,16 +96,27 @@ export async function runSttEnsemble(params: {
 
     const runOne = async (a: AsrAdapter): Promise<void> => {
       tried.add(a.id);
-      const src = vocals && !PREFERS_MIX.has(a.id) ? vocals : mix;
+      const usedIsolated = Boolean(vocals && !PREFERS_MIX.has(a.id));
+      const src = usedIsolated ? vocals! : mix;
       try {
         const raw = await a.transcribe({ audio: src.audio, mime: src.mime, prompt, language: params.language, durationSec: w.end - w.start, windowStart: w.start, signal: params.signal });
-        const untimed = isUntimed(raw);
+        const info = SOURCE_BY_ID[a.id];
+        const untimed = isUntimed(raw) || info?.wordTimes === false;
+        const approx = isApproximateTiming(raw);
         const t = cleanSttTranscript(raw, w.end - w.start);
         if (!t.words.length) {
           steps.push({ window: w.index, provider: a.id, ok: false, kind: 'empty', message: 'no words' });
           return;
         }
-        members.push({ id: a.id, weight: SOURCE_BY_ID[a.id]?.weight ?? 0.8, timed: !untimed, transcript: t });
+        const weight = info?.weight ?? 0.8;
+        const baseTimeW = info?.timeWeight ?? weight;
+        const timeWeight = approx ? Math.min(0.25, baseTimeW) : baseTimeW;
+        members.push({ id: a.id, weight, timeWeight, timed: !untimed, transcript: t });
+        const slot = perMemberParts.get(a.id) || { timed: !untimed && !approx, isolated: usedIsolated, parts: [] };
+        slot.timed = slot.timed && !untimed && !approx;
+        slot.isolated = slot.isolated || usedIsolated;
+        slot.parts.push({ window: w, transcript: t });
+        perMemberParts.set(a.id, slot);
         steps.push({ window: w.index, provider: a.id, ok: true });
       } catch (e) {
         const err = e instanceof SttError ? e : new SttError('network', e instanceof Error ? e.message : String(e));
@@ -132,6 +153,11 @@ export async function runSttEnsemble(params: {
   }
 
   const transcript = stitchWindowTranscripts(parts, 'ensemble');
+  const memberTranscripts: MemberTranscriptSummary[] = [];
+  for (const [id, entry] of perMemberParts.entries()) {
+    const stitched = stitchWindowTranscripts(entry.parts, id);
+    if (stitched.words.length) memberTranscripts.push({ source: id, words: stitched.words, timed: entry.timed, isolated: entry.isolated });
+  }
   const failedWindows = parts.filter((p) => !p.transcript).map((p) => p.window.index);
   const contributors = Object.entries(wordsBy).sort((a, b) => b[1] - a[1]).map(([id]) => id);
   if (!transcript.words.length) {
@@ -142,7 +168,7 @@ export async function runSttEnsemble(params: {
   const provider = contributors[0] || null;
   transcript.model = contributors.length > 1 ? 'ensemble' : provider ? `stt-${provider}` : 'ensemble';
   const badge = ensembleBadge(wordsBy, labelOfSource);
-  return { transcript, provider, providerLabel: badge, wordsBy, failedWindows, steps, contributors, badge, lowConfidence: low, vocalsIsolated: isolated };
+  return { transcript, provider, providerLabel: badge, wordsBy, failedWindows, steps, contributors, badge, lowConfidence: low, vocalsIsolated: isolated, memberTranscripts };
 }
 
 /** The adapter ids to try, minus ones the caller knows are unavailable here. */

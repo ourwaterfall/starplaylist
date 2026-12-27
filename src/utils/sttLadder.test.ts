@@ -8,6 +8,7 @@ import {
   countSyllables,
   enforceMonotonic,
   groqServerProvider,
+  isApproximateTiming,
   ovhProvider,
   parseCloudflareWhisper,
   parseOpenAiVerbose,
@@ -369,4 +370,56 @@ test('voice band + loudness: rumble and hiss cut, quiet audio raised, peak under
   assert.ok(Math.abs(rms(out) - rms(toneOnly)) / rms(toneOnly) < 0.2);
   const silent = preprocessVoiceBand(new Float32Array(1000), rate);
   assert.equal(silent.every((v) => v === 0), true);
+});
+
+test('enforceMonotonic trims a long previous end instead of cascading later word starts late', () => {
+  const w = enforceMonotonic([
+    { text: 'a', start: 1.0, end: 2.2 },
+    { text: 'b', start: 1.6, end: 2.5 },
+    { text: 'c', start: 2.0, end: 2.4 },
+  ]);
+  assert.equal(w[0].start, 1.0);
+  assert.equal(w[0].end, 1.6);
+  assert.equal(w[1].start, 1.6);
+  assert.equal(w[1].end, 2.0);
+  assert.equal(w[2].start, 2.0);
+});
+
+test('approximate timing flag distinguishes real word timestamps from VTT/segment syllable spread', () => {
+  const realCf = parseCloudflareWhisper(CF_TURBO);
+  const vttCf = parseCloudflareWhisper({ result: { text: 'feel the beat', vtt: 'WEBVTT\n\n00:01.000 --> 00:03.000\nfeel the beat' } });
+  assert.equal(isApproximateTiming(realCf), false);
+  assert.equal(isApproximateTiming(vttCf), true);
+  const realOvh = parseOpenAiVerbose(OVH_VERBOSE, 'ovh-whisper');
+  const segOvh = parseOpenAiVerbose({ segments: [{ start: 0, end: 2, text: 'feel the beat' }] }, 'ovh-whisper');
+  assert.equal(isApproximateTiming(realOvh), false);
+  assert.equal(isApproximateTiming(segOvh), true);
+});
+
+test('buildWindowPrompt uses Shazam clip offset when known and never leaks verse 1 onto an unlocated short clip', () => {
+  const synced = [
+    { time: 5, text: 'Intro verse one line' },
+    { time: 20, text: 'Intro verse two line' },
+    { time: 70, text: 'Chorus line alpha' },
+    { time: 80, text: 'Chorus line beta' },
+  ];
+  // With Shazam offset = 68 s, a 25 s clip gets the chorus lines
+  const withOffset = buildWindowPrompt({
+    title: 'Song',
+    artist: 'Band',
+    official: { synced, songDurationSec: 180, songSecAtClipStart: 68, speedHint: 1 },
+    window: { start: 0, end: 25 },
+    durationSec: 25,
+  });
+  assert.match(withOffset, /Chorus line alpha/);
+  assert.doesNotMatch(withOffset, /Intro verse one/);
+  // Without Shazam offset on a 25 s clip of a 40-line unfocused song: do NOT prompt with intro lines
+  const plain = Array.from({ length: 40 }, (_, i) => `song line ${i}`);
+  const unlocated = buildWindowPrompt({
+    title: 'Song',
+    official: { plainLines: plain, songDurationSec: 180 },
+    window: { start: 0, end: 25 },
+    durationSec: 25,
+  });
+  assert.doesNotMatch(unlocated, /song line 0/);
 });

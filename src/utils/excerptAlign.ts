@@ -255,30 +255,42 @@ export const EDIT_SPEEDS = [1, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4, 1.5, 0.9, 0
 /**
  * Tempo + offset of the heard times against the song times. A free fit over a short stretch is
  * noisy (a 3 s phrase can "prove" any tempo), so the common edit speeds are tried too and the
- * simplest one that fits about as well wins; normal speed first.
+ * simplest one that fits about as well wins; normal speed first. Evaluates both median residual
+ * and upper-quartile (p80) residual so mild speed-ups (e.g. 1.08x) whose drift builds up at the
+ * ends of a 25 s clip are caught cleanly.
  */
 export function bestTempoFit(pts: Array<[number, number]>): { scale: number; offset: number; residual: number; inliers: number } | null {
   if (pts.length < 2) return null;
   const evalAt = (scale: number) => {
     const offset = median(pts.map(([x, y]) => y - scale * x));
     const res = pts.map(([x, y]) => Math.abs(y - (scale * x + offset)));
-    return { scale, offset, residual: median(res), inliers: res.filter((r) => r <= 0.6).length };
+    const sorted = [...res].sort((a, b) => a - b);
+    const p80 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.8))];
+    return { scale, offset, residual: median(res), p80, inliers: res.filter((r) => r <= 0.6).length };
   };
-  const free = robustLineFit(pts);
+  const freeRaw = robustLineFit(pts);
+  const free = freeRaw ? evalAt(freeRaw.scale) : null;
   const xs = pts.map((p) => p[0]);
   const spread = Math.max(...xs) - Math.min(...xs);
   // normal speed unless another speed clearly fits better over a long enough stretch
   let best = evalAt(1);
   if (spread >= 6) {
-    for (const sp of EDIT_SPEEDS) {
+    const speeds = spread >= 15 ? [...EDIT_SPEEDS, 1.05, 0.95] : EDIT_SPEEDS;
+    for (const sp of speeds) {
       if (sp === 1) continue;
       const e = evalAt(1 / sp);
-      if (e.residual < best.residual * 0.6 && e.residual < best.residual - 0.1) best = e;
+      const medWin = e.residual < best.residual * 0.6 && e.residual < best.residual - 0.1;
+      const driftWin = spread >= 14 && e.p80 < best.p80 * 0.55 && e.p80 < best.p80 - 0.22 && e.residual <= best.residual + 0.04;
+      if (medWin || driftWin) best = e;
     }
   }
-  // the free fit only wins over a long stretch and by a wide margin (an unusual speed)
-  if (free && spread >= 15 && free.residual < best.residual * 0.5 && free.residual < best.residual - 0.15) return free;
-  return best;
+  // the free fit wins over a long stretch when it clearly removes residual / end-to-end drift
+  if (free && spread >= 12 && Math.abs(free.scale - 1) >= 0.035) {
+    const strongMed = spread >= 15 && free.residual < best.residual * 0.5 && free.residual < best.residual - 0.15;
+    const strongDrift = free.residual < best.residual * 0.72 && free.residual < best.residual - 0.08 && free.p80 < best.p80 * 0.65 && free.p80 < best.p80 - 0.18;
+    if (strongMed || strongDrift) return { scale: free.scale, offset: free.offset, residual: free.residual, inliers: free.inliers };
+  }
+  return { scale: best.scale, offset: best.offset, residual: best.residual, inliers: best.inliers };
 }
 
 /**
@@ -311,27 +323,45 @@ export function locateExcerpt(heard: TimedWordIn[], refLines: RefLineInfo[], opt
     let residual = Number.POSITIVE_INFINITY;
     let inliers = 0;
     let lineResidual: number | null = null;
-    // timing evidence: spelled-alike pairs only (a sound-alike short word - "i've" / "if" - is too often another word)
-    const timed = pairs.filter((p) => ref[p.r].t !== null && p.sim >= 0.7 && tokenSimilarity(hTok[p.h], rTok[p.r]) >= 0.85 && Number.isFinite(h[p.h].start));
+    // timing evidence: spelled-alike or strong phonetic pairs (a weak sound-alike like "i've"/"if" is excluded)
+    const timed = pairs.filter((p) => ref[p.r].t !== null && (p.sim >= 0.8 || (p.sim >= 0.7 && tokenSimilarity(hTok[p.h], rTok[p.r]) >= 0.85)) && Number.isFinite(h[p.h].start));
     if (timed.length >= 2) {
-      // tempo from line STARTS (LRC stamps are exact there; inside a line the words' song times are
-      // only a syllable-share estimate, and a held note throws them off)
+      // prefer exact line starts (k === 0) when they span most of the matched excerpt; otherwise use
+      // all matched timed words (including later-line words whose LRC times span the full clip)
+      const exactLinePts: Array<[number, number]> = [];
       const firstOf = new Map<number, { p: (typeof timed)[number]; k: number }>();
       for (const p of timed) {
         const line = ref[p.r].line;
         const k = p.r - ref.findIndex((w) => w.line === line);
+        if (k === 0 && !firstOf.has(line)) exactLinePts.push([ref[p.r].t as number, h[p.h].start]);
         if (k <= 1 && !firstOf.has(line)) firstOf.set(line, { p, k });
       }
       const linePts: Array<[number, number]> = [...firstOf.values()].map(({ p }) => [ref[p.r].t as number, h[p.h].start]);
       const allPts: Array<[number, number]> = timed.map((p) => [ref[p.r].t as number, h[p.h].start]);
-      const tempo = linePts.length >= 3 ? bestTempoFit(linePts) : null;
+      const spanOf = (pts: Array<[number, number]>) => (pts.length >= 2 ? Math.max(...pts.map((x) => x[0])) - Math.min(...pts.map((x) => x[0])) : 0);
+      const allSpan = spanOf(allPts);
+      const exactSpan = spanOf(exactLinePts);
+      const lineSpan = spanOf(linePts);
+      // Choose the widest clean point set for tempo fitting so a missing first word on late lines
+      // (e.g. a misheard proper noun) never hides a real tempo change.
+      const tempoPts =
+        exactLinePts.length >= 4 && exactSpan >= allSpan * 0.7
+          ? exactLinePts
+          : linePts.length >= 4 && lineSpan >= allSpan * 0.75
+            ? linePts
+            : allPts.length >= 4
+              ? allPts
+              : linePts.length >= 3
+                ? linePts
+                : allPts;
+      const tempo = tempoPts.length >= 3 ? bestTempoFit(tempoPts) : null;
       scale = tempo ? tempo.scale : 1;
-      const base = linePts.length >= 2 ? linePts : allPts;
+      const base = exactLinePts.length >= 2 && exactSpan >= allSpan * 0.6 ? exactLinePts : linePts.length >= 2 && lineSpan >= allSpan * 0.5 ? linePts : allPts;
       offset = median(base.map(([x, y]) => y - scale * x));
       const res = allPts.map(([x, y]) => Math.abs(y - (scale * x + offset)));
       residual = median(res);
       inliers = res.filter((r) => r <= 0.8).length;
-      lineResidual = linePts.length >= 3 ? median(linePts.map(([x, y]) => Math.abs(y - (scale * x + offset)))) : null;
+      lineResidual = exactLinePts.length >= 3 ? median(exactLinePts.map(([x, y]) => Math.abs(y - (scale * x + offset)))) : linePts.length >= 3 ? median(linePts.map(([x, y]) => Math.abs(y - (scale * x + offset)))) : null;
     }
     const songSpan = timed.length >= 2 ? (ref[timed[timed.length - 1].r].t as number) - (ref[timed[0].r].t as number) : 0;
     const timeTrusted = timed.length >= 4 && inliers >= Math.max(4, timed.length * 0.6) && songSpan >= 3 && (lineResidual !== null ? lineResidual <= 0.45 && residual <= 0.9 : residual <= 0.65);
@@ -388,6 +418,25 @@ export function buildExcerptLines(
   // 1. the official lines in the clip
   let first = cand.firstLine;
   let last = cand.lastLine;
+  // A single trailing syllable right at the clip's end can match word 1 of the NEXT unsung line,
+  // dragging all its words in and crushing the previous line backwards. Drop that edge line when
+  // only one word matched and most of the line falls past the clip end.
+  if (synced && cand.timeTrusted && Number.isFinite(dur) && last > first && refLines[last].time !== null) {
+    let trimmedEdge = false;
+    while (last > first && refLines[last].time !== null) {
+      const ws = ref.filter((w) => w.line === last);
+      const linePairs = cand.pairs.filter((p) => ref[p.r].line === last);
+      const fit = ws.filter((w) => w.t !== null && map(w.t) <= dur - 0.25).length;
+      const lineStart = map(refLines[last].time as number);
+      const earliestHeard = linePairs.length ? Math.min(...linePairs.map((p) => h[p.h].start)) : Infinity;
+      const pairMatch = trimmedEdge ? linePairs.length <= 1 : linePairs.length === 1;
+      const edgeOnly = ws.length >= 3 && pairMatch && fit < Math.ceil(ws.length / 2) && (lineStart >= dur - 1.1 || earliestHeard >= dur - 0.9);
+      if (edgeOnly) {
+        last--;
+        trimmedEdge = true;
+      } else break;
+    }
+  }
   if (synced && cand.timeTrusted && opts.extendToClip !== false) {
     const lineEnd = (li: number) => {
       const l = refLines[li];
@@ -426,14 +475,33 @@ export function buildExcerptLines(
   });
   if (!idx.length) return [];
   // 2. anchors: heard words that matched these official words, in time order, near the mapped time
+  //    (or locally consistent with adjacent matched pairs when the LRC itself drifts slightly)
   const maxDev = opts.maxAnchorDevSec ?? (cand.timeTrusted ? Math.max(1.2, cand.residual * 4) : Number.POSITIVE_INFINITY);
+  const inRangePairs = cand.pairs.filter((p) => p.r >= idx[0] && p.r <= idx[idx.length - 1] && Number.isFinite(h[p.h].start));
   const anchorOf = new Map<number, { start: number; end: number }>();
   const anchorHOf = new Map<number, number>();
-  for (const p of cand.pairs) {
-    if (p.r < idx[0] || p.r > idx[idx.length - 1]) continue;
+  for (let pi = 0; pi < inRangePairs.length; pi++) {
+    const p = inRangePairs[pi];
     const w = h[p.h];
-    if (!Number.isFinite(w.start)) continue;
-    if (synced && cand.timeTrusted && ref[p.r].t !== null && Math.abs(w.start - map(ref[p.r].t as number)) > maxDev) continue;
+    if (synced && cand.timeTrusted && ref[p.r].t !== null) {
+      const dev = Math.abs(w.start - map(ref[p.r].t as number));
+      if (dev > maxDev) {
+        // Keep a monotonic match whose local LRC offset agrees with its immediate neighbours (human
+        // LRC files routinely drift by 1-1.5 s in one section without the heard word being wrong).
+        const prevP = pi > 0 ? inRangePairs[pi - 1] : null;
+        const nextP = pi + 1 < inRangePairs.length ? inRangePairs[pi + 1] : null;
+        const monoOk = (!prevP || w.start >= h[prevP.h].start) && (!nextP || w.start <= h[nextP.h].start);
+        const nearOff = (q: (typeof inRangePairs)[number] | null) =>
+          q && ref[q.r].t !== null ? (h[q.h].start - map(ref[q.r].t as number)) : null;
+        const myOff = w.start - map(ref[p.r].t as number);
+        const localOk =
+          monoOk &&
+          dev <= maxDev * 2.2 &&
+          ((nearOff(prevP) !== null && Math.abs(myOff - (nearOff(prevP) as number)) <= 0.9) ||
+            (nearOff(nextP) !== null && Math.abs(myOff - (nearOff(nextP) as number)) <= 0.9));
+        if (!localOk) continue;
+      }
+    }
     anchorOf.set(p.r, { start: w.start, end: Number.isFinite(w.end) && w.end > w.start ? w.end : w.start + 0.25 });
     anchorHOf.set(p.r, p.h);
   }
@@ -451,7 +519,6 @@ export function buildExcerptLines(
     starts.set(j, a.start);
     ends.set(j, a.end);
   }
-  const anchored = [...anchors.keys()].sort((a, b) => a - b);
   const weightOf = (j: number) => syllableWeight(ref[j].text);
   for (let k = 0; k < idx.length; ) {
     const j = idx[k];
@@ -469,7 +536,7 @@ export function buildExcerptLines(
     const ests = run.map(est);
     const haveEst = ests.every((x) => x !== null);
     // heard words between the two anchors that matched nothing are most likely these official words
-    // misheard ("Terranova" heard as "there on the"): their times place the run
+    // misheard ("Terranova" heard as "There ain't no bar out"): their times place the run
     const hLo = prevJ !== null ? (anchorHOf.get(prevJ) as number) : -1;
     const hHi = nextJ !== null ? (anchorHOf.get(nextJ) as number) : h.length;
     const gapHeard: TimedWordIn[] = [];
@@ -481,7 +548,14 @@ export function buildExcerptLines(
       gapHeard.push(w);
     }
     const firstEst = ests[0];
-    const gapNear = gapHeard.length > 0 && prevJ !== null && nextJ !== null && gapHeard.length <= 3 * run.length && (firstEst === null || Math.abs(gapHeard[0].start - firstEst) <= Math.min(1.5, Number.isFinite(maxDev) ? maxDev : 1.5));
+    const runSyl = run.reduce((s, jj) => s + weightOf(jj), 0);
+    const maxGapWords = Math.max(3 * run.length, runSyl + 2);
+    const gapNear =
+      gapHeard.length > 0 &&
+      nextJ !== null &&
+      (prevJ !== null || first === cand.firstLine) &&
+      gapHeard.length <= maxGapWords &&
+      (firstEst === null || Math.abs(gapHeard[0].start - firstEst) <= Math.min(1.5, Number.isFinite(maxDev) ? maxDev : 1.5));
     const gapStarts = new Map<number, number>();
     if (gapNear) {
       if (gapHeard.length === run.length) run.forEach((jj, q) => gapStarts.set(jj, gapHeard[q].start));
@@ -565,24 +639,27 @@ export function buildExcerptLines(
     starts.set(j, s);
     floor = s;
   }
-  // clip bounds: a tail that runs past the clip end is fitted inside it. It used to be stacked 0.08 s
-  // apart in the last frames (2026-12-25, clip 1000033805: a whole "love you…" hook crammed into the
-  // last 1.9 s, flashing, after seconds of empty screen while it was sung): the overflowing words are
-  // now spread evenly between the word before them and the clip end, at most ~0.3 s apart and at
-  // least TAIL_WORD apart when there is room.
+  // clip bounds: a tail that runs past the clip end is fitted inside it without pulling back real
+  // anchored words that already sit cleanly inside the clip.
   const lastIdx = idx[idx.length - 1];
   const TAIL_WORD = 0.12;
   if (Number.isFinite(dur) && (starts.get(lastIdx) as number) > dur - TAIL_WORD) {
     let k = idx.length - 1;
-    for (let cap = dur - TAIL_WORD; k >= 0; k--, cap -= TAIL_WORD) if ((starts.get(idx[k]) as number) <= cap) break;
+    for (let cap = dur - TAIL_WORD; k >= 0; k--, cap -= TAIL_WORD) {
+      const sk = starts.get(idx[k]) as number;
+      if (sk <= cap) break;
+      if (anchors.has(idx[k]) && sk <= dur - 0.06) break;
+    }
     const from = k + 1;
     const n = idx.length - from;
-    const before = k >= 0 ? (starts.get(idx[k]) as number) : 0;
-    const hi = dur - TAIL_WORD;
-    const lo = k >= 0 ? before + TAIL_WORD : 0;
-    const step = n > 1 ? Math.min(0.3, Math.max(0, hi - lo) / (n - 1)) : 0;
-    const s0 = Math.max(lo, hi - step * (n - 1));
-    for (let q = 0; q < n; q++) starts.set(idx[from + q], Math.min(dur, s0 + step * q));
+    if (n > 0) {
+      const before = k >= 0 ? (starts.get(idx[k]) as number) : 0;
+      const hi = dur - 0.06;
+      const lo = k >= 0 ? Math.min(hi, before + Math.min(TAIL_WORD, Math.max(0.04, (hi - before) / (n + 1)))) : 0;
+      const step = n > 1 ? Math.min(0.3, Math.max(0, hi - lo) / (n - 1)) : 0;
+      const s0 = Math.max(lo, hi - step * (n - 1));
+      for (let q = 0; q < n; q++) starts.set(idx[from + q], Math.min(dur, s0 + step * q));
+    }
   }
   const lines: ExcerptLine[] = [];
   for (let li = first; li <= last; li++) {

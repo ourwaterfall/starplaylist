@@ -19,6 +19,8 @@ import { isNonLyricTag, tagWordIndexes } from './lyricTags.ts';
 import { alignTokenSequences } from './lyricReconcile.ts';
 import { dropHallucinatedWords, isHallucinationText } from './whisperHallucination.ts';
 import { expandRepeatMarks } from './lyricRepeats.ts';
+import { parseSyncedLrc } from './syncCore.ts';
+import { placeLrcOnClip } from './excerptAlign.ts';
 
 /** Fewer real words than this is never a song's lyrics. */
 export const MIN_REAL_WORDS = 4;
@@ -169,9 +171,34 @@ export interface VerifiedChoice {
  * audio is the whole song (its length is near the official track's, sped-up / slowed edits
  * included). Null: the official words cannot be placed safely (the transcript path decides).
  */
-export function chooseVerifiedLines(p: { official: string | null | undefined; heard?: string | null; durationSec: number; officialDurationSec?: number | null }): VerifiedChoice | null {
+export function chooseVerifiedLines(p: {
+  official: string | null | undefined;
+  heard?: string | null;
+  durationSec: number;
+  officialDurationSec?: number | null;
+  syncedLyrics?: string | null;
+  songSecAtClipStart?: number | null;
+  speedHint?: number | null;
+}): VerifiedChoice | null {
   const lines = officialLines(p.official);
   if (lines.length < 2) return null;
+  const od = Number(p.officialDurationSec) || 0;
+  const ratio = od > 0 ? p.durationSec / od : 0;
+  const isWholeLength = ratio >= 0.68 && ratio <= 1.38;
+  // For a clip whose exact start in the song is known (Shazam) and we have synced LRC, slice the
+  // exact sung lines directly instead of guessing via line-overlap (which picks the first repeat).
+  if (!isWholeLength && p.syncedLyrics && typeof p.songSecAtClipStart === 'number' && Number.isFinite(p.songSecAtClipStart)) {
+    const entries = parseSyncedLrc(p.syncedLyrics);
+    if (entries.some((e) => e.text)) {
+      const placed = placeLrcOnClip({ entries, durationSec: p.durationSec, songSecAtClipStart: p.songSecAtClipStart, speed: p.speedHint ?? 1 });
+      const placedLines = placed?.lines.map((l) => cleanLyricLine(l.text)).filter(Boolean) || [];
+      if (placedLines.length >= 2) {
+        const placedWords = placedLines.reduce((n, l) => n + wordsOf(l).length, 0);
+        const offWords0 = lines.reduce((n, l) => n + wordsOf(l).length, 0);
+        return { lines: placedLines, how: placedWords >= offWords0 * 0.9 ? 'whole-song' : 'sung-part' };
+      }
+    }
+  }
   const heard = cleanLyricsText(p.heard);
   const heardOk = assessLyricsText(heard).ok;
   const offWords = lines.reduce((n, l) => n + wordsOf(l).length, 0);
@@ -184,10 +211,8 @@ export function chooseVerifiedLines(p: { official: string | null | undefined; he
     }
     if (heardWords >= offWords * 0.7) return { lines, how: 'whole-song' };
   }
-  const od = Number(p.officialDurationSec) || 0;
-  const ratio = od > 0 ? p.durationSec / od : 0;
   // the whole song, at its own speed or as a sped-up (to ~0.7x length) / slowed (~1.35x) edit
-  if (ratio >= 0.68 && ratio <= 1.38) return { lines, how: 'whole-song' };
+  if (isWholeLength) return { lines, how: 'whole-song' };
   return null;
 }
 

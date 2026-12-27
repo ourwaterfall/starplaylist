@@ -99,6 +99,7 @@ export interface SmoothClock {
   anchorT: number;
   anchorMs: number;
   lastOut: number;
+  lastRate?: number;
 }
 
 export function smoothAudioTime(
@@ -110,24 +111,30 @@ export function smoothAudioTime(
 ): { clock: SmoothClock; t: number } {
   const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
   if (!clock || !Number.isFinite(clock.anchorT)) {
-    const c = { anchorT: sampleT, anchorMs: nowMs, lastOut: sampleT };
+    const c = { anchorT: sampleT, anchorMs: nowMs, lastOut: sampleT, lastRate: r };
     return { clock: c, t: sampleT };
   }
   let { anchorT, anchorMs } = clock;
+  const prevRate = clock.lastRate && Number.isFinite(clock.lastRate) && clock.lastRate > 0 ? clock.lastRate : r;
+  // Re-anchor smoothly when playbackRate changes so the elapsed wall-clock delta isn't multiplied by the new rate
+  if (Math.abs(r - prevRate) > 1e-6) {
+    anchorT = clock.lastOut;
+    anchorMs = nowMs;
+  }
   let predicted = anchorT + ((nowMs - anchorMs) / 1000) * r;
   if (sampleChanged) {
     const err = sampleT - predicted;
-    if (Math.abs(err) > 0.15) {
-      // seek / long stall: jump straight to the audio
-      return { clock: { anchorT: sampleT, anchorMs: nowMs, lastOut: sampleT }, t: sampleT };
+    if (Math.abs(err) > 0.12) {
+      // seek / long stall / initial audio buffer start: jump straight to the audio
+      return { clock: { anchorT: sampleT, anchorMs: nowMs, lastOut: sampleT, lastRate: r }, t: sampleT };
     }
-    // fold a tenth of the error in per sample: drift is corrected within ~1 s, invisibly
-    anchorT += err * 0.1;
-    predicted += err * 0.1;
+    // fold error in gently but promptly so playhead stays tightly locked to audio (~0.25 s convergence)
+    anchorT += err * 0.22;
+    predicted += err * 0.22;
   }
   // never run far ahead of an audio clock that stopped advancing (buffering)
-  let t = Math.min(predicted, sampleT + 0.12);
+  let t = Math.min(predicted, sampleT + 0.09);
   // never step backwards while playing (that reads as a twitch)
   t = Math.max(clock.lastOut, t);
-  return { clock: { anchorT, anchorMs, lastOut: t }, t };
+  return { clock: { anchorT, anchorMs, lastOut: t, lastRate: r }, t };
 }

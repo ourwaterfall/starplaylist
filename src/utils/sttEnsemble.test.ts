@@ -132,4 +132,52 @@ test('runner: isolated vocals go to Whisper-family models, the full mix to Gemin
   assert.equal(got.gemini, 100);
   assert.equal(got['cf-whisper-turbo'], 7);
   assert.equal(r.vocalsIsolated, 1);
+  assert.ok(r.memberTranscripts && r.memberTranscripts.some((mt) => mt.source === 'cf-whisper-turbo' && mt.timed));
+});
+
+test('timing debiasing + outlier rejection: systematically lagging LLM does not pull acoustic word onsets late', () => {
+  const base: Array<[string, number, number]> = [
+    ['every', 1.0, 1.3],
+    ['single', 1.4, 1.8],
+    ['night', 1.9, 2.3],
+    ['we', 2.4, 2.6],
+    ['dance', 2.7, 3.2],
+  ];
+  const turbo = T('cf-whisper-turbo', base);
+  const nova = T('cf-nova-3', base.map(([w, s, e]) => [w, s + 0.02, e + 0.02]));
+  // Gemini lags by +0.35 s everywhere AND has a +2.0 s glitch on "we"
+  const gemini = T(
+    'gemini',
+    base.map(([w, s, e], i) => [w, s + (i === 3 ? 2.0 : 0.35), e + (i === 3 ? 2.0 : 0.35)])
+  );
+  const r = mergeTranscripts([
+    { id: 'gemini', weight: 1.25, timeWeight: 0.55, timed: true, transcript: gemini },
+    { id: 'cf-whisper-turbo', weight: 1, timeWeight: 1.15, timed: true, transcript: turbo },
+    { id: 'cf-nova-3', weight: 1, timeWeight: 1.2, timed: true, transcript: nova },
+  ]);
+  assert.equal(r.transcript.words.length, 5);
+  for (let i = 0; i < base.length; i++) {
+    assert.ok(Math.abs(r.transcript.words[i].start - base[i][1]) < 0.05, `word ${i} drifted: ${r.transcript.words[i].start} vs ${base[i][1]}`);
+  }
+});
+
+test('non-cascading monotonicity: a long previous end is trimmed instead of pushing the next word start late', () => {
+  const a = T('turbo', [
+    ['hold', 1.0, 2.2],
+    ['on', 1.5, 1.8],
+    ['tight', 1.9, 2.3],
+  ]);
+  const r = mergeTranscripts([m('turbo', 1, a)]);
+  assert.equal(r.transcript.words[0].start, 1.0);
+  assert.equal(r.transcript.words[0].end, 1.5);
+  assert.equal(r.transcript.words[1].start, 1.5);
+  assert.equal(r.transcript.words[2].start, 1.9);
+});
+
+test('unrelated words seconds apart are not collapsed into one substitution slot', () => {
+  const a = T('turbo', [['hello', 1.0, 1.4], ['goodbye', 12.0, 12.5]]);
+  const b = T('nova', [['hello', 1.02, 1.4], ['midnight', 6.0, 6.5], ['goodbye', 12.01, 12.5]]);
+  const r = mergeTranscripts([m('turbo', 1, a), m('nova', 1, b)]);
+  assert.deepEqual(r.transcript.words.map((w) => w.text), ['hello', 'midnight', 'goodbye']);
+  assert.ok(Math.abs(r.transcript.words[1].start - 6.0) < 0.05);
 });

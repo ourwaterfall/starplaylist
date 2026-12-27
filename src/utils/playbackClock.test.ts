@@ -67,3 +67,14 @@ test('smooth playhead: steady between coarse audio samples, re-anchors on a seek
   const seek = smoothAudioTime(clock, 42, true, 1000 + 241 * (1000 / 60), 1);
   assert.ok(Math.abs(seek.t - 42) < 1e-9);
 });
+
+test('smoothAudioTime handles playbackRate changes without jumping and converges drift promptly', async () => {
+  const { smoothAudioTime } = await import('./playbackClock');
+  let r = smoothAudioTime(null, 5.0, true, 1000, 1.0);
+  // Advance 2 seconds at 1.0x -> ~7.0s
+  r = smoothAudioTime(r.clock, 7.0, true, 3000, 1.0);
+  assert.ok(Math.abs(r.t - 7.0) < 0.02);
+  // Switch playbackRate to 1.5x at t=3016ms: must NOT jump backwards or leap by 2s * 0.5
+  const afterRate = smoothAudioTime(r.clock, 7.024, false, 3016, 1.5);
+  assert.ok(afterRate.t >= r.t && afterRate.t - r.t < 0.05, `rate switch jumped: ${r.t} -> ${afterRate.t}`);
+});

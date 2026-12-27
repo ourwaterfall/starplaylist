@@ -33,6 +33,10 @@ export interface OfficialCandidate {
   syncedLyrics?: string | null;
   plainLyrics?: string | null;
   songDurationSec?: number | null;
+  /** Where the clip starts in the original song (e.g. Shazam match offset), when known. */
+  songSecAtClipStart?: number | null;
+  /** Playback speed of the clip relative to the original song (e.g. 1.25 for sped-up). */
+  speedHint?: number | null;
 }
 
 /** Official lyrics → the prompt reference (synced entries, plain lines). */
@@ -44,7 +48,13 @@ export function officialRef(c: OfficialCandidate | null | undefined): OfficialLy
     .map((l) => l.replace(/^\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]\s*/, '').trim())
     .filter((l) => l && !/^\[.*\]$/.test(l));
   if (!synced.length && !plain.length) return null;
-  return { synced: synced.length ? synced : null, plainLines: plain.length ? plain : synced.map((e) => e.text), songDurationSec: c.songDurationSec ?? null };
+  return {
+    synced: synced.length ? synced : null,
+    plainLines: plain.length ? plain : synced.map((e) => e.text),
+    songDurationSec: c.songDurationSec ?? null,
+    songSecAtClipStart: c.songSecAtClipStart ?? null,
+    speedHint: c.speedHint ?? null,
+  };
 }
 
 export function officialText(ref: OfficialLyricsRef | null): string {
@@ -138,6 +148,10 @@ export async function transcribeStretchWithWhisper(p: {
   language?: string;
   title?: string;
   artist?: string;
+  /** Where the stretch starts in the original song (Shazam offset + stretch startSec), when known. */
+  songSecAtClipStart?: number | null;
+  /** Playback speed of the clip relative to the original song, when known. */
+  speedHint?: number | null;
   /** Lyrics already checked to be this song (user's, or a verified song search). */
   verified?: OfficialCandidate | null;
   /** Lyrics of a guessed song: used only once the heard words match them. */
@@ -151,8 +165,18 @@ export async function transcribeStretchWithWhisper(p: {
 }): Promise<StretchResult> {
   const dur = Math.max(0.5, p.endSec - p.startSec);
   const windows = planSttWindows(dur, 30, 2.5);
+  const withClipPos = (ref: OfficialLyricsRef | null): OfficialLyricsRef | null => {
+    if (!ref) return null;
+    const clipStart = ref.songSecAtClipStart ?? p.songSecAtClipStart ?? null;
+    const speed = ref.speedHint ?? p.speedHint ?? null;
+    return {
+      ...ref,
+      songSecAtClipStart: typeof clipStart === 'number' && Number.isFinite(clipStart) ? clipStart + p.startSec * (speed && speed > 0.5 && speed < 2 ? speed : 1) : null,
+      speedHint: speed,
+    };
+  };
   let active: OfficialCandidate | null = p.verified || null;
-  let activeRef = officialRef(active);
+  let activeRef = withClipPos(officialRef(active));
   let candidates: OfficialCandidate[] = p.candidate ? [p.candidate] : [];
   let searched = !p.searchByLyrics;
   const onWindowDone = async (t: ModelTranscript | null, heardSoFar: string) => {
@@ -168,7 +192,7 @@ export async function transcribeStretchWithWhisper(p: {
     const hit = candidates.find((c) => heardMatchesOfficial(heardT, officialRef(c), dur));
     if (hit) {
       active = hit;
-      activeRef = officialRef(hit);
+      activeRef = withClipPos(officialRef(hit));
       p.onLabel?.(`Song recognised${hit.title ? `: ${hit.title}` : ''} - using its lyrics as the models' guide`);
     }
   };
@@ -180,9 +204,16 @@ export async function transcribeStretchWithWhisper(p: {
     const songDur = Number(activeRef.songDurationSec) || 0;
     if (songDur > 0 && dur >= songDur * 0.6) return activeRef;
     const lines = focusOfficialLines(activeRef.plainLines || [], heard);
-    return lines.length ? { synced: null, plainLines: lines, songDurationSec: null } : activeRef;
+    return lines.length ? { synced: null, plainLines: lines, songDurationSec: null, focused: true } : activeRef;
   };
   const promptFor = (w: { start: number; end: number }, heard: string) => buildWindowPrompt({ title: active?.title || p.title, artist: active?.artist || p.artist, official: focusRef(heard), window: w, durationSec: dur, previousText: heard });
+  const initialUnguidedClip = Boolean(
+    activeRef &&
+      dur <= 40 &&
+      !(activeRef.songDurationSec && dur >= activeRef.songDurationSec * 0.6) &&
+      !(activeRef.synced?.length && typeof activeRef.songSecAtClipStart === 'number' && Number.isFinite(activeRef.songSecAtClipStart)) &&
+      (activeRef.plainLines?.length || 0) > 14
+  );
   const foundDuringRun = () => Boolean(activeRef) && !p.verified;
   let ladder: LadderResult | EnsembleRunResult =
     p.ensemble && p.ensemble.adapters.length
@@ -209,27 +240,33 @@ export async function transcribeStretchWithWhisper(p: {
           promptFor,
           onWindowDone: (_w, t, _by, heardSoFar) => onWindowDone(t, heardSoFar),
         });
-  // second listen for a short clip whose song was only recognised after the first listen: the same
-  // models again, now guided by the part of the lyrics the clip sings; kept when it matches better
-  if (p.ensemble && p.ensemble.adapters.length && foundDuringRun() && windows.length <= 2 && !p.signal?.aborted) {
+  // second listen for a short clip when the first pass had no section-focused lyric guide (either
+  // the song was recognised after window 0, or it was a mid-song clip without a Shazam offset so
+  // window 0 stayed unguided rather than receiving the intro): listen again guided by the true
+  // sung section, keeping whichever matches the official words better.
+  if (p.ensemble && p.ensemble.adapters.length && (foundDuringRun() || initialUnguidedClip) && windows.length <= 2 && !p.signal?.aborted) {
     const firstHeard = ladder.transcript.text;
     const focused = focusRef(firstHeard);
-    p.onLabel?.('Listening again with the song’s lyrics as the guide…');
-    const again = await runSttEnsemble({
-      windows,
-      adapters: p.ensemble.adapters,
-      parallel: p.ensemble.parallel,
-      isolate: p.ensemble.isolate,
-      language: p.language,
-      signal: p.signal,
-      onCool: p.ensemble.onCool,
-      prepareWindow,
-      promptFor: (w) => buildWindowPrompt({ title: active?.title || p.title, artist: active?.artist || p.artist, official: focused, window: w, durationSec: dur, previousText: firstHeard }),
-    }).catch(() => null);
     const off = officialText(focused);
-    if (again && heardCoverage(again.transcript.text, off) >= heardCoverage(firstHeard, off)) ladder = again;
+    const covBefore = off ? heardCoverage(firstHeard, off) : 1;
+    if (off && covBefore < 0.78) {
+      p.onLabel?.('Listening again with the song’s lyrics as the guide…');
+      const again = await runSttEnsemble({
+        windows,
+        adapters: p.ensemble.adapters,
+        parallel: p.ensemble.parallel,
+        isolate: p.ensemble.isolate,
+        language: p.language,
+        signal: p.signal,
+        onCool: p.ensemble.onCool,
+        prepareWindow,
+        promptFor: (w) => buildWindowPrompt({ title: active?.title || p.title, artist: active?.artist || p.artist, official: focused, window: w, durationSec: dur, previousText: firstHeard }),
+      }).catch(() => null);
+      if (again && heardCoverage(again.transcript.text, off) >= covBefore) ladder = again;
+    }
   }
-  const parsed = transcriptToParsed(ladder.transcript, { officialLyrics: officialText(activeRef), title: active?.title || p.title || '', artist: active?.artist || p.artist || '' });
+  const lineRef = focusRef(ladder.transcript.text);
+  const parsed = transcriptToParsed(ladder.transcript, { officialLyrics: officialText(lineRef), title: active?.title || p.title || '', artist: active?.artist || p.artist || '' });
   const ens = 'contributors' in ladder ? ladder : null;
   parsed.syncMeta = {
     ...parsed.syncMeta,
