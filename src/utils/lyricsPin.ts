@@ -230,7 +230,7 @@ export function lrcCoversClip(entries: LrcEntry[], songSecAtClipStart: number, s
  * median lead / lag of the heard line starts is returned as `bias`: the transcriber's own delay
  * (e2e Diamonds remix: every heard line start 0.4 s late), not a reason to move the lyrics.
  */
-export function refineShazamPlacement(entries: LrcEntry[], heard: TimedWordIn[], songSecAtClipStart: number, speed: number, durationSec: number): { songSecAtClipStart: number; speed: number; anchors: number; refined: boolean; bias: number } {
+export function refineShazamPlacement(entries: LrcEntry[], heard: TimedWordIn[], songSecAtClipStart: number, speed: number, durationSec: number): { songSecAtClipStart: number; speed: number; anchors: number; refined: boolean; bias: number; spread?: number } {
   const sp = speed > 0.5 && speed < 2 ? speed : 1;
   const keep = { songSecAtClipStart, speed: sp, anchors: 0, refined: false, bias: 0 };
   const lines = refLinesFromEntries(entries).filter((l) => ((l.time as number) - songSecAtClipStart) / sp > -4 && ((l.time as number) - songSecAtClipStart) / sp < durationSec + 2);
@@ -261,7 +261,9 @@ export function refineShazamPlacement(entries: LrcEntry[], heard: TimedWordIn[],
   };
   const lags = pts.map(([x, y]) => y - toClip(x));
   const bias = med(lags);
-  const kept = { ...keep, anchors: pts.length, bias: Math.abs(bias) <= 0.6 ? Math.round(bias * 1000) / 1000 : 0 };
+  // how much the heard line starts disagree with the LRC beyond a steady delay (median |lag - bias|)
+  const spread = Math.round(med(lags.map((l) => Math.abs(l - bias))) * 1000) / 1000;
+  const kept = { ...keep, anchors: pts.length, bias: Math.abs(bias) <= 0.6 ? Math.round(bias * 1000) / 1000 : 0, spread };
   // a tempo needs enough line starts over a long enough stretch (3 points "proved" 1.1x on Devil In Disguise)
   const span = Math.max(...pts.map((q) => q[0])) - Math.min(...pts.map((q) => q[0]));
   if (pts.length < 5 || span < 10) return kept;
@@ -365,7 +367,10 @@ export function shazamSkeleton(p: { entries: LrcEntry[]; durationSec: number; so
     .pop();
   const sk = placed.lines.filter((l, i) => !(i === placed.lines.length - 1 && i > 0 && lastRef && lastRef.ct > dur - 0.8 && lineTokens(l.text).join(' ').toLowerCase() === lastRef.key));
   // heard times without the transcriber's steady delay: the official words move only for what differs line to line
-  const heard = pos.bias ? heard0.map((h) => ({ ...h, start: h.start - pos.bias, end: h.end - pos.bias })) : heard0;
+  // heard line starts all over the place against Shazam's placement (an AI's instant sync spreading the
+  // lines over the clip, e2e Gemini mock 2026-12-27: worst late 0.96 s): the LRC's own timing is better
+  const heardUntimed = pos.anchors >= 3 && (pos.spread ?? 0) > 0.45;
+  const heard = heardUntimed ? [] : pos.bias ? heard0.map((h) => ({ ...h, start: h.start - pos.bias, end: h.end - pos.bias })) : heard0;
   // line starts stay within 0.35 s of the synced time (e2e Odetari, 2026-12-27: a heard "Rage" 0.44 s
   // after the LRC's line start dragged the line late; worst late 0.40 -> 0.64 s)
   const re = retimeWithHeard(sk, heard, 1.0, 1.5, true, 0.35);
