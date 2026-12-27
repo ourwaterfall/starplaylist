@@ -368,9 +368,19 @@ export function shazamSkeleton(p: { entries: LrcEntry[]; durationSec: number; so
   // the mirror at the start: a first line whose synced start is over 0.8 s before the clip was mostly sung
   // before it; it stays only when a heard word of it falls in the clip before the next line (e2e Get Low,
   // 2026-12-27: "Let me see you get low" from -1.5 s squeezed into 0-0.9 s)
-  const firstRef = refLinesFromEntries(p.entries)
-    .map((l) => ({ key: lineTokens(l.text).join(' ').toLowerCase(), ct: ((l.time as number) - pos.songSecAtClipStart) / pos.speed }))
-    .find((l) => l.ct > -1.5);
+  const refCt = refLinesFromEntries(p.entries).map((l) => ({ key: lineTokens(l.text).join(' ').toLowerCase(), text: l.text, ct: ((l.time as number) - pos.songSecAtClipStart) / pos.speed }));
+  const firstIdx = refCt.findIndex((l) => l.ct > -1.5);
+  const firstRef = firstIdx >= 0 ? refCt[firstIdx] : undefined;
+  // with no real heard times (round 3, e2e Get Low with made-up even word times): the LRC alone says how much
+  // of that first line falls in the clip, its words taking ~0.28 s a syllable (+0.3 s) up to 85% of the gap
+  // to the next line; under 40% of it in the clip and it goes
+  const firstMostlyBefore = (() => {
+    if (!firstRef || firstRef.ct >= -0.8) return false;
+    const next = refCt[firstIdx + 1];
+    const syl = lineTokens(firstRef.text).reduce((n, w) => n + syllableWeight(w), 0);
+    const len = Math.min(Math.max(0.3, (next ? next.ct - firstRef.ct : 5) * pos.speed) * 0.85, syl * 0.28 + 0.3) / pos.speed;
+    return len > 0 && (firstRef.ct + len) / len < 0.4;
+  })();
   const nrm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
   const firstHeard = (l: PinnedLine, until: number) => {
     const toks = new Set(l.words.map((w) => nrm(w.text)));
@@ -380,8 +390,39 @@ export function shazamSkeleton(p: { entries: LrcEntry[]; durationSec: number; so
     if (i === placed.lines.length - 1 && i > 0 && lastRef && lastRef.ct > dur - 0.8 && lineTokens(l.text).join(' ').toLowerCase() === lastRef.key) return false;
     // (only with real heard times: made-up ones can't say what was sung before the second line)
     if (i === 0 && heard0.length >= 3 && placed.lines.length > 1 && firstRef && firstRef.ct < -0.8 && lineTokens(l.text).join(' ').toLowerCase() === firstRef.key && !firstHeard(l, placed.lines[1].start)) return false;
+    if (i === 0 && heard0.length < 3 && placed.lines.length > 1 && firstRef && firstMostlyBefore && lineTokens(l.text).join(' ').toLowerCase() === firstRef.key) return false;
     return true;
   });
+  // the clip ends mid-line: that line's words keep the song's pace (the LRC gap to its next line, ~0.28 s a
+  // syllable) and the ones past the clip's end are not in it, instead of all of them squeezed into the last
+  // second and then pulled early by the review (round 3, e2e Get Low: "Pop that ass, to the left and the
+  // right" from 14.89 s in a 15.7 s clip came out at 14.41 s, 8 words 0.16 s apart)
+  const lastSk = sk[sk.length - 1];
+  if (lastSk && lastSk.words.length >= 2) {
+    const key = lineTokens(lastSk.text).join(' ').toLowerCase();
+    const ri = refCt.findIndex((l) => l.key === key && Math.abs(l.ct - lastSk.start) < 0.6);
+    const next = ri >= 0 ? refCt[ri + 1] : undefined;
+    if (ri >= 0 && (!next || next.ct > dur)) {
+      const wts = lastSk.words.map((w) => syllableWeight(w.text));
+      const tot = wts.reduce((a, b) => a + b, 0);
+      const len = Math.min(Math.max(0.3, (next ? next.ct - refCt[ri].ct : 5) * pos.speed) * 0.85, tot * 0.28 + 0.3) / pos.speed;
+      // (from the LRC's own start: the placement squeezes a clip-end line earlier to fit all of it)
+      const t0 = Math.max(lastSk.start, Math.min(refCt[ri].ct, dur - 0.3));
+      if (t0 + len > dur) {
+        let acc = 0;
+        const words = lastSk.words.map((w, k) => {
+          const st = t0 + (len * acc) / tot;
+          acc += wts[k];
+          return { ...w, start: st, end: t0 + (len * acc) / tot };
+        });
+        let keep = words.length;
+        while (keep > 1 && words[keep - 1].start > dur - 0.12) keep--;
+        words.length = keep;
+        words[keep - 1].end = Math.min(dur, Math.max(words[keep - 1].end, words[keep - 1].start + 0.2));
+        sk[sk.length - 1] = { ...lastSk, words, text: words.map((w) => w.text).join(' '), end: Math.min(dur, words[keep - 1].end) };
+      }
+    }
+  }
   // heard times without the transcriber's steady delay: the official words move only for what differs line to line
   // heard line starts all over the place against Shazam's placement (an AI's instant sync spreading the
   // lines over the clip, e2e Gemini mock 2026-12-27: worst late 0.96 s): the LRC's own timing is better

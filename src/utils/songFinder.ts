@@ -305,6 +305,18 @@ export async function findSong(p: FindSongInput): Promise<{ found: FoundSong | n
 }
 
 /**
+ * How much a source is trusted beyond how well it reads like the heard words: LRCLIB +0.06 (another
+ * source's lyrics with its ad-libs written as lines read a few % closer to what is heard but are worse:
+ * NetEase's Odetari split "Rage / Love / Lust" with a "*Speed up!*" note), censored words ("a**") -0.05.
+ * Also the lead LRCLIB keeps in the pin stage's heard-text tie-break (round 3: Kugou's clean "Get Low",
+ * "Drop dat BODY", with its "you scared" ad-lib lines, out-read LRCLIB by 0.11 there).
+ */
+export function referenceTrust(r: Pick<ReferenceLyrics, 'source' | 'plain'>): number {
+  const censored = r.plain.some((l) => /\p{L}\*{2,}/u.test(l));
+  return (r.source === 'LRCLIB' ? 0.06 : 0) - (censored ? 0.05 : 0);
+}
+
+/**
  * The song's lyrics from every free source that answers (LRCLIB synced / plain, NetEase, Kugou, QQ,
  * lyrics.ovh, Genius when the server can reach it), the version containing the most of what is
  * sung first; synced lyrics are preferred when they match as well.
@@ -393,8 +405,7 @@ export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: strin
   // (2026-12-27) LRCLIB's lead is 0.06 (was 0.02): another source's lyrics with its ad-libs written as
   // lines read a few % closer to what is heard but are worse (NetEase's Odetari split "Rage / Love / Lust"
   // with a "*Speed up!*" note); censored words ("a**") cost 0.05
-  const censored = (r: ReferenceLyrics) => r.plain.some((l) => /\p{L}\*{2,}/u.test(l));
-  const score = (r: ReferenceLyrics) => (r.coverage ?? 0.5) + (r.entries ? 0.08 : 0) + (r.wordLevel ? 0.015 : 0) + (r.source === 'LRCLIB' ? 0.06 : 0) - (censored(r) ? 0.05 : 0);
+  const score = (r: ReferenceLyrics) => (r.coverage ?? 0.5) + (r.entries ? 0.08 : 0) + (r.wordLevel ? 0.015 : 0) + referenceTrust(r);
   all.sort((a, b) => score(b) - score(a));
   return { best: all[0] || null, all, tried };
 }
