@@ -12,21 +12,29 @@ export default defineConfig(() => {
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
-      {
+      (() => {
+        // the server builds into .dist-next/ and swaps it in (src/server/distBuild.ts), so copy
+        // into whatever outDir this build writes, not a hard-coded dist/
+        let outDir = path.resolve(__dirname, 'dist');
+        return {
         name: 'copy-unbundled-src-assets',
-        apply: 'build',
+        apply: 'build' as const,
+        configResolved(config: { root: string; build: { outDir: string } }): void {
+          outDir = path.resolve(config.root, config.build.outDir);
+        },
         closeBundle(error?: Error): void {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
+          const distDir = outDir;
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
         },
-      },
+        };
+      })(),
       // Vite emits `crossorigin` (= anonymous / credentials: 'omit') on bundled module scripts.
       // Behind authenticated preview proxies (e.g. AI Studio ais-dev-*), cookieless requests for
       // /assets/*.js can be rejected, triggering "Failed to load app script". Removing it keeps

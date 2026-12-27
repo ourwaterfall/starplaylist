@@ -23,7 +23,8 @@ import { createPool } from './src/server/presetDb.ts';
 import { createPresetRoutes } from './src/server/presetRoutes.ts';
 import { createProjectRoutes } from './src/server/projectRoutes.ts';
 import { createExportFileRoutes } from './src/server/exportFiles.ts';
-import { ensureFreshDist, isDistFresh, mountGzipStaticDist } from './src/server/staticServe.ts';
+import { clearGzipCache, distBuilderFor, isDistFresh, mountGzipStaticDist } from './src/server/staticServe.ts';
+import { hasDist } from './src/server/distBuild.ts';
 import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
 import {
   buildLyricsSyncSnippet,
@@ -4690,6 +4691,14 @@ app.get('/api/public-media/:mediaId', async (req, res) => {
   }
 });
 
+// Front-end bundle state (is dist/ built from the current code, last build error): diagnoses a
+// preview that shows "Rate exceeded." or an old version.
+app.get('/api/build-status', (_req, res) => {
+  const st = distBuilderFor(__dirname, path.resolve(__dirname, 'dist')).status();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ...st, devModules: process.env.CADENCE_DEV_MODULES === '1', fresh: isDistFresh(__dirname, path.resolve(__dirname, 'dist')) });
+});
+
 // Prevent unmatched /api/* routes from falling through to SPA HTML
 app.all('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
@@ -4728,38 +4737,64 @@ app.use((err: unknown, req: express.Request, res: express.Response, _next: expre
 
 async function start() {
   const distPath = path.resolve(__dirname, 'dist');
-  const distIndex = path.join(distPath, 'index.html');
-  const alreadyFresh = isProd ? fs.existsSync(distIndex) : isDistFresh(__dirname, distPath);
 
-  if (alreadyFresh) {
-    mountGzipStaticDist(app, distPath);
+  // Opt-in only: Vite's dev server sends the app as ~380 separate modules, which trips the AI
+  // Studio preview proxy ("Rate exceeded."). It is never used as a fallback any more.
+  if (process.env.CADENCE_DEV_MODULES === '1') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({ server: { middlewareMode: true, allowedHosts: true }, appType: 'spa' });
+    app.use(vite.middlewares);
   } else {
-    const staticRouter = express.Router();
-    let ready = false;
-    const prep = (async () => {
-      const rebuilt = await ensureFreshDist(__dirname, distPath);
-      if (rebuilt) {
-        mountGzipStaticDist(staticRouter, distPath);
-      } else {
-        const { createServer: createViteServer } = await import('vite');
-        const vite = await createViteServer({
-          server: { middlewareMode: true, allowedHosts: true },
-          appType: 'spa',
-        });
-        staticRouter.use(vite.middlewares);
-      }
-      ready = true;
-    })().catch((err) => {
-      console.error('Failed to prepare frontend bundle:', err);
-      ready = true;
+    const builder = distBuilderFor(__dirname, distPath);
+    const startedWithBundle = hasDist(distPath);
+    const needsBuild = isProd ? !startedWithBundle : !isDistFresh(__dirname, distPath);
+    let prep: Promise<unknown> = Promise.resolve();
+    if (needsBuild) {
+      // one build at start-up (single flight + lock file); a failure keeps the last good bundle
+      prep = builder
+        .ensure()
+        .then((r) => {
+          if (r.built) clearGzipCache();
+        })
+        .catch((err) => console.error('Failed to prepare frontend bundle:', err));
+    }
+    let prepDone = !needsBuild;
+    void prep.finally(() => {
+      prepDone = true;
     });
+    // Page requests wait for the start-up build (briefly when an older bundle exists, so a quick
+    // build still serves the new code), and never hold the proxy's connections for minutes.
     app.use((req, res, next) => {
-      if (ready) {
-        staticRouter(req, res, next);
-        return;
-      }
-      void prep.then(() => staticRouter(req, res, next));
+      const gate = async () => {
+        if (!prepDone) {
+          const waitMs = startedWithBundle ? 45_000 : 90_000;
+          await Promise.race([prep, new Promise((r) => setTimeout(r, waitMs))]);
+        }
+        if (hasDist(distPath)) {
+          next();
+          return;
+        }
+        const st = builder.status();
+        res
+          .status(503)
+          .setHeader('Cache-Control', 'no-store')
+          .setHeader('Retry-After', '30')
+          .type('text/html; charset=utf-8')
+          .send(
+            `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="30"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Building studio…</title></head><body style="background:#0A0E15;color:#F2F7FC;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box"><div style="max-width:520px"><p>${
+              st.phase === 'failed' ? 'The app bundle could not be built yet. Retrying automatically every 30 s.' : 'Building the app bundle… this page refreshes by itself in 30 s.'
+            }</p>${st.error ? `<pre style="white-space:pre-wrap;font-size:12px;opacity:.7">${String(st.error).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c] as string).slice(0, 1200)}</pre>` : ''}</div></body></html>`
+          );
+        // no bundle at all: try again in the background (the builder spaces failed tries 2 min apart)
+        if (prepDone && st.phase !== 'building') {
+          prep = builder.ensure().then((r) => {
+            if (r.built) clearGzipCache();
+          });
+        }
+      };
+      void gate().catch(next);
     });
+    mountGzipStaticDist(app, distPath);
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {

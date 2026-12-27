@@ -2,6 +2,7 @@ import express, { type Express, type Request, type Response, type Router } from 
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
+import { DistBuilder, inputFingerprint, readStamp } from './distBuild.ts';
 
 const GZIP_TYPES: Record<string, string> = {
   '.js': 'application/javascript; charset=utf-8',
@@ -42,12 +43,17 @@ function newestSourceMtimeMs(dir: string, skipDirs: Set<string> = new Set()): nu
 }
 
 /**
- * True when `dist/index.html` exists and is at least as new as `src/`, `public/` (excluding chat
- * attachment uploads under `public/assets/aistudio`), `index.html`, `package.json`, and `vite.config.ts`.
+ * True when `dist/` was built from the current sources. A build made by this server carries a
+ * content fingerprint (`dist/.build-stamp.json`, see distBuild.ts), so touching a file never makes
+ * it stale. A `dist/` without a stamp (built by hand or an older server) falls back to comparing
+ * `dist/index.html`'s mtime with `src/`, `public/` (minus chat uploads under
+ * `public/assets/aistudio`), `index.html`, `package.json`, and `vite.config.ts`.
  */
 export function isDistFresh(rootDir: string, distPath: string): boolean {
   const indexHtml = path.join(distPath, 'index.html');
   if (!fs.existsSync(indexHtml)) return false;
+  const stamp = readStamp(distPath);
+  if (stamp) return stamp.fingerprint === inputFingerprint(rootDir);
   try {
     const distMtime = fs.statSync(indexHtml).mtimeMs;
     const rootInputs = ['index.html', 'package.json', 'vite.config.ts']
@@ -65,29 +71,32 @@ export function isDistFresh(rootDir: string, distPath: string): boolean {
 /** Clears cached gzipped response buffers (called after rebuilding dist/). */
 export function clearGzipCache(): void {
   gzipCache.clear();
+  indexHtmlCache.clear();
+}
+
+const builders = new Map<string, DistBuilder>();
+
+/** The one builder for this dist folder (single flight, lock, last-good fallback). */
+export function distBuilderFor(rootDir: string, distPath: string): DistBuilder {
+  const key = path.resolve(distPath);
+  let b = builders.get(key);
+  if (!b) {
+    b = new DistBuilder({ rootDir, distPath });
+    builders.set(key, b);
+  }
+  return b;
 }
 
 /**
- * Rebuilds `dist/` automatically using Vite's programmatic API whenever `dist/` is missing or
- * stale (for example, right after pulling changes from GitHub). Keeps the server serving the
- * compact gzipped bundle instead of falling back to 200+ unbundled dev modules that trigger
- * reverse-proxy "Rate exceeded." errors.
+ * Makes sure `dist/` holds a bundle built from the current sources (one build at a time, never
+ * in a loop; see distBuild.ts). Resolves true when there is a bundle to serve: the fresh one, or
+ * the last good one when this build failed. The server never falls back to Vite's 200+ unbundled
+ * dev modules, which trip the AI Studio proxy's "Rate exceeded." limit.
  */
 export async function ensureFreshDist(rootDir: string, distPath: string): Promise<boolean> {
-  if (isDistFresh(rootDir, distPath)) return true;
-  const started = Date.now();
-  console.log('ourstarplaylist: rebuilding dist/ bundle after source update...');
-  try {
-    const { build } = await import('vite');
-    await build({ root: rootDir, logLevel: 'warn' });
-    clearGzipCache();
-    const ok = fs.existsSync(path.join(distPath, 'index.html'));
-    if (ok) console.log(`ourstarplaylist: dist/ rebuilt in ${((Date.now() - started) / 1000).toFixed(1)}s`);
-    return ok;
-  } catch (err) {
-    console.error('ourstarplaylist: automatic dist/ rebuild failed:', err instanceof Error ? err.message : err);
-    return false;
-  }
+  const result = await distBuilderFor(rootDir, distPath).ensure();
+  if (result.built) clearGzipCache();
+  return result.ok;
 }
 
 /** Resolves a request path inside `distPath`, returning null on traversal or malformed escapes. */

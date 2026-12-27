@@ -13,7 +13,7 @@ import { encodeAudioSliceToWav, extractAudioAndWaveform } from './audioExtract';
 import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, snapLinesToAudioOnsets } from './lyrics';
 import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from './transcribeStream';
 import { transcribeResilient } from './transcribeRequest';
-import { runPool, transcribeConcurrency, withAiSlot } from './runPool';
+import { PART_STAGGER_MS, runPool, transcribeConcurrency, withAiSlot } from './runPool';
 import { STEP_LIMITS } from './importLimits';
 import { localWhisperSupported, transcribeLocally } from './localWhisper';
 import { browserWorkerUrl, buildBrowserProviders, buildEnsembleAdapters, buildIsolator, transcribeStretchWithWhisper, type OfficialCandidate } from './sttClient';
@@ -963,7 +963,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         if (!env?.result) throw new Error('The AI stream ended without returning synced lyrics.');
         return { chunk, env };
       }),
-      transcribeConcurrency()
+      transcribeConcurrency(),
+      { staggerMs: PART_STAGGER_MS }
     );
     if (controller.signal.aborted) return null;
     for (const r of partResults) {
@@ -1177,7 +1178,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       const env = await transcribeChunkWithFallback(blob, 'audio/wav', spec);
       return { span, lines: (env?.result?.lines || []) as RawAlignedLine[] };
     }),
-    transcribeConcurrency()
+    transcribeConcurrency(),
+    { staggerMs: PART_STAGGER_MS }
   );
   if (controller.signal.aborted) return null;
   for (const r of repairs) {

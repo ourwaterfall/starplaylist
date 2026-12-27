@@ -5,7 +5,7 @@
  * on all of those audios or video to audio at once and if one fails it retries".
  *
  * Every picked audio / video file is one queue item, and becomes its own project when it finishes.
- * Items run side by side (a concurrency cap, 3 by default), each through the same import pipeline as
+ * Items run side by side (a concurrency cap, 2 by default), each through the same import pipeline as
  * the single Import window, with its own lyrics hints, sync effort and video style. A failed try
  * is retried automatically with exponential backoff (3 tries by default), then waits for a manual
  * retry; one item failing never stops the others. Nothing here touches the DOM, timers or storage
@@ -111,7 +111,7 @@ export interface BatchItem {
 }
 
 export interface BatchSettings {
-  /** How many songs the AI works on at once (1-3; the rest wait their turn). */
+  /** How many songs the AI works on at once (1-2; the rest wait their turn). */
   concurrency: number;
   /** Tries per item before it waits for a manual retry (1-5). */
   maxAttempts: number;
@@ -122,15 +122,19 @@ export interface BatchSettings {
 }
 
 export const MIN_CONCURRENCY = 1;
-/** At most 3 songs are worked on (audio read + transcription + sync) at the same time. */
-export const MAX_CONCURRENCY = 3;
+/**
+ * At most 2 songs are worked on (audio read + transcription + sync) at the same time (3 before
+ * 2026-12-26: 3 songs x 3 parts x several model windows burst past the AI Studio preview proxy's
+ * request limit, "Rate exceeded.").
+ */
+export const MAX_CONCURRENCY = 2;
 /** Most files one pick / drop adds to the queue. */
 export const MAX_FILES_PER_UPLOAD = 50;
 /** An item the app closed on this many times is set aside as failed instead of starting again. */
 export const MAX_INTERRUPTIONS = 3;
 
 export const DEFAULT_BATCH_SETTINGS: BatchSettings = {
-  concurrency: 3,
+  concurrency: 2,
   maxAttempts: 3,
   baseDelayMs: 4000,
   maxDelayMs: 60_000,
