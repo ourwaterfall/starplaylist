@@ -158,3 +158,135 @@ function sanitize(lyrics: readonly LyricLine[], minStep: number): LyricLine[] {
   });
   return changed ? out : (lyrics as LyricLine[]);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Reveal pace limiter (the user's recording, 2026-12-27): the words of a whole section crammed into
+// a tiny window ("MY / PROMISE, / I'M / SORRY / i'm heartless, i'm nobody, / I / FEEL / LIKE / I'M"
+// at 67-133 ms per word near the end of the clip, nine words in 0.57 s at its start), while the same
+// lyric earlier in the song took 0.3-0.6 s per word. The timing doctor's floor (minWordSec, 0.12 s)
+// only holds where a line has room, and these runs had none inside their own lines. The limiter
+// looks across lines: a run of words faster than the song's own pace allows borrows time from the
+// long holds around it (later first, then earlier), each word moving a bounded amount.
+// ---------------------------------------------------------------------------------------------
+
+/** Words in a too-fast run may move this far (s); other words only RUN_NEIGHBOUR_SHIFT. */
+export const RUN_MAX_SHIFT = 1.0;
+export const RUN_NEIGHBOUR_SHIFT = 0.25;
+/** The pace floor is this share of the song's median readable word step, inside [minWordSec, PACE_FLOOR_MAX]. */
+export const PACE_FLOOR_SHARE = 0.45;
+export const PACE_FLOOR_MAX = 0.22;
+
+/** The pace floor for a song: 45 % of its median readable (>= 0.15 s) word-to-word step, at least `minFloor`. */
+export function revealPaceFloor(lines: readonly LyricLine[], minFloor: number): number {
+  const steps: number[] = [];
+  let prev = NaN;
+  for (const l of lines) {
+    for (const w of Array.isArray(l?.words) ? l.words : []) {
+      if (!w || !fin(w.start)) continue;
+      const d = w.start - prev;
+      // the song's comfortable pace: steps a reader can follow (the crammed runs themselves would
+      // otherwise drag the estimate down to their own speed)
+      if (d >= 0.15 && d < 1.5) steps.push(d);
+      prev = w.start;
+    }
+  }
+  if (steps.length < 4) return minFloor;
+  steps.sort((a, b) => a - b);
+  const pace = steps[Math.floor(steps.length * 0.5)];
+  return Math.max(minFloor, Math.min(PACE_FLOOR_MAX, pace * PACE_FLOOR_SHARE));
+}
+
+/**
+ * Spread too-fast runs of words across line boundaries (see above). `minFloor` is the display
+ * hold's minWordSec (0 turns the limiter off, like the setting). Locked lines never move. Same
+ * array back when nothing needed it. Expects lines in time order with ordered words (the display
+ * pipeline's own output).
+ */
+export function limitRevealPace(lines: LyricLine[], durationSec: number, minFloor: number): LyricLine[] {
+  if (!Array.isArray(lines) || lines.length === 0 || !(minFloor > 0)) return lines;
+  const F = revealPaceFloor(lines, minFloor);
+  type Ref = { li: number; wi: number; o: number; locked: boolean };
+  const refs: Ref[] = [];
+  lines.forEach((l, li) => {
+    if (!l || !fin(l.start)) return;
+    (Array.isArray(l.words) ? l.words : []).forEach((w, wi) => {
+      if (w && fin(w.start)) refs.push({ li, wi, o: w.start, locked: l.locked === true });
+    });
+  });
+  const n = refs.length;
+  if (n < 2) return lines;
+  // which words sit in a too-fast run
+  const inRun = new Array<boolean>(n).fill(false);
+  let any = false;
+  for (let i = 1; i < n; i++) {
+    if (refs[i].o - refs[i - 1].o < F - EPS) {
+      inRun[i] = inRun[i - 1] = true;
+      any = true;
+    }
+  }
+  if (!any) return lines;
+  const end = fin(durationSec) && durationSec > 0 ? durationSec : Infinity;
+  const lo = refs.map((r, i) => (r.locked ? r.o : Math.max(0, r.o - (inRun[i] ? RUN_MAX_SHIFT : RUN_NEIGHBOUR_SHIFT))));
+  const hi = refs.map((r, i) => (r.locked ? r.o : Math.min(end - MIN_WORD_DUR, r.o + (inRun[i] ? RUN_MAX_SHIFT : RUN_NEIGHBOUR_SHIFT))));
+  // the song's last word keeps its time on screen before the clip ends (up to 0.6 s)
+  hi[n - 1] = Math.max(refs[n - 1].o, Math.min(hi[n - 1], end - Math.min(0.6, end - refs[n - 1].o)));
+  const s = refs.map((r) => r.o);
+  // later first (a word never shows before its voice if there is room after it) ...
+  for (let i = 1; i < n; i++) if (s[i] < s[i - 1] + F) s[i] = Math.max(s[i], Math.min(hi[i], s[i - 1] + F));
+  // ... then reach back into the hold before the run
+  for (let i = n - 2; i >= 0; i--) if (s[i] > s[i + 1] - F) s[i] = Math.min(s[i], Math.max(lo[i], s[i + 1] - F));
+  // never out of order
+  for (let i = 1; i < n; i++) if (s[i] < s[i - 1]) s[i] = s[i - 1];
+  // a run that still cannot get the floor (no slack left within the shift limits) is spread
+  // evenly over the time it has, never left with words stacked on one instant
+  for (let i = 1; i < n; i++) {
+    if (s[i] - s[i - 1] >= F - EPS) continue;
+    const a = i - 1;
+    let b = i;
+    // the squeezed words plus the chain the passes packed at exactly the floor after them
+    while (b + 1 < n && s[b + 1] - s[b] < F + EPS) b++;
+    let fixed = false;
+    for (let k = a; k <= b; k++) if (refs[k].locked) fixed = true;
+    if (!fixed && b > a) for (let k = a + 1; k < b; k++) s[k] = s[a] + ((s[b] - s[a]) * (k - a)) / (b - a);
+    i = b;
+  }
+  let moved = false;
+  for (let i = 0; i < n; i++) if (Math.abs(s[i] - refs[i].o) > 1e-6) moved = true;
+  if (!moved) return lines;
+
+  const newStarts = lines.map((l) => (Array.isArray(l?.words) ? l.words.map((w) => (w ? w.start : NaN)) : []));
+  refs.forEach((r, i) => (newStarts[r.li][r.wi] = Number(s[i].toFixed(4))));
+  const out = lines.map((l, li) => {
+    if (!l || !fin(l.start) || !Array.isArray(l.words) || !l.words.length) return l;
+    const st = newStarts[li];
+    if (st.every((x, wi) => x === l.words[wi]?.start)) return l;
+    const first = st.find((x) => Number.isFinite(x));
+    const last = [...st].reverse().find((x) => Number.isFinite(x));
+    const start = fin(first) ? Math.min(l.start, first) : l.start;
+    const lineEnd = fin(last) ? Math.max(l.end, last + MIN_WORD_DUR) : l.end;
+    const words = l.words.map((w, wi) => {
+      if (!w || !Number.isFinite(st[wi])) return w;
+      const ns = st[wi];
+      const nextS = wi + 1 < st.length && Number.isFinite(st[wi + 1]) ? st[wi + 1] : lineEnd;
+      const nextW = l.words[wi + 1];
+      const touched = !fin(w.end) || (nextW && fin(nextW.start) && w.end >= nextW.start - EPS) || wi + 1 >= l.words.length;
+      let e = touched ? (wi + 1 < l.words.length ? nextS : Math.max(w.end, ns + MIN_WORD_DUR)) : Math.min(w.end + (ns - w.start), nextS);
+      e = Math.max(e, ns + Math.min(MIN_WORD_DUR, Math.max(0.02, nextS - ns)));
+      return { ...w, start: ns, end: Number(e.toFixed(4)), sungEnd: w.sungEnd ?? w.end };
+    });
+    return { ...l, start, end: lineEnd, words };
+  });
+  // lines never overlap: a line ends (with its words) where the next one now starts
+  for (let i = 0; i + 1 < out.length; i++) {
+    const a = out[i];
+    const b = out[i + 1];
+    if (!a || !b || !fin(a.end) || !fin(b.start) || a.end <= b.start) continue;
+    const cut = Math.max(a.start + 0.02, b.start);
+    out[i] = {
+      ...a,
+      end: cut,
+      words: (a.words || []).map((w) => (w && fin(w.end) && w.end > cut ? { ...w, end: Math.max(w.start + 0.02, cut) } : w)),
+    };
+  }
+  return out;
+}

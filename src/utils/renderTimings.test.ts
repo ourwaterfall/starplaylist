@@ -73,3 +73,27 @@ test('spreadStarts delays crowded words first and only reaches back when the lin
   // no room: even spread over the span
   assert.deepEqual(spreadStarts([0, 0, 0], 0.1, 0, 0.1).map((x) => +x.toFixed(3)), [0, 0.05, 0.1]);
 });
+
+test("the user's recording (2026-12-27): crammed sections no longer race at 1-4 frames a word", async () => {
+  const { recordingLyrics, RECORDING_DURATION } = await import('./__fixtures__/recordingCrammedTiming');
+  const out = heldDisplayLyrics(JSON.parse(JSON.stringify(recordingLyrics)), RECORDING_DURATION);
+  const flat = out.flatMap((l) => l.words.map((w) => ({ text: w.text, start: w.start, line: l.id })));
+  const steps = flat.slice(1).map((w, i) => w.start - flat[i].start);
+  // main: shortest 0.037 s (one frame at 30 fps), 23 of 55 words under 0.15 s
+  assert.ok(Math.min(...steps) >= 0.14, `shortest ${Math.min(...steps)}`);
+  // every word is still shown, in order, before the clip ends, with the last one on screen >= 0.5 s
+  assert.equal(flat.length, recordingLyrics.reduce((n, l) => n + l.words.length, 0));
+  for (let i = 1; i < flat.length; i++) assert.ok(flat[i].start >= flat[i - 1].start);
+  assert.ok(RECORDING_DURATION - flat[flat.length - 1].start >= 0.5);
+  // the readable parts of the song keep their timing (first chorus untouched)
+  const first = flat.filter((w) => w.start >= 4 && w.start < 9.5).map((w) => +w.start.toFixed(2));
+  assert.deepEqual(first, [4, 4.6, 6.1, 6.6, 7.5, 9]);
+  // lines never overlap
+  for (let i = 1; i < out.length; i++) assert.ok(out[i].start >= out[i - 1].end - 1e-6 || out[i - 1].end <= out[i].start + 1e-6);
+});
+
+test('a song that is fast everywhere (rap) keeps its own pace: the floor stays at minWordSec', async () => {
+  const { revealPaceFloor } = await import('./renderTimings');
+  const words = Array.from({ length: 40 }, (_, i) => W('w' + i, i * 0.16, i * 0.16 + 0.15));
+  assert.equal(revealPaceFloor([L('a', 0, 6.4, words)], 0.12), 0.12);
+});
