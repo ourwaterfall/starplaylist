@@ -90,6 +90,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   const lastFrameCostMsRef = useRef<number>(0);
   const lastDrawTimestampRef = useRef<number>(0);
   const displayBoxRef = useRef<{ w: number; h: number }>({ w: 1280, h: 720 });
+  const compactRef = useRef(compact);
+  compactRef.current = compact;
   const lastBgReadyRef = useRef<boolean>(false);
   // slow-phone resolution governor (utils/previewGovernor.ts): smaller frames while they are slow
   const governorRef = useRef(initialGovernor());
@@ -117,8 +119,12 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       // sir.erok v1 / rain lyrics v1 only copy cached sprites (~5 ms a frame on a 4x-throttled phone
       // canvas), so they can afford a sharper buffer on HiDPI phones (still capped at the native size)
       const spriteStyle = styleId === 'sir-erok-v1' || styleId === 'rain-lyrics-v1';
-      const dprCap = Math.min(window.devicePixelRatio || 1, spriteStyle ? 2 : crispStyle ? 1.6 : 1.35);
       const rect = el.getBoundingClientRect();
+      // the phone preview (compact) is small, so it can afford up to 2x: as sharp as the screen allows
+      // within ~1.2 MP, which keeps a full-screen or large preview from costing more than before
+      const budgetDpr = rect.width > 0 && rect.height > 0 ? Math.sqrt(1_200_000 / (rect.width * rect.height)) : 1;
+      const styleCap = spriteStyle ? 2 : crispStyle ? 1.6 : 1.35;
+      const dprCap = Math.min(window.devicePixelRatio || 1, compactRef.current ? Math.max(styleCap, Math.min(2, budgetDpr)) : styleCap);
       if (rect.width > 40 && rect.height > 40) {
         displayBoxRef.current = {
           w: Math.round(rect.width * dprCap),
@@ -342,12 +348,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     const base = ASPECT_BASE[project.aspectRatio] || ASPECT_BASE['16:9'];
     const stageVars = {
       '--stage-ratio': String(base.w / base.h),
-      '--stage-max-h': project.aspectRatio === '9:16' ? '46dvh' : '40dvh',
+      // the phone preview size the user picked (drag handle / S M L, see utils/stageSize.ts)
+      '--stage-max-h': project.aspectRatio === '9:16' ? 'var(--dock-h-tall, 46dvh)' : 'var(--dock-h, 40dvh)',
     } as React.CSSProperties;
     return (
       <div
         ref={containerRef}
-        className="w-full shrink-0 flex items-center justify-center px-3 pt-3 pb-3 relative overflow-hidden"
+        className="mobile-stage-pad w-full shrink-0 flex items-center justify-center px-3 pt-3 pb-3 relative overflow-hidden"
         style={stageVars}
       >
         <div className="mobile-preview-box stage-frame stage-frame-compact">

@@ -1,0 +1,285 @@
+/**
+ * Effect pickers for the styles whose controls used to sit loose in the Style tab (2026-12-27, the
+ * user: "I don't want it scattered, I want it organized"): Primo v1 (editorial), Primo v2
+ * (kinetic-flip), Narrow Box (boxed-narrow), ilham v1, ilham v1 glow, ilham v2, riri v1 and riri v2.
+ * See types.ts for the adapter shape.
+ *
+ * The classic and ilham styles keep their settings in top-level style keys (auto-invert, flash, bottom
+ * symbol, motion blur) and in `style.ilhamFx`, so these adapters use `field: null` and read a flat
+ * object: the top-level keys with their defaults, `ilhamFx` (normalised), and the ilhamFx values copied
+ * flat so a control can show them. A control or switch on an ilhamFx value writes the whole normalised
+ * `ilhamFx` object back, exactly as the old sliders did (no settings migration).
+ */
+import type { LyricAnimationStyle, LyricStyleConfig, RiriSettings } from '../../types/studio';
+import { ilhamFxSettings, type IlhamFxSettings } from '../ilhamFx';
+import { RIRI_MEASURED_RPM, ririSettings } from '../ririStyle';
+import { rowKit, type FxCtl, type FxRow, type FxSettings, type StyleFxAdapter } from './types';
+
+// ---- shared: top-level flash ---------------------------------------------------------------------------
+
+/** The black strobe flash (top-level keys; the old Flash switch wrote the strobe pattern both ways). */
+function flashRow<S extends FxSettings>(): FxRow<S> {
+  return {
+    id: 'flash',
+    label: 'Flash',
+    hint: 'Black strobe flashes on the beat.',
+    on: (s) => Boolean(s.blackFlashEnabled),
+    set: (_s, on) => ({ blackFlashEnabled: on, blackFlashPattern: 'strobe' }) as unknown as Partial<S>,
+    main: [
+      { t: 'slider', key: 'blackFlashIntensity', label: 'Flash intensity', min: 0, max: 100, unit: '%' },
+      { t: 'slider', key: 'blackFlashSpeed', label: 'Flash speed', min: 10, max: 100, unit: '%' },
+    ],
+  };
+}
+
+const flashKeys = (style: LyricStyleConfig) => ({
+  blackFlashEnabled: Boolean(style.blackFlashEnabled),
+  blackFlashPattern: style.blackFlashPattern ?? 'strobe',
+  blackFlashIntensity: style.blackFlashIntensity ?? 72,
+  blackFlashSpeed: style.blackFlashSpeed ?? 65,
+});
+
+// ---- classic: editorial, kinetic-flip, boxed-narrow ------------------------------------------------------
+
+export type ClassicFx = ReturnType<typeof classicFxSettings>;
+
+export function classicFxSettings(style: LyricStyleConfig) {
+  return {
+    autoInvertEnabled: style.autoInvertEnabled !== false,
+    invertMode: style.invertMode ?? 'word',
+    ...flashKeys(style),
+    bottomSymbol: style.bottomSymbol ?? 'star',
+    symbolSize: style.symbolSize ?? 30,
+    symbolSpin: style.symbolSpin !== false,
+    symbolBeatBounce: style.symbolBeatBounce !== false,
+    symbolMirrorOnSteps: style.symbolMirrorOnSteps !== false,
+    boxedNarrowMotionBlurEnabled: Boolean(style.boxedNarrowMotionBlurEnabled),
+    boxedNarrowMotionBlur: style.boxedNarrowMotionBlur ?? 42,
+    boxedNarrowMotionBlurBlend: style.boxedNarrowMotionBlurBlend ?? 55,
+    boxedNarrowMotionBlurDirection: style.boxedNarrowMotionBlurDirection ?? 'backward',
+    boxedNarrowMotionBlurSamples: style.boxedNarrowMotionBlurSamples ?? 4,
+  };
+}
+
+function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
+  const { bool } = rowKit<ClassicFx>();
+  const rows: FxRow<ClassicFx>[] = [
+    bool('invert', 'Auto-invert colours', 'autoInvertEnabled', {
+      hint: 'Text and background swap colours as the lyrics play.',
+      main: [{ t: 'seg', key: 'invertMode', label: 'Invert', options: [['word', 'Per word'], ['line', 'Per line']] }],
+    }),
+    flashRow<ClassicFx>(),
+    {
+      id: 'symbol',
+      label: 'Bottom symbol',
+      hint: 'A small spinning symbol under the lyrics.',
+      on: (s) => s.bottomSymbol !== 'none',
+      set: (s, on) => ({ bottomSymbol: on ? (s.bottomSymbol === 'none' ? 'star' : s.bottomSymbol) : 'none' }),
+      main: [{ t: 'slider', key: 'symbolSize', label: 'Symbol size', min: 16, max: 300, unit: 'px' }],
+      more: [
+        { t: 'toggle', key: 'symbolSpin', label: 'Spin' },
+        { t: 'toggle', key: 'symbolBeatBounce', label: 'Bounce' },
+        { t: 'toggle', key: 'symbolMirrorOnSteps', label: 'Mirror symbols on each step' },
+      ],
+    },
+  ];
+  if (styleId === 'boxed-narrow') {
+    rows.push(
+      bool('blur', 'Motion blur', 'boxedNarrowMotionBlurEnabled', {
+        hint: 'Words smear as they move in.',
+        main: [
+          { t: 'slider', key: 'boxedNarrowMotionBlur', label: 'Blur', min: 0, max: 100 },
+          { t: 'slider', key: 'boxedNarrowMotionBlurBlend', label: 'Blend', min: 0, max: 100, unit: '%' },
+        ],
+        more: [
+          { t: 'seg', key: 'boxedNarrowMotionBlurDirection', label: 'Direction', options: [['backward', 'Backward'], ['forward', 'Forward'], ['both', 'Both']] },
+          { t: 'seg', key: 'boxedNarrowMotionBlurSamples', label: 'Samples', num: true, options: [['1', '1×'], ['2', '2×'], ['4', '4×'], ['6', '6×']] },
+          { t: 'note', text: 'Directional text trails follow the lyric layout animation; a light canvas effect, not optical-flow analysis.' },
+        ],
+      })
+    );
+  }
+  return {
+    styleId,
+    field: null,
+    read: classicFxSettings,
+    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur',
+    groups: [{ id: 'fx', label: 'Effects', mode: 'multi', rows }],
+  };
+}
+
+export const EDITORIAL_FX = classicFx('editorial');
+export const KINETIC_FLIP_FX = classicFx('kinetic-flip');
+export const BOXED_NARROW_FX = classicFx('boxed-narrow');
+
+// ---- ilham v1, ilham v1 glow, ilham v2, riri v2 (settings in style.ilhamFx) -------------------------------
+
+export type IlhamFxFlat = ReturnType<typeof flashKeys> & IlhamFxSettings & { ilhamFx: IlhamFxSettings };
+
+export function ilhamFxFlat(style: LyricStyleConfig): IlhamFxFlat {
+  const fx = ilhamFxSettings(style);
+  return { ...flashKeys(style), ...fx, ilhamFx: fx };
+}
+
+type FxKey = Exclude<keyof IlhamFxSettings, 'fractal'>;
+const fxPatch = (s: IlhamFxFlat, patch: Partial<IlhamFxSettings>): Partial<IlhamFxFlat> => ({ ilhamFx: { ...s.ilhamFx, ...patch } });
+
+/** A slider on an ilhamFx value (writes the whole normalised ilhamFx, like the old fx sliders). */
+function fxSlider(key: FxKey, label: string, min: number, max: number, unit = '', step?: number): FxCtl<IlhamFxFlat> {
+  return { t: 'slider', key, label, min, max, unit, step, write: ((v: number, s: IlhamFxFlat) => fxPatch(s, { [key]: v })) as never };
+}
+
+/** An ilhamFx amount where 0 = off: the switch sets 0 or brings back `def`. */
+function fxAmount(id: string, label: string, key: FxKey, def: number, extra: Omit<FxRow<IlhamFxFlat>, 'id' | 'label' | 'on' | 'set'> = {}): FxRow<IlhamFxFlat> {
+  return {
+    id,
+    label,
+    on: (s) => Number(s.ilhamFx[key]) > 0,
+    set: (s, on) => fxPatch(s, { [key]: on ? (Number(s.ilhamFx[key]) > 0 ? s.ilhamFx[key] : def) : 0 } as Partial<IlhamFxSettings>),
+    ...extra,
+  };
+}
+
+const ridgesRow = (label: string): FxRow<IlhamFxFlat> => ({
+  id: 'ridges',
+  label,
+  hint: 'Flowing fractal ridge lines inside the letters.',
+  on: (s) => Boolean(s.ilhamFx.fractal.enabled),
+  set: (s, on) => fxPatch(s, { fractal: { ...s.ilhamFx.fractal, enabled: on } }),
+  main: [{ t: 'note', text: 'Visibility, colour, size and flow of the ridges:' }],
+});
+
+const glowRow = (label = 'Lyric glow'): FxRow<IlhamFxFlat> =>
+  fxAmount('glow', label, 'glow', 60, { hint: 'A soft glow around the lyrics.', main: [fxSlider('glow', label, 0, 100), fxSlider('glowSize', 'Glow size', 0, 100)] });
+
+function ilhamFxAdapter(styleId: LyricAnimationStyle, groups: StyleFxAdapter<IlhamFxFlat>['groups']): StyleFxAdapter<IlhamFxFlat> {
+  return {
+    styleId,
+    field: null,
+    read: ilhamFxFlat,
+    keywords: 'flash strobe glow fractal ridges lines expand float sway particles palette bounce zoom warp hud matrix white flash',
+    groups,
+  };
+}
+
+export const ILHAM_V1_FX = ilhamFxAdapter('ilham-v1', [
+  { id: 'fx', label: 'Effects', mode: 'multi', rows: [ridgesRow('Fractal ridges (lyrics)'), flashRow<IlhamFxFlat>()] },
+]);
+
+export const ILHAM_V1_GLOW_FX = ilhamFxAdapter('ilham-v1-glow', [
+  {
+    id: 'fx',
+    label: 'Glow & light',
+    mode: 'multi',
+    rows: [
+      glowRow(),
+      fxAmount('seams', 'Glass seams', 'ridges', 50, { hint: 'Thin glassy seams cut through the letters.', main: [fxSlider('ridges', 'Seams amount', 0, 100)] }),
+      ridgesRow('Fractal ridges (lyrics)'),
+      flashRow<IlhamFxFlat>(),
+    ],
+  },
+  {
+    id: 'motion',
+    label: 'Motion',
+    mode: 'multi',
+    rows: [
+      fxAmount('float', 'Float / sway', 'float', 50, { hint: 'The lyrics drift gently (50 = the reference).', main: [fxSlider('float', 'Float amount', 0, 100)] }),
+      fxAmount('expand', 'Text expand', 'expand', 60, { hint: 'Letters spread apart as a line holds.', main: [fxSlider('expand', 'Expand amount', 0, 100)] }),
+      fxAmount('particles', 'Particles in colour row', 'particles', 35, { hint: 'Small particles drift through the second row.', main: [fxSlider('particles', 'Particles amount', 0, 100)] }),
+    ],
+  },
+]);
+
+export const RIRI_V2_FX = ilhamFxAdapter('riri-v2', [
+  {
+    id: 'fx',
+    label: 'Effects',
+    mode: 'multi',
+    rows: [
+      glowRow(),
+      ridgesRow('Fractal ridges (big text)'),
+      fxAmount('expand', 'Text expand', 'expand', 50, { hint: 'The big background text spreads out.', main: [fxSlider('expand', 'Text expand speed', 0, 100)] }),
+      flashRow<IlhamFxFlat>(),
+    ],
+  },
+]);
+
+export const ILHAM_V2_FX = ilhamFxAdapter('ilham-v2', [
+  {
+    id: 'fx',
+    label: 'Glow & light',
+    mode: 'multi',
+    rows: [
+      glowRow(),
+      ridgesRow('Fractal ridges (lyrics + big text)'),
+      {
+        id: 'palette',
+        label: 'Colour palette',
+        hint: 'A new text colour every phrase.',
+        on: (s) => Boolean(s.ilhamFx.palette),
+        set: (s, on) => fxPatch(s, { palette: on }),
+        main: [{ t: 'note', text: 'Each colour holds for two phrases.' }],
+      },
+      fxAmount('whiteflash', 'White flash phrase', 'invertEvery', 6, { hint: 'Every few phrases the frame flashes white.', main: [fxSlider('invertEvery', 'White flash every N phrases', 0, 12, '', 1)] }),
+      fxAmount('hud', 'Matrix glitch HUD', 'hud', 60, { hint: 'A glitchy matrix HUD in the background.', main: [fxSlider('hud', 'HUD amount', 0, 100)] }),
+      flashRow<IlhamFxFlat>(),
+    ],
+  },
+  {
+    id: 'motion',
+    label: 'Motion',
+    caption: 'Motion (off = the lyrics stay completely still)',
+    mode: 'multi',
+    rows: [
+      fxAmount('expand', 'Text expand', 'expand', 40, { hint: 'Letters spread apart as a line holds.', main: [fxSlider('expand', 'Expand amount', 0, 100)] }),
+      fxAmount('bounce', 'Bounce, sway & tilt', 'bounce', 50, { hint: 'The lyrics bounce, sway and tilt.', main: [fxSlider('bounce', 'Bounce amount', 0, 100), fxSlider('speed', 'Bounce speed', 50, 200, '%')] }),
+      fxAmount('zoom', 'Zoom in / out', 'zoom', 50, { hint: 'The text grows each line.', main: [fxSlider('zoom', 'Zoom amount', 0, 100)] }),
+      fxAmount('warp', 'Whole-video wave warp', 'warp', 50, { hint: 'A slow wave bends the whole video.', main: [fxSlider('warp', 'Warp amount', 0, 100)] }),
+    ],
+  },
+]);
+
+// ---- riri v1 (settings in style.riri) ----------------------------------------------------------------------
+
+const riri = rowKit<RiriSettings>();
+
+export const RIRI_V1_FX: StyleFxAdapter<RiriSettings> = {
+  styleId: 'riri-v1',
+  field: 'riri',
+  read: ririSettings,
+  keywords: 'camera glow text glow motion blur beat pulse disc spin rpm direction ring intro outro',
+  groups: [
+    {
+      id: 'fx',
+      label: 'Effects',
+      mode: 'multi',
+      rows: [
+        riri.amount('camera', 'Camera movement', 'cameraMotion', 100, {
+          hint: 'The slow handheld camera from the reference (100 % = reference).',
+          main: [
+            { t: 'slider', key: 'cameraSpeed', label: 'Speed', min: 25, max: 200, unit: '%' },
+            { t: 'slider', key: 'cameraMotion', label: 'Intensity', min: 0, max: 200, unit: '%' },
+            { t: 'slider', key: 'cameraGlow', label: 'Glow', min: 0, max: 100, unit: '%' },
+            { t: 'slider', key: 'textGlow', label: 'Text glow', min: 0, max: 100, unit: '%' },
+          ],
+          more: [
+            { t: 'slider', key: 'motionBlur', label: 'Motion blur', min: 0, max: 100, unit: '%' },
+            { t: 'slider', key: 'beatPulse', label: 'Beat pulse', min: 0, max: 100, unit: '%' },
+            { t: 'slider', key: 'beatBpm', label: 'Beat', min: 60, max: 200, unit: ' bpm', when: (s) => s.beatPulse > 0 },
+          ],
+        }),
+        riri.amount('spin', 'Disc spin', 'spinRpm', RIRI_MEASURED_RPM, {
+          hint: 'The CD spins (4.45 rpm = the reference).',
+          main: [
+            { t: 'slider', key: 'spinRpm', label: 'Spin speed', min: 0, max: 20, step: 0.05, unit: ' rpm', digits: 2 },
+            { t: 'seg', key: 'spinDirection', label: 'Spin direction', options: [['cw', 'Clockwise'], ['ccw', 'Counter']] },
+          ],
+        }),
+        riri.bool('intro', 'Ring intro and outro', 'intro', {
+          hint: 'Rings sweep in at the start and out at the end.',
+          main: [{ t: 'note', text: 'Plays over the first and last seconds of the video.' }],
+        }),
+      ],
+    },
+  ],
+};

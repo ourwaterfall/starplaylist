@@ -47,6 +47,7 @@ import { TypographyEditV2Panel } from '../components/TypographyEditV2Panel';
 import { TypographyEditV3Panel } from '../components/TypographyEditV3Panel';
 import { TypographyEditV4Panel } from '../components/TypographyEditV4Panel';
 import { TypographyEditV5Panel } from '../components/TypographyEditV5Panel';
+import { LegacyStyleFxPanel } from '../components/LegacyStyleFxPanel';
 
 type AnyAdapter = StyleFxAdapter<FxSettings>;
 const TYPO: Array<[LyricAnimationStyle, keyof LyricStyleConfig, typeof TYPO1, Record<string, { min: number; max: number; step: number }>, (s: LyricStyleConfig) => unknown]> = [
@@ -87,14 +88,23 @@ const PANELS: Record<string, React.ComponentType<any>> = {
   'typography-edit-v3': TypographyEditV3Panel,
   'typography-edit-v4': TypographyEditV4Panel,
   'typography-edit-v5': TypographyEditV5Panel,
+  // 2026-12-27: effects that were loose boxes in the Style tab (drawn inside LyricsInspector)
+  editorial: LegacyStyleFxPanel,
+  'kinetic-flip': LegacyStyleFxPanel,
+  'boxed-narrow': LegacyStyleFxPanel,
+  'ilham-v1': LegacyStyleFxPanel,
+  'ilham-v1-glow': LegacyStyleFxPanel,
+  'ilham-v2': LegacyStyleFxPanel,
+  'riri-v1': LegacyStyleFxPanel,
+  'riri-v2': LegacyStyleFxPanel,
 };
 
 const ctlsOf = (a: AnyAdapter): FxCtl[] => [...(a.more ?? []), ...a.groups.flatMap((g) => [...(g.more ?? []), ...g.rows.flatMap((r) => [...(r.main ?? []), ...(r.more ?? [])])])];
 
-test('effect picker: 18 styles are converted (rain lyrics v1 and ourplaylist v2 keep their own pickers)', () => {
+test('effect picker: 26 styles are converted (rain lyrics v1 and ourplaylist v2 keep their own pickers)', () => {
   const ids = allAdapters().map((x) => x.a.styleId);
   assert.equal(new Set(ids).size, ids.length, 'one adapter per style');
-  assert.equal(ids.length, 18);
+  assert.equal(ids.length, 26);
   assert.ok(!ids.includes('rain-lyrics-v1') && !ids.includes('ourplaylist-v2'));
   for (const id of ids) assert.ok(PANELS[id], `${id} has its panel in this test`);
 });

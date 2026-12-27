@@ -170,6 +170,8 @@ import { classifyMediaFile, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
 import { LivePreviewPip, type PipCorner } from './components/LivePreviewPip';
+import { StageFullscreenExit, StageSizeBar } from './components/StageSizeBar';
+import { clampDock, clampPip, dockVars, loadDockH, loadPipW, saveDockH, savePipW } from './utils/stageSize';
 import { IceElectricStar, IceStarButton, IceTechText } from './components/ui/IceEffects';
 import { LyricsInspector } from './components/LyricsInspector';
 import { ImportModal } from './components/ImportModal';
@@ -5079,6 +5081,68 @@ export default function App() {
     }
   });
   const pipOn = livePreview && phoneStudioOpen;
+  // phone preview size (docked height / floating width), remembered on this device, and full screen
+  const [dockH, setDockH] = useState(loadDockH);
+  const [pipW, setPipW] = useState(loadPipW);
+  const [stageFull, setStageFull] = useState(false);
+  const handleDockH = useCallback((h: number) => {
+    const v = clampDock(h);
+    setDockH(v);
+    saveDockH(v);
+  }, []);
+  const handlePipW = useCallback((w: number) => {
+    const v = clampPip(w);
+    setPipW(v);
+    savePipW(v);
+  }, []);
+  // Full screen: the stage covers the page (CSS, always works, also inside the AI Studio frame) and,
+  // where the browser allows it, real full screen turned sideways for a wide video. Leaving the
+  // browser's full screen (back button / swipe) closes ours too.
+  const nativeFullRef = useRef(false);
+  const openStageFull = useCallback(() => {
+    setStageFull(true);
+    const el = mobileStageRef.current as (HTMLDivElement & { requestFullscreen?: (o?: FullscreenOptions) => Promise<void> }) | null;
+    const wide = activeProject?.aspectRatio === '16:9' || activeProject?.aspectRatio === '4:3';
+    try {
+      const req = el?.requestFullscreen?.({ navigationUI: 'hide' });
+      if (req && typeof req.then === 'function') {
+        req
+          .then(() => {
+            nativeFullRef.current = true;
+            const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+            if (wide && o?.lock) o.lock('landscape').catch(() => undefined);
+          })
+          .catch(() => undefined);
+      }
+    } catch {
+      /* not allowed here: the CSS full screen still shows */
+    }
+  }, [activeProject?.aspectRatio]);
+  const closeStageFull = useCallback(() => {
+    setStageFull(false);
+    if (nativeFullRef.current) {
+      nativeFullRef.current = false;
+      try {
+        (screen.orientation as ScreenOrientation & { unlock?: () => void })?.unlock?.();
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+      } catch {
+        /* already out */
+      }
+    }
+  }, []);
+  useEffect(() => {
+    const onChange = () => {
+      if (!document.fullscreenElement && nativeFullRef.current) {
+        nativeFullRef.current = false;
+        setStageFull(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+  useEffect(() => {
+    if (!phoneStudioOpen) closeStageFull();
+  }, [phoneStudioOpen, closeStageFull]);
   const handlePipCorner = useCallback((c: PipCorner) => {
     setPipCorner(c);
     try {
@@ -5769,9 +5833,11 @@ export default function App() {
             <div ref={phoneScrollRef} className={`phone-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll ${pipOn ? 'has-pip' : ''}`}>
               <div
                 ref={mobileStageRef}
-                data-corner={pipOn ? pipCorner : undefined}
+                data-corner={pipOn && !stageFull ? pipCorner : undefined}
                 data-testid="mobile-stage"
-                className={`mobile-stage stage-bg z-20 border-b border-[var(--border-subtle)] shadow-[0_12px_24px_-20px_rgba(0,0,0,0.9)] ${pipOn ? 'is-pip' : ''}`}
+                data-size={stageFull ? 'full' : pipOn ? `pip-${pipW}` : `dock-${dockH}`}
+                style={{ '--dock-h': dockVars(dockH).h, '--dock-h-tall': dockVars(dockH).tall, '--dock-w': dockVars(dockH).w, '--pip-w': `${pipW}vw` } as React.CSSProperties}
+                className={`mobile-stage stage-bg z-20 border-b border-[var(--border-subtle)] shadow-[0_12px_24px_-20px_rgba(0,0,0,0.9)] ${stageFull ? 'is-full' : pipOn ? 'is-pip' : ''}`}
               >
                 <PreviewCanvas
                   compact
@@ -5785,8 +5851,13 @@ export default function App() {
                 />
                 {renderTransport()}
                 {renderTimeline()}
-                {pipOn && (
+                {!pipOn && !stageFull && <StageSizeBar stageRef={mobileStageRef} dockH={dockH} onDockH={handleDockH} onFullscreen={openStageFull} />}
+                {stageFull && <StageFullscreenExit onExit={closeStageFull} />}
+                {pipOn && !stageFull && (
                   <LivePreviewPip
+                    pipW={pipW}
+                    onPipW={handlePipW}
+                    onFullscreen={openStageFull}
                     stageRef={mobileStageRef}
                     isPlaying={isPlaying}
                     onTogglePlay={() => void handleTogglePlay()}
