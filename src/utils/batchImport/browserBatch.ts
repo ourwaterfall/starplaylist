@@ -260,7 +260,13 @@ let instance: BatchQueue | null = null;
 
 export function batchQueue(): BatchQueue {
   if (!instance) {
-    instance = new BatchQueue({ files: idbFileStore, persist: lsPersist, pausedUntil: () => rateGuard.pausedUntil() });
+    instance = new BatchQueue({
+      files: idbFileStore,
+      persist: lsPersist,
+      pausedUntil: () => rateGuard.pausedUntil(),
+      // the pause lives in memory only (never saved), ends on its own timer, and "Start now" ends it
+      pauseControl: { subscribe: (fn) => rateGuard.subscribe(fn), clear: () => rateGuard.clear() },
+    });
   }
   return instance;
 }
@@ -276,7 +282,10 @@ export function attachBatchApp(next: BatchAppHandlers | null): void {
     window.addEventListener('pagehide', () => batchQueue().flush());
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') batchQueue().flush();
+      // back in view: phones throttle timers in hidden tabs, so look at the queue again now
+      else batchQueue().retick();
     });
+    window.addEventListener('online', () => batchQueue().retick());
   }
 }
 let flushHooked = false;

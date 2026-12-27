@@ -30,8 +30,13 @@ export interface RateGuard {
   pausedFor(): number;
   /** Absolute time background work may resume. */
   pausedUntil(): number;
-  /** Records a "Rate exceeded." answer; returns the pause in ms. */
+  /**
+   * Records a "Rate exceeded." answer; returns the pause in ms. Answers that arrive while a pause
+   * is already running belong to the same burst and neither lengthen nor escalate it.
+   */
   noteRateLimited(retryAfterSec?: number | null): number;
+  /** Ends the current pause now ("Start now"); the next hit starts a new, short pause. */
+  clear(): void;
   /** Takes one request slot; returns how long the caller should wait before sending (ms). */
   takeSlot(): number;
   /** Listens for pause changes (for a banner); returns an unsubscribe function. */
@@ -61,6 +66,11 @@ export function createRateGuard(opts: RateGuardOptions = {}): RateGuard {
     },
     noteRateLimited(retryAfterSec) {
       const t = now();
+      // 2026-12-26 (queue stuck at "0 working · 5 waiting"): the app's first few /api requests go
+      // out together, so one proxy hiccup came back as 3-5 "Rate exceeded." answers at once and each
+      // one counted as a new strike: 30 s -> 60 s -> 2 min -> 4 min -> 5 min in one go, silently. One
+      // burst is one strike: an answer that lands while a pause is running changes nothing.
+      if (until > t) return until - t;
       if (lastHit && t - lastHit > forgiveAfterMs) strikes = 0;
       lastHit = t;
       const backoff = Math.min(maxPauseMs, basePauseMs * 2 ** strikes);
@@ -71,6 +81,14 @@ export function createRateGuard(opts: RateGuardOptions = {}): RateGuard {
       tokens = 0;
       for (const fn of listeners) fn(until);
       return pause;
+    },
+    clear() {
+      if (until === 0) return;
+      until = 0;
+      strikes = 0;
+      tokens = Math.max(tokens, 1);
+      lastRefill = now();
+      for (const fn of listeners) fn(0);
     },
     takeSlot() {
       const t = now();
@@ -151,7 +169,9 @@ export function guardFetch(baseFetch: typeof fetch, origin: string, guard: RateG
         /* streamed body */
       }
       if (isProxyRateLimit(res.status, res.headers.get('content-type'), body)) {
+        const wasPaused = guard.pausedFor() > 0;
         const pause = guard.noteRateLimited(parseRetryAfter(res.headers.get('retry-after')));
+        if (wasPaused) return res;
         console.warn(`[rateGuard] server said "Rate exceeded."; pausing background requests for ${Math.round(pause / 1000)} s`);
       }
     }
