@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri' | 'typoedit';
+export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'ezret' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri' | 'typoedit';
 
 /**
  * WATERMARK CREATORS: the handle each family's styles draw when the watermark text box is left
@@ -27,6 +27,8 @@ export const FAMILY_CREATORS: Record<StyleFamilyId, string> = {
   kenn: '@Ken lyrics',
   vibey: '@vibey',
   rincvz: '@rincvz',
+  // ezret v1: the reference clip's own credit
+  ezret: '@erzel.lyrics',
   // the reference clips' own credits (sir.erok draws it without the '@' by default)
   sirerok: '@sir.erok',
   rainlyrics: '@rainnlyricsss',
@@ -148,6 +150,22 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Navy and pale blue-grey cut on every syllable: a small bold line typing in ("No~", "Nobo~", "Nobody"), the sung word huge and see-through behind it, giant ultra-condensed words one at a time, outlined giant words filling in part by part, with distressed letters and hair scratches.',
         tags: ['big words', 'two colour', 'syllables', 'outline', 'typing', 'grunge'],
+      },
+    ],
+  },
+  {
+    id: 'ezret',
+    name: 'ezret',
+    creator: FAMILY_CREATORS.ezret,
+    tagline: 'Two colours cutting on every syllable, an italic serif line typing in, giant squeezed words',
+    exampleId: 'ghost',
+    styles: [
+      {
+        id: 'ezret-v1',
+        version: 'v1',
+        description:
+          'Two colours cut on every syllable with a soft flicker: a thin italic serif line types in word by word ("Baby, there\'s no o" -> "other"), giant ultra-condensed words slam whole or build up ("PA" -> "PAPA" -> "PAPARAZZI"), long words are outlined and fill in syllable by syllable, a soft halo glows behind the text and the @handle sits under a finished line. 20 smooth colour pairs.',
+        tags: ['big words', 'two colour', 'syllables', 'outline', 'typing', 'serif', 'flicker'],
       },
     ],
   },

@@ -51,6 +51,16 @@ GlobalFonts.registerFromPath(F + 'LiberationSans-Bold.woff2', 'VibeyV1 Italic');
 GlobalFonts.registerFromPath(F + 'Mickten.woff2', 'Mickten');
 // primo v1 handle
 GlobalFonts.registerFromPath(F + 'CedarvilleCursive-Regular.ttf', 'Primo Hand');
+// ezret v1 lyric lines (italic serif choices) and the italic sans used by some line fonts
+GlobalFonts.registerFromPath(F + 'InstrumentSerif-Italic.woff2', 'Ezret Serif');
+GlobalFonts.registerFromPath(F + 'BodoniModa-MediumItalic.woff2', 'Ezret Bodoni');
+GlobalFonts.registerFromPath(F + 'DMSerifDisplay-Italic.woff2', 'Ezret DM Serif');
+GlobalFonts.registerFromPath(F + 'CrimsonPro-MediumItalic.woff2', 'Ezret Crimson');
+GlobalFonts.registerFromPath(F + 'EBGaramond-MediumItalic.woff2', 'Ezret Garamond');
+GlobalFonts.registerFromPath(F + 'Fraunces-SemiBoldItalic.woff2', 'Ezret Fraunces');
+GlobalFonts.registerFromPath(F + 'Cardo-Italic.woff2', 'Ezret Cardo');
+GlobalFonts.registerFromPath(F + 'PlayfairDisplay-MediumItalic.woff2', 'Op2 Playfair Italic');
+GlobalFonts.registerFromPath(F + 'CormorantGaramond-MediumItalic.woff2', 'Op2 Cormorant Italic');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
   const [path, family] = pair.split('=');

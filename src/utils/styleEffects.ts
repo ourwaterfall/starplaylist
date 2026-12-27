@@ -40,12 +40,12 @@ import { typographyEditV3Settings } from './typographyEditV3Style';
 import { typographyEditV4Settings } from './typographyEditV4Style';
 import { typographyEditV5Settings } from './typographyEditV5Style';
 import { tiktokWmSettings } from './tiktokWatermark';
-
+import { ezretV1Settings } from './ezretV1Style';
 type Style = LyricStyleConfig;
 type Obj = Record<string, unknown>;
-
 /** Nested settings fields: how to read the full (filled-in) settings object. */
 const NESTED: Record<string, (s: Style) => Obj> = {
+  ezretV1: (s) => ezretV1Settings(s) as unknown as Obj,
   evx: (s) => evxSettings(s) as unknown as Obj,
   natlus: (s) => natlusSettings(s) as unknown as Obj,
   kenn: (s) => kennSettings(s) as unknown as Obj,
@@ -425,6 +425,21 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('glitch', 'Break-up before cuts', 'Now and then the frame before a cut breaks into slices.', 'rincvzV1.glitch', 30),
     toggle('watermark', 'Watermark', 'Your handle, small, under the end of a finished line.', 'rincvzV1.wmShow'),
   ],
+  'ezret-v1': [
+    toggle('flip', 'Colour flip on every piece', 'The light and dark screens swap on every word and syllable.', 'ezretV1.flip'),
+    amount('type', 'Typed serif lines', 'The lyric in a small serif, typed letter by letter on the light screen.', 'ezretV1.wType', 100),
+    amount('fill', 'Outlined word fill-in', 'The whole word outlined, the syllable being sung filled in solid.', 'ezretV1.wFill', 100),
+    amount('slam', 'Giant slam words', 'Huge condensed capitals on the dark screen, one word at a time.', 'ezretV1.wSlam', 100),
+    toggle('grow', 'Growing slam words', 'A slam word grows from its first syllable ("PA" becomes "PAPA").', 'ezretV1.grow'),
+    amount('stretch', 'Landing stretch', 'Words stretch tall for a moment as they land.', 'ezretV1.stretch', 100),
+    amount('blur', 'Landing smear', 'A quick motion smear as each word lands.', 'ezretV1.blur', 100),
+    amount('halo', 'Light-screen glow', 'A soft glow around the letters on the light screen.', 'ezretV1.halo', 100),
+    amount('flicker', 'Background flicker', 'The background brightness flickers from frame to frame.', 'ezretV1.flicker', 9),
+    amount('weave', 'Camera weave', 'A tiny hand-held drift on the whole frame.', 'ezretV1.weave', 100),
+    toggle('endFade', 'Fade out at the end', 'The last screen fades to black.', 'ezretV1.endFade', 0.35, 0),
+    toggle('watermark', 'Watermark', 'Your handle, small, under the start of a finished line.', 'ezretV1.wmShow'),
+    DEEP_GLOW,
+  ],
   'vibey-v1': [
     toggle('flipOnWords', 'Colour swap on words', 'The two colours swap on every word.', 'vibeyV1.flipOnWords'),
     amount('flicker', 'Flicker', 'A faint frame-to-frame brightness flicker.', 'vibeyV1.flicker', 60),
@@ -606,6 +621,7 @@ const KEEP_NESTED: Record<string, string[]> = {
   riri3: ['wmText', 'bgMediaId', 'bgMediaKind', 'bgMediaName'],
   vibeyV1: ['wmText'],
   rincvzV1: ['wmText', 'seed'],
+  ezretV1: ['wmText', 'seed'],
   sirErokV1: ['wmText', 'seed'],
   rainLyricsV1: ['wmText', 'seed'],
   ilhamV5: ['wmText', 'seed'],
@@ -651,6 +667,10 @@ export function resetStyleLook(style: Style): Style {
     if (field === 'rainLyricsV1') for (const f of ['randomFont', 'bigFont', 'smallFont']) if (typeof src[f] === 'string' && (src[f] as string).startsWith('custom:')) kept[f] = src[f];
     if (field === 'rincvzV1') {
       if (typeof src.smallFont === 'string' && src.smallFont.startsWith('custom:')) kept.smallFont = src.smallFont;
+      if (typeof src.bigFont === 'string' && src.bigFont.startsWith('custom:')) kept.bigFont = src.bigFont;
+    }
+    if (field === 'ezretV1') {
+      if (typeof src.lineFont === 'string' && src.lineFont.startsWith('custom:')) kept.lineFont = src.lineFont;
       if (typeof src.bigFont === 'string' && src.bigFont.startsWith('custom:')) kept.bigFont = src.bigFont;
     }
     if (Object.keys(kept).length === 0) continue;

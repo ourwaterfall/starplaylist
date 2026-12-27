@@ -171,6 +171,32 @@ export const RINCVZ1_LYRICS: LyricLine[] = [
   wordsAt('Waiting for you to call', [[21.91, 22.71], [22.71, 22.91], [22.91, 23.31], [23.31, 23.75], [23.75, 24.3]], 24.7),
 ];
 
+// ezret v1: the reference clip 1000035531's lyric (Lady Gaga "Paparazzi" edit, 19.53 s, 30 fps). Word
+// starts / sung ends read off the frames where each word / syllable lands; `end` is when the word stops
+// holding (its screen ends at the next piece).
+export const EZRET_V1_LYRICS: LyricLine[] = [
+  { id: 'l1', text: "Baby, there's no other", start: 0.2, end: 1.83, words: [{ text: 'Baby,', start: 0.2, end: 0.38, sungEnd: 0.38 }, { text: "there's", start: 0.6, end: 0.85, sungEnd: 0.85 }, { text: 'no', start: 0.9, end: 1.15, sungEnd: 1.15 }, { text: 'other', start: 1.2, end: 2, sungEnd: 2 }] },
+  { id: 'l2', text: 'Superstar', start: 1.87, end: 2.67, words: [{ text: 'Superstar', start: 1.87, end: 2.78, sungEnd: 2.78 }] },
+  { id: 'l3', text: "You know that I'll be", start: 2.73, end: 4.55, words: [{ text: 'You', start: 2.73, end: 2.95, sungEnd: 2.95 }, { text: 'know', start: 2.97, end: 3.38, sungEnd: 3.38 }, { text: 'that', start: 3.4, end: 3.7, sungEnd: 3.7 }, { text: "I'll", start: 3.73, end: 4.15, sungEnd: 4.15 }, { text: 'be', start: 4.17, end: 4.55, sungEnd: 4.55 }] },
+  { id: 'l4', text: 'Your', start: 4.6, end: 4.78, words: [{ text: 'Your', start: 4.6, end: 4.78, sungEnd: 4.78 }] },
+  { id: 'l5', text: 'Papa', start: 4.8, end: 5.6, words: [{ text: 'Papa', start: 4.8, end: 5.3, sungEnd: 5.3 }] },
+  { id: 'l6', text: 'Paparazzi', start: 5.7, end: 7.4, words: [{ text: 'Paparazzi', start: 5.7, end: 7.36, sungEnd: 7.36 }] },
+  { id: 'l7', text: "Promise I'll be kind", start: 7.47, end: 9.6, words: [{ text: 'Promise', start: 7.47, end: 8.59, sungEnd: 8.59 }, { text: "I'll", start: 8.43, end: 8.75, sungEnd: 8.75 }, { text: 'be', start: 8.77, end: 9.15, sungEnd: 9.15 }, { text: 'kind', start: 9.17, end: 9.6, sungEnd: 9.6 }] },
+  { id: 'l8', text: "But I won't stop until", start: 10.03, end: 11.6, words: [{ text: 'But', start: 10.03, end: 10.2, sungEnd: 10.2 }, { text: 'I', start: 10.23, end: 10.45, sungEnd: 10.45 }, { text: "won't", start: 10.47, end: 10.68, sungEnd: 10.68 }, { text: 'stop', start: 10.7, end: 11, sungEnd: 11 }, { text: 'until', start: 11.03, end: 11.47, sungEnd: 11.47 }] },
+  { id: 'l9', text: 'That', start: 11.63, end: 12.05, words: [{ text: 'That', start: 11.63, end: 12.05, sungEnd: 12.05 }] },
+  { id: 'l10', text: 'Boy', start: 12.07, end: 12.35, words: [{ text: 'Boy', start: 12.07, end: 12.35, sungEnd: 12.35 }] },
+  { id: 'l11', text: 'Is', start: 12.37, end: 12.85, words: [{ text: 'Is', start: 12.37, end: 12.85, sungEnd: 12.85 }] },
+  { id: 'l12', text: 'Mine', start: 12.87, end: 14.8, words: [{ text: 'Mine', start: 12.87, end: 14.8, sungEnd: 14.8 }] },
+  { id: 'l13', text: "Baby you'll be famous", start: 14.87, end: 16.45, words: [{ text: 'Baby', start: 14.87, end: 15.1, sungEnd: 15.1 }, { text: "you'll", start: 15.2, end: 15.5, sungEnd: 15.5 }, { text: 'be', start: 15.53, end: 15.78, sungEnd: 15.78 }, { text: 'famous', start: 15.8, end: 16.74, sungEnd: 16.74 }] },
+  { id: 'l14', text: 'Chase', start: 16.5, end: 16.9, words: [{ text: 'Chase', start: 16.5, end: 16.9, sungEnd: 16.9 }] },
+  { id: 'l15', text: 'You', start: 16.93, end: 17.18, words: [{ text: 'You', start: 16.93, end: 17.18, sungEnd: 17.18 }] },
+  { id: 'l16', text: 'Down', start: 17.2, end: 17.42, words: [{ text: 'Down', start: 17.2, end: 17.42, sungEnd: 17.42 }] },
+  { id: 'l17', text: 'Until', start: 17.43, end: 18.05, words: [{ text: 'Until', start: 17.43, end: 18.05, sungEnd: 18.05 }] },
+  { id: 'l18', text: 'You', start: 18.07, end: 18.35, words: [{ text: 'You', start: 18.07, end: 18.35, sungEnd: 18.35 }] },
+  { id: 'l19', text: 'Love', start: 18.37, end: 18.68, words: [{ text: 'Love', start: 18.37, end: 18.68, sungEnd: 18.68 }] },
+  { id: 'l20', text: 'Me', start: 18.7, end: 19, words: [{ text: 'Me', start: 18.7, end: 19, sungEnd: 19 }] },
+] as unknown as LyricLine[];
+
 // vibey v1, 3rd reference (1000033510, 960x720): the random-words part ("never planned that one
 // day,", word starts read from its background cuts) and the camera-focus check line ("we'd keep all
 // our promises", word starts read from the frames)
@@ -227,6 +253,7 @@ export function lyricSet(name: string | undefined): LyricLine[] {
   if (name === 'sirerok') return SIR_EROK_LYRICS;
   if (name === 'vibey3') return VIBEY3_LYRICS;
   if (name === 'rincvz1') return RINCVZ1_LYRICS;
+  if (name === 'ezret1') return EZRET_V1_LYRICS;
   if (name === 'op2creep') return OP2_CREEP_LYRICS;
   if (name === 'vibey1') return VIBEY1_LYRICS;
   if (name === 'star') return STAR_LYRICS;

@@ -511,6 +511,31 @@ const RINCVZ1: Record<string, EffectSetting[]> = {
   watermark: [pct('rincvzV1.wmSize', 'Size', 40, 300), sl('rincvzV1.wmEverySec', 'Again after (0 = once)', 0, 120, ' s', 1, 0)],
 };
 
+const EZRET1: Record<string, EffectSetting[]> = {
+  type: [
+    pct('ezretV1.wType', 'How often', 1, 100),
+    pct('ezretV1.smallSize', 'Size', 60, 160),
+    pct('ezretV1.wordSpacing', 'Word spacing', 0, 40),
+    pct('ezretV1.textY', 'Height', 30, 170),
+    seg('ezretV1.lineCase', 'Letter case', [
+      ['asis', 'As typed'],
+      ['lower', 'lowercase'],
+    ]),
+  ],
+  fill: [
+    pct('ezretV1.wFill', 'How often', 1, 100),
+    pct('ezretV1.outlineWidth', 'Outline width', 30, 300),
+  ],
+  flip: [sl('ezretV1.transDur', 'Cut time', 0.02, 0.2, ' s', 0.01, 2)],
+  stretch: [pct('ezretV1.stretch', 'Amount', 1, 200)],
+  blur: [pct('ezretV1.blur', 'Amount', 1, 200)],
+  slam: [pct('ezretV1.wSlam', 'How often', 1, 100), pct('ezretV1.bigSize', 'Height', 60, 110), pct('ezretV1.bigWidth', 'Letter width', 70, 140)],
+  halo: [pct('ezretV1.halo', 'Amount', 1, 200)],
+  flicker: [sl('ezretV1.flicker', 'Amount', 1, 25, '%', 0.5, 1)],
+  weave: [pct('ezretV1.weave', 'Amount', 1, 300)],
+  watermark: [pct('ezretV1.wmSize', 'Size', 50, 200), sl('ezretV1.wmHold', 'Again after (0 = once)', 0, 1, ' s', 0.01, 2)],
+};
+
 const SIREROK1: Record<string, EffectSetting[]> = {
   zoom: [
     seg('sirErokV1.holdMotion', 'While a word holds', [
@@ -802,6 +827,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'riri-v3': RIRI3,
   'vibey-v1': VIBEY1,
   'rincvz-v1': RINCVZ1,
+  'ezret-v1': EZRET1,
   'sir-erok-v1': SIREROK1,
   'rain-lyrics-v1': RAINLYRICS1,
   'ilham-v5': ILHAM5,
@@ -850,6 +876,8 @@ export const NO_SETTINGS = new Set<string>([
   'rincvz-v1:flip',
   'rincvz-v1:holdFlips',
   'rincvz-v1:tilde',
+  'ezret-v1:grow',
+  'ezret-v1:endFade',
   'rain-lyrics-v1:flipWords',
   'ourplaylist-v2:flipOnWords',
   'primo-v1:sticker',

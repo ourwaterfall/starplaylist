@@ -118,6 +118,7 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   'sir-erok-v1': { styles: ['sir-erok-v1'], renderers: ['src/utils/sirErokV1Renderer.ts'], ui: ['src/components/SirErokV1Panel.tsx', 'src/utils/styleFx/sirErok.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'sirErokV1'] },
   'rain-lyrics-v1': { styles: ['rain-lyrics-v1'], renderers: ['src/utils/rainLyricsV1Renderer.ts'], ui: ['src/components/RainLyricsV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'rainLyricsV1'] },
   'rincvz-v1': { styles: ['rincvz-v1'], renderers: ['src/utils/rincvzV1Renderer.ts'], ui: ['src/components/RincvzV1Panel.tsx', 'src/utils/styleFx/rincvz.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'rincvzV1'] },
+  'ezret-v1': { styles: ['ezret-v1'], renderers: ['src/utils/ezretV1Renderer.ts'], ui: ['src/components/EzretV1Panel.tsx', 'src/utils/styleFx/ezret.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ezretV1'] },
   'thunderclouds-v1': { styles: ['thunderclouds-v1'], renderers: ['src/utils/thunder1Renderer.ts'], ui: ['src/components/Thunder1Panel.tsx', 'src/utils/styleFx/thunder1.ts'], exposed: ['deepGlow', 'blurProfanity', 'thunder1'] },
   'thunderclouds-v2': { styles: ['thunderclouds-v2'], renderers: ['src/utils/thunder2Renderer.ts'], ui: ['src/components/Thunder2Panel.tsx', 'src/utils/styleFx/thunder2.ts'], exposed: ['deepGlow', 'textCase', 'thunder2'] },
 };
@@ -159,6 +160,7 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'riri', ui: [INSPECTOR], internal: { camV: VERSION, cdImageId: CD_IMAGE } },
   { field: 'vibeyV1', ui: ['src/components/VibeyV1Panel.tsx', 'src/utils/styleFx/vibey.ts', 'src/utils/vibeyDirector.ts'], internal: { v: VERSION } },
   { field: 'rincvzV1', ui: ['src/components/RincvzV1Panel.tsx', 'src/utils/styleFx/rincvz.ts'], internal: { v: VERSION } },
+  { field: 'ezretV1', ui: ['src/components/EzretV1Panel.tsx', 'src/utils/styleFx/ezret.ts'], internal: { v: VERSION } },
   { field: 'sirErokV1', ui: ['src/components/SirErokV1Panel.tsx', 'src/utils/styleFx/sirErok.ts'], internal: { v: VERSION } },
   { field: 'rainLyricsV1', ui: ['src/components/RainLyricsV1Panel.tsx'], internal: { v: VERSION } },
   { field: 'typographyEditV1', ui: ['src/components/TypographyEditV1Panel.tsx'], internal: { v: VERSION } },

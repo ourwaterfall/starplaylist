@@ -7,6 +7,7 @@ import type { LyricStyleConfig } from '../types/studio';
 import { ourplaylistFontLoads } from './ourplaylistShared';
 import { vibeyV1FontLoads } from './vibeyV1Style';
 import { rincvzV1FontLoads } from './rincvzV1Style';
+import { ezretV1FontLoads } from './ezretV1Style';
 import { sirErokV1FontLoads } from './sirErokV1Style';
 import { rainLyricsV1FontLoads } from './rainLyricsV1Style';
 import { ilhamV5FontLoads } from './ilhamV5Style';
@@ -68,6 +69,7 @@ function baseFontsForStyle(styleId: string | undefined): string[] {
       return ['400 48px "Coolvetica"', '400 96px "Coolvetica"', '400 48px "Liberation Sans Narrow"'];
     case 'vibey-v1':
     case 'rincvz-v1':
+    case 'ezret-v1':
     case 'sir-erok-v1':
     case 'rain-lyrics-v1':
     case 'ilham-v5':
@@ -135,6 +137,7 @@ export function fontsForAnimationStyle(
     ...opLoads,
     ...vibeyV1FontLoads(typedStyle),
     ...rincvzV1FontLoads(typedStyle),
+    ...ezretV1FontLoads(typedStyle),
     ...sirErokV1FontLoads(typedStyle),
     ...rainLyricsV1FontLoads(typedStyle),
     ...ilhamV5FontLoads(typedStyle),
