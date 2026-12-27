@@ -14,11 +14,9 @@ import {
   THUNDER1_CASE,
   THUNDER1_CASE_CX,
   THUNDER1_CASE_CY,
-  THUNDER1_DISC,
   THUNDER1_FONT_STACKS,
   THUNDER1_HAND_STACK,
   THUNDER1_PIVOT,
-  THUNDER1_STICKER,
   THUNDER1_WM,
   findThunder1Phrase,
   thunder1DiscAngle,
@@ -39,15 +37,15 @@ import {
   type Thunder1Settings,
 } from './thunder1Style';
 import {
-  THUNDER1_ART_PAD,
-  THUNDER1_STICKER_PAD,
   getThunder1CaseBack,
   getThunder1CaseFront,
   getThunder1Disc,
   getThunder1Sticker,
   thunder1ArtRes,
+  thunder1Geom,
   type Thunder1DiscSource,
 } from './thunder1Case';
+export { preloadThunder1Art } from './thunder1Case';
 import { canvasFontReady } from './fonts';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { applyTextCase } from './lyrics';
@@ -340,35 +338,37 @@ function caseTransform(ctx: CanvasRenderingContext2D, lay: Thunder1Layout, zoom:
 }
 
 function drawCase(ctx: CanvasRenderingContext2D, ps: Thunder1Settings, src: Thunder1DiscSource | null, t: number, res: number) {
-  const P = THUNDER1_ART_PAD;
-  const bw = THUNDER1_CASE.w + P * 2;
-  const bh = THUNDER1_CASE.h + P * 2;
+  // geometry of the active artwork: the sampled look (its own box, disc annulus and sticker box) or
+  // the procedural fallback around THUNDER1_CASE
+  const g = thunder1Geom(ps);
   const back = getThunder1CaseBack(ps, res);
-  if (back) ctx.drawImage(back as CanvasImageSource, THUNDER1_CASE.x - P, THUNDER1_CASE.y - P, bw, bh);
+  if (back) ctx.drawImage(back as CanvasImageSource, g.box.x, g.box.y, g.box.w, g.box.h);
   const disc = getThunder1Disc(src, ps, res);
   if (disc) {
-    const R = THUNDER1_DISC.r + 6;
+    const R = g.disc.r + g.disc.pad;
     ctx.save();
-    ctx.translate(THUNDER1_DISC.cx, THUNDER1_DISC.cy);
+    ctx.translate(g.disc.cx, g.disc.cy);
     ctx.rotate(thunder1DiscAngle(t, ps));
     ctx.drawImage(disc as CanvasImageSource, -R, -R, R * 2, R * 2);
     ctx.restore();
-    // fixed light on the spinning disc (cached bitmap, screened)
-    const spec = getDiscSpecular(Math.round(THUNDER1_DISC.r * res));
-    if (spec) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.drawImage(spec as CanvasImageSource, THUNDER1_DISC.cx - THUNDER1_DISC.r, THUNDER1_DISC.cy - THUNDER1_DISC.r, THUNDER1_DISC.r * 2, THUNDER1_DISC.r * 2);
-      ctx.restore();
+    // fixed light on the spinning disc (cached bitmap, screened): drawn disc only, the sampled looks
+    // carry the clip's own lighting
+    if (!g.sampled) {
+      const spec = getDiscSpecular(Math.round(g.disc.r * res));
+      if (spec) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        ctx.drawImage(spec as CanvasImageSource, g.disc.cx - g.disc.r, g.disc.cy - g.disc.r, g.disc.r * 2, g.disc.r * 2);
+        ctx.restore();
+      }
     }
   }
   const front = getThunder1CaseFront(ps, res);
-  if (front) ctx.drawImage(front as CanvasImageSource, THUNDER1_CASE.x - P, THUNDER1_CASE.y - P, bw, bh);
+  if (front) ctx.drawImage(front as CanvasImageSource, g.box.x, g.box.y, g.box.w, g.box.h);
   const st = getThunder1Sticker(ps, src, res);
-  if (st) {
-    const S = THUNDER1_STICKER;
-    const pad = THUNDER1_STICKER_PAD;
-    ctx.drawImage(st as CanvasImageSource, S.x - pad, S.y - pad, S.w + pad * 2, S.h + pad * 2);
+  if (st && g.sticker) {
+    const S = g.sticker;
+    ctx.drawImage(st as CanvasImageSource, S.x - S.pad, S.y - S.pad, S.w + S.pad * 2, S.h + S.pad * 2);
   }
 }
 
