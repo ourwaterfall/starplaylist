@@ -49,7 +49,7 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
  * matches a heard word within `maxShift` s of its place takes the heard time; the words between
  * two such anchors are spread by syllables between them.
  */
-export function retimeWithHeard(lines: PinnedLine[], heard: TimedWordIn[], maxShift = 2, decaySec = Infinity, withinLine = false): { lines: PinnedLine[]; anchored: number } {
+export function retimeWithHeard(lines: PinnedLine[], heard: TimedWordIn[], maxShift = 2, decaySec = Infinity, withinLine = false, firstWordMaxShift = Infinity): { lines: PinnedLine[]; anchored: number } {
   const flat: Array<{ li: number; w: PinnedWord }> = [];
   lines.forEach((l, li) => l.words.forEach((w) => flat.push({ li, w: { ...w } })));
   if (!flat.length || heard.length < 2) return { lines, anchored: 0 };
@@ -63,6 +63,8 @@ export function retimeWithHeard(lines: PinnedLine[], heard: TimedWordIn[], maxSh
     const hw = heard[p.h];
     const ow = flat[p.r].w;
     if (Math.abs(hw.start - ow.start) > maxShift) continue;
+    // a line's first word: its LRC time is the human-set line start, heard starts only nudge it
+    if (Number.isFinite(firstWordMaxShift) && (p.r === 0 || flat[p.r - 1].li !== flat[p.r].li) && Math.abs(hw.start - ow.start) > firstWordMaxShift) continue;
     anchor[p.r] = { s: hw.start, e: Math.max(hw.start + 0.08, hw.end) };
     anchored++;
   }
@@ -311,6 +313,16 @@ export function paceLines(lines: PinnedLine[], durationSec: number, minGap = 0.1
     if (ws.length < 2) return;
     const limit = Math.min(i + 1 < out.length ? out[i + 1].start - 0.05 : durationSec, durationSec);
     for (let k = 1; k < ws.length; k++) if (ws[k].start < ws[k - 1].start + minGap) ws[k].start = ws[k - 1].start + minGap;
+    // the clip ends mid-line: the words that only fit after its end are not in it (e2e Get Low, 2026-12-27:
+    // the last line's 10 words squeezed into 1.3 s, 0.13 s apart)
+    if (limit >= durationSec - 1e-6 && ws.length > 2) {
+      let keep = ws.length;
+      while (keep > 2 && ws[keep - 1].start > durationSec - 0.12) keep--;
+      if (keep < ws.length) {
+        ws.length = keep;
+        l.text = ws.map((w) => w.text).join(' ');
+      }
+    }
     const over = ws[ws.length - 1].start - (limit - minGap);
     if (over > 0) {
       for (let k = ws.length - 1; k >= 1; k--) {
@@ -354,7 +366,9 @@ export function shazamSkeleton(p: { entries: LrcEntry[]; durationSec: number; so
   const sk = placed.lines.filter((l, i) => !(i === placed.lines.length - 1 && i > 0 && lastRef && lastRef.ct > dur - 0.8 && lineTokens(l.text).join(' ').toLowerCase() === lastRef.key));
   // heard times without the transcriber's steady delay: the official words move only for what differs line to line
   const heard = pos.bias ? heard0.map((h) => ({ ...h, start: h.start - pos.bias, end: h.end - pos.bias })) : heard0;
-  const re = retimeWithHeard(sk, heard, 1.0, 1.5, true);
+  // line starts stay within 0.35 s of the synced time (e2e Odetari, 2026-12-27: a heard "Rage" 0.44 s
+  // after the LRC's line start dragged the line late; worst late 0.40 -> 0.64 s)
+  const re = retimeWithHeard(sk, heard, 1.0, 1.5, true, 0.35);
   // which lines a heard word supports
   const lines = re.lines;
   let dropped = 0;

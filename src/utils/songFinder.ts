@@ -161,7 +161,8 @@ export function confidenceWithLyrics(found: FoundSong, coverage: number | null, 
  * 2026-12-27). A line that is only a bracketed part keeps its words, without the brackets.
  */
 export function withoutBackingVocals(line: string): string {
-  const t = String(line || '').trim();
+  // a stage note wrapped in asterisks ("*Speed up!*", NetEase's Odetari LRC, e2e 2026-12-27) is not sung
+  const t = String(line || '').replace(/\*[^*\n]{1,40}\*/g, ' ').trim();
   const rest = t.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
   if (/[\p{L}\p{N}]/u.test(rest)) return rest;
   return t.replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
@@ -389,7 +390,11 @@ export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: strin
     })(),
   ].map((j) => j.catch(() => undefined)));
   // synced beats plain; at equal coverage LRCLIB first, then word-synced (Apple / Deezer / AMLL) before other line-synced sources
-  const score = (r: ReferenceLyrics) => (r.coverage ?? 0.5) + (r.entries ? 0.08 : 0) + (r.wordLevel ? 0.015 : 0) + (r.source === 'LRCLIB' ? 0.02 : 0);
+  // (2026-12-27) LRCLIB's lead is 0.06 (was 0.02): another source's lyrics with its ad-libs written as
+  // lines read a few % closer to what is heard but are worse (NetEase's Odetari split "Rage / Love / Lust"
+  // with a "*Speed up!*" note); censored words ("a**") cost 0.05
+  const censored = (r: ReferenceLyrics) => r.plain.some((l) => /\p{L}\*{2,}/u.test(l));
+  const score = (r: ReferenceLyrics) => (r.coverage ?? 0.5) + (r.entries ? 0.08 : 0) + (r.wordLevel ? 0.015 : 0) + (r.source === 'LRCLIB' ? 0.06 : 0) - (censored(r) ? 0.05 : 0);
   all.sort((a, b) => score(b) - score(a));
   return { best: all[0] || null, all, tried };
 }

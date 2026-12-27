@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { heardTimesSynthetic, lrcCoversClip, paceLines, pinReferenceLyrics, refineShazamPlacement, retimeWithHeard, shazamSkeleton } from './lyricsPin';
-import { fetchReferenceLyrics, lrcTimesPlausible } from './songFinder';
+import { fetchReferenceLyrics, lrcTimesPlausible, withoutBackingVocals } from './songFinder';
 import { artistForPart, dropUnsupportedLines, mashupParts, pinMashup } from './mashupPin';
 import { hasPinnedOfficialLyrics, runPinStage } from './pinStage';
 import { parseSyncedLrc } from './syncCore';
@@ -276,4 +276,21 @@ test('pinned official lyrics are only re-timed by AI Resync / Improve sync', () 
   assert.equal(hasPinnedOfficialLyrics({ song: { title: 'Diamonds', artist: 'Rihanna', confidence: 0.9, signals: ['shazam'] } }, [{ text: 'x' }]), false);
   assert.equal(hasPinnedOfficialLyrics(null), false);
   assert.equal(hasPinnedOfficialLyrics({ song: { title: 'D', artist: '', confidence: 1, signals: [], pinned: 'aligned' } }, [{ text: '  ' }]), false);
+});
+
+test('stage notes in asterisks are not sung lines; line starts stay near the LRC; clip-end words are cut, not squeezed', () => {
+  assert.equal(withoutBackingVocals('*Speed up!*'), '');
+  assert.equal(withoutBackingVocals('Rage *Speed up!*'), 'Rage');
+  const line = (text: string, start: number, end: number) => {
+    const ws = text.split(' ');
+    return { text, start, end, words: ws.map((w, i) => ({ text: w, start: start + ((end - start) * i) / ws.length, end: start + ((end - start) * (i + 1)) / ws.length })) };
+  };
+  // a heard first word 0.45 s after the LRC line start: the line start stays on the LRC time
+  const re = retimeWithHeard([line('Rage love lust on fire', 3.8, 6.0)], [{ text: 'Rage', start: 4.25, end: 4.5 }, { text: 'love', start: 4.6, end: 4.9 }], 1.0, 1.5, true, 0.35);
+  assert.ok(Math.abs(re.lines[0].words[0].start - 3.8) < 0.01, String(re.lines[0].words[0].start));
+  // 10 words in the clip's last 1.3 s: the ones past the end are cut, no word < 0.16 s apart
+  const paced = paceLines([line('Pop that ass to the left and the right ay ay', 14.4, 15.7)], 15.7);
+  const st = paced[0].words.map((w) => w.start);
+  assert.ok(st.every((t, i) => i === 0 || t - st[i - 1] >= 0.159), st.join(','));
+  assert.ok(paced[0].words.length < 10);
 });

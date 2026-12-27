@@ -10,6 +10,7 @@ import { anchorLinesToLrc, estimateSongSecAtClipStart, pinReferenceLyrics, type 
 import { heardWordsOf, type TimedWordIn } from './excerptAlign';
 import { artistForPart, dropUnsupportedLines, mashupParts, pinMashup } from './mashupPin';
 import type { VocalAnalysis } from './audioRefine';
+import { heardCoverage } from './lyricsSources';
 import type { LyricLine } from '../types/studio';
 
 export interface PinStageInput {
@@ -151,7 +152,12 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
                 if (alt === reference || !alt.entries) continue;
                 const other = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText, shazamSure });
                 if (other?.how !== 'shazam-lrc') continue;
-                if (!pin || pin.how !== 'shazam-lrc' || other.heardTimed > pin.heardTimed + 1) {
+                // no heard times to tell them apart (made-up even spacing): the version whose lines at
+                // Shazam's position read clearly closer to the heard words, in order (e2e No Idea remix,
+                // 2026-12-27: a remix LRC without the sung "I'm feeling like I did too much" lines)
+                const sec = (x: typeof pin) => (x && heardText ? heardCoverage(heardText, x.lines.map((l) => l.text).join('\n')) : 0);
+                const tie = pin && pin.how === 'shazam-lrc' && Math.abs(other.heardTimed - pin.heardTimed) <= 1;
+                if (!pin || pin.how !== 'shazam-lrc' || other.heardTimed > pin.heardTimed + 1 || (tie && sec(other) > sec(pin) + 0.1)) {
                   pin = other;
                   reference = alt;
                 }
