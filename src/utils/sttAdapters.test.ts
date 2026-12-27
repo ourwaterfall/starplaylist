@@ -51,7 +51,7 @@ test('nova-3 (mapped by the Worker, or raw Deepgram) → words with confidence',
   assert.equal(raw.words[0].text, 'Let');
 });
 
-test('cloudflare adapter asks the Worker with vad=0, the model name and keyterms for nova-3', async () => {
+test('cloudflare adapter asks the Worker with vad=0, the model name and no keyterms for nova-3 (Workers AI refuses them: 400 8007)', async () => {
   const seen: Array<{ url: string; headers: Record<string, string> }> = [];
   const fetchFn = async (url: string, init: RequestInit) => {
     seen.push({ url, headers: init.headers as Record<string, string> });
@@ -62,7 +62,7 @@ test('cloudflare adapter asks the Worker with vad=0, the model name and keyterms
   assert.equal(t.words.length, 2);
   assert.match(seen[0].url, /model=nova-3/);
   assert.match(seen[0].url, /vad=0/);
-  assert.ok(seen[0].headers['X-STT-Keyterms']);
+  assert.equal(seen[0].headers['X-STT-Keyterms'], undefined);
   assert.equal(seen[0].headers['X-STT-Prompt'], undefined);
 });
 

@@ -110,6 +110,7 @@ import { cleanLyricsText, cleanTimedLines, isPlaceholderLyrics } from './src/uti
 import { geminiWordPasses } from './src/server/wordPasses.ts';
 import { createLyricsReviewRouter } from './src/server/lyricsReviewRoute.ts';
 import { createFreeSttRouter } from './src/server/freeSttRoutes.ts';
+import { resolveGeminiKeyFromEnv } from './src/server/geminiKey.ts';
 import type { ReviewDeps } from './src/server/lyricsReview.ts';
 import { buildCheckPrompt, buildListenPrompt, CHECK_SCHEMA, CHECK_SYSTEM, checkPieces, LISTEN_SCHEMA, LISTEN_SYSTEM, parseCheckAnswer, parseListenAnswer } from './src/server/lyricsReviewPrompts.ts';
 import { lrcToPlainText } from './src/utils/lyricsAgent.ts';
@@ -141,6 +142,14 @@ import {
 } from './src/server/transcriptionModels.ts';
 
 dotenv.config();
+// The Gemini key (2026-12-26): AI Studio injects GEMINI_API_KEY from its Secrets panel; some setups
+// name it API_KEY / GOOGLE_API_KEY. A placeholder copied from .env.example ("MY_GEMINI_API_KEY") is
+// no key at all: treat it as missing so the app says so instead of sending it to Google.
+{
+  const resolvedGeminiKey = resolveGeminiKeyFromEnv(process.env);
+  if (resolvedGeminiKey) process.env.GEMINI_API_KEY = resolvedGeminiKey;
+  else delete process.env.GEMINI_API_KEY;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3779,6 +3788,7 @@ app.use(
   createFreeSttRouter({
     upload,
     fetchFn: (url, init) => fetch(url, init),
+    sttWorkerUrl: process.env.STT_WORKER_URL || process.env.VITE_STT_WORKER_URL || undefined,
     hasGeminiKey: () => Boolean(process.env.GEMINI_API_KEY),
     listGeminiModels: async () => {
       const pager = await runTimedOrThrow(ai.models.list({ config: { pageSize: 200 } }), 10_000, 'Gemini models.list');

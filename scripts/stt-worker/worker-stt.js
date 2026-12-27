@@ -29,6 +29,9 @@
  * keyterms: up to 40 song words for nova-3 (header X-STT-Keyterms, URI-encoded, comma separated).
  * Response: { ok: true, model, result: <Workers AI output> }  or  { ok: false, error, code }
  * GET <url> → { ok: true, service: "ourstarplaylist-stt", models: [...] } (health check)
+ * CORS (browser calls): ourstarplaylist.us, *.ai.studio, aistudio.google.com, *.goog, the AI Studio
+ *   Cloud Run previews ais-dev-*.run.app / ais-pre-*.run.app, localhost. The app normally calls
+ *   through its own server (/api/stt/cf), which sends no Origin and X-STT-Client-IP for the limit.
  * Nothing beyond the AI binding is needed.
  */
 
@@ -65,7 +68,13 @@ const EXACT_ORIGINS = new Set([
   'https://aistudio.google.com',
 ]);
 
-/** The app runs on its own domain, in AI Studio (aistudio.google.com / *.ai.studio / *.goog previews) and on localhost. */
+/**
+ * The app runs on its own domain, in AI Studio (aistudio.google.com / *.ai.studio / *.goog previews,
+ * and the Build preview + shared preview on Cloud Run: https://ais-dev-<id>-<n>.<region>.run.app /
+ * https://ais-pre-<id>-<n>.<region>.run.app, added 2026-12-26) and on localhost. The app's own server
+ * also calls this Worker through its same-origin proxy (/api/stt/cf): no Origin header, so no list.
+ */
+const AI_STUDIO_RUN_APP = /^ais-(?:dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/;
 function allowedOrigin(origin) {
   if (!origin) return '';
   if (EXACT_ORIGINS.has(origin)) return origin;
@@ -76,7 +85,7 @@ function allowedOrigin(origin) {
     return '';
   }
   const h = u.hostname;
-  if (u.protocol === 'https:' && (h.endsWith('.goog') || h.endsWith('.ai.studio') || h === 'ai.studio' || h.endsWith('.aistudio.google.com') || h.endsWith('.ourstarplaylist.us'))) return origin;
+  if (u.protocol === 'https:' && (h.endsWith('.goog') || h.endsWith('.ai.studio') || h === 'ai.studio' || h.endsWith('.aistudio.google.com') || h.endsWith('.ourstarplaylist.us') || AI_STUDIO_RUN_APP.test(h))) return origin;
   if ((u.protocol === 'http:' || u.protocol === 'https:') && (h === 'localhost' || h === '127.0.0.1')) return origin;
   return '';
 }
@@ -139,7 +148,10 @@ export default {
     if (origin && !allowedOrigin(origin)) return json({ ok: false, error: 'Origin not allowed.', code: 'origin' }, 403, origin);
     if (!env.AI) return json({ ok: false, error: 'The Workers AI binding "AI" is missing on this Worker.', code: 'config' }, 500, origin);
 
-    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    // the app's proxy (no Origin) passes the visitor's IP, so the limit stays per visitor rather than
+    // one shared limit for the app's server
+    const proxied = !origin && request.headers.get('X-STT-Client-IP');
+    const ip = `${request.headers.get('CF-Connecting-IP') || 'unknown'}${proxied ? `|${String(proxied).slice(0, 64)}` : ''}`;
     const perMin = env.RATE_PER_MIN === undefined ? 20 : Number(env.RATE_PER_MIN) || 0;
     if (rateLimited(ip, perMin)) return json({ ok: false, error: 'Too many requests, wait a minute.', code: 'rate_limit' }, 429, origin, { 'Retry-After': '60' });
 

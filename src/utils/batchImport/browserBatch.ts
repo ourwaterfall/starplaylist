@@ -235,7 +235,7 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       lineCount: res.lineCount,
       wordCount: res.wordCount,
       durationSec: project.durationSec,
-      ...(res.quality ? { quality: { level: res.quality.level, note: res.quality.note } } : {}),
+      ...(res.quality ? { quality: { level: res.quality.level, note: res.quality.note, ...(res.quality.tried?.length ? { tried: res.quality.tried } : {}) } } : {}),
       ...(project.transcribedBy ? { provider: project.transcribedBy } : {}),
     };
   } catch (err) {

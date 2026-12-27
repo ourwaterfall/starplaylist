@@ -120,7 +120,7 @@ import { RaindropsSection } from './RaindropsSection';
 import { MotionBlurSection } from './MotionBlurSection';
 import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
-import { QualityBadge } from './QualityBadge';
+import { QualityBadge, SttTriedList } from './QualityBadge';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
 
@@ -1179,7 +1179,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {project.transcriptQuality && (
               <div className="mb-3 p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] flex items-start gap-2" data-testid="lyrics-quality-notice">
                 <QualityBadge level={project.transcriptQuality.level} />
-                <p className="flex-1 min-w-0 text-[11px] leading-snug text-[var(--text-secondary)]">{project.transcriptQuality.note}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[11px] leading-snug text-[var(--text-secondary)]">{project.transcriptQuality.note}</p>
+                  <SttTriedList tried={project.transcriptQuality.tried} className="mt-1" />
+                </div>
                 <button
                   type="button"
                   onClick={() => onUpdateMeta({ transcriptQuality: undefined })}

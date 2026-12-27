@@ -63,3 +63,28 @@ test('a daily-neuron error from Workers AI becomes a 429 so the app moves on', a
   const r = await w.default.fetch(new Request('https://w.example/?model=nova-3', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav() }), env);
   assert.equal(r.status, 429);
 });
+
+test('CORS: the AI Studio Cloud Run previews (ais-dev / ais-pre *.run.app) are allowed; other run.app sites are not', async () => {
+  const w = await load();
+  const env = { RATE_PER_MIN: '0', AI: { run: async () => ({ text: 'hi', segments: [] }) } };
+  const post = (origin: string) => w.default.fetch(new Request('https://w.example/', { method: 'POST', headers: { 'Content-Type': 'audio/wav', Origin: origin }, body: wav() }), env);
+  for (const o of ['https://ais-dev-oa5iigrwyrrvklpqaag7tk-200078015985.asia-northeast1.run.app', 'https://ais-pre-pdjbx44yuet7q2ha7drzd6-628429809448.asia-east1.run.app']) {
+    const r = await post(o);
+    assert.equal(r.status, 200, o);
+    assert.equal(r.headers.get('Access-Control-Allow-Origin'), o);
+  }
+  const evil = await post('https://evil-123.us-east1.run.app');
+  assert.equal(evil.status, 403);
+  // the app's server proxy: no Origin at all
+  const proxied = await w.default.fetch(new Request('https://w.example/', { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'X-STT-Client-IP': '1.2.3.4' }, body: wav() }), env);
+  assert.equal(proxied.status, 200);
+});
+
+test('rate limit: proxied calls (no Origin) are counted per visitor IP', async () => {
+  const w = await load();
+  const env = { RATE_PER_MIN: '1', AI: { run: async () => ({ text: 'hi', segments: [] }) } };
+  const call = (ip: string) => w.default.fetch(new Request('https://w.example/', { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'CF-Connecting-IP': '9.9.9.9', 'X-STT-Client-IP': ip }, body: wav() }), env);
+  assert.equal((await call('10.0.0.1')).status, 200);
+  assert.equal((await call('10.0.0.2')).status, 200);
+  assert.equal((await call('10.0.0.1')).status, 429);
+});

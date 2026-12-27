@@ -642,7 +642,7 @@ export interface LyricProject {
    * transcription, LRCLIB lyrics, estimated timing, or an empty timeline to fill in). See
    * src/utils/transcribeRescue.ts. Absent for a normal, full-quality result.
    */
-  transcriptQuality?: { level: 'partial' | 'lrclib' | 'low' | 'placeholder'; source: string; note: string; reason?: string };
+  transcriptQuality?: { level: 'partial' | 'lrclib' | 'low' | 'placeholder'; source: string; note: string; reason?: string; tried?: string[] };
   /** Which speech model made the lyrics, e.g. "Whisper (Cloudflare)" (shown as a small badge). */
   transcribedBy?: string;
   createdAt: number;

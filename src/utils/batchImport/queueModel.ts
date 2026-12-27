@@ -101,7 +101,7 @@ export interface BatchItem {
   wordCount?: number;
   durationSec?: number;
   /** Set when a fallback made the lyrics: "Partial" / "From LRCLIB" / "Low confidence" / "Add lyrics". */
-  quality?: { level: 'partial' | 'lrclib' | 'low' | 'placeholder'; note: string };
+  quality?: { level: 'partial' | 'lrclib' | 'low' | 'placeholder'; note: string; tried?: string[] };
   /** The speech model that made the lyrics, e.g. "Whisper (Cloudflare)". */
   provider?: string;
   startedAt?: number;

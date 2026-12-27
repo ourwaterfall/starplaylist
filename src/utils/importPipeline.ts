@@ -20,6 +20,7 @@ import { browserWorkerUrl, buildBrowserProviders, buildEnsembleAdapters, buildIs
 import { loadSttStatus, noteSourceLimit, type SttStatusSnapshot } from './sttStatus';
 import { STT_PROVIDER_LABEL, type SttProvider } from './sttLadder';
 import { sttWindowWav } from './sttAudio';
+import { diagnosticsFromError, mergeDiagnostics } from './sttDiagnostics';
 import { childController, withTimeout } from './stepTimeout';
 import { instantResultOk } from './instantSync';
 import { droppedHeardLines, findUncoveredVocalSpans, linesFromRepair } from './lyricCoverage';
@@ -507,8 +508,11 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   };
   /** Which Whisper service made the words (label -> words), for the project's badge. */
   const sttProviderCounts = new Map<string, number>();
+  // what each transcription service answered when it failed (shown on the card: sttDiagnostics.ts)
+  const sttDiag: string[][] = [];
   /** Official lyrics discovered & ≥60%-verified during STT (LRCLIB / NetEase / QQ / Kugou / lyrics.ovh). */
-  let whisperDiscoveredOfficial: OfficialCandidate | null = null;
+  // set inside the part closures below; the cast stops TS narrowing it to null (it did: tsc failed)
+  let whisperDiscoveredOfficial = null as OfficialCandidate | null;
   /** Timed acoustic per-model word transcripts collected during STT for downstream Deep Sync consensus. */
   const sttEnsembleWordsBySource = new Map<string, Array<{ text: string; start: number; end: number }>>();
 
@@ -748,6 +752,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           authHeaders: () => providerAuthHeaders(),
           local,
         });
+        if (!adapters.length && !providers.length) sttDiag.push(['Free models: none is on or usable here (Settings → Transcription → Models)']);
         const out = await transcribeStretchWithWhisper({
           ensemble: adapters.length ? { adapters, parallel: providerPrefs.freeSources.parallel, isolate: buildIsolator(providerPrefs.freeSources, (u, i) => fetch(u, i)), onCool: noteSourceLimit } : null,
           startSec: chunk.startSec,
@@ -791,6 +796,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       } catch (err) {
         if (controller.signal.aborted) throw err;
         console.warn('Whisper ladder could not transcribe this part:', err instanceof Error ? err.message : String(err));
+        sttDiag.push(diagnosticsFromError(err, 'Free models'));
       }
     }
 
@@ -816,9 +822,15 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       },
     }), { signal: controller.signal, onWait: () => hooks.onAlive?.() });
     } catch (err) {
+      if (!controller.signal.aborted) sttDiag.push(diagnosticsFromError(err, 'Gemini (app server)'));
       if (controller.signal.aborted || !localWhisperSupported() || ladderTriedLocal) throw err;
       console.warn('Server transcription failed; using on-device Whisper:', err instanceof Error ? err.message : String(err));
-      return await onDevice();
+      try {
+        return await onDevice();
+      } catch (localErr) {
+        if (!controller.signal.aborted) sttDiag.push(diagnosticsFromError(localErr, 'Whisper on this device'));
+        throw localErr;
+      }
     }
   };
 
@@ -1072,10 +1084,15 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       return { lines: placeholderLines(dur, phrases) as RawAlignedLine[], quality: makeQuality('placeholder', reason) };
     };
     let rescued: { lines: RawAlignedLine[]; quality: TranscriptQuality } | null = null;
+    const tried = mergeDiagnostics(sttDiag);
+    const withTried = (e: Error): Error => {
+      if (tried.length && !/ Tried: /.test(e.message)) e.message = `${e.message} Tried: ${tried.join('; ')}`.slice(0, 900);
+      return e;
+    };
     if (outcome.kind === 'error' || (!chunkOutputs.length && junkOutputs.length && !(agentLrclib || streamLrclib)?.syncedLyrics)) {
       rescued = await rescueOnClient(firstPartError);
       if (controller.signal.aborted) return null;
-      if (!rescued) throw outcome.kind === 'error' ? outcome.error : junkError;
+      if (!rescued) throw withTried(outcome.kind === 'error' ? outcome.error : junkError);
     } else if (outcome.kind === 'lrc') {
       // (Dec 2026) placed where the clip IS in the song (Shazam's position, or the words heard while
       // finding the song), not from the song's start: a mid-song clip used to get the intro's lines
@@ -1098,15 +1115,16 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         if (controller.signal.aborted) return null;
         if (!rescued) {
           const err = settleTranscribedParts({ total: chunks.length, ok: 0, failed: chunks.length, firstError: firstPartError });
-          if (err.kind === 'error') throw err.error;
+          if (err.kind === 'error') throw withTried(err.error);
         }
       } else {
         lrcFallbackLines = placed.lines as RawAlignedLine[];
-        quality = worseQuality(quality, makeQuality('lrclib-synced', firstPartError ? String((firstPartError as Error)?.message || firstPartError).slice(0, 200) : 'transcript was not lyrics'));
+        quality = worseQuality(quality, { ...makeQuality('lrclib-synced', firstPartError ? String((firstPartError as Error)?.message || firstPartError).slice(0, 200) : 'transcript was not lyrics'), ...(tried.length ? { tried } : {}) });
         console.info(`Official synced lyrics placed on the clip (${placed.how}).`);
       }
     }
     if (rescued) {
+      if (tried.length) rescued.quality = { ...rescued.quality, tried };
       quality = worseQuality(quality, rescued.quality);
       console.warn(`Lyrics made by the fallback "${rescued.quality.source}": ${rescued.quality.note}`);
       updateStep('align', 'active', rescued.quality.note);

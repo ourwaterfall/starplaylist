@@ -91,7 +91,8 @@ export function cloudflareAdapter(id: AsrProviderId, opts: { url: string; fetchF
       if (l) q.set('language', l);
       const headers: Record<string, string> = { 'Content-Type': req.mime || 'audio/wav' };
       if (req.prompt && model !== 'nova-3') headers['X-STT-Prompt'] = encodeURIComponent(req.prompt);
-      if (req.prompt && model === 'nova-3') headers['X-STT-Keyterms'] = encodeURIComponent(keytermsFromPrompt(req.prompt));
+      // no keyterms for nova-3 (2026-12-26): Workers AI answers 400 "8007: The selected Nova-3 model
+      // does not support keyterm prompting" to every call that has them, so nova-3 never voted
       const json = await sttFetch(opts.fetchFn, `${opts.url}?${q.toString()}`, { method: 'POST', headers, body: req.audio }, { timeoutMs: opts.timeoutMs ?? 60_000, label: `Cloudflare ${model}`, signal: req.signal });
       return parseCloudflareAny(json, id);
     },

@@ -163,7 +163,9 @@ export async function runSttEnsemble(params: {
   if (!transcript.words.length) {
     const last = steps.filter((s) => !s.ok).slice(-1)[0];
     const allRate = steps.length > 0 && steps.every((s) => s.ok || s.kind === 'rate');
-    throw new SttError(allRate ? 'rate' : steps.length && steps.every((s) => s.kind === 'empty') ? 'empty' : 'server', last ? `No free model could transcribe this audio (${last.message || last.kind})` : 'No free model is available');
+    const e = new SttError(allRate ? 'rate' : steps.length && steps.every((s) => s.kind === 'empty') ? 'empty' : 'server', last ? `No free model could transcribe this audio (${last.message || last.kind})` : 'No free model is available');
+    e.attempts = steps.filter((s) => !s.ok).map((s) => ({ provider: s.provider, kind: s.kind, message: s.message }));
+    throw e;
   }
   const provider = contributors[0] || null;
   transcript.model = contributors.length > 1 ? 'ensemble' : provider ? `stt-${provider}` : 'ensemble';

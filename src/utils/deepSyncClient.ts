@@ -23,7 +23,8 @@ import { isNetworkFetchError, isRetryableHttpStatus } from './transcriptionPlan'
 import { encodeMonoWav, vocalFocus } from './vocalFocus';
 import { cleanSttTranscript, isApproximateTiming, planSttWindows, stitchWindowTranscripts, type SttWindow } from './sttLadder';
 import { cloudflareAdapter } from './sttAdapters';
-import { browserWorkerUrl } from './sttClient';
+import { browserWorkerUrl, directWorkerUrl } from './sttClient';
+import { workerFetch } from './sttLadder';
 import { buildWhisperPrompt, type ModelTranscript } from './transcriptionModels';
 
 export interface FocusAudio {
@@ -76,7 +77,7 @@ export async function gatherFreeAcousticCandidates(p: {
   if (!p.focus || !p.focus.samples.length) return [];
   const url = p.workerUrl ?? browserWorkerUrl();
   if (!url) return [];
-  const fetchFn = p.fetchFn ?? fetch;
+  const fetchFn = workerFetch(p.fetchFn ?? ((u, i) => fetch(u, i)), directWorkerUrl());
   const dur = Math.max(0.5, p.durationSec);
   const windows = planSttWindows(dur, 30, 2.5);
   // Keep free browser gather snappy: cap very long tracks at 8 windows (~3.5 min)

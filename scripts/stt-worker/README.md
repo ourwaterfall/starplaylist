@@ -20,4 +20,4 @@ route `ourstarplaylist.us/__/stt*` to this Worker is used automatically when no 
 
 Request: `POST` raw audio (WAV/MP3…), optional headers `X-STT-Prompt` (URI-encoded), `X-STT-Language`,
 or JSON `{ audio: base64, language, initial_prompt, model }`. Answer: `{ ok, model, result }`.
-CORS: ourstarplaylist.us, ourstarplaylist.ai.studio, aistudio.google.com, `*.goog`, `*.ai.studio`, localhost.
+CORS: ourstarplaylist.us, ourstarplaylist.ai.studio, aistudio.google.com, `*.goog`, `*.ai.studio`, the AI Studio previews `ais-dev-*.run.app` / `ais-pre-*.run.app`, localhost. The app itself calls the Worker through its server (`/api/stt/cf`, same origin, no CORS), so the list only matters for direct calls.

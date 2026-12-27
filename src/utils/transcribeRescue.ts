@@ -39,6 +39,8 @@ export interface TranscriptQuality {
   note: string;
   /** The underlying reason the normal path failed (finish reason / HTTP status), for logs. */
   reason?: string;
+  /** Each transcription service that was tried and why it failed (sttDiagnostics.ts), for the card. */
+  tried?: string[];
 }
 
 /** The text placeholder lines carry ("♪" is stripped by the app's lyric cleaner, "…" is kept). */
@@ -543,7 +545,8 @@ export function readQualityValue(v: unknown): TranscriptQuality | null {
   const level = String(o.level || '') as QualityLevel;
   const source = String(o.source || '') as RescueSource;
   if (!(level in LEVEL_RANK) || !(source in SOURCE_LEVEL)) return null;
-  return { level, source, note: String(o.note || SOURCE_NOTE[source]).slice(0, 240), ...(o.reason ? { reason: String(o.reason).slice(0, 200) } : {}) };
+  const tried = Array.isArray(o.tried) ? o.tried.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).slice(0, 12).map((x) => x.slice(0, 180)) : [];
+  return { level, source, note: String(o.note || SOURCE_NOTE[source]).slice(0, 240), ...(o.reason ? { reason: String(o.reason).slice(0, 200) } : {}), ...(tried.length ? { tried } : {}) };
 }
 
 /* ------------------------------------- the ladder ------------------------------------- */

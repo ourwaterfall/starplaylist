@@ -5,7 +5,7 @@
  */
 import { API_KEY_ENV, type ApiKeyProvider } from './songProviders.ts';
 import type { StatusContext } from './sttProviders.ts';
-import { DEFAULT_STT_WORKER_URL } from './sttLadder.ts';
+import { DEFAULT_STT_WORKER_URL, STT_PROXY_ROUTE, workerFetch } from './sttLadder.ts';
 
 export interface SttStatusSnapshot {
   ctx: StatusContext;
@@ -37,13 +37,17 @@ export function keysToEnvNames(keys: Record<string, boolean> | null | undefined)
   return out;
 }
 
-export async function loadSttStatus(fetchFn: typeof fetch = fetch, workerUrl = DEFAULT_STT_WORKER_URL): Promise<SttStatusSnapshot> {
+/** Worker health through the same-origin proxy in a page (no CORS), the Worker itself elsewhere. */
+const defaultStatusWorkerUrl = () => (typeof location !== 'undefined' && location.origin && location.origin !== 'null' ? STT_PROXY_ROUTE : DEFAULT_STT_WORKER_URL);
+
+export async function loadSttStatus(fetchFn: typeof fetch = fetch, workerUrl = defaultStatusWorkerUrl()): Promise<SttStatusSnapshot> {
+  const workerGet = workerFetch((u, i) => fetchFn(u, i), DEFAULT_STT_WORKER_URL);
   const [server, worker] = await Promise.all([
     fetchFn('/api/stt/status', { headers: { Accept: 'application/json' } })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null) as Promise<{ keys?: Record<string, boolean>; gemini?: SttStatusSnapshot['gemini'] } | null>,
     workerUrl
-      ? (fetchFn(workerUrl, { method: 'GET' })
+      ? (workerGet(workerUrl, { method: 'GET' })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null) as Promise<{ models?: string[] } | null>)
       : Promise.resolve(null),
