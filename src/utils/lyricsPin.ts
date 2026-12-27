@@ -618,6 +618,11 @@ export function estimateSongSecAtClipStart(lines: Array<{ text: string; start: n
     const m = b.length >> 1;
     return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
   };
+  // the vote only picks WHICH occurrence of each line; the offset itself is the median over every
+  // matched line (as before), so a sung line that drifts a little still counts
   const o0 = best.o;
-  return med(per.map((offs) => offs.reduce((b, x) => (Math.abs(x - o0) < Math.abs(b - o0) ? x : b), Infinity)).filter((x) => Math.abs(x - o0) < 1.2));
+  const chosen = per.map((offs) => offs.reduce((b, x) => (Math.abs(x - o0) < Math.abs(b - o0) ? x : b), Infinity));
+  const m = med(chosen);
+  const mad = med(chosen.map((o) => Math.abs(o - m)));
+  return mad < 1.2 ? m : null;
 }
