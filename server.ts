@@ -125,6 +125,7 @@ import { createLyricsReviewRouter } from './src/server/lyricsReviewRoute.ts';
 import { createFreeSttRouter } from './src/server/freeSttRoutes.ts';
 import { createKeylessSttRouter } from './src/server/keylessSttRoutes.ts';
 import { createMoreLyricsRouter } from './src/server/moreLyricsSources.ts';
+import { createLyricsDiagRouter } from './src/server/lyricsDiag.ts';
 import { resolveGeminiKeyFromEnv } from './src/server/geminiKey.ts';
 import type { ReviewDeps } from './src/server/lyricsReview.ts';
 import { buildCheckPrompt, buildListenPrompt, CHECK_SCHEMA, CHECK_SYSTEM, checkPieces, LISTEN_SCHEMA, LISTEN_SYSTEM, parseCheckAnswer, parseListenAnswer } from './src/server/lyricsReviewPrompts.ts';
@@ -3959,6 +3960,8 @@ app.use(
 // More keyless speech-to-text models + lyric sources (2026-12-27): keylessSttRoutes.ts, moreLyricsSources.ts
 app.use(createKeylessSttRouter({ upload, fetchFn: (url, init) => fetch(url, init), log: (m) => console.info(m) }));
 app.use(createMoreLyricsRouter({ fetchFn: (url, init) => fetch(url, init) }));
+// live check of every lyric / song source from THIS server (the deployed egress), for the user's browser
+app.use(createLyricsDiagRouter({ fetchFn: (url, init) => fetch(url, init), root: __dirname }));
 
 /** LRCLIB full-text search by a few heard lyric words: the best few tracks with lyrics. */
 async function searchLrclibByLyrics(q: string): Promise<LrclibTrack[]> {

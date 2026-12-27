@@ -1184,7 +1184,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
             const q2: TranscriptQuality = { ...rescued.quality, level: 'lrclib', source: 'lrclib-synced', note: `Official lyrics from ${pin.song.lyricsSource}, timed from the song's synced lyrics (no words were heard)` };
             const built = buildProject(pin.lines);
             const project: LyricProject = { ...built, title: pin.song.title.slice(0, 160), artist: (pin.song.artist || built.artist).slice(0, 160), transcriptQuality: q2 };
-            saveAutoReview(project.id, { note: pin.review.note, count: pin.review.count, song: pin.song, before: [], savedAt: Date.now() });
+            saveAutoReview(project.id, { note: pin.review.note, count: pin.review.count, song: pin.song, before: [], savedAt: Date.now(), status: pin.status });
             const wc = pin.lines.reduce((n, l) => n + l.words.length, 0);
             console.info(`Song pin (nothing heard): ${pin.song.artist} – ${pin.song.title}, ${pin.lines.length} lines from ${pin.song.lyricsSource} (${pin.song.pinned}); ${pin.review.note}`);
             updateStep('align', 'done', `${pin.lines.length} lines · ${wc} words from the official lyrics`);
@@ -1569,6 +1569,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   let pinSong: SongInfo | null = null;
   let pinReview: ReviewInfo | null = null;
   let pinBefore: LyricLine[] = [];
+  let pinStatus = '';
   if (!controller.signal.aborted) {
     try {
       updateStep('align', 'active', 'Checking the song and the lyrics…');
@@ -1580,7 +1581,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           fetchFn: (url, init) => guardedFetch(url, init),
           lines: cleanedLines,
           // the pipeline's own lines carry the best timing (deep + precision sync); the raw heard lines are the second try
-          heardLines: lrcFallbackLines || instantLines ? [] : cleanedLines,
+          // (instant-sync lines are the official words timed on the audio by the AI: good heard timing too)
+          heardLines: lrcFallbackLines ? [] : cleanedLines,
           rawHeardLines: lrcFallbackLines || instantLines ? [] : alignedLines,
           heardText: agentFound?.transcript || '',
           durationSec: extracted.durationSec,
@@ -1607,12 +1609,14 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       pinSong = pin.song;
       pinReview = pin.review;
       pinBefore = pin.before;
+      pinStatus = pin.status;
       if (pinSong?.pinned && quality && (quality.level === 'placeholder' || quality.level === 'low')) {
         quality = { ...quality, level: 'lrclib', note: `Official lyrics from ${pinSong.lyricsSource}, timed ${pinSong.pinned === 'aligned' ? 'on the heard words' : 'from the song\'s synced lyrics'}` };
       }
       console.info(`Song pin: ${pinSong ? `${pinSong.artist} – ${pinSong.title} (${Math.round(pinSong.confidence * 100)}%, ${pinSong.signals.join('+')}${pinSong.pinned ? `, pinned ${pinSong.pinned} from ${pinSong.lyricsSource}` : ''})` : 'no song'}; ${pinReview.note}`);
     } catch (err) {
       if (controller.signal.aborted) throw err;
+      pinStatus = `Song check did not run: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200);
       console.warn('Song pin / auto-review skipped:', err instanceof Error ? err.message : String(err));
     }
   }
@@ -1633,7 +1637,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     ...(quality ? { transcriptQuality: quality } : {}),
     ...(transcribedBy && !lrcFallbackLines && !instantLines ? { transcribedBy } : {}),
   };
-  if (pinReview) saveAutoReview(newProject.id, { note: pinReview.note, count: pinReview.count, song: pinSong, before: pinBefore, savedAt: Date.now() });
+  if (pinReview) saveAutoReview(newProject.id, { note: pinReview.note, count: pinReview.count, song: pinSong, before: pinBefore, savedAt: Date.now(), status: pinStatus });
 
   if (v3Ok) setAppliedRevealLead(newProject.id, syncPrefs.revealLeadMs);
   if (agentFound) {

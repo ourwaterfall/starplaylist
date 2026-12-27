@@ -49,6 +49,8 @@ export interface ReferenceLyrics {
   plain: string[];
   /** Share of the heard words these lyrics contain, in order (0..1); null when nothing was heard. */
   coverage: number | null;
+  /** The source timed every word (its LRC keeps the line starts). */
+  wordLevel?: boolean;
 }
 
 export interface FoundSong {
@@ -163,6 +165,18 @@ export function withoutBackingVocals(line: string): string {
   const rest = t.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
   if (/[\p{L}\p{N}]/u.test(rest)) return rest;
   return t.replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/** Synced lines with real timestamps: mostly distinct times, increasing, spread over the song. */
+export function lrcTimesPlausible(entries: ReadonlyArray<{ time: number; text: string }>): boolean {
+  const sung = entries.filter((e) => e.text && e.text.trim());
+  if (sung.length < 3) return sung.length > 0;
+  const times = sung.map((e) => e.time);
+  const distinct = new Set(times.map((t) => Math.round(t * 10))).size;
+  let back = 0;
+  for (let i = 1; i < times.length; i++) if (times[i] < times[i - 1] - 0.05) back++;
+  const span = Math.max(...times) - Math.min(...times);
+  return distinct >= Math.max(3, sung.length * 0.6) && back <= sung.length * 0.1 && span >= sung.length * 0.4;
 }
 
 /** Plain text lines of a lyrics body (section headers / tags / blank lines removed). */
@@ -299,18 +313,31 @@ export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: strin
   const all: ReferenceLyrics[] = [];
   const tried: string[] = ['LRCLIB', 'NetEase / Kugou / QQ / lyrics.ovh', 'Genius'];
   const heard = String(p.heardText || '');
-  const add = (source: string, title: string, artist: string, synced: string | null | undefined, plain: string | null | undefined) => {
-    const entries = synced ? parseSyncedLrc(synced).filter((e) => Number.isFinite(e.time)).map((e) => ({ ...e, text: withoutBackingVocals(e.text) })) : null;
-    const lines = (plain ? plainLyricLines(plain) : entries ? entries.map((e) => e.text).filter(Boolean) : []).map(withoutBackingVocals).filter(Boolean);
+  const add = (source: string, title: string, artist: string, synced: string | null | undefined, plain: string | null | undefined, wordLevel = false) => {
+    const parsed = synced ? parseSyncedLrc(synced).filter((e) => Number.isFinite(e.time)).map((e) => ({ ...e, text: withoutBackingVocals(e.text) })) : null;
+    let entries = parsed;
+    // "synced" lyrics whose lines all share a few timestamps are plain text in LRC dress (Megalobiz
+    // gave Devil In Disguise every line at [00:00.00], e2e 2026-12-27): treat them as plain
+    if (entries && !lrcTimesPlausible(entries)) entries = null;
+    // a credit line ("Pro Sound" = the artist, "Lyrics by …") is not sung (LyricsPlus mashup LRC, 2026-12-27)
+    const credit = (t: string) => {
+      const k = t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+      return Boolean(k) && (k === artist.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') || /^(lyrics|written|composed|produced|music)by/.test(k));
+    };
+    if (parsed) for (const e of parsed) if (credit(e.text)) e.text = '';
+    const lines = (plain ? plainLyricLines(plain) : parsed ? parsed.map((e) => e.text).filter(Boolean) : []).map(withoutBackingVocals).filter((l) => l && !credit(l));
     if (lines.length < 2) return;
     const text = lines.join('\n');
-    all.push({ source, title, artist, entries: entries && entries.some((e) => e.text) ? entries : null, plain: lines, coverage: heard.trim() ? heardCoverage(heard, text) : null });
+    const hasEntries = Boolean(entries && entries.some((e) => e.text));
+    all.push({ source, title, artist, entries: hasEntries ? entries : null, plain: lines, coverage: heard.trim() ? heardCoverage(heard, text) : null, ...(hasEntries && wordLevel ? { wordLevel: true } : {}) });
   };
   const base = p.title.replace(EDIT_TAG_RE, ' ').replace(/\s+-\s+.*$/, '').replace(/\s+/g, ' ').trim();
   const artist0 = p.artist.split(/,|&| feat\.?| ft\.?| x /i)[0].trim();
+  // the same song: same base title, and the same first artist when both are known
+  const sameSong = (t: string, a: string) => songKey(t, a) === songKey(base, artist0) || songKey(t, '') === songKey(base, '');
   await Promise.all([
     (async () => {
-      for (const t of [p.title, base]) {
+      for (const t of artist0 ? [p.title, base] : []) {
         const j = (await getJson(f, `/api/providers/lrclib/get?track_name=${q(t)}&artist_name=${q(artist0)}${p.durationSec && p.durationSec > 60 ? `&duration=${Math.round(p.durationSec)}` : ''}`, undefined, 12_000, p.signal)) as { track?: { trackName: string; artistName: string; syncedLyrics?: string | null; plainLyrics?: string | null } | null } | null;
         if (j?.track) {
           add('LRCLIB', j.track.trackName, j.track.artistName, j.track.syncedLyrics, j.track.plainLyrics);
@@ -319,14 +346,37 @@ export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: strin
         if (t === base) break;
       }
       const s = (await getJson(f, `/api/providers/lrclib/search?track_name=${q(base)}&artist_name=${q(artist0)}`, undefined, 12_000, p.signal)) as { tracks?: Array<{ trackName: string; artistName: string; syncedLyrics?: string | null; plainLyrics?: string | null }> } | null;
-      const t = (s?.tracks || []).find((x) => x.syncedLyrics) || s?.tracks?.[0];
+      // the same song only (a search for a mashup / edit title can answer with one of its parts)
+      const same = (s?.tracks || []).filter((x) => sameSong(x.trackName, x.artistName));
+      const t = same.find((x) => x.syncedLyrics) || same[0];
       if (t) add('LRCLIB', t.trackName, t.artistName, t.syncedLyrics, t.plainLyrics);
     })(),
     (async () => {
-      const j = (await getJson(f, `/api/free-lyrics/search?title=${q(base)}&artist=${q(artist0)}${heard ? `&heard=${q(heard.slice(0, 600))}` : ''}`, undefined, 15_000, p.signal)) as { lyrics?: Array<{ source: string; title: string; artist: string; synced: string | null; plain: string | null }> } | null;
+      // NetEase / Kugou / QQ / lyrics.ovh through the search (more=0: the extra sources are asked once, below)
+      const j = (await getJson(f, `/api/free-lyrics/search?title=${q(base)}&artist=${q(artist0)}${heard ? `&heard=${q(heard.slice(0, 600))}` : ''}&more=0`, undefined, 15_000, p.signal)) as {
+        hits?: Array<{ hit: { source?: string; id?: string; title: string; artist: string; durationSec?: number } }>;
+        lyrics?: Array<{ source: string; title: string; artist: string; synced: string | null; plain: string | null }>;
+      } | null;
       for (const l of (j?.lyrics || []).slice(0, 6)) {
-        if (songKey(l.title, l.artist) !== songKey(base, artist0) && songKey(l.title, '') !== songKey(base, '')) continue;
+        if (!sameSong(l.title, l.artist)) continue;
         add(l.source, l.title, l.artist, l.synced, l.plain);
+      }
+      // the extra keyless sources (#239: Megalobiz, LyricsPlus, lrcmux Deezer, music.gru0.dev, popcat, AMLL,
+      // BetterLyrics), word-synced ones preferred below; AMLL needs the NetEase id the search found
+      const ne = (j?.hits || []).map((h) => h.hit).find((h) => h.source === 'netease' && h.id && sameSong(h.title, h.artist));
+      const artistForMore = artist0 || (j?.hits || []).map((h) => h.hit).find((h) => sameSong(h.title, h.artist))?.artist?.split(/,|&/)[0].trim() || '';
+      if (!artistForMore) return;
+      tried.push('Megalobiz / LyricsPlus / lrcmux / music.gru0.dev / popcat / AMLL / BetterLyrics');
+      const m = (await getJson(
+        f,
+        `/api/free-lyrics/more?title=${q(base)}&artist=${q(artistForMore)}${p.durationSec && p.durationSec > 60 ? `&duration=${Math.round(p.durationSec)}` : ''}${ne?.id && /^\d+$/.test(ne.id) ? `&neteaseId=${ne.id}` : ''}`,
+        undefined,
+        18_000,
+        p.signal
+      )) as { found?: Array<{ source: string; title: string; artist: string; synced: string | null; plain: string | null; wordLevel?: boolean }> } | null;
+      for (const l of m?.found || []) {
+        if (l.title && !sameSong(l.title, l.artist || artistForMore)) continue;
+        add(l.source, l.title || base, l.artist || artistForMore, l.synced, l.plain, Boolean(l.wordLevel));
       }
     })(),
     (async () => {
@@ -338,7 +388,8 @@ export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: strin
       if (text) add('Genius', hit.title, hit.artist, null, text);
     })(),
   ].map((j) => j.catch(() => undefined)));
-  const score = (r: ReferenceLyrics) => (r.coverage ?? 0.5) + (r.entries ? 0.08 : 0) + (r.source === 'LRCLIB' ? 0.02 : 0);
+  // synced beats plain; at equal coverage LRCLIB first, then word-synced (Apple / Deezer / AMLL) before other line-synced sources
+  const score = (r: ReferenceLyrics) => (r.coverage ?? 0.5) + (r.entries ? 0.08 : 0) + (r.wordLevel ? 0.015 : 0) + (r.source === 'LRCLIB' ? 0.02 : 0);
   all.sort((a, b) => score(b) - score(a));
   return { best: all[0] || null, all, tried };
 }

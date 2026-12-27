@@ -812,6 +812,11 @@ const SongAndReview: React.FC<{
           {err && <span className="w-full text-[11px] text-[var(--danger)]">{err}</span>}
         </form>
       )}
+      {song && (
+        <div className={`text-[11px] truncate ${song.pinned ? 'text-[var(--success,#3fb950)]' : 'text-[var(--warning,#d29922)]'}`} data-testid="batch-pin-status" title={song.note || ''}>
+          {song.pinned ? `Lyrics: ${song.lyricsSource || '?'}${song.lyricsSynced ? ' synced' : ''} · Pinned ✓` : `Not pinned: ${song.note || 'the official lyrics could not be pinned'}`}
+        </div>
+      )}
       {it.review && (
         <div className="flex items-center gap-1.5 text-[11px] min-w-0" data-testid="batch-review">
           <span className={`truncate ${it.review.undone ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text-secondary)]'}`} title={it.review.note}>

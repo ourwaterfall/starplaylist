@@ -185,7 +185,8 @@ import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
 import { useBatchState } from './components/batch/useBatchQueue';
 import { addFilesToBatch, attachBatchApp, batchQueue, describeSkippedFiles } from './utils/batchImport/browserBatch';
-import { loadAutoReview, repinWithSong, saveAutoReview } from './utils/pinStage';
+import { loadAutoReview, repinWithSong, runPinStage, saveAutoReview } from './utils/pinStage';
+import { parseSongHintFromFileName } from './utils/songSearch';
 import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
 import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
 import { exportQueue, makeThumbnail } from './utils/exportQueue/browserQueue';
@@ -3827,6 +3828,38 @@ export default function App() {
           throw new Error(`${songTitle ? `Found "${songTitle}", but t` : 'T'}he lyrics could not be heard clearly enough. Your lyrics were not changed.`);
         }
 
+        // the same last stage as every import (2026-12-27: this editor path never pinned): find the song
+        // for sure, pin its official lyrics on the timing above, auto-review; the reason shows when it can't
+        let pinStatusNote = '';
+        try {
+          setSongAgentStage('Checking the song and pinning its official lyrics…');
+          const before = finalized.lines as LyricLine[];
+          const pin = await runPinStage({
+            fetchFn: (url, init) => guardedFetch(url, init),
+            lines: before,
+            heardLines: before,
+            heardText: found.transcript || '',
+            durationSec: effectiveDur,
+            fileName: activeProject.sourceFileName || '',
+            titleHint: override?.title || undefined,
+            artistHint: override?.artist || undefined,
+            shazamSamples,
+            pipelineSong: songTitle ? { title: songTitle, artist: songArtist, confidence: confidence === 'verified' ? 0.9 : confidence === 'likely' ? 0.65 : 0.3 } : null,
+            wordsAreOfficial,
+            officialText: sungOfficial || null,
+            analysis,
+            parseFileName: parseSongHintFromFileName,
+            newId: () => createSafeId('line'),
+            onStage: (l) => setSongAgentStage(l),
+          });
+          if (pin.lines.length && assessTimedLyrics(pin.lines, { durationSec: effectiveDur }).ok) finalized.lines = pin.lines;
+          saveAutoReview(projectId, { note: pin.review.note, count: pin.review.count, song: pin.song, before, savedAt: Date.now(), status: pin.status });
+          pinStatusNote = pin.status;
+          console.info(`Song pin (Find & sync): ${pin.status}`);
+        } catch (err) {
+          console.warn('Song pin (Find & sync) skipped:', err instanceof Error ? err.message : String(err));
+        }
+
         pushHistory();
         clearedProjectIdsRef.current.delete(projectId);
         updateActiveProject((p) => ({
@@ -3866,7 +3899,7 @@ export default function App() {
         showToast(
           `${verificationLine}${verifiedTimed ? ' · official lyrics, timed to your audio' : correctedLines ? ` · ${correctedLines} words corrected from the official lyrics` : ''} · ${finalized.lines.length} lines${
             confirmed && finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''
-          }`
+          }${pinStatusNote ? `\n${pinStatusNote}` : ''}`
         );
       } catch (err) {
         showToast(formatFetchErrorMessage(err, 'song agent'), 'error');
