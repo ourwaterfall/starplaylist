@@ -1,4 +1,5 @@
 import React from 'react';
+import { BuildBadge } from './BuildBadge';
 import { Check, LogOut } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { AspectRatio, LyricStyleConfig, ThemeId, ThemeMeta, UserPreferences } from '../types/studio';
@@ -320,6 +321,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ))}
           </div>
         </section>
+
+        <p className="text-[11px] text-[var(--text-muted)] flex items-center gap-2 pb-2">
+          App version <BuildBadge />
+        </p>
       </div>
     </main>
   );

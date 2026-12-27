@@ -90,6 +90,15 @@ export function memoryQueueStorage(): QueueStorage & { jobs: Map<string, ExportJ
   };
 }
 
+/** A store that refuses everything (IndexedDB not available in this frame): lets the resilient store
+ *  treat "no IndexedDB at all" like any other refusal, server backup included. */
+export function refusingQueueStorage(why = 'Storage is not available in this browser frame.'): QueueStorage {
+  const no = async (): Promise<never> => {
+    throw new DOMException(why, 'SecurityError');
+  };
+  return { loadJobs: no, putJob: no, putJobs: no, deleteJob: no, putBlob: no, getBlob: no, hasBlob: no, deleteBlob: no, listBlobKeys: no };
+}
+
 // ---------------------------------------------------------------------------------------------
 // IndexedDB storage
 // ---------------------------------------------------------------------------------------------
@@ -235,35 +244,82 @@ function bounded<T>(p: Promise<T>, ms: number, op: string): Promise<T> {
   });
 }
 
+/** Why the store fell back to memory (drives the queue's note). */
+export type StorageTrouble = 'refused' | 'full' | 'slow';
+
+export function classifyStorageError(err: unknown): StorageTrouble {
+  if (err instanceof StorageTimeout) return 'slow';
+  const name = (err as { name?: string } | null)?.name ?? '';
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (name === 'QuotaExceededError' || /quota|disk.?full|no space/i.test(msg)) return 'full';
+  return 'refused';
+}
+
+export interface ResilientOptions {
+  /**
+   * A last-resort copy of input files somewhere else (the app server), used only when the primary
+   * store refused a file, and read back when neither memory nor the primary store has it.
+   */
+  backup?: { put(key: string, blob: Blob): Promise<boolean>; get(key: string): Promise<Blob | null> };
+  /** How long the primary store is skipped after it hung (then it is tried again). */
+  coolOffMs?: number;
+  now?: () => number;
+  /** Waits for a small step / a big file (tests shorten them). */
+  timeouts?: { small: number; big: number; readWhileCooling?: number };
+}
+
+const isInputKey = (key: string) => key.startsWith('in:');
+
 /**
  * IndexedDB as the main store, memory as the safety net. On some phones / embedded previews
  * IndexedDB refuses (SecurityError, quota) or never answers (a blocked open, a stuck transaction):
- * every queue step used to wait on it, so "Export now" spun forever and nothing rendered. Now each
- * call is bounded; a refusal keeps that item in memory (this session only), and a store that hangs
- * is dropped for the rest of the session. `onDegraded` tells the UI the queue is session-only.
+ * every queue step used to wait on it, so "Export now" spun forever and nothing rendered. Each call
+ * is bounded; a refusal keeps that item in memory (this session only), and a store that hangs is
+ * skipped for a short cool-off, then tried again.
+ *
+ * Input files (songs, videos, photos) are also always kept in memory for the session, whatever the
+ * primary store answered: until 2026-12-27 a single slow save marked the store dead for the rest of
+ * the session, and every later read of a song already saved in IndexedDB returned nothing, so those
+ * exports failed with "The song file for this export is missing" and Retry failed the same way.
+ * Reads of files still go to the primary store after a hang (a stuck write does not mean reads
+ * fail), and when nothing has the file the optional backup copy is fetched.
+ *
+ * `onDegraded` tells the UI why files are being kept in memory (once per kind of trouble).
  */
-export function resilientQueueStorage(primary: QueueStorage, onDegraded?: (reason: string) => void): QueueStorage {
+export function resilientQueueStorage(primary: QueueStorage, onDegraded?: (reason: string, kind: StorageTrouble) => void, opts: ResilientOptions = {}): QueueStorage {
   const mem = memoryQueueStorage();
-  const SMALL = 8_000;
-  const BIG = 90_000;
-  let dead = false;
-  let warned = false;
+  const SMALL = opts.timeouts?.small ?? 8_000;
+  const BIG = opts.timeouts?.big ?? 90_000;
+  /** Reading a file while the store is cooling off after a hang: try, but do not wait as long. */
+  const READ_WHILE_COOLING = opts.timeouts?.readWhileCooling ?? 15_000;
+  const coolOffMs = opts.coolOffMs ?? 60_000;
+  const now = opts.now ?? (() => Date.now());
+  let coolUntil = 0;
+  const warned = new Set<StorageTrouble>();
+  const cooling = () => now() < coolUntil;
   const degrade = (err: unknown, ms: number) => {
     // a small step that hangs means the store is stuck; a big file that is slow to write does not
-    if (err instanceof StorageTimeout && ms <= SMALL) dead = true;
-    if (!warned) {
-      warned = true;
-      onDegraded?.(err instanceof Error ? err.message : String(err));
+    if (err instanceof StorageTimeout && ms <= SMALL) coolUntil = now() + coolOffMs;
+    const kind = classifyStorageError(err);
+    if (!warned.has(kind)) {
+      warned.add(kind);
+      onDegraded?.(err instanceof Error ? err.message : String(err), kind);
     }
   };
-  const tryPrimary = async <T>(op: string, ms: number, fn: () => Promise<T>): Promise<{ ok: true; v: T } | { ok: false }> => {
-    if (dead) return { ok: false };
+  const tryPrimary = async <T>(op: string, ms: number, fn: () => Promise<T>, opt: { evenIfCooling?: boolean } = {}): Promise<{ ok: true; v: T } | { ok: false }> => {
+    if (cooling() && !opt.evenIfCooling) return { ok: false };
     try {
       return { ok: true, v: await bounded(fn(), ms, op) };
     } catch (err) {
       degrade(err, ms);
       return { ok: false };
     }
+  };
+  const fromBackup = async (key: string): Promise<Blob | null> => {
+    if (!opts.backup || !isInputKey(key)) return null;
+    const b = await opts.backup.get(key).catch(() => null);
+    if (b) await mem.putBlob(key, b);
+    return b;
   };
   return {
     async loadJobs() {
@@ -289,14 +345,24 @@ export function resilientQueueStorage(primary: QueueStorage, onDegraded?: (reaso
       await tryPrimary('delete job', SMALL, () => primary.deleteJob(id));
     },
     async putBlob(key, blob) {
+      // inputs stay reachable for this session no matter what the primary store does with them
+      if (isInputKey(key)) await mem.putBlob(key, blob);
       const r = await tryPrimary('save file', BIG, () => primary.putBlob(key, blob));
-      if (!r.ok) await mem.putBlob(key, blob);
+      if (!r.ok) {
+        if (!isInputKey(key)) await mem.putBlob(key, blob);
+        // the page's copy is all there is: keep one on the server too (survives a reload)
+        else if (opts.backup) void opts.backup.put(key, blob).catch(() => false);
+      }
     },
     async getBlob(key) {
       const m = await mem.getBlob(key);
       if (m) return m;
-      const r = await tryPrimary('read file', BIG, () => primary.getBlob(key));
-      return r.ok ? r.v : null;
+      const r = await tryPrimary('read file', cooling() ? READ_WHILE_COOLING : BIG, () => primary.getBlob(key), { evenIfCooling: true });
+      if (r.ok && r.v) {
+        if (isInputKey(key)) await mem.putBlob(key, r.v);
+        return r.v;
+      }
+      return fromBackup(key);
     },
     async hasBlob(key) {
       if (await mem.hasBlob(key)) return true;
