@@ -5,11 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#000000" />
     <meta name="color-scheme" content="dark light" />
-    <!-- interface fonts (self-hosted, UI only; video fonts are loaded separately below) -->
+    <!-- interface fonts used on first paint (other UI faces load on demand via @font-face) -->
     <link rel="preload" href="/fonts/ui/Geist-VF-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <!-- the time readout / timecodes use the mono face: preloaded too, so it never swaps in late and nudges the transport -->
-    <link rel="preload" href="/fonts/ui/GeistMono-VF-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/ui/InstrumentSerif-Regular-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/ui/InstrumentSerif-Italic-latin.woff2" as="font" type="font/woff2" crossorigin />
     <title>ourstarplaylist — AI Lyrics Video Editor</title>
     <meta name="description" content="AI lyrics video editor that transcribes audio and video, identifies songs, generates precise word-level timing, and exports styled lyric videos and subtitles with cloud auto-save." />
@@ -201,7 +198,7 @@
       <div class="ci-bar" aria-hidden="true"><i></i></div>
       <p class="ci-skip" aria-hidden="true">Tap to skip</p>
       <p id="cadence-boot-label"></p>
-      <button id="cadence-boot-reload" type="button" onclick="try{fetch(location.href,{cache:'reload',credentials:'same-origin'}).finally(function(){location.reload()})}catch(e){location.reload()}">Reload</button>
+      <button id="cadence-boot-reload" type="button" onclick="location.reload()">Reload</button>
     </div>
     <script>
       /* start the intro before any app code loads: mode from the saved setting + reduced motion, its
@@ -520,14 +517,16 @@
         }
         function tryOneShotReload() {
           try {
+            var now = Date.now();
+            var guardUntil = Number(localStorage.getItem('cadence:rate-guard-until') || 0);
+            if (Number.isFinite(guardUntil) && guardUntil > now) {
+              return false;
+            }
             var key = 'cadence:code-reload-at';
             var last = Number(sessionStorage.getItem(key) || 0);
-            var now = Date.now();
-            if (!Number.isFinite(last) || now - last >= 60000) {
+            if (!Number.isFinite(last) || now - last >= 180000) {
               sessionStorage.setItem(key, String(now));
-              fetch(window.location.href, { cache: 'reload', credentials: 'same-origin' })
-                .catch(function () {})
-                .finally(function () { window.location.reload(); });
+              window.location.reload();
               return true;
             }
           } catch (e) {

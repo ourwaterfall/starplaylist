@@ -47,7 +47,11 @@ function FontRow(p: { f: Op2ElegantFont; checked: boolean; last: boolean; onTogg
     const el = ref.current;
     if (!el || ready) return;
     let live = true;
-    const go = () => void op2EnsureFont(p.f.id).then((ok) => live && ok && setReady(true));
+    let timer = 0;
+    const go = () =>
+      void op2EnsureFont(p.f.id, { isCancelled: () => !live }).then((ok) => {
+        if (live && ok) setReady(true);
+      });
     if (typeof IntersectionObserver === 'undefined') {
       go();
       return () => {
@@ -56,16 +60,27 @@ function FontRow(p: { f: Op2ElegantFont; checked: boolean; last: boolean; onTogg
     }
     const io = new IntersectionObserver(
       (es) => {
-        if (es.some((e) => e.isIntersecting)) {
-          io.disconnect();
-          go();
+        const visible = es.some((e) => e.isIntersecting);
+        if (visible) {
+          if (!timer) {
+            timer = window.setTimeout(() => {
+              timer = 0;
+              if (!live) return;
+              io.disconnect();
+              go();
+            }, 100);
+          }
+        } else if (timer) {
+          window.clearTimeout(timer);
+          timer = 0;
         }
       },
-      { root: p.root.current, rootMargin: '120px 0px' }
+      { root: p.root.current, rootMargin: '20px 0px' }
     );
     io.observe(el);
     return () => {
       live = false;
+      if (timer) window.clearTimeout(timer);
       io.disconnect();
     };
   }, [p.f.id, p.root, ready]);

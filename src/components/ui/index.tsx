@@ -6,7 +6,7 @@ export { StarGlyph } from './StarGlyph';
 export { CoverArt } from './CoverArt';
 export { ProgressRing } from './ProgressRing';
 
-import { reloadForFreshCode, resolveDefaultModule } from '../../utils/moduleLoad';
+import CrystalScene from './CrystalScene';
 
 const StarGlyphLazyFallback: React.FC = () => <StarGlyphImpl className="crystal-fallback" />;
 
@@ -15,14 +15,6 @@ const CrystalFallbackView: React.FC<CrystalProps> = ({ variant = 'hero', classNa
     <span className="crystal-halo" />
     <StarGlyphLazyFallback />
   </div>
-);
-
-const CrystalScene = React.lazy(() =>
-  resolveDefaultModule<React.ComponentType<CrystalProps>>(
-    () => import('./CrystalScene'),
-    CrystalFallbackView,
-    () => { reloadForFreshCode(); }
-  )
 );
 
 class CrystalErrorBoundary extends React.Component<{ fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {

@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRateGuard, guardFetch, isProxyRateLimit } from './rateGuard';
+import {
+  createRateGuard,
+  guardFetch,
+  guardedFetch,
+  installFetchGuardOn,
+  isProxyRateLimit,
+  RATE_GUARD_STORAGE_KEY,
+  type RateGuardStorage,
+} from './rateGuard';
+
+function memoryStorage(): RateGuardStorage & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    map,
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => void map.set(k, v),
+    removeItem: (k) => void map.delete(k),
+  };
+}
 
 test('rate guard: "Rate exceeded." pauses 30 s, doubling to a 5 min cap; Retry-After wins when longer', () => {
   let now = 0;
@@ -34,6 +52,27 @@ test('rate guard: token bucket lets a small burst through, then paces at refillP
   assert.deepEqual(waits.slice(4), [500, 1000, 1500, 2000]);
   now += 10_000;
   assert.equal(g.takeSlot(), 0, 'refilled after a quiet spell');
+});
+
+test('rate guard: cross-tab storage shares cooldowns and clear() removes it across tabs', () => {
+  let now = 1000;
+  const store = memoryStorage();
+  const tabA = createRateGuard({ now: () => now, storage: store });
+  const tabB = createRateGuard({ now: () => now, storage: store });
+
+  const seenB: number[] = [];
+  tabB.subscribe((u) => seenB.push(u));
+
+  assert.equal(tabA.noteRateLimited(), 30_000);
+  assert.equal(store.getItem(RATE_GUARD_STORAGE_KEY), String(31_000));
+  tabB.syncExternalPause(31_000);
+  assert.equal(tabB.pausedFor(), 30_000, 'second tab observes stored cooldown immediately');
+
+  tabA.clear();
+  assert.equal(store.getItem(RATE_GUARD_STORAGE_KEY), null);
+  tabB.syncExternalPause(0);
+  assert.equal(tabB.pausedFor(), 0);
+  assert.deepEqual(seenB, [31_000, 0]);
 });
 
 test('rate guard: only the proxy\'s plain-text answer counts, not our server\'s JSON 429 (AI quota)', () => {
@@ -76,6 +115,38 @@ test('guardFetch: a "Rate exceeded." answer pauses the next /api request; other 
   assert.equal(g.pausedFor(), 0);
 });
 
+test('guardFetch: enforces maxConcurrent in-flight limit for same-origin /api requests', async () => {
+  const g = createRateGuard({ capacity: 100, refillPerSec: 100 });
+  let active = 0;
+  let peak = 0;
+  const releases: Array<() => void> = [];
+  const base = (async () => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise<void>((resolve) => releases.push(resolve));
+    active--;
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+
+  const f = guardFetch(base, 'https://app.example', g, { maxConcurrent: 2 });
+  const p1 = f('/api/a');
+  const p2 = f('/api/b');
+  const p3 = f('/api/c');
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(active, 2, 'third request waits while 2 are in flight');
+  assert.equal(peak, 2);
+
+  releases.shift()!();
+  await p1;
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(active, 2, 'third request started once a slot opened');
+  assert.equal(peak, 2);
+
+  while (releases.length) releases.shift()!();
+  await Promise.all([p2, p3]);
+  assert.equal(active, 0);
+});
+
 test('guardFetch: an aborted request stops waiting for the pause', async () => {
   const g = createRateGuard({ basePauseMs: 60_000 });
   g.noteRateLimited();
@@ -103,4 +174,67 @@ test('rate guard: a burst of "Rate exceeded." answers is one strike; clear() end
   assert.deepEqual(seen, [30_000, 0]);
   assert.equal(g.takeSlot(), 0, 'a request may go out right after Start now');
   assert.equal(g.noteRateLimited(), 30_000, 'after clear() the next hit starts again at 30 s');
+});
+
+test('installFetchGuardOn: handles writable, getter-only configurable, inherited getter-only, and non-configurable targets safely', async () => {
+  const dummyBase = (async () => new Response('{}', { status: 200 })) as typeof fetch;
+
+  // 1. Getter-only configurable own property (like sandboxed iframe shims)
+  const t1: { fetch?: unknown; location: { origin: string } } = { location: { origin: 'https://app.example' } };
+  Object.defineProperty(t1, 'fetch', {
+    get: () => dummyBase,
+    configurable: true,
+    enumerable: true,
+  });
+  assert.equal(installFetchGuardOn(t1, createRateGuard()), true);
+  assert.notEqual(t1.fetch, dummyBase);
+
+  // 2. Inherited getter-only property on prototype
+  const proto = {};
+  Object.defineProperty(proto, 'fetch', {
+    get: () => dummyBase,
+    configurable: true,
+    enumerable: true,
+  });
+  const t2 = Object.assign(Object.create(proto), { location: { origin: 'https://app.example' } });
+  assert.equal(installFetchGuardOn(t2, createRateGuard()), true);
+  assert.notEqual(t2.fetch, dummyBase);
+
+  // 3. Non-configurable getter-only property (returns false without throwing)
+  const t3: { fetch?: unknown; location: { origin: string } } = { location: { origin: 'https://app.example' } };
+  Object.defineProperty(t3, 'fetch', {
+    get: () => dummyBase,
+    configurable: false,
+    enumerable: true,
+  });
+  assert.equal(installFetchGuardOn(t3, createRateGuard()), false);
+  assert.equal(t3.fetch, dummyBase);
+});
+
+test('guardedFetch: works directly even when globalThis.fetch is not wrapped, without double-wrapping when it is', async () => {
+  const origFetch = globalThis.fetch;
+  const origLoc = (globalThis as { location?: unknown }).location;
+  let calls = 0;
+  try {
+    (globalThis as { location?: unknown }).location = { origin: 'https://app.example' };
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+
+    const r1 = await guardedFetch('/api/ping');
+    assert.equal(r1.status, 200);
+    assert.equal(calls, 1);
+
+    // Wrapping globalThis.fetch once: guardedFetch calls it directly without double-wrapping
+    const wrapped = guardFetch(globalThis.fetch, 'https://app.example', createRateGuard());
+    globalThis.fetch = wrapped;
+    const r2 = await guardedFetch('/api/ping');
+    assert.equal(r2.status, 200);
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origLoc === undefined) delete (globalThis as { location?: unknown }).location;
+    else (globalThis as { location?: unknown }).location = origLoc;
+  }
 });

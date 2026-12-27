@@ -6,8 +6,11 @@ import {
   isModelUnavailableError,
   LYRICS_FALLBACK_MODEL,
   LYRICS_LAST_RESORT_MODEL,
+  prioritizeAvailableModels,
   usualModels,
   withModelFallback,
+  wordSyncAttemptTimeoutMs,
+  wordSyncThinkingLevel,
 } from './modelFallback.ts';
 
 test('order: configured models, then gemini-3.5-flash-lite, then gemini-3.8-flash last', () => {
@@ -122,4 +125,44 @@ test('withModelFallback keeps order and only falls back on unavailable errors', 
   const tried3: string[] = [];
   await withModelFallback(buildModelChain('gemini-helium'), async (m) => (tried3.push(m), 1), 'test', () => {});
   assert.deepEqual(tried3, ['gemini-helium']);
+});
+
+test('wordSyncThinkingLevel and wordSyncAttemptTimeoutMs keep helium fast and leave fallback budget', () => {
+  assert.equal(wordSyncThinkingLevel('gemini-helium', 'chunk'), 'medium');
+  assert.equal(wordSyncThinkingLevel('gemini-helium', 'closeup'), 'medium');
+  assert.equal(wordSyncThinkingLevel('gemini-3.5-flash-lite', 'chunk'), 'low');
+  assert.equal(wordSyncThinkingLevel('gemini-3.5-flash-lite', 'closeup'), 'low');
+  assert.ok(wordSyncAttemptTimeoutMs('gemini-helium', 'chunk') < 30_000);
+  assert.ok(wordSyncAttemptTimeoutMs('gemini-3.5-flash-lite', 'chunk') < wordSyncAttemptTimeoutMs('gemini-helium', 'chunk'));
+  assert.ok(wordSyncAttemptTimeoutMs('gemini-helium', 'closeup') <= 15_000);
+});
+
+test('prioritizeAvailableModels moves cooling models to the back and withModelFallback stops when aborted', async () => {
+  const chain = buildModelChain('gemini-helium');
+  assert.deepEqual(
+    prioritizeAvailableModels(chain, (m) => m === 'gemini-helium'),
+    ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-helium']
+  );
+
+  const ctrl = new AbortController();
+  const tried: string[] = [];
+  const unavailable: string[] = [];
+  await assert.rejects(
+    withModelFallback(
+      chain,
+      async (m) => {
+        tried.push(m);
+        ctrl.abort(new Error('chunk cancelled'));
+        throw new Error('Request timed out');
+      },
+      'Word sync',
+      () => {},
+      {
+        signal: ctrl.signal,
+        onUnavailable: (m) => unavailable.push(m),
+      }
+    )
+  );
+  assert.deepEqual(tried, ['gemini-helium'], 'must not invoke fallback model after outer signal aborted');
+  assert.deepEqual(unavailable, []);
 });

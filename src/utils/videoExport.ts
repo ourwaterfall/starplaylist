@@ -13,7 +13,8 @@
  * event, waiting for the final chunk, with the missing WebM Duration patched in afterwards.
  */
 import { loadAacEncoder, loadMediabunny } from './moduleLoad';
-import { ourplaylistFontLoads } from './ourplaylistShared';
+import { loadFontsPaced } from './fontLoadQueue';
+import { fontsForAnimationStyle } from './styleFontLoads';
 import { prepareThunder2Export } from './thunder2Export';
 import { prepareThunder1Export } from './thunder1Export';
 import { renderLyricFrame } from './canvasRenderer';
@@ -21,16 +22,6 @@ import { ensureBeats, styleNeedsBeats } from './beatStore';
 import { pinVocalOnsetsForExport } from './vocalOnsetStore';
 import { getSyllableTimingSettings } from './syllableTiming';
 import { preloadThunder1 } from './thunder1Lazy';
-import { vibeyV1FontLoads } from './vibeyV1Style';
-import { rincvzV1FontLoads } from './rincvzV1Style';
-import { sirErokV1FontLoads } from './sirErokV1Style';
-import { rainLyricsV1FontLoads } from './rainLyricsV1Style';
-import { ilhamV5FontLoads } from './ilhamV5Style';
-import { typographyEditV1FontLoads } from './typographyEditV1Style';
-import { typographyEditV2FontLoads } from './typographyEditV2Style';
-import { typographyEditV3FontLoads } from './typographyEditV3Style';
-import { typographyEditV4FontLoads } from './typographyEditV4Style';
-import { typographyEditV5FontLoads } from './typographyEditV5Style';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
@@ -182,62 +173,19 @@ async function loadExportFonts(project: LyricProject) {
   if (typeof document === 'undefined' || !document.fonts?.load) return;
   // A font file that never arrives (bad connection) must not hold the export forever: 12 s cap,
   // after which the fallback faces draw (the preview would show the same fallback).
-  await withTimeout(loadExportFontsInner(project), 12_000, 'font loader').catch((err) => {
+  const exportFonts = fontsForAnimationStyle(project.style, 'export');
+  const budgetMs = Math.min(35_000, Math.max(12_000, exportFonts.length * 600));
+  await withTimeout(loadExportFontsInner(project, exportFonts), budgetMs, 'font loader').catch((err) => {
     console.warn('[export] fonts still loading, continuing with what is ready', err);
   });
 }
 
-async function loadExportFontsInner(project: LyricProject) {
-  // Same condensed face as the live preview, so the export matches it frame for frame.
+async function loadExportFontsInner(project: LyricProject, exportFonts: readonly string[]) {
+  // Load only the fonts needed by the active style through the paced queue so exporting a project
+  // with many selected random fonts never trips reverse-proxy rate limits.
   await Promise.allSettled([
-    document.fonts.load('400 48px "Liberation Sans Narrow"'),
-    document.fonts.load('700 48px "Liberation Sans Narrow"'),
-    // thunderclouds v2
-    document.fonts.load('400 96px "Thunder Script"'),
-    document.fonts.load('700 32px "Thunder Serif"'),
-    // thunderclouds v1: Arial Narrow fallback (Liberation Sans Narrow) + handwritten handle, and its lazily loaded renderer
-    ...(project.style.animationStyle === 'thunderclouds-v1'
-      ? [
-          document.fonts.load('400 64px "Liberation Sans Narrow"'),
-          document.fonts.load('700 64px "Liberation Sans Narrow"'),
-          document.fonts.load('400 64px "Thunder1 Hand"'),
-          preloadThunder1(),
-        ]
-      : []),
-    // ilham v1 glow / ilham v2 faces
-    document.fonts.load('700 48px "Playfair Display"'),
-    document.fonts.load('400 48px "Berkshire Swash"'),
-    // kenn v1: Onest (small lines, watermark) + League Gothic (giant words)
-    document.fonts.load('800 48px "Onest"'),
-    document.fonts.load('700 48px "Onest"'),
-    document.fonts.load('400 48px "Onest"'),
-    document.fonts.load('400 96px "League Gothic"'),
-    document.fonts.load('400 96px "Allison"'),
-    // ourplaylist v2: condensed lines and ultra-condensed big words
-    document.fonts.load('800 48px "Op2 Lines"'),
-    document.fonts.load('400 96px "Op2 Big"'),
-    // ourplaylist v1 / v2: the chosen big-word face and the Coolvetica Rg / Onest lines
-    ...ourplaylistFontLoads(project.style).map((f) => document.fonts.load(f)),
-    // vibey v1: its big / script / line / stack / fade faces (and an uploaded script face)
-    ...vibeyV1FontLoads(project.style).map((f) => document.fonts.load(f)),
-    // rincvz v1: its line / giant-word faces (uploaded ones included)
-    ...rincvzV1FontLoads(project.style).map((f) => document.fonts.load(f)),
-    // sir.erok v1 / rain lyrics v1: their faces (uploaded ones included)
-    ...sirErokV1FontLoads(project.style).map((f) => document.fonts.load(f)),
-    ...rainLyricsV1FontLoads(project.style).map((f) => document.fonts.load(f)),
-    // ilham v5: its lyric face (an uploaded one included) and the handle
-    ...ilhamV5FontLoads(project.style).map((f) => document.fonts.load(f)),
-    // typography edit v1-v5: their faces (an uploaded one included)
-    ...typographyEditV1FontLoads(project.style).map((f) => document.fonts.load(f)),
-    ...typographyEditV2FontLoads(project.style).map((f) => document.fonts.load(f)),
-    ...typographyEditV3FontLoads(project.style).map((f) => document.fonts.load(f)),
-    ...typographyEditV4FontLoads(project.style).map((f) => document.fonts.load(f)),
-    ...typographyEditV5FontLoads(project.style).map((f) => document.fonts.load(f)),
-    // primo v1 (CD case): handwritten watermark
-    document.fonts.load('400 62px "Primo Hand"'),
-    ...(project.style.customFontFamily ? [document.fonts.load(`400 48px "${project.style.customFontFamily}"`)] : []),
-
-    // riri v1: the chosen CD player's photo layers must be decoded before the first frame
+    loadFontsPaced(exportFonts),
+    ...(project.style.animationStyle === 'thunderclouds-v1' ? [preloadThunder1()] : []),
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),
   ]);
 }

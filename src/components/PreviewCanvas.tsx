@@ -2,17 +2,8 @@ import { onActiveBeats } from '../utils/beatStore';
 import { onActiveVocalOnsets } from '../utils/vocalOnsetStore';
 import { onSyllableTimingChange } from '../utils/syllableTiming';
 import React, { useEffect, useRef } from 'react';
-import { ourplaylistFontLoads } from '../utils/ourplaylistShared';
-import { vibeyV1FontLoads } from '../utils/vibeyV1Style';
-import { rincvzV1FontLoads } from '../utils/rincvzV1Style';
-import { sirErokV1FontLoads } from '../utils/sirErokV1Style';
-import { rainLyricsV1FontLoads } from '../utils/rainLyricsV1Style';
-import { ilhamV5FontLoads } from '../utils/ilhamV5Style';
-import { typographyEditV1FontLoads } from '../utils/typographyEditV1Style';
-import { typographyEditV2FontLoads } from '../utils/typographyEditV2Style';
-import { typographyEditV3FontLoads } from '../utils/typographyEditV3Style';
-import { typographyEditV4FontLoads } from '../utils/typographyEditV4Style';
-import { typographyEditV5FontLoads } from '../utils/typographyEditV5Style';
+import { loadFontsPaced } from '../utils/fontLoadQueue';
+import { fontsForAnimationStyle } from '../utils/styleFontLoads';
 import type { LyricProject } from '../types/studio';
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { getLivePreview, previewAnchor, previewClock } from '../utils/livePreview';
@@ -142,51 +133,24 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     return () => ro.disconnect();
   }, [project.style?.animationStyle]);
 
+  // Load only the fonts needed by the active animation style through the paced queue so opening
+  // the editor or selecting all 50 random fonts never bursts simultaneous .woff2 requests.
+  const activeFontKey = fontsForAnimationStyle(project.style, 'preview').join('|');
   useEffect(() => {
-    if (typeof document === 'undefined' || !document.fonts?.load) return;
+    if (!activeFontKey || typeof document === 'undefined' || !document.fonts?.load) return;
     let active = true;
-    Promise.allSettled([
-      document.fonts.load('400 48px "Coolvetica"'),
-      document.fonts.load('400 96px "Coolvetica"'),
-      document.fonts.load('400 48px "Liberation Sans Narrow"'),
-      document.fonts.load('700 48px "Liberation Sans Narrow"'),
-      document.fonts.load('700 48px "Playfair Display"'),
-      document.fonts.load('400 48px "Berkshire Swash"'),
-      // kenn v1
-      document.fonts.load('800 48px "Onest"'),
-      document.fonts.load('700 48px "Onest"'),
-      document.fonts.load('400 48px "Onest"'),
-      document.fonts.load('400 96px "League Gothic"'),
-      document.fonts.load('400 96px "Allison"'),
-      // thunderclouds v1
-      document.fonts.load('400 64px "Liberation Sans Narrow"'),
-      document.fonts.load('400 64px "Thunder1 Hand"'),
-      // primo v1
-      document.fonts.load('400 62px "Primo Hand"'),
-      // ourplaylist v2
-      document.fonts.load('800 48px "Op2 Lines"'),
-      document.fonts.load('400 96px "Op2 Big"'),
-    ]).then(() => {
+    void loadFontsPaced(activeFontKey.split('|'), {
+      isCancelled: () => !active,
+      onEachLoaded: () => {
+        if (active) dirtyRef.current = true;
+      },
+    }).then(() => {
       if (active) dirtyRef.current = true;
     });
     return () => {
       active = false;
     };
-  }, []);
-
-  // ourplaylist v1 / v2: load the chosen big-word face (and the line faces) up front, repaint when in
-  // (vibey v1: its big / script / line / stack / fade faces the same way)
-  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style), ...rincvzV1FontLoads(project.style), ...sirErokV1FontLoads(project.style), ...rainLyricsV1FontLoads(project.style), ...ilhamV5FontLoads(project.style), ...typographyEditV1FontLoads(project.style), ...typographyEditV2FontLoads(project.style), ...typographyEditV3FontLoads(project.style), ...typographyEditV4FontLoads(project.style), ...typographyEditV5FontLoads(project.style)].join('|');
-  useEffect(() => {
-    if (!ourFontKey || typeof document === 'undefined' || !document.fonts?.load) return;
-    let active = true;
-    Promise.allSettled(ourFontKey.split('|').map((f) => document.fonts.load(f))).then(() => {
-      if (active) dirtyRef.current = true;
-    });
-    return () => {
-      active = false;
-    };
-  }, [ourFontKey]);
+  }, [activeFontKey]);
 
   useEffect(() => {
     canvasExportRef.current = canvasRef.current;

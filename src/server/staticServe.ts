@@ -298,7 +298,12 @@ export function mountGzipStaticDist(app: Express | Router, distPath: string, opt
     express.static(distPath, {
       index: false,
       setHeaders: (res, filePath) => {
-        if (filePath.includes(`${path.sep}fonts${path.sep}`) || /\.(woff2?|png|jpe?g|webp|svg|ico)$/i.test(filePath)) {
+        const reqUrl = res.req?.url ?? '';
+        const isFont = filePath.includes(`${path.sep}fonts${path.sep}`) || /\.(woff2?|ttf|otf)$/i.test(filePath);
+        const isVersionedThumb = filePath.includes(`${path.sep}style-thumbs${path.sep}`) && /[?&]v=\d+/.test(reqUrl);
+        if (isFont || isVersionedThumb) {
+          res.setHeader('Cache-Control', IMMUTABLE_ASSETS_CACHE);
+        } else if (/\.(png|jpe?g|webp|svg|ico)$/i.test(filePath)) {
           res.setHeader('Cache-Control', STATIC_MEDIA_CACHE);
         }
       },

@@ -16,6 +16,7 @@
  *
  * Pure: the model list, the clock and the call are injected.
  */
+import { isBillingAiError } from './aiErrors.ts';
 import { parseModelJson } from './modelJson.ts';
 import type { ModelTranscript, ModelWord } from './transcriptionModels.ts';
 
@@ -359,6 +360,9 @@ export async function transcribeWithRotation(p: {
         return { transcript: t, model, tried };
       } catch (err) {
         lastErr = err;
+        if (isBillingAiError(err)) {
+          throw err;
+        }
         if (isGeminiQuotaError(err)) {
           p.rotation.rest(model, geminiLimitKind(err));
           p.log?.(`Gemini ${model} at its free limit; trying the next model`);

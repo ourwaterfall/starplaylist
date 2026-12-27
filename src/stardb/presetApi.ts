@@ -10,6 +10,7 @@
  *  - 403 (someone else's preset) and 400/413 (bad or too large) are real refusals.
  */
 import type { CommunityPreset, SavedStylePreset, UserPreferences } from '../types/studio';
+import { guardedFetch } from '../utils/rateGuard';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -54,7 +55,7 @@ function isSavedPreset(p: unknown): p is SavedStylePreset {
 }
 
 export function createPresetApi(opts: PresetApiOptions) {
-  const fetchFn: FetchLike = opts.fetchFn ?? ((i, init) => fetch(i, init));
+  const fetchFn: FetchLike = opts.fetchFn ?? ((i, init) => guardedFetch(i, init));
   const timeoutMs = opts.timeoutMs ?? 15_000;
 
   async function request(method: string, path: string, body?: unknown, auth = true): Promise<Record<string, unknown>> {

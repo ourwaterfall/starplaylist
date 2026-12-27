@@ -18,6 +18,7 @@ import { STEP_LIMITS } from './importLimits';
 import { localWhisperSupported, transcribeLocally } from './localWhisper';
 import { browserWorkerUrl, buildBrowserProviders, buildEnsembleAdapters, buildIsolator, transcribeStretchWithWhisper, type OfficialCandidate } from './sttClient';
 import { loadSttStatus, noteSourceLimit, type SttStatusSnapshot } from './sttStatus';
+import { guardedFetch } from './rateGuard';
 import { STT_PROVIDER_LABEL, type SttProvider } from './sttLadder';
 import { sttWindowWav } from './sttAudio';
 import { diagnosticsFromError, mergeDiagnostics } from './sttDiagnostics';
@@ -267,7 +268,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           const onAbort = () => ocrCtrl.abort();
           controller.signal.addEventListener('abort', onAbort, { once: true });
           try {
-            const resp = await fetch('/api/detect-video-lyrics', {
+            const resp = await guardedFetch('/api/detect-video-lyrics', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
               body: JSON.stringify({
@@ -437,7 +438,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
 
   // No-Gemini transcription (2026-12-26): the Whisper ladder is the default ("Free models first");
   // Gemini only when the user picked it or turned its fallback on.
-  const geminiAllowed = geminiTranscriptionAllowed(providerPrefs);
+  let geminiAllowed = geminiTranscriptionAllowed(providerPrefs);
   const useWhisperLadder = providerPrefs.transcription === 'free-auto';
   const agentLr = agentFound?.lrclib || null;
   // lyrics known to be this song: the user's own, or the verified song search's
@@ -467,7 +468,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), 6000);
     try {
-      const resp = await fetch(`/api/lrclib?${query}`, { headers: { Accept: 'application/json' }, signal: ctrl.signal });
+      const resp = await guardedFetch(`/api/lrclib?${query}`, { headers: { Accept: 'application/json' }, signal: ctrl.signal });
       return resp.ok ? ((await resp.json().catch(() => null)) as { track?: LrTrack | null; tracks?: LrTrack[] } | null) : null;
     } catch {
       return null;
@@ -489,7 +490,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     // how much of the heard text each song's lyrics contain; the ≥ 60 % match guard still decides
     try {
       const q = new URLSearchParams({ heard: text, title: guessTitle || '', artist: effectiveArtistHint || agentArtist || agentGuessArtist || fileHint.artist || '' });
-      const r = await fetch(`/api/free-lyrics/search?${q.toString()}`, { headers: { Accept: 'application/json' } });
+      const r = await guardedFetch(`/api/free-lyrics/search?${q.toString()}`, { headers: { Accept: 'application/json' } });
       if (r.ok) {
         const j = (await r.json()) as { lyrics?: Array<{ title: string; artist: string; durationSec?: number; synced: string | null; plain: string | null }> };
         for (const l of j.lyrics || []) out.push({ title: l.title, artist: l.artist, syncedLyrics: l.synced, plainLyrics: l.plain, songDurationSec: l.durationSec ?? null });
@@ -739,14 +740,14 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
               },
             }
           : null;
-        const providers = buildBrowserProviders({ fetchFn: (u, i) => fetch(u, i), workerUrl: browserWorkerUrl(), groqAvailable: Boolean(apiKeyStatus?.groq), authHeaders: () => providerAuthHeaders(), local });
+        const providers = buildBrowserProviders({ fetchFn: (u, i) => guardedFetch(u, i), workerUrl: browserWorkerUrl(), groqAvailable: Boolean(apiKeyStatus?.groq), authHeaders: () => providerAuthHeaders(), local });
         // Ensemble (2026-12-26): Gemini's free models + Whisper turbo (+ the next free model) hear
         // each window side by side and vote; the Models list decides who and in which order
         const snap = await sttStatusOnce();
         const adapters = buildEnsembleAdapters({
           prefs: providerPrefs.freeSources,
           ctx: snap?.ctx || { workerModels: ['whisper-large-v3-turbo', 'whisper'] },
-          fetchFn: (u, i) => fetch(u, i),
+          fetchFn: (u, i) => guardedFetch(u, i),
           workerUrl: browserWorkerUrl(),
           geminiAllowed,
           authHeaders: () => providerAuthHeaders(),
@@ -754,7 +755,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         });
         if (!adapters.length && !providers.length) sttDiag.push(['Free models: none is on or usable here (Settings → Transcription → Models)']);
         const out = await transcribeStretchWithWhisper({
-          ensemble: adapters.length ? { adapters, parallel: providerPrefs.freeSources.parallel, isolate: buildIsolator(providerPrefs.freeSources, (u, i) => fetch(u, i)), onCool: noteSourceLimit } : null,
+          ensemble: adapters.length ? { adapters, parallel: providerPrefs.freeSources.parallel, isolate: buildIsolator(providerPrefs.freeSources, (u, i) => guardedFetch(u, i)), onCool: noteSourceLimit } : null,
           startSec: chunk.startSec,
           endSec: chunk.endSec,
           providers,
@@ -802,7 +803,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
 
     try {
     return await withAiSlot(() => transcribeResilient({
-      fetch: (url, init) => fetch(url, init),
+      fetch: (url, init) => guardedFetch(url, init),
       body: () => buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
       authHeaders: () => providerAuthHeaders(),
       consumeStream: (resp) => consumeTranscriptionStreamResponse(resp, makeSseHandler(chunk.index)),
@@ -897,19 +898,24 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         const onAbort = () => watchdog.abort();
         controller.signal.addEventListener('abort', onAbort, { once: true });
         try {
-          const resp = await fetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: watchdog.signal });
-          const data = (await resp.json().catch(() => null)) as { result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null } | null;
-          const gotRaw = (data?.result?.lines || []) as RawAlignedLine[];
-          // the official words exactly, on the timing the audio gave (never the model's spelling)
-          const enforcedGot = gotRaw.length ? enforceOfficialWords(gotRaw as Parameters<typeof enforceOfficialWords>[0], sectionLines, extracted.durationSec) : null;
-          const got = (enforcedGot ? enforcedGot.lines : gotRaw) as RawAlignedLine[];
-          if (resp.ok && instantResultOk(got, sectionLines.length, extracted.durationSec) && assessTimedLyrics(got as Parameters<typeof assessTimedLyrics>[0], { durationSec: extracted.durationSec }).ok) {
-            instantLines = got;
-            bestMeta = { title: agentTitle || undefined, artist: agentArtist || undefined, isIdentified: true, lines: got } as StreamResultEnvelope['result'];
-            if (data?.lrclib) streamLrclib = data.lrclib;
-            updateStep('transcribe', 'done', `Real lyrics: ${sectionLines.length} lines`);
-            updateStep('align', 'done', 'Every word timed to the vocals');
-          } else console.warn('Instant sync did not check out; transcribing instead.');
+          const resp = await guardedFetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: watchdog.signal });
+          const data = (await resp.json().catch(() => null)) as { code?: string; result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null } | null;
+          if (resp.status === 402 || data?.code === 'billing') {
+            geminiAllowed = false;
+            console.info('Instant Gemini sync unavailable (credits depleted); continuing with free transcription.');
+          } else {
+            const gotRaw = (data?.result?.lines || []) as RawAlignedLine[];
+            // the official words exactly, on the timing the audio gave (never the model's spelling)
+            const enforcedGot = gotRaw.length ? enforceOfficialWords(gotRaw as Parameters<typeof enforceOfficialWords>[0], sectionLines, extracted.durationSec) : null;
+            const got = (enforcedGot ? enforcedGot.lines : gotRaw) as RawAlignedLine[];
+            if (resp.ok && instantResultOk(got, sectionLines.length, extracted.durationSec) && assessTimedLyrics(got as Parameters<typeof assessTimedLyrics>[0], { durationSec: extracted.durationSec }).ok) {
+              instantLines = got;
+              bestMeta = { title: agentTitle || undefined, artist: agentArtist || undefined, isIdentified: true, lines: got } as StreamResultEnvelope['result'];
+              if (data?.lrclib) streamLrclib = data.lrclib;
+              updateStep('transcribe', 'done', `Real lyrics: ${sectionLines.length} lines`);
+              updateStep('align', 'done', 'Every word timed to the vocals');
+            } else console.warn('Instant sync did not check out; transcribing instead.');
+          }
         } finally {
           window.clearTimeout(timer);
           controller.signal.removeEventListener('abort', onAbort);
@@ -1066,7 +1072,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           const guessArtist = effectiveArtistHint || agentArtist || agentGuessArtist || parseSongHintFromFileName(selectedFile.name).artist || '';
           const ctrl = new AbortController();
           const timer = window.setTimeout(() => ctrl.abort(), 5000);
-          const resp = await fetch(`/api/lrclib?title=${encodeURIComponent(guessTitle)}&artist=${encodeURIComponent(guessArtist)}`, { headers: { Accept: 'application/json' }, signal: ctrl.signal }).finally(() => window.clearTimeout(timer));
+          const resp = await guardedFetch(`/api/lrclib?title=${encodeURIComponent(guessTitle)}&artist=${encodeURIComponent(guessArtist)}`, { headers: { Accept: 'application/json' }, signal: ctrl.signal }).finally(() => window.clearTimeout(timer));
           const track = resp.ok ? ((await resp.json().catch(() => null)) as { track?: { syncedLyrics?: string | null; plainLyrics?: string | null; duration?: number; trackName?: string } | null } | null)?.track : null;
           if (track?.syncedLyrics) {
             const fit = lrcToClipLines(parseLrcText(track.syncedLyrics), dur, track.duration ?? null, phrases);

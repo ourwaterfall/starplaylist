@@ -33,6 +33,7 @@ import {
 } from './utils/lyrics';
 import { ensurePlayableBlob } from './utils/audioMime';
 import { createPresetApi } from './stardb/presetApi';
+import { guardedFetch, rateGuard } from './utils/rateGuard';
 
 /**
  * On the custom domain (ourstarplaylist.us, which mirrors the AI Studio app through a Cloudflare
@@ -155,7 +156,7 @@ async function apiJson<T>(
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const resp = await fetch(url, { ...init, headers });
+  const resp = await guardedFetch(url, { ...init, headers });
   const text = await resp.text();
   let json: Record<string, unknown> = {};
   if (text) {
@@ -189,20 +190,28 @@ export function isCloudStorageMissing(): boolean {
   return cloudStorageMissing;
 }
 
+interface PollResourceOptions {
+  skipInitial?: boolean;
+  focusDelayMs?: number;
+}
+
 function pollResource<T>(
   load: () => Promise<T>,
   onUpdate: (value: T) => void,
   onError?: (err: Error) => void,
-  intervalMs = 120_000
+  intervalMs = 180_000,
+  opts: PollResourceOptions = {}
 ): () => void {
   let stopped = false;
-  let lastRunAt = 0;
+  let lastRunAt = opts.skipInitial ? Date.now() : 0;
   let pauseUntil = 0;
-  const minFocusGapMs = Math.min(30_000, Math.floor(intervalMs / 2));
+  let focusTimer: number | undefined;
+  const minFocusGapMs = Math.max(60_000, Math.min(90_000, Math.floor(intervalMs / 2)));
+  const focusDelayMs = Math.max(0, opts.focusDelayMs ?? 0);
   const run = (force = false) => {
     if (stopped) return;
     const now = Date.now();
-    if (now < pauseUntil) return;
+    if (now < pauseUntil || rateGuard.pausedFor() > 0) return;
     if (!force) {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       if (now - lastRunAt < minFocusGapMs) return;
@@ -214,19 +223,32 @@ function pollResource<T>(
       })
       .catch((err) => {
         const status = err && typeof err === 'object' && 'status' in err ? Number((err as { status?: unknown }).status) : 0;
-        if (status === 429) pauseUntil = Date.now() + 120_000;
+        if (status === 429) pauseUntil = Date.now() + 180_000;
         if (!stopped && onError && err instanceof Error) onError(err);
       });
   };
-  run(true);
+  if (!opts.skipInitial) run(true);
   const timer = window.setInterval(() => run(false), intervalMs);
   const onFocus = () => {
-    if (document.visibilityState === 'visible') run(false);
+    if (focusTimer !== undefined) {
+      window.clearTimeout(focusTimer);
+      focusTimer = undefined;
+    }
+    if (document.visibilityState !== 'visible') return;
+    if (focusDelayMs > 0) {
+      focusTimer = window.setTimeout(() => {
+        focusTimer = undefined;
+        run(false);
+      }, focusDelayMs);
+    } else {
+      run(false);
+    }
   };
   document.addEventListener('visibilitychange', onFocus);
   return () => {
     stopped = true;
     window.clearInterval(timer);
+    if (focusTimer !== undefined) window.clearTimeout(focusTimer);
     document.removeEventListener('visibilitychange', onFocus);
   };
 }
@@ -244,9 +266,13 @@ export async function listCloudProjects(_uid: string): Promise<LyricProject[]> {
 export function listenCloudProjects(
   uid: string,
   onUpdate: (projects: LyricProject[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  opts?: { skipInitial?: boolean }
 ): () => void {
-  return pollResource(() => listCloudProjects(uid), onUpdate, onError, 120_000);
+  return pollResource(() => listCloudProjects(uid), onUpdate, onError, 180_000, {
+    skipInitial: opts?.skipInitial,
+    focusDelayMs: 800,
+  });
 }
 
 export async function saveCloudProject(uid: string, project: LyricProject): Promise<void> {
@@ -274,7 +300,7 @@ export async function checkCloudMediaReady(mediaId: string): Promise<boolean> {
   if (!safeId || !auth.currentUser) return false;
   try {
     const token = await getFirebaseIdToken();
-    const resp = await fetch(`/api/public-media/${encodeURIComponent(safeId)}`, {
+    const resp = await guardedFetch(`/api/public-media/${encodeURIComponent(safeId)}`, {
       method: 'HEAD',
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -317,7 +343,7 @@ export async function uploadPublicMediaFile(
   form.append('media', normalized.blob, resolvedName);
   form.append('mimeType', normalized.mimeType);
 
-  const resp = await fetch('/api/public-media', {
+  const resp = await guardedFetch('/api/public-media', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
     body: form,
@@ -373,7 +399,7 @@ export async function fetchPublicMediaBlob(
   let lastErr: Error | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const resp = await fetch(`/api/public-media/${encodeURIComponent(safeId)}`, {
+      const resp = await guardedFetch(`/api/public-media/${encodeURIComponent(safeId)}`, {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -508,9 +534,13 @@ export async function listPublicSongs(): Promise<PublicSong[]> {
 
 export function listenPublicSongs(
   onUpdate: (songs: PublicSong[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  opts?: { skipInitial?: boolean }
 ): () => void {
-  return pollResource(() => listPublicSongs(), onUpdate, onError, 60_000);
+  return pollResource(() => listPublicSongs(), onUpdate, onError, 180_000, {
+    skipInitial: opts?.skipInitial,
+    focusDelayMs: 2400,
+  });
 }
 
 export async function publishPublicSong(

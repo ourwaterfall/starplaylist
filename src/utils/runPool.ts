@@ -28,7 +28,7 @@ export async function runPool<T>(
 }
 
 /** Gap between the start of each parallel part / window (2026-12-26, no request bursts). */
-export const PART_STAGGER_MS = 400;
+export const PART_STAGGER_MS = 900;
 
 /** How many parts to send at once: fewer on a phone (memory, radio), never more than 3 (AI rate limits). */
 export function transcribeConcurrency(): number {

@@ -23,6 +23,7 @@
 import { encodeAudioSliceToWav } from './audioExtract';
 import { providerAuthHeaders } from './providerClient';
 import { runPrecisionOnBuffer } from './precisionSync';
+import { guardedFetch } from './rateGuard';
 import { analyzeVocalOnsets, mixToMono } from './audioRefine';
 import { runLyricsReviewClient, reviewSampleRate, LyricsReviewError } from './lyricsReviewClient';
 import { measureTimingHealth } from './lyricTimingDoctor';
@@ -153,7 +154,7 @@ const defaultAnalyze = (buf: AudioBuffer): VocalAnalysisLike | null => {
 
 /** The AI word-timing pass: the pasted lines timed word by word against the audio. */
 async function requestAiWordTiming(run: ManualLyricsRun, lines: ReadonlyArray<ManualLyricLine>, dur: number, signal: AbortSignal): Promise<RawTimedLine[]> {
-  const doFetch = run.fetchImpl ?? ((u: RequestInfo | URL, i?: RequestInit) => fetch(u, i));
+  const doFetch = run.fetchImpl ?? ((u: RequestInfo | URL, i?: RequestInit) => guardedFetch(u, i));
   const encode = run.encode ?? encodeAudioSliceToWav;
   const audio = await encode(run.audioBuffer, 0, dur, reviewSampleRate(dur));
   const form = new FormData();

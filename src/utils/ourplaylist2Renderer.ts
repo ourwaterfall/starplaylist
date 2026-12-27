@@ -744,16 +744,24 @@ function inkEm(ctx: CanvasRenderingContext2D, font: string, text: string): InkEm
   return v;
 }
 
-const kickedFonts = new Set<string>();
+const kickedFonts = new Map<string, number>();
+const FONT_RETRY_COOLDOWN_MS = 10_000;
 /**
  * Starts loading an elegant face the first time a word needs it (v21: registered on demand, so only
  * the selected faces that are really drawn are fetched); the preview repaints when it arrives.
  */
 function kickFont(id: string, load: string): void {
-  if (kickedFonts.has(id) || typeof document === 'undefined' || canvasFontReady(load)) return;
-  kickedFonts.add(id);
+  if (typeof document === 'undefined' || canvasFontReady(load)) return;
+  const now = Date.now();
+  const nextAllowed = kickedFonts.get(id);
+  if (nextAllowed !== undefined && now < nextAllowed) return;
+  // Mark as in-flight with a far-future timestamp until resolved
+  kickedFonts.set(id, Number.POSITIVE_INFINITY);
   void op2EnsureFont(id).then((ok) => {
-    if (!ok) return;
+    if (!ok) {
+      kickedFonts.set(id, Date.now() + FONT_RETRY_COOLDOWN_MS);
+      return;
+    }
     inkCache.clear();
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('cadence-art-ready'));
   });

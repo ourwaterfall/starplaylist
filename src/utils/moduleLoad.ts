@@ -9,6 +9,8 @@
  * with fresh code and the export queue resumes the job by itself.
  */
 
+import { rateGuard } from './rateGuard';
+
 const MODULE_LOAD_ERROR =
   /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Outdated Optimize Dep|Unable to preload CSS|Failed to load module script/i;
 
@@ -19,14 +21,16 @@ export function isModuleLoadError(err: unknown): boolean {
 }
 
 const RELOAD_KEY = 'cadence:code-reload-at';
-const RELOAD_GAP_MS = 60_000;
+const RELOAD_GAP_MS = 180_000;
 
 /**
- * Reloads the page to pick up fresh code, at most once a minute (so a server that is really down
- * never causes a reload loop). Returns false when it did not reload.
+ * Reloads the page to pick up fresh code, at most once every 3 minutes and never while the preview
+ * proxy is in a rate-limit cooldown (so a rate-limited or down server never causes a reload storm).
+ * Returns false when it did not reload.
  */
 export function reloadForFreshCode(storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeSession(), now = Date.now()): boolean {
   if (typeof location === 'undefined') return false;
+  if (rateGuard.pausedFor() > 0) return false;
   const last = Number(storage?.getItem(RELOAD_KEY) ?? 0);
   if (Number.isFinite(last) && now - last < RELOAD_GAP_MS) return false;
   try {

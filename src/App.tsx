@@ -134,6 +134,7 @@ import {
   type KeyStatus,
 } from './utils/providerClient';
 import { effectiveTranscriptionModel, geminiTranscriptionAllowed, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './utils/songProviders';
+import { guardedFetch, rateGuard } from './utils/rateGuard';
 import type { SongRunOverride } from './components/SongAgentPanel';
 
 // provider / transcription calls carry the sign-in so the server can use keys saved in Settings
@@ -1112,7 +1113,7 @@ export default function App() {
           }
           // community uploads made before the database existed: re-upload them under the same id
           const oldCommunity = await readFirestoreCommunityForMigration(uidNow).catch(() => [] as CommunityPreset[]);
-          if (userRef.current?.uid !== uidNow) return;
+          if (userRef.current?.uid !== uidNow || oldCommunity.length === 0) return;
           const live = await listCommunityPresets().catch(() => null as CommunityPreset[] | null);
           const liveIds = new Set((live ?? []).map((c) => c.id));
           const doneIds = readMigratedIds(uidNow);
@@ -1179,11 +1180,13 @@ export default function App() {
 
         if (toUpload.length > 0) {
           const dedupUpload = new Map(toUpload.map((proj) => [proj.id, proj]));
-          await Promise.all(
-            Array.from(dedupUpload.values()).map((proj) =>
-              saveCloudProject(nextUser.uid, proj).catch((err) => queueProjectSave(nextUser.uid, proj.id, err))
-            )
-          );
+          for (const proj of dedupUpload.values()) {
+            if (rateGuard.pausedFor() > 0) {
+              queueProjectSave(nextUser.uid, proj.id, new Error('rate limited'));
+              continue;
+            }
+            await saveCloudProject(nextUser.uid, proj).catch((err) => queueProjectSave(nextUser.uid, proj.id, err));
+          }
         }
 
         const nextList = Array.from(merged.values()).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -1206,13 +1209,23 @@ export default function App() {
         writeLocalProjectsSnapshot(nextList, resolvedActiveId, nextUser.uid);
         setSyncState('saved');
 
-        // Auto-backup / auto-heal any projects with local audio so audio stays permanently in Cloud Storage
+        // Auto-backup / auto-heal any unpublished projects with local audio (paced, max 3 per boot,
+        // skipping projects that already have both publicSongId and mediaId so login never fires a
+        // burst of HEAD /api/public-media/:id checks).
         const creatorLabel = nextUser.displayName || 'Creator';
+        let healedChecks = 0;
         for (const proj of nextList) {
           if (proj.sourceType === 'demo') continue;
+          if (proj.publicSongId && proj.mediaId) continue;
+          if (rateGuard.pausedFor() > 0 || healedChecks >= 3) break;
           const stored = await loadLocalMediaBlob(proj.id, proj.mediaId);
           if (!stored?.blob) continue;
 
+          if (healedChecks > 0) {
+            await new Promise((r) => window.setTimeout(r, 600));
+            if (rateGuard.pausedFor() > 0) break;
+          }
+          healedChecks += 1;
           const existingPub = proj.publicSongId
             ? fetchedPublicSongs.find((s) => s.id === proj.publicSongId)
             : undefined;
@@ -1321,15 +1334,18 @@ export default function App() {
           return next;
         });
       },
-      () => undefined
+      () => undefined,
+      { skipInitial: true }
     );
 
-    // This account's presets from the database: read again every 2 min and when the tab comes
-    // back (with a 30s cooldown so quick app switches on mobile don't burst the preview proxy).
+    // This account's presets from the database: read again every 3 min and when the tab comes
+    // back (staggered with a 60s cooldown so quick app switches on mobile don't burst the proxy).
     let presetsStopped = false;
     let lastPresetFetchAt = Date.now();
+    let presetFocusTimer: number | undefined;
     const refreshPresets = async (force = false) => {
-      if (!force && Date.now() - lastPresetFetchAt < 30_000) return;
+      if (presetsStopped || rateGuard.pausedFor() > 0) return;
+      if (!force && Date.now() - lastPresetFetchAt < 60_000) return;
       lastPresetFetchAt = Date.now();
       try {
         const list = await presetApi.listPresets();
@@ -1342,14 +1358,23 @@ export default function App() {
     };
     const presetTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void refreshPresets(true);
-    }, 120_000);
+    }, 180_000);
     const onPresetFocus = () => {
-      if (document.visibilityState === 'visible') void refreshPresets(false);
+      if (presetFocusTimer !== undefined) {
+        window.clearTimeout(presetFocusTimer);
+        presetFocusTimer = undefined;
+      }
+      if (document.visibilityState !== 'visible') return;
+      presetFocusTimer = window.setTimeout(() => {
+        presetFocusTimer = undefined;
+        void refreshPresets(false);
+      }, 4000);
     };
     document.addEventListener('visibilitychange', onPresetFocus);
     const unsubPresets = () => {
       presetsStopped = true;
       window.clearInterval(presetTimer);
+      if (presetFocusTimer !== undefined) window.clearTimeout(presetFocusTimer);
       document.removeEventListener('visibilitychange', onPresetFocus);
     };
 
@@ -1404,7 +1429,8 @@ export default function App() {
       },
       () => {
         setSyncState(isCloudStorageMissing() ? 'local' : 'error');
-      }
+      },
+      { skipInitial: true }
     );
 
     return () => {
@@ -1415,13 +1441,14 @@ export default function App() {
   }, [authReady, user, showToast, publishMergedPresets]);
 
   // Community preset library: only poll while signed in (the sign-in screen doesn't show it),
-  // every 2 min with a 30s focus cooldown to avoid tripping preview-proxy rate limits.
+  // staggered after login and every 3 min with a 60s focus cooldown to avoid tripping proxy limits.
   useEffect(() => {
     if (!authReady || !user) return;
     let stopped = false;
     let failures = 0;
     let lastLoadAt = 0;
     let timer: number | undefined;
+    let focusTimer: number | undefined;
     const schedule = (delayMs: number) => {
       if (stopped) return;
       if (timer !== undefined) window.clearTimeout(timer);
@@ -1429,12 +1456,17 @@ export default function App() {
         if (document.visibilityState === 'visible') {
           void load(true);
         } else {
-          schedule(120_000);
+          schedule(180_000);
         }
       }, delayMs);
     };
     const load = async (force = false) => {
-      if (!force && Date.now() - lastLoadAt < 30_000) return;
+      if (stopped) return;
+      if (rateGuard.pausedFor() > 0) {
+        schedule(Math.max(30_000, rateGuard.pausedFor() + 2000));
+        return;
+      }
+      if (!force && Date.now() - lastLoadAt < 60_000) return;
       lastLoadAt = Date.now();
       try {
         const list = await listCommunityPresets();
@@ -1442,7 +1474,7 @@ export default function App() {
         failures = 0;
         setCommunityPresets(list);
         setCommunityError(null);
-        schedule(120_000);
+        schedule(180_000);
       } catch (err) {
         if (stopped) return;
         failures += 1;
@@ -1459,14 +1491,24 @@ export default function App() {
         schedule(backoff);
       }
     };
-    void load(true);
+    // Stagger initial fetch past the post-signin burst
+    schedule(2200);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void load(false);
+      if (focusTimer !== undefined) {
+        window.clearTimeout(focusTimer);
+        focusTimer = undefined;
+      }
+      if (document.visibilityState !== 'visible') return;
+      focusTimer = window.setTimeout(() => {
+        focusTimer = undefined;
+        void load(false);
+      }, 5600);
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
+      if (focusTimer !== undefined) window.clearTimeout(focusTimer);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [authReady, user]);
@@ -3235,7 +3277,7 @@ export default function App() {
       let lastErr: unknown;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const resp = await fetch('/api/refine-timing', {
+          const resp = await guardedFetch('/api/refine-timing', {
             method: 'POST',
             headers: { Accept: 'application/json' },
             body: buildRefineForm(),
@@ -3352,11 +3394,15 @@ export default function App() {
       return undefined;
     }
     let alive = true;
-    void fetchKeyStatus().then((k) => {
-      if (alive) setApiKeyStatus(k);
-    });
+    const timer = window.setTimeout(() => {
+      if (!alive || rateGuard.pausedFor() > 0) return;
+      void fetchKeyStatus().then((k) => {
+        if (alive) setApiKeyStatus(k);
+      });
+    }, 1200);
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
   }, [user?.uid]);
   const apiKeyAvailable = useMemo(
@@ -3499,14 +3545,18 @@ export default function App() {
             if (songTitle) form.append('titleHint', songTitle);
             if (songArtist) form.append('artistHint', songArtist);
             if (lrclib?.id) form.append('lrclibId', String(lrclib.id));
-            const resp = await fetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form });
-            const data = (await resp.json().catch(() => null)) as { result?: { lines?: Array<{ text?: string; start?: number; end?: number; words?: Array<{ text: string; start: number; end: number }> }> }; lrclib?: LrclibPayload | null } | null;
-            const got = (data?.result?.lines || []).map((l) => ({ ...l, words: (l.words || []).map((w) => ({ text: String(w.text || ''), start: Number(w.start), end: Number(w.end) })) }));
-            const enforced = resp.ok && got.length ? enforceOfficialWords(got, verifiedChoice.lines, effectiveDur) : null;
-            if (enforced && assessTimedLyrics(enforced.lines, { durationSec: effectiveDur }).ok) {
-              verifiedTimed = enforced.lines;
-              verifiedLrclib = data?.lrclib || null;
-            } else console.warn('Verified lyrics timing did not check out; listening to the audio instead.');
+            const resp = await guardedFetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form });
+            const data = (await resp.json().catch(() => null)) as { code?: string; result?: { lines?: Array<{ text?: string; start?: number; end?: number; words?: Array<{ text: string; start: number; end: number }> }> }; lrclib?: LrclibPayload | null } | null;
+            if (resp.status === 402 || data?.code === 'billing') {
+              console.info('Verified lyrics AI timing unavailable (credits depleted); continuing.');
+            } else {
+              const got = (data?.result?.lines || []).map((l) => ({ ...l, words: (l.words || []).map((w) => ({ text: String(w.text || ''), start: Number(w.start), end: Number(w.end) })) }));
+              const enforced = resp.ok && got.length ? enforceOfficialWords(got, verifiedChoice.lines, effectiveDur) : null;
+              if (enforced && assessTimedLyrics(enforced.lines, { durationSec: effectiveDur }).ok) {
+                verifiedTimed = enforced.lines;
+                verifiedLrclib = data?.lrclib || null;
+              } else console.warn('Verified lyrics timing did not check out; listening to the audio instead.');
+            }
           } catch (err) {
             console.warn('Verified lyrics timing skipped:', err instanceof Error ? err.message : String(err));
           }
@@ -3549,7 +3599,7 @@ export default function App() {
           let lastUnaryErr: unknown;
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
-              const fb = await fetch('/api/transcribe', {
+              const fb = await guardedFetch('/api/transcribe', {
                 method: 'POST',
                 headers: { Accept: 'application/json' },
                 body: buildAgentForm(),
@@ -3604,7 +3654,7 @@ export default function App() {
         };
         const runAgentStream = async (): Promise<AgentEnv> => {
           const authHeaders = await providerAuthHeaders();
-          const resp = await fetch('/api/transcribe-stream', {
+          const resp = await guardedFetch('/api/transcribe-stream', {
             method: 'POST',
             headers: { Accept: 'text/event-stream, application/json', ...authHeaders },
             body: buildAgentForm(),
@@ -4166,7 +4216,7 @@ export default function App() {
         let payload: { error?: string; result?: { lines?: unknown[]; playbackSpeed?: number }; lrclib?: LrclibPayload | null } = {};
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            const resp = await fetch('/api/ai-resync', { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+            const resp = await guardedFetch('/api/ai-resync', { method: 'POST', headers: { Accept: 'application/json' }, body: form });
             const ct = (resp.headers.get('content-type') || '').toLowerCase();
             if (ct.includes('text/html')) throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
             payload = (await resp.json().catch(() => ({}))) as typeof payload;

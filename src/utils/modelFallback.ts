@@ -106,6 +106,52 @@ export function isModelUnavailableError(err: unknown): boolean {
 }
 
 /**
+ * Optimal thinking level for forced-alignment word sync on each model.
+ * - `gemini-helium`: `'medium'` balances precision with speed (~5-8s) and avoids both `'high'`
+ *   timeouts (45s+ on 60s chunks) and `'low'` stalls.
+ * - `gemini-3.5-flash-lite`: `'low'` finishes in ~2-3s with strong timing accuracy.
+ */
+export function wordSyncThinkingLevel(model: string, mode: 'chunk' | 'closeup' = 'chunk'): 'low' | 'medium' {
+  const id = String(model || '').trim().toLowerCase();
+  if (id.includes('flash-lite')) return 'low';
+  if (id.includes('helium')) return 'medium';
+  return mode === 'closeup' ? 'low' : 'medium';
+}
+
+/**
+ * Per-model attempt timeout (ms) for word sync so a slow primary model aborts cleanly while
+ * leaving enough budget for the fast fallback model to succeed inside the same chunk.
+ */
+export function wordSyncAttemptTimeoutMs(model: string, mode: 'chunk' | 'closeup' = 'chunk'): number {
+  const id = String(model || '').trim().toLowerCase();
+  if (mode === 'closeup') {
+    if (id.includes('flash-lite')) return 10_000;
+    if (id.includes('helium')) return 14_000;
+    return 12_000;
+  }
+  if (id.includes('flash-lite')) return 16_000;
+  if (id.includes('helium')) return 24_000;
+  return 20_000;
+}
+
+/**
+ * Moves any temporarily cooling-down models to the end of `chain` so subsequent chunks go
+ * straight to a healthy model instead of repeating timeouts.
+ */
+export function prioritizeAvailableModels(
+  chain: readonly string[],
+  isCoolingDown: (model: string) => boolean
+): string[] {
+  const ready: string[] = [];
+  const cooling: string[] = [];
+  for (const m of chain) {
+    if (isCoolingDown(m)) cooling.push(m);
+    else ready.push(m);
+  }
+  return [...ready, ...cooling];
+}
+
+/**
  * Run `run(model)` on each model of the chain until one succeeds. Moves on only when the error
  * says the model is unavailable or timed out; any other error is thrown straight away.
  */
@@ -113,17 +159,23 @@ export async function withModelFallback<T>(
   chain: string[],
   run: (model: string) => Promise<T>,
   label = 'Gemini call',
-  log: (msg: string) => void = (m) => console.warn(m)
+  log: (msg: string) => void = (m) => console.log(m),
+  opts?: { signal?: AbortSignal; onUnavailable?: (model: string, err: unknown) => void }
 ): Promise<T> {
   let lastErr: unknown;
   for (let i = 0; i < chain.length; i++) {
+    if (opts?.signal?.aborted) {
+      throw opts.signal.reason ?? new Error(`${label} aborted`);
+    }
     const model = chain[i];
     try {
       return await run(model);
     } catch (err) {
       lastErr = err;
+      if (opts?.signal?.aborted) throw err;
       const next = chain[i + 1];
       if (!next || !isModelUnavailableError(err)) throw err;
+      opts?.onUnavailable?.(model, err);
       log(`${label}: ${model} unavailable (${errorText(err).trim().slice(0, 140)}), falling back to ${next}`);
     }
   }

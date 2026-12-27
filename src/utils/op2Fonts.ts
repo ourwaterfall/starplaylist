@@ -10,6 +10,8 @@
  * "Thunder Script"), the browser fetches those only when they are used too.
  */
 
+import { createFontLoadQueue, type FontLoadCallOptions, type FontLoadQueue } from './fontLoadQueue';
+
 export type Op2FontGroup = 'script' | 'serif' | 'display';
 export const OP2_FONT_GROUPS: ReadonlyArray<[Op2FontGroup, string]> = [
   ['script', 'Script'],
@@ -123,16 +125,31 @@ interface FontEnv {
   fonts: { add(f: FontFaceLike): unknown; load(font: string): Promise<unknown>; check?(font: string): boolean };
 }
 let envOverride: FontEnv | null | undefined;
+let op2Queue: FontLoadQueue | null = null;
+
 /** Tests: a fake FontFace / document.fonts (null = none, undefined = the browser's). */
 export function setOp2FontEnv(env: FontEnv | null | undefined): void {
   envOverride = env;
   registered.clear();
   loading.clear();
+  op2Queue?.clear();
+  op2Queue = null;
 }
 function env(): FontEnv | null {
   if (envOverride !== undefined) return envOverride;
   const g = globalThis as unknown as { FontFace?: FontEnv['FontFace']; document?: { fonts?: FontEnv['fonts'] } };
   return g.FontFace && g.document?.fonts ? { FontFace: g.FontFace, fonts: g.document.fonts } : null;
+}
+
+function getOp2Queue(e: FontEnv): FontLoadQueue {
+  if (!op2Queue) {
+    op2Queue = createFontLoadQueue({
+      concurrency: 2,
+      gapMs: envOverride !== undefined ? 0 : 45,
+      loader: (descriptor) => e.fonts.load(descriptor),
+    });
+  }
+  return op2Queue;
 }
 
 const registered = new Set<string>();
@@ -161,17 +178,19 @@ export function op2RegisterFont(id: string): Op2ElegantFont | undefined {
   return f;
 }
 
-/** Registers and loads face `id`; resolves true once it is ready (false when it cannot load). */
-export function op2EnsureFont(id: string): Promise<boolean> {
+/** Registers and loads face `id` through a paced queue; resolves true once ready (evicts failures so retries recover). */
+export function op2EnsureFont(id: string, opts?: FontLoadCallOptions): Promise<boolean> {
   const hit = loading.get(id);
   if (hit) return hit;
   const f = op2RegisterFont(id);
   const e = env();
   if (!f || !e) return Promise.resolve(false);
-  const p = e.fonts.load(f.load).then(
-    () => true,
-    () => false
-  );
+  const p = getOp2Queue(e)
+    .loadOne(f.load, opts)
+    .then((ok) => {
+      if (!ok) loading.delete(id);
+      return ok;
+    });
   loading.set(id, p);
   return p;
 }

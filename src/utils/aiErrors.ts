@@ -137,6 +137,50 @@ export function isPermanentAiError(err: unknown): boolean {
   return code === 'no_key' || code === 'bad_key' || code === 'billing' || code === 'permission' || code === 'blocked' || code === 'too_large';
 }
 
+/** True when the Gemini account returned 402 / prepayment credits depleted. */
+export function isBillingAiError(err: unknown): boolean {
+  return humanizeAiError(err).code === 'billing';
+}
+
+/**
+ * Process-wide cooldown after a Gemini 402 (depleted prepayment credits) error so chunked
+ * alignment, retries, and fallback passes stop hammering the API with doomed requests.
+ * Clears automatically as soon as the configured API key changes or the cooldown expires.
+ */
+export class GeminiBillingGuard {
+  private pausedUntil = 0;
+  private pausedKey = '';
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly readKey: () => string = () => '',
+    private readonly cooldownMs = 5 * 60_000
+  ) {}
+
+  isPaused(): boolean {
+    const key = this.readKey();
+    if (this.pausedKey && key !== this.pausedKey) {
+      this.pausedUntil = 0;
+      this.pausedKey = '';
+      return false;
+    }
+    return this.now() < this.pausedUntil;
+  }
+
+  /** Notes a billing-depleted error; returns true only on the transition into cooldown. */
+  noteError(err: unknown): boolean {
+    if (!isBillingAiError(err)) return false;
+    const wasPaused = this.isPaused();
+    this.pausedUntil = this.now() + this.cooldownMs;
+    this.pausedKey = this.readKey();
+    return !wasPaused;
+  }
+
+  createPausedError(): Error & { status: number; code: 'billing' } {
+    const h = humanizeAiError(Object.assign(new Error('402 Your prepayment credits are depleted.'), { status: 402 }));
+    return Object.assign(new Error(h.message), { status: 402, code: 'billing' as const });
+  }
+}
+
 /**
  * Provider "skipped" reasons that only mean "no key for this optional model": they are not
  * failures and are never shown to the user.

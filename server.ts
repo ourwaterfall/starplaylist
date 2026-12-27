@@ -33,10 +33,22 @@ import {
   type StreamedLyricLine,
 } from './src/utils/songSearch.ts';
 import { serverAudioMime } from './src/utils/uploadMedia.ts';
-import { humanizeAiError } from './src/utils/aiErrors.ts';
+import { GeminiBillingGuard, humanizeAiError, isBillingAiError, isPermanentAiError } from './src/utils/aiErrors.ts';
 import { parseModelJson } from './src/utils/modelJson.ts';
 import { disableInteractionsSdkRetries } from './src/server/sdkRetries.ts';
-import { buildModelChain, generationConfigFor, isLastResortModel, LYRICS_FALLBACK_MODEL, LYRICS_LAST_RESORT_MODEL, usualModels, withModelFallback } from './src/utils/modelFallback.ts';
+import {
+  buildModelChain,
+  generationConfigFor,
+  isLastResortModel,
+  LYRICS_FALLBACK_MODEL,
+  LYRICS_LAST_RESORT_MODEL,
+  prioritizeAvailableModels,
+  usualModels,
+  withModelFallback,
+  wordSyncAttemptTimeoutMs,
+  wordSyncThinkingLevel,
+} from './src/utils/modelFallback.ts';
+import { ModelCooldownTracker } from './src/utils/realtimeSync.ts';
 import {
   finishReasonOf,
   isRateLimitReason,
@@ -443,10 +455,24 @@ const LYRICS_ALIGNMENT_SCHEMA = {
   required: ['title', 'artist', 'genre', 'language', 'mood', 'bpm', 'isIdentified', 'lines'],
 } as const;
 
+const geminiBillingGuard = new GeminiBillingGuard(
+  () => Date.now(),
+  () => process.env.GEMINI_API_KEY || ''
+);
+
 /** Sends a readable AI failure (with Retry-After for a rate limit). */
 function sendAiError(res: express.Response, err: unknown, label: string): void {
   const h = humanizeAiError(err);
-  console.warn(`${label}: ${h.code} (${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)})`);
+  if (h.code === 'billing') {
+    const first = geminiBillingGuard.noteError(err);
+    if (first) {
+      console.info(`${label}: Gemini prepayment credits depleted — pausing Gemini calls for 5m until credits or API key are updated.`);
+    }
+  } else if (h.code === 'rate_limit' || h.code === 'no_key') {
+    console.info(`${label}: ${h.code} (${h.message})`);
+  } else {
+    console.warn(`${label}: ${h.code} (${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)})`);
+  }
   if (res.headersSent) return;
   if (h.retryAfterSec) res.setHeader('Retry-After', String(h.retryAfterSec));
   res.status(h.status).json({ error: h.message, code: h.code, retryable: h.retryable, ...(h.retryAfterSec ? { retryAfterSec: h.retryAfterSec } : {}) });
@@ -847,25 +873,42 @@ async function geminiWordSync(params: {
   const plans = wav && quality === 'precise' ? planAudioChunks(durationSec, params.chunkSec ?? 60, params.overlapSec ?? 6) : [{ index: 0, startSec: 0, endSec: durationSec }];
   const chunked = plans.length > 1;
 
-  const runChunk = async (plan: ChunkPlan): Promise<IndexedWordTime[]> => {
+  const runChunk = async (plan: ChunkPlan, outerSignal?: AbortSignal): Promise<IndexedWordTime[]> => {
     const data = chunked
       ? Buffer.from(sliceWav(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength), plan.startSec, plan.endSec)).toString('base64')
       : audio.toString('base64');
-    const interaction = await retryWithFallback(HELIUM_MODELS, 'Word sync', (model) =>
-      withSamplingFallback(quality === 'precise' ? 'high' : 'low', (generation_config) =>
-        ai.interactions.create({
-          model,
-          system_instruction:
-            'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema, with millisecond word timings measured from the start of the given audio.',
-          input: [
-            { type: 'audio', data, mime_type: chunked ? 'audio/wav' : mimeType },
-            { type: 'text', text: buildWordSyncPrompt({ numbered, chunk: plan, totalSec: durationSec, isChunked: chunked }) },
-          ],
-          generation_config: generationConfigFor(model, generation_config),
-          response_format: { type: 'text', mime_type: 'application/json', schema: WORD_SYNC_SCHEMA },
-          store: false,
-        })
-      )
+    const orderedModels = prioritizeAvailableModels(HELIUM_MODELS, (m) => wordSyncCooldown.isCoolingDown(m));
+    const interaction = await retryWithFallback(
+      orderedModels,
+      'Word sync',
+      (model) => {
+        const timeoutMs = wordSyncAttemptTimeoutMs(model, 'chunk');
+        const attemptSignal = outerSignal
+          ? AbortSignal.any([outerSignal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs);
+        const thinking = wordSyncThinkingLevel(model, 'chunk');
+        return withSamplingFallback(thinking, (generation_config) =>
+          ai.interactions.create(
+            {
+              model,
+              system_instruction:
+                'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema, with millisecond word timings measured from the start of the given audio.',
+              input: [
+                { type: 'audio', data, mime_type: chunked ? 'audio/wav' : mimeType },
+                { type: 'text', text: buildWordSyncPrompt({ numbered, chunk: plan, totalSec: durationSec, isChunked: chunked }) },
+              ],
+              generation_config: generationConfigFor(model, generation_config),
+              response_format: { type: 'text', mime_type: 'application/json', schema: WORD_SYNC_SCHEMA },
+              store: false,
+            },
+            { signal: attemptSignal, timeout: timeoutMs }
+          )
+        );
+      },
+      {
+        signal: outerSignal,
+        onUnavailable: (model) => wordSyncCooldown.markFailure(model, Date.now(), 60_000),
+      }
     );
     const text = interaction.output_text;
     if (!text) return [];
@@ -877,21 +920,38 @@ async function geminiWordSync(params: {
     }
   };
 
+  if (geminiBillingGuard.isPaused()) {
+    throw geminiBillingGuard.createPausedError();
+  }
+
   // Three chunks in flight cuts fine-timing latency dramatically while staying gentle on rate limits.
   const results: Array<{ plan: ChunkPlan; words: IndexedWordTime[] }> = [];
   let done = 0;
   for (let k = 0; k < plans.length; k += 3) {
     const batch = plans.slice(k, k + 3);
+    let fatalErr: unknown = null;
     const out = await Promise.all(
       batch.map(async (plan) => {
+        const chunkCtrl = new AbortController();
+        const chunkTimer = setTimeout(() => chunkCtrl.abort(new Error('Word sync chunk budget exceeded')), 38_000);
         try {
-          return { plan, words: await runTimed(runChunk(plan), 22000, [] as IndexedWordTime[]) };
+          return { plan, words: await runChunk(plan, chunkCtrl.signal) };
         } catch (err) {
-          console.warn(`Word sync chunk ${plan.index} failed:`, err instanceof Error ? err.message : String(err));
+          if (isPermanentAiError(err)) {
+            geminiBillingGuard.noteError(err);
+            if (!fatalErr) fatalErr = err;
+            return { plan, words: [] as IndexedWordTime[] };
+          }
+          if (!chunkCtrl.signal.aborted) {
+            console.warn(`Word sync chunk ${plan.index} failed:`, err instanceof Error ? err.message : String(err));
+          }
           return { plan, words: [] as IndexedWordTime[] };
+        } finally {
+          clearTimeout(chunkTimer);
         }
       })
     );
+    if (fatalErr) throw fatalErr;
     results.push(...out);
     done += batch.length;
     const partialTimes = stitchIndexedChunks(results, tokens.length, durationSec);
@@ -932,17 +992,27 @@ async function geminiWordSync(params: {
     const retry: Array<{ plan: ChunkPlan; words: IndexedWordTime[] }> = [];
     for (let k = 0; k < retryPlans.length; k += 3) {
       const batch = retryPlans.slice(k, k + 3);
+      let fatalRetryErr: unknown = null;
       retry.push(
         ...(await Promise.all(
           batch.map(async (plan) => {
+            const retryCtrl = new AbortController();
+            const retryTimer = setTimeout(() => retryCtrl.abort(new Error('Word sync retry chunk budget exceeded')), 34_000);
             try {
-              return { plan, words: await runTimed(runChunk(plan), 22000, [] as IndexedWordTime[]) };
-            } catch {
+              return { plan, words: await runChunk(plan, retryCtrl.signal) };
+            } catch (err) {
+              if (isPermanentAiError(err)) {
+                geminiBillingGuard.noteError(err);
+                if (!fatalRetryErr) fatalRetryErr = err;
+              }
               return { plan, words: [] as IndexedWordTime[] };
+            } finally {
+              clearTimeout(retryTimer);
             }
           })
         ))
       );
+      if (fatalRetryErr) throw fatalRetryErr;
     }
     const retryTimes = stitchIndexedChunks(retry, tokens.length, durationSec);
     const retryFound = retryTimes.filter(Boolean).length;
@@ -962,7 +1032,9 @@ async function geminiWordSync(params: {
       outLines = r.lines;
       refinedLines = r.refinedLines;
     } catch (err) {
-      console.warn('Close-up line pass skipped:', err instanceof Error ? err.message : String(err));
+      if (!isBillingAiError(err)) {
+        console.warn('Close-up line pass skipped:', err instanceof Error ? err.message : String(err));
+      }
     }
   }
   return {
@@ -996,7 +1068,7 @@ async function geminiLineWindowPass(params: {
     .slice(0, params.maxLines ?? 80);
   const answers = new Map<number, Array<{ start: number; end: number } | null>>();
   const deadline = Date.now() + (params.budgetMs ?? 45_000);
-  const runOne = async (win: (typeof windows)[number]) => {
+  const runOne = async (win: (typeof windows)[number], outerSignal?: AbortSignal) => {
     const line = lines[win.line];
     const numbered = line.words.map((w, k) => `${k}: ${w.text}`).join('\n');
     const data = Buffer.from(sliceWav(bytes, win.startSec, win.endSec)).toString('base64');
@@ -1009,20 +1081,37 @@ async function geminiLineWindowPass(params: {
       '',
       numbered,
     ].join('\n');
-    const interaction = await retryWithFallback(HELIUM_MODELS, 'Close-up word sync', (model) =>
-      withSamplingFallback('high', (generation_config) =>
-        ai.interactions.create({
-          model,
-          system_instruction: 'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema.',
-          input: [
-            { type: 'audio', data, mime_type: 'audio/wav' },
-            { type: 'text', text: prompt },
-          ],
-          generation_config: generationConfigFor(model, generation_config),
-          response_format: { type: 'text', mime_type: 'application/json', schema: LINE_WINDOW_SCHEMA },
-          store: false,
-        })
-      )
+    const orderedModels = prioritizeAvailableModels(HELIUM_MODELS, (m) => wordSyncCooldown.isCoolingDown(m));
+    const interaction = await retryWithFallback(
+      orderedModels,
+      'Close-up word sync',
+      (model) => {
+        const timeoutMs = wordSyncAttemptTimeoutMs(model, 'closeup');
+        const attemptSignal = outerSignal
+          ? AbortSignal.any([outerSignal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs);
+        const thinking = wordSyncThinkingLevel(model, 'closeup');
+        return withSamplingFallback(thinking, (generation_config) =>
+          ai.interactions.create(
+            {
+              model,
+              system_instruction: 'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema.',
+              input: [
+                { type: 'audio', data, mime_type: 'audio/wav' },
+                { type: 'text', text: prompt },
+              ],
+              generation_config: generationConfigFor(model, generation_config),
+              response_format: { type: 'text', mime_type: 'application/json', schema: LINE_WINDOW_SCHEMA },
+              store: false,
+            },
+            { signal: attemptSignal, timeout: timeoutMs }
+          )
+        );
+      },
+      {
+        signal: outerSignal,
+        onUnavailable: (model) => wordSyncCooldown.markFailure(model, Date.now(), 60_000),
+      }
     );
     const text = interaction.output_text;
     if (!text) return;
@@ -1035,32 +1124,61 @@ async function geminiLineWindowPass(params: {
     const ok = validateWindowAnswer(parsed, line.words.length, win, line);
     if (ok) answers.set(win.line, ok);
   };
+  let stopPermanent = false;
   for (let k = 0; k < windows.length; k += 4) {
-    if (Date.now() > deadline) break;
+    if (stopPermanent || Date.now() > deadline || geminiBillingGuard.isPaused()) break;
     await Promise.all(
-      windows.slice(k, k + 4).map((w) =>
-        runTimed(runOne(w).catch(() => undefined), 18_000, undefined)
-      )
+      windows.slice(k, k + 4).map(async (w) => {
+        const winCtrl = new AbortController();
+        const winTimer = setTimeout(() => winCtrl.abort(new Error('Close-up window budget exceeded')), 24_000);
+        try {
+          await runOne(w, winCtrl.signal);
+        } catch (err) {
+          if (isPermanentAiError(err)) {
+            geminiBillingGuard.noteError(err);
+            stopPermanent = true;
+          }
+        } finally {
+          clearTimeout(winTimer);
+        }
+      })
     );
   }
   return { ...mergeWindowTimes(lines, answers), answeredLines: Array.from(answers.keys()).sort((a, b) => a - b) };
 }
 
+const wordSyncCooldown = new ModelCooldownTracker();
+
 /**
  * Try each model in the chain; fail fast to the next model on error, retrying only the last usual
  * model once. Gemini 3.8 Flash (the last resort) runs once, only after those retries are used up.
  */
-async function retryWithFallback<T>(chain: string[], label: string, make: (model: string) => Promise<T>): Promise<T> {
+async function retryWithFallback<T>(
+  chain: string[],
+  label: string,
+  make: (model: string) => Promise<T>,
+  opts?: { signal?: AbortSignal; onUnavailable?: (model: string, err: unknown) => void }
+): Promise<T> {
+  if (geminiBillingGuard.isPaused()) {
+    throw geminiBillingGuard.createPausedError();
+  }
   const usual = usualModels(chain);
-  return withModelFallback(
-    chain,
-    (model) => {
-      if (isLastResortModel(model)) return make(model);
-      const isLast = model === usual[usual.length - 1];
-      return runWithRetry(() => make(model), isLast ? 2 : 1);
-    },
-    label
-  );
+  try {
+    return await withModelFallback(
+      chain,
+      (model) => {
+        if (isLastResortModel(model)) return make(model);
+        const isLast = model === usual[usual.length - 1];
+        return runWithRetry(() => make(model), isLast ? 2 : 1);
+      },
+      label,
+      (msg) => console.log(msg),
+      opts
+    );
+  } catch (err) {
+    geminiBillingGuard.noteError(err);
+    throw err;
+  }
 }
 
 async function runWithRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
@@ -1262,7 +1380,9 @@ async function finishWithLrclibAndWordSync(params: {
       });
       if (synced) result = { ...data, lines: synced.lines, syncMeta: { ...(data.syncMeta as object), wordSync: synced.syncMeta } };
     } catch (err) {
-      console.warn('Word-sync pass skipped:', err instanceof Error ? err.message : String(err));
+      if (!isBillingAiError(err)) {
+        console.warn('Word-sync pass skipped:', err instanceof Error ? err.message : String(err));
+      }
     }
   }
   const lrclib = await lrclibPromise;
@@ -3941,6 +4061,9 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
     try {
       result = await geminiWordSync({ audio: file.buffer, mimeType, lines: knownLines, durationSec, quality });
     } catch (err) {
+      // Permanent errors (depleted prepayment credits, bad/missing key, permission) will fail the
+      // line-level Gemini fallback identically — stop immediately instead of firing another doomed call.
+      if (isPermanentAiError(err)) throw err;
       console.warn('Indexed word sync failed, using line-level pass:', err instanceof Error ? err.message : String(err));
     }
 
@@ -4492,7 +4615,9 @@ app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
         const synced = await geminiWordSync({ audio: file.buffer, mimeType, lines: editedLines, durationSec, quality: 'precise' });
         if (synced) result = { ...(result as object), lines: synced.lines, syncMeta: { wordSync: synced.syncMeta } };
       } catch (err) {
-        console.warn('AI Resync word pass skipped:', err instanceof Error ? err.message : String(err));
+        if (!isBillingAiError(err)) {
+          console.warn('AI Resync word pass skipped:', err instanceof Error ? err.message : String(err));
+        }
       }
     }
     const speed = Number(edited.playbackSpeed);

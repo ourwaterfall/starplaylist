@@ -9,6 +9,7 @@ import { loadSttStatus, noteSourceLimit } from './sttStatus';
 import { sttWindowWav } from './sttAudio';
 import { providerAuthHeaders } from './providerClient';
 import { geminiTranscriptionAllowed, type SongProviderPrefs } from './songProviders';
+import { guardedFetch } from './rateGuard';
 
 export async function heardWordsForPaste(p: {
   audioBuffer: AudioBuffer;
@@ -18,7 +19,7 @@ export async function heardWordsForPaste(p: {
   artist?: string;
   signal: AbortSignal;
 }): Promise<Array<{ text: string; start: number; end: number }>> {
-  const fetchFn = (u: RequestInfo | URL, i?: RequestInit) => fetch(u, i);
+  const fetchFn = (u: RequestInfo | URL, i?: RequestInit) => guardedFetch(u, i);
   const snap = await Promise.race([loadSttStatus(), new Promise<null>((r) => setTimeout(() => r(null), 5000))]).catch(() => null);
   const providers = buildBrowserProviders({ fetchFn, workerUrl: browserWorkerUrl(), groqAvailable: false, authHeaders: () => providerAuthHeaders(), local: null });
   const adapters = buildEnsembleAdapters({

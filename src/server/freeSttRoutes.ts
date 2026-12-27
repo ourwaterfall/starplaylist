@@ -230,6 +230,11 @@ export function createFreeSttRouter(deps: FreeSttDeps): express.Router {
     } catch (err) {
       const status = (err as { status?: number } | null)?.status;
       const msg = err instanceof Error ? err.message : String(err);
+      const billing = status === 402 || /\b402\b|PAYMENT_REQUIRED|prepayment credits|credits? (?:are )?(?:depleted|exhausted)|insufficient credits?/i.test(msg);
+      if (billing) {
+        res.status(402).json({ error: 'Your Gemini API prepayment credits are depleted. Add billing funds or select a funded API key in AI Studio > Settings > Secrets.', code: 'billing' });
+        return;
+      }
       const limited = status === 429 || /429|quota|limit|RESOURCE_EXHAUSTED/i.test(msg);
       res.status(limited ? 429 : 502).set(limited ? { 'Retry-After': '120' } : {}).json({ error: msg.slice(0, 200), code: limited ? 'rate_limit' : 'ai_error' });
     }

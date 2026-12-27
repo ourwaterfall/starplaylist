@@ -26,6 +26,7 @@ import { cloudflareAdapter } from './sttAdapters';
 import { browserWorkerUrl, directWorkerUrl } from './sttClient';
 import { workerFetch } from './sttLadder';
 import { buildWhisperPrompt, type ModelTranscript } from './transcriptionModels';
+import { guardedFetch } from './rateGuard';
 
 export interface FocusAudio {
   wav: Blob;
@@ -77,7 +78,7 @@ export async function gatherFreeAcousticCandidates(p: {
   if (!p.focus || !p.focus.samples.length) return [];
   const url = p.workerUrl ?? browserWorkerUrl();
   if (!url) return [];
-  const fetchFn = workerFetch(p.fetchFn ?? ((u, i) => fetch(u, i)), directWorkerUrl());
+  const fetchFn = workerFetch(p.fetchFn ?? ((u, i) => guardedFetch(u, i)), directWorkerUrl());
   const dur = Math.max(0.5, p.durationSec);
   const windows = planSttWindows(dur, 30, 2.5);
   // Keep free browser gather snappy: cap very long tracks at 8 windows (~3.5 min)
@@ -155,7 +156,7 @@ async function postImprove(form: FormData, label: string, signal?: AbortSignal, 
   if (!form.has('noGemini') && !form.has('geminiTranscribe1')) appendTranscriptionFlags(form);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const resp = await fetch('/api/improve-sync', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal });
+      const resp = await guardedFetch('/api/improve-sync', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal });
       const ct = (resp.headers.get('content-type') || '').toLowerCase();
       if (ct.includes('text/html')) throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
       const payload = (await resp.json().catch(() => ({}))) as GatherPayload;
