@@ -155,9 +155,12 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
                 // no heard times to tell them apart (made-up even spacing): the version whose lines at
                 // Shazam's position read clearly closer to the heard words, in order (e2e No Idea remix,
                 // 2026-12-27: a remix LRC without the sung "I'm feeling like I did too much" lines)
-                const sec = (x: typeof pin) => (x && heardText ? heardCoverage(heardText, x.lines.map((l) => l.text).join('\n')) : 0);
+                // (only for heard words: the song agent's own lines are its idea of the lyrics, not what was heard)
+                const sec = (x: typeof pin) => (x && heardText && !p.wordsAreOfficial ? heardCoverage(heardText, x.lines.map((l) => l.text).join('\n')) : 0);
                 const tie = pin && pin.how === 'shazam-lrc' && Math.abs(other.heardTimed - pin.heardTimed) <= 1;
-                if (!pin || pin.how !== 'shazam-lrc' || other.heardTimed > pin.heardTimed + 1 || (tie && sec(other) > sec(pin) + 0.1)) {
+                // (a version whose skeleton found the heard times unusable has 0 timed: more "timed" words on another
+                // version then only means its LRC sits closer to the same made-up times, e2e Gemini mock)
+                if (!pin || pin.how !== 'shazam-lrc' || (pin.heardTimed > 0 && other.heardTimed > pin.heardTimed + 1) || (tie && sec(other) > sec(pin) + 0.1)) {
                   pin = other;
                   reference = alt;
                 }
