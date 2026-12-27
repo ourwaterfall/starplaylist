@@ -297,6 +297,9 @@ export interface RawLyricLineInput {
   text?: string;
   section?: string;
   locked?: boolean;
+  heard?: boolean;
+  translation?: string;
+  translationLang?: string;
   start?: number | string;
   end?: number | string;
   startSec?: number | string;
@@ -330,6 +333,9 @@ export function normalizeLyricLines(
         text: String(line?.text ?? '').trim().slice(0, MAX_LINE_TEXT_LENGTH),
         section: line?.section ? String(line.section).trim().slice(0, 48) : undefined,
         locked: line?.locked === true,
+        heard: line?.heard === true,
+        translation: typeof line?.translation === 'string' && line.translation.trim() ? String(line.translation).trim().slice(0, MAX_LINE_TEXT_LENGTH) : undefined,
+        translationLang: typeof line?.translationLang === 'string' && /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(line.translationLang) ? String(line.translationLang) : undefined,
         start,
         end,
         words: rawWords,
@@ -364,6 +370,8 @@ export function normalizeLyricLines(
       text: line.text,
       ...(line.section ? { section: line.section } : {}),
       ...(line.locked ? { locked: true } : {}),
+      ...(line.heard ? { heard: true } : {}),
+      ...(line.translation && line.translationLang ? { translation: line.translation, translationLang: line.translationLang } : {}),
       start,
       end,
       words: normalizeWordTimings(line.text, start, end, line.words),

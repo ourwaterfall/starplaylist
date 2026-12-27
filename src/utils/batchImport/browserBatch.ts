@@ -9,6 +9,7 @@
  * (computers) decode at a time even when 3 songs are being worked on; the rest of each song's work
  * (song search, transcription, sync, all network) runs fully side by side.
  */
+import { applyTranslation, loadTranslateDefault } from '../lyricTranslate';
 import { rateGuard } from '../rateGuard';
 import type { LyricProject, LyricStyleConfig } from '../../types/studio';
 import type { ApiKeyProvider, SongProviderPrefs } from '../songProviders';
@@ -228,6 +229,17 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       if (from) project = copySettings(from, project, live.settingsCopy.groups);
     }
     if (live.styleId) project = applyStyle(project, live.styleId);
+    // "Translate new songs to …" (batch-wide default, off unless turned on): never blocks the save
+    const tr = loadTranslateDefault();
+    if (tr.on && project.lyrics.length) {
+      ctx.report({ stage: 'Translating the lyrics…' });
+      try {
+        project = (await withTimeout(applyTranslation(project, tr), 25_000, 'Translating')).project;
+      } catch (err) {
+        project = { ...project, style: { ...project.style, lyricsTranslate: tr } };
+        console.warn('Batch translate skipped:', err instanceof Error ? err.message : String(err));
+      }
+    }
     // the project is in the list at once; a device store that never answers can't hold the slot
     await withTimeout(h.saveProject(project, res.mediaBlob), 90_000, 'Saving the project');
     return {
@@ -239,7 +251,7 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       durationSec: project.durationSec,
       ...(res.quality ? { quality: { level: res.quality.level, note: res.quality.note, ...(res.quality.tried?.length ? { tried: res.quality.tried } : {}) } } : {}),
       ...(project.transcribedBy ? { provider: project.transcribedBy } : {}),
-      ...(res.song ? { song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, ...(res.song.lyricsSource ? { lyricsSource: res.song.lyricsSource } : {}), ...(res.song.pinned ? { pinned: res.song.pinned } : {}), ...(res.song.lyricsSynced ? { lyricsSynced: true } : {}), ...(res.song.note ? { note: res.song.note } : {}), ...(res.song.alternatives?.length ? { alternatives: res.song.alternatives } : {}) } } : {}),
+      ...(res.song ? { song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, ...(res.song.lyricsSource ? { lyricsSource: res.song.lyricsSource } : {}), ...(res.song.pinned ? { pinned: res.song.pinned } : {}), ...(res.song.lyricsSynced ? { lyricsSynced: true } : {}), ...(res.song.note ? { note: res.song.note } : {}), ...(res.song.alternatives?.length ? { alternatives: res.song.alternatives } : {}), ...(res.song.section ? { section: res.song.section } : {}), ...(res.song.sectionChoices?.length ? { sectionChoices: res.song.sectionChoices } : {}) } } : {}),
       ...(res.review ? { review: { count: res.review.count, note: res.review.note } } : {}),
     };
   } catch (err) {

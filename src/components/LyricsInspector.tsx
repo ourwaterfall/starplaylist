@@ -22,6 +22,7 @@ import {
   Upload,
   Wand2,
   X,
+  Loader2,
 } from 'lucide-react';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 import type { UserFont } from '../utils/fontStore';
@@ -46,6 +47,7 @@ import type {
   LyricLine,
   LyricProject,
   LyricStyleConfig,
+  LyricsTranslateSettings,
   RiriSettings,
   SavedStylePreset,
   CommunityPreset,
@@ -123,6 +125,7 @@ import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSect
 import { creatorHandle } from '../utils/watermarkCreator';
 import { QualityBadge, SttTriedList } from './QualityBadge';
 import { loadAutoReview, pinStatusLine } from '../utils/pinStage';
+import { TRANSLATE_LANGUAGES, translateSettingsOf } from '../utils/lyricTranslate';
 
 const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
 
@@ -295,6 +298,8 @@ interface LyricsInspectorProps {
   /** Stretch (factor > 1) or squeeze every time around the first line: fixes drift across the song. */
   onStretchAll?: (factor: number) => void;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
+  /** "Translate lyrics": saves the setting and fetches missing translations; resolves to a short note. */
+  onTranslateLyrics?: (cfg: LyricsTranslateSettings) => Promise<string>;
   /** Switch video style: saves this style's settings, loads the target style's own settings. */
   onSwitchStyle: (id: LyricAnimationStyle) => void;
   /** Reset the active style to its own defaults (other styles untouched). */
@@ -382,6 +387,52 @@ interface LyricsInspectorProps {
  * tell whether the song finder / pin ran): "Song: X – Artist (94%) · Lyrics: LRCLIB synced · Pinned ✓ ·
  * Auto-review: N fixes", or why it did not pin.
  */
+/**
+ * "Translate lyrics" (2026-12-27): the official lyrics stay in their own language; this shows them
+ * translated (or both) on the same timing. Off by default; the user picks the language.
+ */
+const TranslateLyricsRow: React.FC<{ style: LyricStyleConfig | undefined; onTranslate: (cfg: LyricsTranslateSettings) => Promise<string> }> = ({ style, onTranslate }) => {
+  const cfg = translateSettingsOf(style);
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState('');
+  const run = async (next: LyricsTranslateSettings) => {
+    setBusy(true);
+    setNote('');
+    try {
+      setNote(await onTranslate(next));
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const sel = 'h-8 px-1.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]';
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[11px]" data-testid="translate-lyrics">
+      <label className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+        <input type="checkbox" checked={cfg.on} disabled={busy} onChange={(e) => void run({ ...cfg, on: e.target.checked })} data-testid="translate-toggle" />
+        Translate lyrics
+      </label>
+      <select aria-label="Translate to" className={sel} value={cfg.to} disabled={busy} onChange={(e) => void run({ ...cfg, to: e.target.value })} data-testid="translate-to">
+        {TRANSLATE_LANGUAGES.map((l) => (
+          <option key={l.code} value={l.code}>
+            {l.name}
+          </option>
+        ))}
+      </select>
+      {cfg.on && (
+        <select aria-label="Show" className={sel} value={cfg.show} disabled={busy} onChange={(e) => void run({ ...cfg, show: e.target.value as LyricsTranslateSettings['show'] })} data-testid="translate-show">
+          <option value="translated">Show translation</option>
+          <option value="original">Show original</option>
+          <option value="both">Show both</option>
+        </select>
+      )}
+      {busy && <Loader2 className="w-3 h-3 animate-spin" />}
+      {note && <span className="w-full text-[var(--text-muted)]">{note}</span>}
+    </div>
+  );
+};
+
 const PinStatusLine: React.FC<{ projectId: string }> = ({ projectId }) => {
   const saved = React.useMemo(() => loadAutoReview(projectId), [projectId]);
   if (!saved) return null;
@@ -414,6 +465,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onShiftAll,
   onStretchAll,
   onUpdateStyle,
+  onTranslateLyrics,
   onSwitchStyle,
   onResetStyle,
   backgroundPhotos,
@@ -1021,6 +1073,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
         {activeTab === 'lyrics' && (
           <div className="p-3 space-y-3">
             <PinStatusLine projectId={project.id} />
+            {onTranslateLyrics && <TranslateLyricsRow style={project.style} onTranslate={onTranslateLyrics} />}
             {/* Quick toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <div className="flex items-center gap-1">
@@ -1338,6 +1391,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           <span className={`truncate text-[11px] font-semibold uppercase tracking-[0.08em] px-1.5 rounded-full ${isBig ? 'text-[var(--accent)] bg-[var(--accent-soft)]' : 'text-[var(--text-muted)] bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)]'}`}>
                             {isBig ? 'Big' : 'Verse'}
                           </span>
+                          {line.heard && (
+                            <span className="shrink-0 text-[10px] lowercase px-1.5 rounded-full text-[var(--text-muted)] border border-[var(--border-subtle)]" title="Heard in the audio but not in the official lyrics (spoken words, an ad-lib). Delete the line if you don't want it." data-testid="line-heard-tag">
+                              heard
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
                           {onToggleLineLock && (
@@ -1394,12 +1452,19 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           onUpdateLine(line.id, {
                             text: nextText,
                             words: distributeWordsProportionally(nextText, line.start, line.end),
+                            // an edited line's old translation no longer fits it (re-toggle Translate to refresh)
+                            ...(line.translation ? { translation: '', translationLang: '' } : {}),
                           });
                         }}
                         onBlur={onCommitHistory}
                         className="w-full resize-none bg-transparent text-[13px] leading-snug text-[var(--text-primary)] focus:outline-none placeholder:text-[var(--text-muted)]"
                         placeholder="Type lyric line…"
                       />
+                      {line.translation && project.style?.lyricsTranslate?.on && line.translationLang === project.style.lyricsTranslate.to && line.translation !== line.text && (
+                        <div className="text-[11px] leading-snug text-[var(--text-muted)] italic" data-testid="line-translation">
+                          {line.translation}
+                        </div>
+                      )}
 
                       {isSelected && (
                         <div

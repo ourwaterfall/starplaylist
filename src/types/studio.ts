@@ -179,6 +179,23 @@ export interface LyricLine {
   words: LyricWord[];
   /** Checked by the user: AI Resync keeps its words and timing exactly. */
   locked?: boolean;
+  /**
+   * Heard in the audio but not in the song's official lyrics (a spoken intro, an ad-lib, a voice-over
+   * in an edit): added from the transcription and tagged "heard" in the editor so it can be deleted.
+   */
+  heard?: boolean;
+  /** "Translate lyrics": this line in `translationLang` (display only; `text` stays the original). */
+  translation?: string;
+  translationLang?: string;
+}
+
+/** "Translate lyrics" (per project; carried across style switches). */
+export interface LyricsTranslateSettings {
+  on: boolean;
+  /** Target language (ISO 639-1, e.g. "en"). */
+  to: string;
+  /** What the video shows. */
+  show: 'original' | 'translated' | 'both';
 }
 
 /**
@@ -559,6 +576,8 @@ export interface LyricStyleConfig {
   fractalWarpScreenSpace?: boolean;
   /** riri v1 settings (nested on purpose, see RiriSettings). Missing fields use the defaults. */
   riri?: Partial<RiriSettings>;
+  /** "Translate lyrics" (a project setting kept in the style map, one nested key; see lyricTranslate.ts). */
+  lyricsTranslate?: LyricsTranslateSettings;
   /** riri v3 settings (nested in ONE field for the Firestore 80-key cap; see riri3Style.ts). */
   riri3?: Partial<Riri3Settings>;
   /** vibey v1 settings (nested in ONE field for the Firestore 80-key cap; see vibeyV1Style.ts). */

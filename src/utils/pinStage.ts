@@ -12,6 +12,27 @@ import { artistForPart, dropUnsupportedLines, mashupParts, pinMashup } from './m
 import type { VocalAnalysis } from './audioRefine';
 import { heardCoverage } from './lyricsSources';
 import { lrcTimingAgreement, sameVersionTitle } from './lrcAgreement';
+import { formatSection, heardWordsWithLineStarts, rankSections } from './sectionPlacement';
+import { heardExtraLines } from './heardExtras';
+
+/** Heard words with the model's confidence when it gave one. */
+function wordsWithConfidence(lines: unknown): Array<TimedWordIn & { confidence?: number }> {
+  const out: Array<TimedWordIn & { confidence?: number }> = [];
+  for (const l of Array.isArray(lines) ? lines : []) {
+    const ws = Array.isArray((l as { words?: unknown })?.words) ? ((l as { words: Array<Record<string, unknown>> }).words) : [];
+    if (ws.length) {
+      for (const w of ws) {
+        const text = String(w?.text ?? w?.word ?? '').trim();
+        const start = Number(w?.start);
+        if (!text || !Number.isFinite(start)) continue;
+        const end = Number(w?.end);
+        const c = Number(w?.confidence ?? w?.probability);
+        out.push({ text, start, end: Number.isFinite(end) ? end : start + 0.25, ...(Number.isFinite(c) ? { confidence: c } : {}) });
+      }
+    } else out.push(...heardWordsOf([l]));
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
 import type { LyricLine } from '../types/studio';
 
 export interface PinStageInput {
@@ -31,6 +52,8 @@ export interface PinStageInput {
   shazamSamples?: unknown[];
   shazam?: { title: string; artist: string; songSecAtClipStart?: number; speed?: number } | null;
   pipelineSong?: { title: string; artist: string; confidence: number } | null;
+  /** "Wrong section?": the user's pick of where the clip sits in the song (skips the placement). */
+  forceSection?: { songSecAtClipStart: number; speed: number } | null;
   /** The pipeline's lines already are the verified official words (re-pinning is skipped). */
   wordsAreOfficial?: boolean;
   /** The official lyrics the pipeline verified (for the review), when any. */
@@ -57,6 +80,33 @@ export interface SongInfo {
   /** Why the official lyrics were NOT pinned (when they were not). */
   note?: string;
   alternatives?: Array<{ title: string; artist: string; confidence: number }>;
+  /** Where in the song the clip sits (the section the lyrics were taken from), when known. */
+  section?: SongSection;
+  /** Other places in the song the clip could be (for the "Wrong section?" picker), best first. */
+  sectionChoices?: SectionChoice[];
+}
+
+/** Another place in the song the clip might sit ("Wrong section?" picker). */
+export interface SectionChoice {
+  songSecAtClipStart: number;
+  speed: number;
+  /** "1:42–2:05" */
+  label: string;
+  /** The first lyric line there. */
+  preview: string;
+}
+
+/** The part of the song the clip's lyrics were taken from (shown on the card: "Section 1:42–2:05"). */
+export interface SongSection {
+  /** Song time at the clip's first sample, s. */
+  songSecAtClipStart: number;
+  /** Clip speed vs the release (1.25 = sped up). */
+  speed: number;
+  /** Song time span the clip covers, s. */
+  fromSec: number;
+  toSec: number;
+  /** What placed it: Shazam's fingerprint, the heard words, or the user's pick. */
+  how: 'shazam' | 'heard' | 'user' | 'estimated';
 }
 
 export interface ReviewInfo {
@@ -91,6 +141,15 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
   let reference: ReferenceLyrics | null = null;
   let songSecAt: number | undefined;
   let songSpeed: number | undefined;
+  let sectionHow: SongSection['how'] = 'shazam';
+  let sectionChoices: SectionChoice[] = [];
+  const placements = new Map<ReferenceLyrics, Placement>();
+  // the words used to find the clip's place: what the speech models really heard. The pipeline's own
+  // lines are official words (the song agent's / Gemini's idea of the lyrics, often another chorus)
+  // when wordsAreOfficial: then only the raw heard lines count, and with none Shazam alone places it
+  const rawCount = heardWordsOf(p.rawHeardLines).length;
+  const heardIsOwnText = Boolean(p.wordsAreOfficial) && rawCount < 3;
+  const placementHeard = heardWordsWithLineStarts(p.wordsAreOfficial && rawCount >= 3 ? p.rawHeardLines : heardWordsOf(p.heardLines).length >= 3 ? p.heardLines : p.rawHeardLines);
   let referenceLines: string[] | null = p.wordsAreOfficial && p.lines.length ? p.lines.map((l) => l.text) : null;
   // why the official lyrics were not pinned (shown on the card / editor, so failures are visible)
   let why = '';
@@ -136,6 +195,15 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
             p.onStage?.('Pinning the official lyrics to the singing…');
             // Shazam's fingerprint placed the clip in THIS song (not a name / lyric-search guess)
             const shazamSure = found.signals.includes('shazam') && Number.isFinite(found.songSecAtClipStart as number);
+            // where in the song the clip sits, per lyric version (each version has its own timeline)
+            // (sectionPlacement.ts: scored on the heard words at their times, not by the first matching line)
+            const posFor = (ref: ReferenceLyrics | null): Placement => {
+              const cached = ref ? placements.get(ref) : undefined;
+              if (cached) return cached;
+              const pl = placeClip({ ref, found, shazamSure, heard: placementHeard, heardIsOwnText, durationSec: p.durationSec, force: p.forceSection || null });
+              if (ref) placements.set(ref, pl);
+              return pl;
+            };
             // (round 3, 2026-12-27) at Shazam's position, a synced version whose line times disagree with the
             // other versions (which agree with each other) may not win on text: NetEase's "Get Low" read closest
             // to the heard words but sat ~3 s off LRCLIB / LyricsPlus / Deezer / Megalobiz (lrcAgreement.ts)
@@ -154,20 +222,20 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
               heardLines: p.heardLines,
               durationSec: p.durationSec,
               ref: reference,
-              songSecAtClipStart: found.songSecAtClipStart ?? null,
-              speed: found.speed ?? null,
+              songSecAtClipStart: posFor(reference).at,
+              speed: posFor(reference).speed,
               analysis: p.analysis,
               heardText,
-              shazamSure,
+              shazamSure: posFor(reference).sure,
             });
             // Shazam-placed skeleton: the synced version whose lines the heard words land on best (a remix's
             // own LRC, not the album version's: e2e Diamonds remix, 2026-12-27, BetterLyrics' album LRC ranked first)
-            if (shazamSure) {
+            if (shazamSure || posFor(reference).sure) {
               for (const alt of refs.all) {
                 if (alt === reference || !alt.entries || outlier(alt)) continue;
                 // the exact version placed: kept
                 if (exact && reference === exact && pin?.how === 'shazam-lrc') break;
-                const other = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText, shazamSure });
+                const other = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: posFor(alt).at, speed: posFor(alt).speed, analysis: p.analysis, heardText, shazamSure: posFor(alt).sure });
                 if (other?.how !== 'shazam-lrc') continue;
                 // no heard times to tell them apart (made-up even spacing): the version whose lines at
                 // Shazam's position read clearly closer to the heard words, in order (e2e No Idea remix,
@@ -184,14 +252,14 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
               }
             }
             if ((!pin || (pin.how !== 'aligned' && pin.how !== 'shazam-lrc')) && p.rawHeardLines && heardWordsOf(p.rawHeardLines).length >= 3) {
-              const raw = pinReferenceLyrics({ heardLines: p.rawHeardLines, durationSec: p.durationSec, ref: reference, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText, shazamSure });
+              const raw = pinReferenceLyrics({ heardLines: p.rawHeardLines, durationSec: p.durationSec, ref: reference, songSecAtClipStart: posFor(reference).at, speed: posFor(reference).speed, analysis: p.analysis, heardText, shazamSure: posFor(reference).sure });
               if (raw && (!pin || raw.how === 'aligned')) pin = raw;
             }
             // the best-matching version had no timestamps: another version's synced lines can still place it
             if (!pin) {
               for (const alt of refs.all) {
                 if (alt === reference || !alt.entries || outlier(alt)) continue;
-                pin = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: found.songSecAtClipStart ?? null, speed: found.speed ?? null, analysis: p.analysis, heardText, shazamSure });
+                pin = pinReferenceLyrics({ heardLines: p.heardLines, durationSec: p.durationSec, ref: alt, songSecAtClipStart: posFor(alt).at, speed: posFor(alt).speed, analysis: p.analysis, heardText, shazamSure: posFor(alt).sure });
                 if (pin) {
                   reference = alt;
                   break;
@@ -207,6 +275,10 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
                 songSecAt = pin.songSecAtClipStart;
                 songSpeed = pin.speed;
               }
+              const pl = posFor(reference);
+              sectionHow = pl.how;
+              sectionChoices = pl.choices;
+              if (pl.note) tried.push(pl.note);
             }
           }
         }
@@ -247,6 +319,7 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
     if (est != null) {
       songSecAt = est;
       songSpeed = 1;
+      sectionHow = 'estimated';
     }
   }
   if (reference?.entries && song && Number.isFinite(songSecAt as number) && lines.length) {
@@ -271,11 +344,26 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
     }
   }
   if (lrcMoved) fixes.unshift({ kind: 'order', at: 0, detail: `${lrcMoved} line${lrcMoved === 1 ? '' : 's'} moved to where the song's synced lyrics put ${lrcMoved === 1 ? 'it' : 'them'}` });
+  // spoken words / ad-libs heard clear of the official lines (confirmed by two transcriptions or a
+  // high model confidence, voice active): their own lines, tagged "heard" (heardExtras.ts)
+  if (song?.pinned && reference && !heardIsOwnText && rv.lines.length) {
+    const officialText = [...(reference.entries || []).map((e) => e.text), ...(reference.plain || [])].join('\n');
+    const extras = heardExtraLines({ lines: rv.lines, officialText, heardA: wordsWithConfidence(p.heardLines), heardB: wordsWithConfidence(p.rawHeardLines), durationSec: p.durationSec, analysis: p.analysis });
+    if (extras.length) {
+      rv.lines = [...(rv.lines as LyricLine[]), ...extras.map((e) => ({ id: p.newId(), text: e.text, start: e.start, end: e.end, words: e.words, heard: true }))].sort((a, b) => a.start - b.start);
+      fixes.push({ kind: 'words', at: extras[0].start, detail: `${extras.length} heard line${extras.length === 1 ? '' : 's'} not in the official lyrics kept (tagged "heard")` });
+    }
+  }
   if (song?.pinned) {
     const changed = before.map((l) => l.text.toLowerCase()).join('\n') !== rv.lines.map((l) => l.text.toLowerCase()).join('\n');
     if (changed) fixes.unshift({ kind: 'words', at: 0, detail: `official lyrics pinned from ${song.lyricsSource}` });
   }
   if (song && !song.pinned) song = { ...song, note: why || 'the official lyrics could not be pinned' };
+  if (song?.pinned && Number.isFinite(songSecAt as number)) {
+    const sec = sectionOf(songSecAt as number, songSpeed || 1, p.durationSec, sectionHow);
+    const others = sectionChoices.filter((c) => Math.abs(c.songSecAtClipStart - sec.songSecAtClipStart) > 2 || Math.abs(c.speed / sec.speed - 1) > 0.04);
+    song = { ...song, section: sec, ...(others.length ? { sectionChoices: others.slice(0, 6) } : {}) };
+  }
   const review = { count: fixes.length, note: describeFixes(fixes), fixes: fixes.slice(0, 40) };
   return {
     lines: rv.lines as LyricLine[],
@@ -286,6 +374,59 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
     tried,
     status: pinStatusLine(song, review, why),
   };
+}
+
+interface Placement {
+  at: number | null;
+  speed: number | null;
+  /** Use the synced lines at this position as the skeleton (Shazam-sure, heard-sure or the user's pick). */
+  sure: boolean;
+  how: SongSection['how'];
+  choices: SectionChoice[];
+  note?: string;
+}
+
+/**
+ * Where the clip sits in one lyric version (2026-12-27, "the wrong song lyrics section even if the
+ * song is identified"): Shazam's position when it has one, unless the heard words clearly sit
+ * elsewhere in this version (another recording's timeline: a sped-up re-upload, a radio edit);
+ * with no Shazam position, the best time-aware placement of the heard words when it is clear.
+ */
+export function placeClip(p: {
+  ref: ReferenceLyrics | null;
+  found: Pick<FoundSong, 'songSecAtClipStart' | 'speed'>;
+  shazamSure: boolean;
+  heard: TimedWordIn[];
+  heardIsOwnText: boolean;
+  durationSec: number;
+  force: { songSecAtClipStart: number; speed: number } | null;
+}): Placement {
+  const shz = p.shazamSure ? { at: p.found.songSecAtClipStart as number, speed: p.found.speed && p.found.speed > 0.5 && p.found.speed < 2 ? p.found.speed : 1 } : null;
+  if (p.force && Number.isFinite(p.force.songSecAtClipStart)) return { at: p.force.songSecAtClipStart, speed: p.force.speed || 1, sure: Boolean(p.ref?.entries), how: 'user', choices: [] };
+  const base: Placement = { at: shz?.at ?? null, speed: shz?.speed ?? null, sure: p.shazamSure, how: 'shazam', choices: [] };
+  if (!p.ref?.entries || p.heardIsOwnText || p.heard.length < 3) return base;
+  const rk = rankSections({ entries: p.ref.entries, heard: p.heard, durationSec: p.durationSec, prior: shz ? { songSecAtClipStart: shz.at, speed: shz.speed } : null });
+  const choices: SectionChoice[] = rk.candidates.map((c) => ({ songSecAtClipStart: c.songSecAtClipStart, speed: c.speed, label: formatSection(c.songSecAtClipStart, c.songSecAtClipStart + p.durationSec * c.speed), preview: c.firstLine }));
+  const b = rk.best;
+  if (shz) {
+    const away = b ? Math.abs(b.songSecAtClipStart - shz.at) > 4 || Math.abs(b.speed / shz.speed - 1) > 0.06 : false;
+    if (b && away && rk.confident && rk.priorScore != null && b.matched >= 6 && b.score >= rk.priorScore + Math.max(3, Math.abs(rk.priorScore) * 0.6)) {
+      return { at: b.songSecAtClipStart, speed: b.speed, sure: true, how: 'heard', choices, note: `section: heard words sit at ${formatSection(b.songSecAtClipStart, b.songSecAtClipStart + p.durationSec * b.speed)} of this version, not at Shazam's position (another recording's timeline)` };
+    }
+    return { ...base, choices };
+  }
+  // no Shazam position: the heard-word alignment (pinReferenceLyrics) places the lines; a time-aware
+  // placement used as the skeleton here scored worse on the user's clips (transcripts whose word times
+  // are spread evenly over each line: 4/10 vs 5/10), so it only feeds the "Wrong section?" choices.
+  // The section that is shown comes from the pinned lines (estimateSongSecAtClipStart, every repeat weighed).
+  return { ...base, choices: b && rk.confident ? choices : choices.slice(0, 6) };
+}
+
+/** The song span a clip covers at a position / speed. */
+export function sectionOf(songSecAtClipStart: number, speed: number, durationSec: number, how: SongSection['how']): SongSection {
+  const sp = speed > 0.5 && speed < 2 ? speed : 1;
+  const r = (n: number) => Math.round(n * 100) / 100;
+  return { songSecAtClipStart: r(songSecAtClipStart), speed: Math.round(sp * 1000) / 1000, fromSec: r(Math.max(0, songSecAtClipStart)), toSec: r(songSecAtClipStart + durationSec * sp), how };
 }
 
 /** Which lyric pipeline this build runs (shown by /api/lyrics-diag and the status line's tooltip). */
@@ -302,6 +443,7 @@ export function pinStatusLine(song: SongInfo | null, review: { count: number } |
   if (song?.pinned) {
     bits.push(`Lyrics: ${song.lyricsSource || '?'}${song.lyricsSynced ? ' synced' : ''}`);
     bits.push(`Pinned ✓${song.pinned === 'mashup' ? ' (mashup, per song)' : ''}`);
+    if (song.section) bits.push(`Section ${formatSection(song.section.fromSec, song.section.toSec)} of song${Math.abs(song.section.speed - 1) > 0.02 ? ` at ${song.section.speed}x` : ''}`);
   } else if (song) {
     bits.push(`Not pinned: ${song.note || why || 'unknown reason'}`);
   }
@@ -377,6 +519,26 @@ export async function repinWithSong(p: { fetchFn: FetchLike; projectId: string; 
     fileName: '',
     titleHint: p.title,
     artistHint: p.artist,
+    newId: p.newId,
+  });
+}
+
+/**
+ * "Wrong section?": the same song's lyrics from the place in the song the user picked, on the timing
+ * the import heard (its lines before the pin).
+ */
+export async function repinAtSection(p: { fetchFn: FetchLike; projectId: string; current: LyricLine[]; durationSec: number; title: string; artist: string; section: { songSecAtClipStart: number; speed: number }; newId: () => string }): Promise<PinStageResult> {
+  const saved = loadAutoReview(p.projectId);
+  const base = saved?.before?.length ? saved.before : p.current;
+  return runPinStage({
+    fetchFn: p.fetchFn,
+    lines: base,
+    heardLines: base,
+    durationSec: p.durationSec,
+    fileName: '',
+    titleHint: p.title,
+    artistHint: p.artist,
+    forceSection: p.section,
     newId: p.newId,
   });
 }
