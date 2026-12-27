@@ -313,7 +313,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
             />
             <Upload className="w-6 h-6 mx-auto text-[var(--accent)]" />
             <div className="text-sm font-semibold mt-1.5">Choose songs or videos</div>
-            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Up to 50 at once · 3 are synced at a time, the rest wait their turn · MP3, WAV, M4A, OGG, FLAC, MP4, MOV, WEBM</div>
+            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Up to 50 at once · 2 are synced at a time, the rest wait their turn · MP3, WAV, M4A, OGG, FLAC, MP4, MOV, WEBM</div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <label className="text-[11px] text-[var(--text-muted)]">
