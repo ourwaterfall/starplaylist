@@ -17,6 +17,8 @@ import {
   resolveSttWorkerUrl,
   runSttLadder,
   STT_PROVIDER_LABEL,
+  STT_PROXY_ROUTE,
+  workerFetch,
   type FetchFn,
   type LadderResult,
   type OfficialLyricsRef,
@@ -85,7 +87,7 @@ export function buildBrowserProviders(opts: {
   local?: SttProvider | null;
 }): SttProvider[] {
   const out: SttProvider[] = [];
-  if (opts.workerUrl) out.push(cloudflareProvider({ url: opts.workerUrl, fetchFn: opts.fetchFn }));
+  if (opts.workerUrl) out.push(cloudflareProvider({ url: opts.workerUrl, fetchFn: workerFetch(opts.fetchFn, directWorkerUrl()) }));
   out.push(ovhProvider({ fetchFn: opts.fetchFn }));
   if (opts.groqAvailable) out.push(groqServerProvider({ fetchFn: opts.fetchFn, headers: opts.authHeaders }));
   if (opts.local) out.push(opts.local);
@@ -119,7 +121,7 @@ export function buildEnsembleAdapters(opts: {
 
 function buildOne(id: AsrProviderId, opts: Parameters<typeof buildEnsembleAdapters>[0]): AsrAdapter | null {
   if (id === 'gemini') return opts.geminiAllowed ? serverAdapter('gemini', { fetchFn: opts.fetchFn, headers: opts.authHeaders, timeoutMs: 75_000 }) : null;
-  if (id === 'cf-whisper-turbo' || id === 'cf-whisper' || id === 'cf-nova-3') return opts.workerUrl ? cloudflareAdapter(id, { url: opts.workerUrl, fetchFn: opts.fetchFn }) : null;
+  if (id === 'cf-whisper-turbo' || id === 'cf-whisper' || id === 'cf-nova-3') return opts.workerUrl ? cloudflareAdapter(id, { url: opts.workerUrl, fetchFn: workerFetch(opts.fetchFn, directWorkerUrl()) }) : null;
   if (id === 'ovh-whisper-turbo' || id === 'ovh-whisper-v3') return ovhAdapter(id, { fetchFn: opts.fetchFn });
   if (id === 'local-whisper') return opts.local ? { id: 'local-whisper', transcribe: opts.local.transcribe } : null;
   if (SPACE_SPECS[id]) return spaceAdapter(id, { fetchFn: opts.fetchFn, timeoutMs: id === 'hf-qwen3-asr-demo' || id === 'hf-sensevoice' ? 45_000 : 75_000 });
@@ -132,11 +134,21 @@ export function buildIsolator(prefs: FreeSourcePrefs, fetchFn: FetchFn): ((audio
   return isSourceOn(prefs, 'sep-spleeter') ? (audio, signal) => isolateVocals(fetchFn, audio, { signal }) : null;
 }
 
-/** The Worker URL for this page (VITE_STT_WORKER_URL, the constant, or the same-origin route). */
-export function browserWorkerUrl(): string {
+/** The Worker itself (VITE_STT_WORKER_URL or the constant): the proxy's fallback. */
+export function directWorkerUrl(): string {
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
   const host = typeof location !== 'undefined' ? location.hostname : '';
   return resolveSttWorkerUrl(env?.VITE_STT_WORKER_URL, host);
+}
+
+/**
+ * The Worker URL the browser calls (2026-12-26): the app server's same-origin proxy, so it works on
+ * every host the app runs on (AI Studio preview ais-dev-*.run.app, *.ai.studio, ourstarplaylist.us,
+ * localhost) whatever the Worker's Origin allow-list says. Calls fall back to the Worker directly
+ * when the server has no proxy (workerFetch). Outside a page (tests, Node) the Worker itself.
+ */
+export function browserWorkerUrl(): string {
+  return typeof location !== 'undefined' && location.origin && location.origin !== 'null' ? STT_PROXY_ROUTE : directWorkerUrl();
 }
 
 export async function transcribeStretchWithWhisper(p: {

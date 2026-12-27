@@ -8,6 +8,11 @@
  *   POST /api/stt/model         one window with a keyed free model (model=groq-whisper, deepgram, …,
  *                               mistral-voxtral, gladia, speechmatics) using the user's own key
  *   GET  /api/stt/status        which keys are set + the Gemini rotation and its status (the Models list)
+ *   POST /api/stt/cf            same-origin proxy to the Cloudflare Worker (2026-12-26): the raw audio
+ *                               body, ?model / ?language / ?vad and the X-STT-* headers are passed
+ *                               through server to server, so no browser CORS / Origin allow-list is
+ *                               involved (the AI Studio preview runs on ais-dev-*.run.app, which the
+ *                               Worker refused). GET answers the Worker's health / model list.
  *   GET  /api/free-lyrics/search  ?title&artist&duration&heard → ranked song hits from NetEase (name
  *                               + lyric-text search), Kugou, QQ, iTunes, Deezer, MusicBrainz, plus
  *                               the top hits' lyrics (synced when available); cached 6 h
@@ -71,8 +76,26 @@ export interface FreeSttDeps {
   runExistingModel: (id: string, p: { audio: Buffer; mimeType: string; fileName: string; language: string; prompt: string; apiKey: string }) => Promise<ModelTranscript>;
   /** Provider name (apiKeys.ts) for each existing keyed model id. */
   existingModelKey: Record<string, string>;
+  /** The Cloudflare Worker the /api/stt/cf proxy forwards to (default: the deployed Worker). */
+  sttWorkerUrl?: string;
   now?: () => number;
   log?: (m: string) => void;
+}
+
+/** Headers the Worker reads (passed through by the proxy). */
+export const WORKER_PASS_HEADERS = ['content-type', 'x-stt-prompt', 'x-stt-language', 'x-stt-model', 'x-stt-vad', 'x-stt-keyterms'];
+/** The Worker refuses bigger bodies (MAX_BYTES 8 MB); a little headroom for JSON / base64. */
+export const WORKER_PROXY_MAX_BYTES = 12 * 1024 * 1024;
+
+/** The upstream URL for one proxied call: the Worker + the allowed query keys. Pure. */
+export function workerProxyUrl(workerUrl: string, query: Record<string, unknown>): string {
+  const q = new URLSearchParams();
+  for (const k of ['model', 'language', 'vad', 'prefix']) {
+    const v = query[k];
+    if (typeof v === 'string' && v.length <= 80) q.set(k, v);
+  }
+  const s = q.toString();
+  return `${workerUrl.replace(/\/+$/, '')}${s ? `?${s}` : ''}`;
 }
 
 const EXISTING_KEYED = ['groq-whisper', 'groq-whisper-turbo', 'deepgram', 'assemblyai', 'elevenlabs-scribe', 'cohere-transcribe'];
@@ -163,6 +186,7 @@ export function createFreeSttRouter(deps: FreeSttDeps): express.Router {
   const now = deps.now || Date.now;
   const rotation = new GeminiRotation(now);
   const sttBudget = new IpBudget(40, now);
+  const workerBudget = new IpBudget(120, now);
   const searchBudget = new IpBudget(20, now);
   const searchCache = new TtlCache<unknown>(6 * 3600_000);
   let chain: string[] = [];
@@ -233,6 +257,48 @@ export function createFreeSttRouter(deps: FreeSttDeps): express.Router {
       const msg = err instanceof Error ? err.message : String(err);
       const limited = status === 429 || status === 402 || /429|quota|rate limit|credit/i.test(msg);
       res.status(limited ? 429 : 502).json({ error: msg.slice(0, 200), code: limited ? 'rate_limit' : 'ai_error' });
+    }
+  });
+
+  // Same-origin Cloudflare Worker proxy (2026-12-26). Server to server: no Origin header is sent, so
+  // the Worker's browser allow-list does not apply (it only checks a present Origin).
+  const workerUrl = (deps.sttWorkerUrl || 'https://ourstarplaylist-stt.ourstarplaylist.workers.dev').replace(/\/+$/, '');
+  router.get('/api/stt/cf', async (_req, res) => {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      const r = await deps.fetchFn(workerUrl, { method: 'GET', signal: ctrl.signal }).finally(() => clearTimeout(timer));
+      res.status(r.status).type('application/json').send(await r.text());
+    } catch (err) {
+      res.status(502).json({ ok: false, error: `Worker not reachable: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200), code: 'upstream' });
+    }
+  });
+  router.post('/api/stt/cf', express.raw({ type: () => true, limit: WORKER_PROXY_MAX_BYTES }), async (req, res) => {
+    const body = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!body?.length) return void res.status(400).json({ ok: false, error: 'Attach the audio.', code: 'bad_request' });
+    if (!workerBudget.take(ip(req))) return void res.status(429).set('Retry-After', '60').json({ ok: false, error: 'Too many requests, wait a minute.', code: 'rate_limit' });
+    const headers: Record<string, string> = {};
+    for (const h of WORKER_PASS_HEADERS) {
+      const v = req.headers[h];
+      if (typeof v === 'string' && v) headers[h] = v.slice(0, 8000);
+    }
+    // the visitor's IP, so the Worker's per-IP limit is per visitor and not per server
+    headers['x-stt-client-ip'] = ip(req).slice(0, 64);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 90_000);
+    req.on('close', () => {
+      if (!res.writableEnded) ctrl.abort();
+    });
+    try {
+      const r = await deps.fetchFn(workerProxyUrl(workerUrl, req.query as Record<string, unknown>), { method: 'POST', headers, body: new Uint8Array(body), signal: ctrl.signal });
+      const ra = r.headers.get('retry-after');
+      if (ra) res.set('Retry-After', ra);
+      res.status(r.status).type('application/json').send(await r.text());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(ctrl.signal.aborted ? 504 : 502).json({ ok: false, error: `Worker ${ctrl.signal.aborted ? 'timed out' : 'not reachable'}: ${msg}`.slice(0, 200), code: 'upstream' });
+    } finally {
+      clearTimeout(timer);
     }
   });
 

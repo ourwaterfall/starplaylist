@@ -41,6 +41,34 @@ export const OVH_STT_MODEL = 'whisper-large-v3-turbo';
 /** The app's server proxy to Groq Whisper (needs GROQ_API_KEY on the server). */
 export const GROQ_STT_ROUTE = '/api/stt/groq';
 
+/**
+ * The app server's same-origin proxy to the Worker (2026-12-26). The browser calls this instead of
+ * the Worker: no CORS, no Origin allow-list (the AI Studio preview runs on ais-dev-*.run.app,
+ * which the Worker refused with 403 "Origin not allowed", so every Cloudflare model failed there).
+ */
+export const STT_PROXY_ROUTE = '/api/stt/cf';
+
+/**
+ * fetch for Worker calls: the same-origin proxy first; when this server has no proxy yet (404 / 405,
+ * or an HTML page such as a sign-in check) or cannot be reached, the Worker directly.
+ */
+export function workerFetch(fetchFn: FetchFn, directUrl: string): FetchFn {
+  return async (url, init) => {
+    if (!directUrl || !String(url).startsWith(STT_PROXY_ROUTE)) return fetchFn(url, init);
+    let resp: Response | null = null;
+    try {
+      resp = await fetchFn(url, init);
+    } catch (e) {
+      if (init?.signal?.aborted) throw e;
+      resp = null;
+    }
+    const type = resp?.headers?.get?.('content-type') || '';
+    const noProxy = !resp || resp.status === 404 || resp.status === 405 || (resp.ok && type && !/json/i.test(type));
+    if (!noProxy) return resp!;
+    return fetchFn(`${directUrl.replace(/\/+$/, '')}${String(url).slice(STT_PROXY_ROUTE.length)}`, init);
+  };
+}
+
 /** Worker URL: build-time env, else the constant; the same-origin route on ourstarplaylist.us. */
 export function resolveSttWorkerUrl(envUrl?: string | null, hostname?: string | null): string {
   const u = String(envUrl || '').trim() || DEFAULT_STT_WORKER_URL;
@@ -58,6 +86,8 @@ export class SttError extends Error {
   kind: SttErrorKind;
   status?: number;
   retryAfterSec?: number;
+  /** Every provider call that failed before this error (for the "what was tried" list). */
+  attempts?: Array<{ provider: string; kind?: SttErrorKind; message?: string }>;
   constructor(kind: SttErrorKind, message: string, opts: { status?: number; retryAfterSec?: number } = {}) {
     super(message);
     this.name = 'SttError';
@@ -605,7 +635,9 @@ export async function runSttLadder(params: {
   if (!transcript.words.length) {
     const last = steps.filter((s) => !s.ok).slice(-1)[0];
     const allRate = steps.length > 0 && steps.every((s) => s.ok || s.kind === 'rate');
-    throw new SttError(allRate ? 'rate' : steps.every((s) => s.kind === 'empty') && steps.length ? 'empty' : 'server', last ? `No Whisper service could transcribe this audio (${last.message || last.kind})` : 'No Whisper service is available');
+    const e = new SttError(allRate ? 'rate' : steps.every((s) => s.kind === 'empty') && steps.length ? 'empty' : 'server', last ? `No Whisper service could transcribe this audio (${last.message || last.kind})` : 'No Whisper service is available');
+    e.attempts = steps.filter((s) => !s.ok).map((s) => ({ provider: s.provider, kind: s.kind, message: s.message }));
+    throw e;
   }
   transcript.model = provider ? `stt-${provider}` : 'stt-ladder';
   return { transcript, provider, providerLabel: provider ? STT_PROVIDER_LABEL[provider] : '', wordsBy, failedWindows, steps };

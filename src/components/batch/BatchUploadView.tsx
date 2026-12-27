@@ -20,7 +20,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { ProviderBadge, QualityBadge } from '../QualityBadge';
+import { ProviderBadge, QualityBadge, SttTriedList } from '../QualityBadge';
 import type { LyricAnimationStyle, LyricProject } from '../../types/studio';
 import { ANIMATION_STYLES } from '../../data/presets';
 import { styleThumbUrl } from '../../data/styleThumbs';
@@ -614,6 +614,7 @@ const BatchItemCard: React.FC<{
             {retryIn !== null ? `Trying again in ${retryIn} s` : done && it.quality ? it.quality.note : it.stage || (it.status === 'queued' ? `Waiting · #${index + 1} in line` : '')}
             {running && it.progress > 0 ? ` · ${it.progress}%` : ''}
           </div>
+          {done && it.quality?.tried?.length ? <SttTriedList tried={it.quality.tried} className="mt-0.5" /> : null}
           {it.error && it.status !== 'done' && (
             <div className="mt-1 text-[11px] text-[var(--danger)] line-clamp-2" role="alert">
               {it.error}

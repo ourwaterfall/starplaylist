@@ -122,3 +122,55 @@ test('per-IP budget', () => {
   t = 61_000;
   assert.ok(b.take('a'));
 });
+
+test('/api/stt/cf proxies raw audio + X-STT headers to the Worker server to server (no Origin), and GET health', async () => {
+  const seen: Array<{ url: string; init?: RequestInit }> = [];
+  const app = express();
+  app.use(express.json({ limit: '2mb' })); // like server.ts: JSON parser in front must not eat audio
+  app.use(
+    createFreeSttRouter({
+      upload: multer({ storage: multer.memoryStorage() }),
+      fetchFn: async (url, init) => {
+        seen.push({ url, init });
+        if (init?.method === 'GET') return new Response(JSON.stringify({ ok: true, service: 'ourstarplaylist-stt', models: ['whisper-large-v3-turbo'] }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true, model: 'whisper-large-v3-turbo', result: { text: 'hey', words: [{ word: 'hey', start: 0, end: 0.4 }] } }), { status: 200 });
+      },
+      sttWorkerUrl: 'https://worker.example/',
+      hasGeminiKey: () => false,
+      listGeminiModels: async () => [],
+      geminiGenerate: async () => ({ text: '' }),
+      uid: async () => null,
+      resolveKey: async () => undefined,
+      runExistingModel: async (id) => ({ model: id, text: '', words: [], segments: [] }),
+      existingModelKey: {},
+    })
+  );
+  const srv = await new Promise<Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const b = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    const audio = new Uint8Array(3000).fill(7);
+    const r = await fetch(`${b}/api/stt/cf?model=whisper-large-v3-turbo&vad=0&language=en&evil=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav', 'X-STT-Prompt': encodeURIComponent('Bad Romance, Lady Gaga'), Origin: 'https://ais-dev-abc-123.us-east1.run.app' },
+      body: audio,
+    });
+    assert.equal(r.status, 200);
+    const j = (await r.json()) as { ok: boolean; result: { text: string } };
+    assert.equal(j.result.text, 'hey');
+    const call = seen.find((c) => c.init?.method === 'POST')!;
+    assert.equal(call.url, 'https://worker.example?model=whisper-large-v3-turbo&language=en&vad=0');
+    const h = call.init!.headers as Record<string, string>;
+    assert.equal(h['content-type'], 'audio/wav');
+    assert.equal(decodeURIComponent(h['x-stt-prompt']), 'Bad Romance, Lady Gaga');
+    assert.equal(h.origin, undefined, 'no Origin upstream: the Worker allow-list does not apply');
+    assert.equal((call.init!.body as Uint8Array).length, 3000);
+    const g = await fetch(`${b}/api/stt/cf`);
+    assert.deepEqual(((await g.json()) as { models: string[] }).models, ['whisper-large-v3-turbo']);
+    const empty = await fetch(`${b}/api/stt/cf`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: new Uint8Array(0) });
+    assert.equal(empty.status, 400);
+  } finally {
+    srv.close();
+  }
+});

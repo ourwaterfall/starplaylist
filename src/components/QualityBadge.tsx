@@ -39,3 +39,26 @@ export const QualityBadge: React.FC<{ level: QualityLevel; note?: string; classN
     </span>
   );
 };
+
+/**
+ * "Why?" under a fallback note (2026-12-26): every transcription service that was tried and why it
+ * failed ("Whisper turbo (Cloudflare): this site is not allowed by the Worker (403 …)"), collapsed
+ * to one tappable line so a 360 px card stays short.
+ */
+export const SttTriedList: React.FC<{ tried?: string[]; className?: string }> = ({ tried, className = '' }) => {
+  if (!tried || !tried.length) return null;
+  return (
+    <details className={`text-[11px] text-[var(--text-muted)] ${className}`} data-testid="stt-tried">
+      <summary className="cursor-pointer select-none min-h-[32px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+        Why? {tried.length} transcription service{tried.length === 1 ? '' : 's'} tried
+      </summary>
+      <ul className="mt-1 space-y-0.5 pl-1">
+        {tried.map((t, i) => (
+          <li key={i} className="break-words leading-snug">
+            · {t}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+};
