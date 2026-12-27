@@ -160,7 +160,8 @@ function isPhone(): boolean {
   return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (typeof mem === 'number' && mem <= 4);
 }
 
-const decodeSlots = new ByteBudget(isPhone() ? 160 * 1024 * 1024 : 600 * 1024 * 1024, 4);
+// up to 5 songs at once (MAX_CONCURRENCY): a phone still decodes only what fits its memory budget
+const decodeSlots = new ByteBudget(isPhone() ? 160 * 1024 * 1024 : 600 * 1024 * 1024, 5);
 
 let handlers: BatchAppHandlers | null = null;
 
@@ -238,6 +239,8 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       durationSec: project.durationSec,
       ...(res.quality ? { quality: { level: res.quality.level, note: res.quality.note, ...(res.quality.tried?.length ? { tried: res.quality.tried } : {}) } } : {}),
       ...(project.transcribedBy ? { provider: project.transcribedBy } : {}),
+      ...(res.song ? { song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, ...(res.song.lyricsSource ? { lyricsSource: res.song.lyricsSource } : {}), ...(res.song.pinned ? { pinned: res.song.pinned } : {}), ...(res.song.alternatives?.length ? { alternatives: res.song.alternatives } : {}) } } : {}),
+      ...(res.review ? { review: { count: res.review.count, note: res.review.note } } : {}),
     };
   } catch (err) {
     // a missing / refused AI key or a content refusal: retrying the item can't help

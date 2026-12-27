@@ -74,6 +74,7 @@ import {
   type TranscriptQuality,
 } from './transcribeRescue';
 import { resolveReferenceLyrics, type VideoLyricsDetectionResult } from './videoLyricsDetect';
+import { runPinStage, saveAutoReview, type ReviewInfo, type SongInfo } from './pinStage';
 
 export type AgentStepId = 'extract' | 'transcribe' | 'search' | 'align';
 export type AgentStepStatus = 'pending' | 'active' | 'done' | 'skipped';
@@ -154,6 +155,10 @@ export interface ImportPipelineResult {
   wordCount: number;
   /** Set when a fallback made the lyrics (see transcribeRescue.ts); null for a normal result. */
   quality: TranscriptQuality | null;
+  /** The song as found and pinned by the last stage (pinStage.ts), when found. */
+  song?: SongInfo | null;
+  /** The automatic review's summary ("Auto-review: 3 fixes (…)"). */
+  review?: ReviewInfo | null;
 }
 
 /** True for a title worth searching LRCLIB with (not a download-site file id like "SnapTik-dot-Tech-9c63c6…"). */
@@ -345,6 +350,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // AI agent, step 1+2: identify the song (typed hints, Gemini listening, file name, web) and
   // find its real lyrics on LRCLIB, confirmed against a transcript of the audio.
   let agentFound: IdentifiedSong | null = null;
+  // kept for the last stage (pinStage): the song finder asks Shazam with the same fingerprints
+  // (the server caches each answer, so this costs no second Shazam request)
+  let pinShazamSamples: unknown[] = [];
   try {
     updateStep('search', 'active', 'Listening to identify the song…');
     setStageLabel('Listening to the song, searching the web and verifying its lyrics…');
@@ -358,6 +366,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       identifyOrder(providerPrefs).includes('shazam') || lyricsOrder(providerPrefs).includes('shazam')
         ? await withTimeout(shazamSamplesFromAudioBuffer(extracted.audioBuffer), STEP_LIMITS.shazamMs, 'Fingerprinting').catch(() => [])
         : [];
+    pinShazamSamples = shazamSamples;
     // capped: a slow song search is skipped and the lyrics come from the audio instead
     const idRun = childController(controller.signal);
     agentFound = await withTimeout(identifySong({
@@ -1136,6 +1145,56 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       console.warn(`Lyrics made by the fallback "${rescued.quality.source}": ${rescued.quality.note}`);
       updateStep('align', 'active', rescued.quality.note);
       if (rescued.quality.level === 'placeholder') {
+        // Nothing heard (2026-12-27): before giving an empty timeline, find the song for sure
+        // (Shazam, file name, lyric search) and place its synced official lyrics on the clip by
+        // Shazam's position - "if the AI can't transcribe it, time the lyrics from the song".
+        try {
+          setStageLabel('No words heard: looking the song up to time its official lyrics…');
+          const pin = await withTimeout(
+            runPinStage({
+              fetchFn: (url, init) => guardedFetch(url, init),
+              lines: [],
+              heardLines: [],
+              heardText: agentFound?.transcript || '',
+              durationSec: extracted.durationSec,
+              fileName: selectedFile.name,
+              titleHint: effectiveTitleHint || undefined,
+              artistHint: effectiveArtistHint || undefined,
+              shazamSamples: pinShazamSamples,
+              pipelineSong: agentTitle ? { title: agentTitle, artist: agentArtist, confidence: agentConfidence === 'verified' ? 0.9 : 0.65 } : null,
+              analysis: (() => {
+                try {
+                  return analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate);
+                } catch {
+                  return null;
+                }
+              })(),
+              parseFileName: parseSongHintFromFileName,
+              newId: () => createSafeId('line'),
+              signal: controller.signal,
+              onStage: (label) => {
+                setStageLabel(label);
+                hooks.onAlive?.();
+              },
+            }),
+            STEP_LIMITS.identifyMs,
+            'Song check'
+          );
+          if (pin.song?.pinned && pin.lines.length) {
+            const q2: TranscriptQuality = { ...rescued.quality, level: 'lrclib', source: 'lrclib-synced', note: `Official lyrics from ${pin.song.lyricsSource}, timed from the song's synced lyrics (no words were heard)` };
+            const built = buildProject(pin.lines);
+            const project: LyricProject = { ...built, title: pin.song.title.slice(0, 160), artist: (pin.song.artist || built.artist).slice(0, 160), transcriptQuality: q2 };
+            saveAutoReview(project.id, { note: pin.review.note, count: pin.review.count, song: pin.song, before: [], savedAt: Date.now() });
+            const wc = pin.lines.reduce((n, l) => n + l.words.length, 0);
+            console.info(`Song pin (nothing heard): ${pin.song.artist} – ${pin.song.title}, ${pin.lines.length} lines from ${pin.song.lyricsSource} (${pin.song.pinned}); ${pin.review.note}`);
+            updateStep('align', 'done', `${pin.lines.length} lines · ${wc} words from the official lyrics`);
+            setProgress(100);
+            return { project, mediaBlob: isVideoFile ? extracted.playbackWavBlob : selectedFile, lines: pin.lines, lineCount: pin.lines.length, wordCount: wc, quality: q2, song: pin.song, review: pin.review };
+          }
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          console.warn('Song pin (nothing heard) skipped:', err instanceof Error ? err.message : String(err));
+        }
         // nothing to sync: an editable timeline, saved as a project with an "Add lyrics" badge
         const ph = normalizeLyricLines(rescued.lines as Parameters<typeof normalizeLyricLines>[0], extracted.durationSec);
         const project = { ...buildProject(ph), transcriptQuality: rescued.quality };
@@ -1504,6 +1563,60 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // clean lyrics: no [ ] ( ) { } or tags in the new project (lyricClean.ts), pasted lyrics included
   cleanedLines = cleanLyricLinesBrackets(cleanedLines);
 
+  // Find the song for sure + pin its official lyrics + automatic review (2026-12-27, the user: "make
+  // it actually look up the songs and pin the exact lyrics ... automatically reviews ... and fixes
+  // them"). Free signals only when Gemini is missing / busy; never fails the import.
+  let pinSong: SongInfo | null = null;
+  let pinReview: ReviewInfo | null = null;
+  let pinBefore: LyricLine[] = [];
+  if (!controller.signal.aborted) {
+    try {
+      updateStep('align', 'active', 'Checking the song and the lyrics…');
+      const confNum = agentConfidence === 'verified' ? 0.9 : agentConfidence === 'likely' ? 0.65 : 0.3;
+      const pipelineName = agentTitle || agentGuessTitle || (bestMeta as { title?: string } | null)?.title || whisperDiscoveredOfficial?.title || '';
+      const pipelineArtist = agentArtist || agentGuessArtist || (bestMeta as { artist?: string } | null)?.artist || whisperDiscoveredOfficial?.artist || '';
+      const pin = await withTimeout(
+        runPinStage({
+          fetchFn: (url, init) => guardedFetch(url, init),
+          lines: cleanedLines,
+          // the pipeline's own lines carry the best timing (deep + precision sync); the raw heard lines are the second try
+          heardLines: lrcFallbackLines || instantLines ? [] : cleanedLines,
+          rawHeardLines: lrcFallbackLines || instantLines ? [] : alignedLines,
+          heardText: agentFound?.transcript || '',
+          durationSec: extracted.durationSec,
+          fileName: selectedFile.name,
+          titleHint: effectiveTitleHint || undefined,
+          artistHint: effectiveArtistHint || undefined,
+          shazamSamples: pinShazamSamples,
+          pipelineSong: pipelineName ? { title: pipelineName, artist: pipelineArtist, confidence: whisperDiscoveredOfficial && !agentTitle ? 0.6 : confNum } : null,
+          wordsAreOfficial,
+          officialText: verifiedText || null,
+          analysis: importAnalysis,
+          parseFileName: parseSongHintFromFileName,
+          newId: () => createSafeId('line'),
+          signal: controller.signal,
+          onStage: (label) => {
+            setStageLabel(label);
+            hooks.onAlive?.();
+          },
+        }),
+        STEP_LIMITS.identifyMs,
+        'Song check'
+      );
+      cleanedLines = pin.lines;
+      pinSong = pin.song;
+      pinReview = pin.review;
+      pinBefore = pin.before;
+      if (pinSong?.pinned && quality && (quality.level === 'placeholder' || quality.level === 'low')) {
+        quality = { ...quality, level: 'lrclib', note: `Official lyrics from ${pinSong.lyricsSource}, timed ${pinSong.pinned === 'aligned' ? 'on the heard words' : 'from the song\'s synced lyrics'}` };
+      }
+      console.info(`Song pin: ${pinSong ? `${pinSong.artist} – ${pinSong.title} (${Math.round(pinSong.confidence * 100)}%, ${pinSong.signals.join('+')}${pinSong.pinned ? `, pinned ${pinSong.pinned} from ${pinSong.lyricsSource}` : ''})` : 'no song'}; ${pinReview.note}`);
+    } catch (err) {
+      if (controller.signal.aborted) throw err;
+      console.warn('Song pin / auto-review skipped:', err instanceof Error ? err.message : String(err));
+    }
+  }
+
   const wordCount = cleanedLines.reduce(
     (sum, ln) => sum + (ln.words?.length || ln.text.trim().split(/\s+/).filter(Boolean).length),
     0
@@ -1511,7 +1624,16 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
 
   const isVideo = isVideoFile;
   const transcribedBy = [...sttProviderCounts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
-  const newProject: LyricProject = { ...buildProject(cleanedLines), ...(quality ? { transcriptQuality: quality } : {}), ...(transcribedBy && !lrcFallbackLines && !instantLines ? { transcribedBy } : {}) };
+  const builtProject = buildProject(cleanedLines);
+  // the found song names the project when the pipeline had no name (or only the file id)
+  const namedByPin = pinSong && pinSong.confidence >= 0.5 && (!agentTitle || pinSong.signals.includes('user') || pinSong.confidence > (agentConfidence === 'verified' ? 0.95 : 0.7));
+  const newProject: LyricProject = {
+    ...builtProject,
+    ...(namedByPin && pinSong ? { title: pinSong.title.slice(0, 160), artist: (pinSong.artist || builtProject.artist).slice(0, 160) } : {}),
+    ...(quality ? { transcriptQuality: quality } : {}),
+    ...(transcribedBy && !lrcFallbackLines && !instantLines ? { transcribedBy } : {}),
+  };
+  if (pinReview) saveAutoReview(newProject.id, { note: pinReview.note, count: pinReview.count, song: pinSong, before: pinBefore, savedAt: Date.now() });
 
   if (v3Ok) setAppliedRevealLead(newProject.id, syncPrefs.revealLeadMs);
   if (agentFound) {
@@ -1567,5 +1689,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     lineCount: cleanedLines.length,
     wordCount: wordCountTotal,
     quality,
+    song: pinSong,
+    review: pinReview,
   };
 }
