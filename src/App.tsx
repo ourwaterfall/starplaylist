@@ -1,6 +1,6 @@
 import { setActiveAudio } from './utils/beatStore';
 import { setActiveVocalAudio } from './utils/vocalOnsetStore';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -91,7 +91,7 @@ import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore'
 import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
 import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
 import { isTransientError, requestPersistentStorage, starOutbox } from './stardb';
-import { advanceClockTime, smoothAudioTime, type SmoothClock } from './utils/playbackClock';
+import { advanceClockTime, backdropResyncAction, smoothAudioTime, type SmoothClock } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
 import {
   auth,
@@ -553,6 +553,7 @@ export default function App() {
   const lastClockMsRef = useRef<number>(0);
   const lastAudioSampleRef = useRef<number>(-1);
   const smoothClockRef = useRef<SmoothClock | null>(null);
+  const lastBackdropSeekMsRef = useRef<number>(-1e9);
   const audioStallStartMsRef = useRef<number>(0);
   const clearedProjectIdsRef = useRef<Set<string>>(new Set());
 
@@ -669,7 +670,11 @@ export default function App() {
     const nextActiveId = matched.line?.id || null;
     if (nextActiveId !== activeLineIdRef.current) {
       activeLineIdRef.current = nextActiveId;
-      setActiveLineId(nextActiveId);
+      // A line change re-renders the studio (inspector + timeline highlight). As an urgent update
+      // that blocked the main thread for 100-400 ms on budget phones exactly when the new line's
+      // entry animation plays, so the animation skipped ahead in one or two frames ("lyrics speed
+      // up then go back to normal"). As a transition React renders it in small slices between frames.
+      startTransition(() => setActiveLineId(nextActiveId));
     }
   }, []);
 
@@ -1843,7 +1848,12 @@ export default function App() {
             const sampleChanged = Math.abs(t - lastAudioSampleRef.current) > 0.001;
             // smooth playhead: audio.currentTime advances in coarse, uneven steps on phones, which
             // made gliding words stutter; predict between samples and fold the audio in gently
-            const sm = smoothAudioTime(smoothClockRef.current, t, sampleChanged, now, playbackRateRef.current);
+            // stalled: buffering / seeking audio holds the playhead instead of being predicted past
+            const stalled = audio.seeking || audio.readyState < 3;
+            const sm = smoothAudioTime(smoothClockRef.current, t, sampleChanged, now, playbackRateRef.current, {
+              stalled,
+              seedT: currentTimeRef.current,
+            });
             smoothClockRef.current = sm.clock;
             currentTimeRef.current = sm.t;
             if (sampleChanged) {
@@ -1862,8 +1872,12 @@ export default function App() {
               }
             }
             const vid = backdropVideoRef.current;
-            if (vid && usesVideoBackdrop && Math.abs(vid.currentTime - t) > 0.3) {
-              vid.currentTime = t;
+            if (vid && usesVideoBackdrop && vid.readyState >= 1) {
+              const plan = backdropResyncAction(vid.currentTime, t, vid.seeking, now - lastBackdropSeekMsRef.current);
+              if (plan === 'seek') {
+                lastBackdropSeekMsRef.current = now;
+                vid.currentTime = t;
+              }
             }
           } else if (
             audio.readyState >= 3 &&
@@ -1880,6 +1894,8 @@ export default function App() {
           lastClockMsRef.current = now;
           const step = advanceClockTime(currentTimeRef.current, deltaSec, dur, playbackRateRef.current);
           currentTimeRef.current = step.nextTimeSec;
+          // the audio clock follower restarts from the shown time when the audio comes back
+          smoothClockRef.current = null;
           if (step.ended || now - lastNotifyMs > 32) {
             notifyTime(step.nextTimeSec);
             lastNotifyMs = now;

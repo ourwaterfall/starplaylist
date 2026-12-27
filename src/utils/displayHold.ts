@@ -19,6 +19,7 @@ import type { LyricLine, LyricWord } from '../types/studio';
 import { tagWordIndexes } from './lyricTags';
 import { cleanLyricLineBrackets } from './lyricClean';
 import { doctorLyricTiming } from './lyricTimingDoctor';
+import { MIN_WORD_STEP, limitRevealPace, renderSafeLyrics } from './renderTimings';
 
 export interface DisplayHoldSettings {
   /** Longest a line stays after its sung end when the next line is further away (s). 0 = no hold. */
@@ -234,7 +235,12 @@ export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, se
     changed = true;
     return { ...line, end, words: held.words };
   });
-  return changed ? out : ordered;
+  // last guard (renderTimings.ts): no word-by-word race (crushed / locked runs, missing times),
+  // no line out of order. Same array back when nothing needed it.
+  const safe = renderSafeLyrics(changed ? out : ordered, Math.min(MIN_WORD_STEP, s.minWordSec));
+  // reveal pace (renderTimings.ts): a section crammed into a tiny window borrows time from the holds
+  // around it, across lines, so words never race past at 2-4 frames each
+  return limitRevealPace(safe, durationSec, s.minWordSec);
 }
 
 const CACHE = new WeakMap<LyricLine[], { sig: string; out: LyricLine[] }>();
