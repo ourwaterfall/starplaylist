@@ -185,7 +185,7 @@ import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
 import { useBatchState } from './components/batch/useBatchQueue';
 import { addFilesToBatch, attachBatchApp, batchQueue, describeSkippedFiles } from './utils/batchImport/browserBatch';
-import { loadAutoReview, repinWithSong, runPinStage, saveAutoReview } from './utils/pinStage';
+import { hasPinnedOfficialLyrics, loadAutoReview, repinWithSong, runPinStage, saveAutoReview } from './utils/pinStage';
 import { parseSongHintFromFileName } from './utils/songSearch';
 import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
 import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
@@ -4349,8 +4349,18 @@ export default function App() {
           scopeIds: scopeLineId ? [scopeLineId] : null,
         });
         let nextLyrics = normalizeLyricLines(merged.lines, effectiveDur);
+        // pinned official lyrics: the AI only re-times them (it never brings back non-official words)
+        const pinnedOfficial = hasPinnedOfficialLyrics(loadAutoReview(projectId), before);
+        if (pinnedOfficial) {
+          const guarded = retimeKeepingText(before, nextLyrics, { durationSec: effectiveDur });
+          if (!guarded.report.applied) {
+            showToast(`AI Resync: ${describeRetime(guarded.report)}. The pinned official lyrics were not changed.`, guarded.report.reason === 'unchanged' ? 'info' : 'error');
+            return;
+          }
+          nextLyrics = guarded.lines;
+        }
         // finish to the end: lyrics that stop part-way get the rest from every model
-        if (!scopeLineId) {
+        if (!scopeLineId && !pinnedOfficial) {
           const done = await completeLyricsToEnd(projectId, nextLyrics, audio, effectiveDur, { title: known?.title || activeProject.title, artist: known?.artist || activeProject.artist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setAiResyncStage(l));
           nextLyrics = done.lines;
         }
@@ -4441,9 +4451,12 @@ export default function App() {
       // 'All' and 'Timing' only move words in time: the user's lyrics text is never deleted or
       // replaced (2026-12-26: "it either removes all of the lyrics or just doesn't work at all").
       // Accuracy / Missing lines are the explicit word-editing targets (guarded against wiping).
-      const timingOnly = target === 'all' || target === 'timing';
-      const doWords = target === 'words';
-      const doMissing = target === 'missing';
+      // pinned official lyrics (pin stage): every target only re-times them (no word edits / added lines)
+      const pinnedOfficial = hasPinnedOfficialLyrics(loadAutoReview(projectId), before);
+      const timingOnly = target === 'all' || target === 'timing' || pinnedOfficial;
+      const doWords = target === 'words' && !pinnedOfficial;
+      const doMissing = target === 'missing' && !pinnedOfficial;
+      if (pinnedOfficial && (target === 'words' || target === 'missing')) notes.push('official lyrics pinned: words kept, timing only');
       const doTiming = timingOnly;
       const steps = [doWords, doMissing, doTiming].filter(Boolean).length;
       let step = 0;

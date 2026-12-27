@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { heardTimesSynthetic, lrcCoversClip, paceLines, pinReferenceLyrics, refineShazamPlacement, retimeWithHeard, shazamSkeleton } from './lyricsPin';
 import { fetchReferenceLyrics, lrcTimesPlausible } from './songFinder';
 import { artistForPart, dropUnsupportedLines, mashupParts, pinMashup } from './mashupPin';
-import { runPinStage } from './pinStage';
+import { hasPinnedOfficialLyrics, runPinStage } from './pinStage';
 import { parseSyncedLrc } from './syncCore';
 
 // Rihanna "Diamonds (Remix) [feat. Kanye West]" (LRCLIB 16083636) around the user's clip (starts 258.3 s in)
@@ -269,4 +269,11 @@ test('status line says why nothing was pinned', async () => {
   const fetchFn = async () => resp({}, 404);
   const r = await runPinStage({ fetchFn, lines: [], heardLines: [], durationSec: 10, fileName: 'x.mp4', titleHint: 'Some Song', artistHint: 'Someone', newId: () => 'x' });
   assert.match(r.status, /Not pinned: no lyrics found for "Some Song"/);
+});
+
+test('pinned official lyrics are only re-timed by AI Resync / Improve sync', () => {
+  assert.equal(hasPinnedOfficialLyrics({ song: { title: 'Diamonds', artist: 'Rihanna', confidence: 0.9, signals: ['shazam'], pinned: 'shazam-lrc' } }, [{ text: 'Shine bright like a diamond' }]), true);
+  assert.equal(hasPinnedOfficialLyrics({ song: { title: 'Diamonds', artist: 'Rihanna', confidence: 0.9, signals: ['shazam'] } }, [{ text: 'x' }]), false);
+  assert.equal(hasPinnedOfficialLyrics(null), false);
+  assert.equal(hasPinnedOfficialLyrics({ song: { title: 'D', artist: '', confidence: 1, signals: [], pinned: 'aligned' } }, [{ text: '  ' }]), false);
 });

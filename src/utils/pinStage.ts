@@ -300,6 +300,17 @@ export interface SavedReview {
 
 const KEY = (projectId: string) => `starplaylist.autoReview.v1.${projectId}`;
 
+/**
+ * The project's lyrics are a song's official lyrics pinned by the pin stage (and still read like
+ * them): AI Resync / Improve sync / Re-sync may then only move words in time, never bring back
+ * words the official lyrics do not have (2026-12-27).
+ */
+export function hasPinnedOfficialLyrics(saved: Pick<SavedReview, 'song'> | null | undefined, lines?: ReadonlyArray<{ text: string }>): boolean {
+  if (!saved?.song?.pinned) return false;
+  return !lines || lines.some((l) => l.text.trim());
+}
+
+
 export function saveAutoReview(projectId: string, r: SavedReview): void {
   try {
     localStorage.setItem(KEY(projectId), JSON.stringify(r));
