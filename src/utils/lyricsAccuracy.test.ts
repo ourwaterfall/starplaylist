@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { autoReviewLyrics, describeFixes, timingProblems, CRAMMED_WORD_SEC, MIN_VISIBLE_SEC, MIN_WORD_SEC, type ReviewLine } from './autoReview';
 import { anchorLinesToLrc, pinReferenceLyrics, retimeWithHeard, spreadWords } from './lyricsPin';
-import { confidenceWithLyrics, fetchReferenceLyrics, findSong, looksLikeFileId, lyricSnippet, songKey, voteSongs } from './songFinder';
+import { confidenceWithLyrics, fetchReferenceLyrics, withoutBackingVocals, findSong, looksLikeFileId, lyricSnippet, songKey, voteSongs } from './songFinder';
 import { parseSyncedLrc } from './syncCore';
 import { BatchQueue, type BatchPersist, type FileStore } from './batchImport/batchQueue';
 
@@ -352,4 +352,29 @@ test('pin: a line spread over a long gap and off its synced time moves to the LR
   assert.ok(l2.end - l2.start < 3, `${l2.end - l2.start}`);
   assert.equal(r.lines[0].start, 3.69, 'a line that agrees is left as it is');
   assert.equal(r.lines[2].start, 18.1);
+});
+
+test('pin: a stretched line more than 5 s before its synced time still moves (e2e Odetari run)', () => {
+  const entries = parseSyncedLrc(`[00:16.83] Rage, love, lust, on fire\n[00:24.54] Rage, love, lust, on fire\n[00:31.16] Forgive me for breaking my promise, I'm sorry`);
+  const s0 = 13.006;
+  const t = 'Rage, love, lust, on fire';
+  const f = "Forgive me for breaking my promise, I'm sorry";
+  const lines = [
+    { text: t, start: 4, end: 5.96, words: spreadWords(t, 4, 5.96) },
+    { text: t, start: 5.98, end: 17.52, words: spreadWords(t, 5.98, 17.52) },
+    { text: f, start: 17.54, end: 20.96, words: spreadWords(f, 17.54, 20.96) },
+  ];
+  const r = anchorLinesToLrc(lines, entries, s0, 1, 24.66);
+  assert.equal(r.moved, 1);
+  assert.ok(Math.abs(r.lines[1].start - (24.54 - s0)) < 0.05, `${r.lines[1].start}`);
+  assert.ok(r.lines[1].end - r.lines[1].start < 3);
+  assert.equal(r.lines[0].start, 4, 'the first line agrees and stays');
+});
+
+test('lyrics: bracketed backing-vocal echoes are dropped from sung lines (Devil In Disguise recording)', () => {
+  assert.equal(withoutBackingVocals('You look like an angel (look like an angel)'), 'You look like an angel');
+  assert.equal(withoutBackingVocals('Walk like an angel (walk like an angel)'), 'Walk like an angel');
+  assert.equal(withoutBackingVocals('(Shine bright like a diamond)'), 'Shine bright like a diamond');
+  assert.equal(withoutBackingVocals("You're the devil in disguise"), "You're the devil in disguise");
+  assert.equal(withoutBackingVocals(''), '');
 });

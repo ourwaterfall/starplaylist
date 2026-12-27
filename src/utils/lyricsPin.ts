@@ -206,12 +206,15 @@ export function anchorLinesToLrc<T extends PinnedLine>(lines: T[], entries: LrcE
   for (let i = 0; i < out.length; i++) {
     const l = out[i];
     const key = norm(l.text);
+    const stretched = (l.end - l.start) / Math.max(1, l.words.length) > 0.9;
     let best = -1;
     let bestD = Infinity;
     refs.forEach((r, k) => {
       if (used.has(k) || r.key !== key) return;
       const d = Math.abs(r.ct - l.start);
-      if (d < bestD && d <= 5) {
+      // a line stretched over a gap can start far from its sung time (the e2e run, 2026-12-27:
+      // the 2nd "Rage, love, lust, on fire" started 5.5 s early, spread over 11.5 s): look further
+      if (d < bestD && d <= (stretched ? 9 : 5)) {
         bestD = d;
         best = k;
       }

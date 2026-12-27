@@ -141,6 +141,19 @@ export function confidenceWithLyrics(found: FoundSong, coverage: number | null, 
   return found.confidence * (found.signals.includes('shazam') ? 0.85 : 0.5);
 }
 
+/**
+ * A backing-vocal echo in brackets inside a sung line is dropped ("You look like an angel (look like
+ * an angel)" -> "You look like an angel"): the transcriber rarely hears it, and pinning it made the
+ * line start 3 s early and steal the next line's words (user recording, Devil In Disguise,
+ * 2026-12-27). A line that is only a bracketed part keeps its words, without the brackets.
+ */
+export function withoutBackingVocals(line: string): string {
+  const t = String(line || '').trim();
+  const rest = t.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/[\p{L}\p{N}]/u.test(rest)) return rest;
+  return t.replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
+}
+
 /** Plain text lines of a lyrics body (section headers / tags / blank lines removed). */
 export function plainLyricLines(text: string): string[] {
   return String(text || '')
@@ -276,8 +289,8 @@ export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: strin
   const tried: string[] = ['LRCLIB', 'NetEase / Kugou / QQ / lyrics.ovh', 'Genius'];
   const heard = String(p.heardText || '');
   const add = (source: string, title: string, artist: string, synced: string | null | undefined, plain: string | null | undefined) => {
-    const entries = synced ? parseSyncedLrc(synced).filter((e) => Number.isFinite(e.time)) : null;
-    const lines = plain ? plainLyricLines(plain) : entries ? entries.map((e) => e.text).filter(Boolean) : [];
+    const entries = synced ? parseSyncedLrc(synced).filter((e) => Number.isFinite(e.time)).map((e) => ({ ...e, text: withoutBackingVocals(e.text) })) : null;
+    const lines = (plain ? plainLyricLines(plain) : entries ? entries.map((e) => e.text).filter(Boolean) : []).map(withoutBackingVocals).filter(Boolean);
     if (lines.length < 2) return;
     const text = lines.join('\n');
     all.push({ source, title, artist, entries: entries && entries.some((e) => e.text) ? entries : null, plain: lines, coverage: heard.trim() ? heardCoverage(heard, text) : null });
