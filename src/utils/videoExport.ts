@@ -19,6 +19,7 @@ import { prepareThunder2Export } from './thunder2Export';
 import { prepareThunder1Export } from './thunder1Export';
 import { renderLyricFrame } from './canvasRenderer';
 import { ensureBeats, styleNeedsBeats } from './beatStore';
+import { backdropResyncAction } from './playbackClock';
 import { pinVocalOnsetsForExport } from './vocalOnsetStore';
 import { getSyllableTimingSettings } from './syllableTiming';
 import { preloadThunder1 } from './thunder1Lazy';
@@ -1104,9 +1105,20 @@ async function exportRealtime(opts: VideoExportOptions, startMs: number): Promis
   }
 
   let lastProgressMs = 0;
+  let lastBgSeekMs = -1e9;
   const tick = () => {
     if (finished) return;
     const t = Math.min(durationSec, Math.max(0, now()));
+    // the looping background clip plays on its own clock: keep it with the audio (rarely, never
+    // mid-seek) so it does not drift, freeze or jump in the recording
+    if (bgVideo && bgVideo.duration > 0) {
+      const n0 = performance.now();
+      const want = t % bgVideo.duration;
+      if (Math.abs(bgVideo.currentTime - want) < bgVideo.duration - 0.5 && backdropResyncAction(bgVideo.currentTime, want, bgVideo.seeking, n0 - lastBgSeekMs) === 'seek') {
+        lastBgSeekMs = n0;
+        bgVideo.currentTime = want;
+      }
+    }
     renderAt(t);
     const n = performance.now();
     if (opts.onProgress && n - lastProgressMs > 250) {

@@ -1,6 +1,6 @@
 import { setActiveAudio } from './utils/beatStore';
 import { setActiveVocalAudio } from './utils/vocalOnsetStore';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -91,7 +91,7 @@ import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore'
 import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
 import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
 import { isTransientError, requestPersistentStorage, starOutbox } from './stardb';
-import { advanceClockTime, smoothAudioTime, type SmoothClock } from './utils/playbackClock';
+import { advanceClockTime, backdropResyncAction, smoothAudioTime, type SmoothClock } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
 import {
   auth,
@@ -184,7 +184,8 @@ import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
 import { useBatchState } from './components/batch/useBatchQueue';
-import { addFilesToBatch, attachBatchApp, describeSkippedFiles } from './utils/batchImport/browserBatch';
+import { addFilesToBatch, attachBatchApp, batchQueue, describeSkippedFiles } from './utils/batchImport/browserBatch';
+import { loadAutoReview, repinWithSong, saveAutoReview } from './utils/pinStage';
 import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
 import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
 import { exportQueue, makeThumbnail } from './utils/exportQueue/browserQueue';
@@ -552,6 +553,7 @@ export default function App() {
   const lastClockMsRef = useRef<number>(0);
   const lastAudioSampleRef = useRef<number>(-1);
   const smoothClockRef = useRef<SmoothClock | null>(null);
+  const lastBackdropSeekMsRef = useRef<number>(-1e9);
   const audioStallStartMsRef = useRef<number>(0);
   const clearedProjectIdsRef = useRef<Set<string>>(new Set());
 
@@ -668,7 +670,11 @@ export default function App() {
     const nextActiveId = matched.line?.id || null;
     if (nextActiveId !== activeLineIdRef.current) {
       activeLineIdRef.current = nextActiveId;
-      setActiveLineId(nextActiveId);
+      // A line change re-renders the studio (inspector + timeline highlight). As an urgent update
+      // that blocked the main thread for 100-400 ms on budget phones exactly when the new line's
+      // entry animation plays, so the animation skipped ahead in one or two frames ("lyrics speed
+      // up then go back to normal"). As a transition React renders it in small slices between frames.
+      startTransition(() => setActiveLineId(nextActiveId));
     }
   }, []);
 
@@ -1842,7 +1848,12 @@ export default function App() {
             const sampleChanged = Math.abs(t - lastAudioSampleRef.current) > 0.001;
             // smooth playhead: audio.currentTime advances in coarse, uneven steps on phones, which
             // made gliding words stutter; predict between samples and fold the audio in gently
-            const sm = smoothAudioTime(smoothClockRef.current, t, sampleChanged, now, playbackRateRef.current);
+            // stalled: buffering / seeking audio holds the playhead instead of being predicted past
+            const stalled = audio.seeking || audio.readyState < 3;
+            const sm = smoothAudioTime(smoothClockRef.current, t, sampleChanged, now, playbackRateRef.current, {
+              stalled,
+              seedT: currentTimeRef.current,
+            });
             smoothClockRef.current = sm.clock;
             currentTimeRef.current = sm.t;
             if (sampleChanged) {
@@ -1861,8 +1872,12 @@ export default function App() {
               }
             }
             const vid = backdropVideoRef.current;
-            if (vid && usesVideoBackdrop && Math.abs(vid.currentTime - t) > 0.3) {
-              vid.currentTime = t;
+            if (vid && usesVideoBackdrop && vid.readyState >= 1) {
+              const plan = backdropResyncAction(vid.currentTime, t, vid.seeking, now - lastBackdropSeekMsRef.current);
+              if (plan === 'seek') {
+                lastBackdropSeekMsRef.current = now;
+                vid.currentTime = t;
+              }
             }
           } else if (
             audio.readyState >= 3 &&
@@ -1879,6 +1894,8 @@ export default function App() {
           lastClockMsRef.current = now;
           const step = advanceClockTime(currentTimeRef.current, deltaSec, dur, playbackRateRef.current);
           currentTimeRef.current = step.nextTimeSec;
+          // the audio clock follower restarts from the shown time when the audio comes back
+          smoothClockRef.current = null;
           if (step.ended || now - lastNotifyMs > 32) {
             notifyTime(step.nextTimeSec);
             lastNotifyMs = now;
@@ -3996,6 +4013,42 @@ export default function App() {
     );
   }, []);
 
+  // Batch cards (2026-12-27): Undo the automatic pin + review, or pin the right song's lyrics.
+  const handleUndoReview = useCallback(
+    (projectId: string, itemId: string) => {
+      const saved = loadAutoReview(projectId);
+      if (!saved?.before?.length) {
+        showToast('Nothing to undo for this song on this device');
+        return;
+      }
+      updateProjectsById([projectId], (p) => ({ ...p, lyrics: saved.before }));
+      const it = batchQueue().get(itemId);
+      batchQueue().patchResult(itemId, { review: { count: it?.review?.count ?? saved.count, note: it?.review?.note ?? saved.note, undone: true }, lineCount: saved.before.length });
+      showToast('Auto-review undone');
+    },
+    [showToast, updateProjectsById]
+  );
+
+  const handleCorrectSong = useCallback(
+    async (projectId: string, itemId: string, title: string, artist: string) => {
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!proj) throw new Error('Open the project once, then try again.');
+      const res = await repinWithSong({ fetchFn: (u, i) => guardedFetch(u, i), projectId, current: proj.lyrics, durationSec: proj.durationSec, title, artist, newId: () => createSafeId('ln') });
+      if (!res.song?.pinned) throw new Error(res.reference ? 'Found the lyrics, but they do not match what is sung here.' : 'No lyrics found for that song on the free lyric sites.');
+      updateProjectsById([projectId], (p) => ({ ...p, title: title.slice(0, 160), artist: (artist || p.artist).slice(0, 160), lyrics: res.lines }));
+      saveAutoReview(projectId, { note: res.review.note, count: res.review.count, song: res.song, before: res.before, savedAt: Date.now() });
+      batchQueue().patchResult(itemId, {
+        title,
+        artist: artist || proj.artist,
+        lineCount: res.lines.length,
+        song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, lyricsSource: res.song.lyricsSource, pinned: res.song.pinned },
+        review: { count: res.review.count, note: res.review.note },
+      });
+      showToast(`Pinned the lyrics of “${title}”`);
+    },
+    [showToast, updateProjectsById]
+  );
+
   const handleApplyStylesToProjects = useCallback(
     (choice: Map<string, LyricAnimationStyle>) => {
       updateProjectsById(choice.keys(), (p) => applyStyle(p, choice.get(p.id)!));
@@ -5690,6 +5743,8 @@ export default function App() {
           onExportProjects={handleExportProjects}
           onPublishBundle={handlePublishBundle}
           onGoToProjects={() => goToSection('projects')}
+          onUndoReview={handleUndoReview}
+          onCorrectSong={handleCorrectSong}
         />
       )}
 

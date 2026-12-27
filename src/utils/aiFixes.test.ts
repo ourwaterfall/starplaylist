@@ -126,12 +126,15 @@ test('batch: one pick adds at most 50 supported files; the rest are counted, not
   assert.equal(planBatchAdd(files.slice(0, 50)).overLimit, 0);
 });
 
-test('batch: at most 2 songs are worked on at once (no request bursts, 2026-12-26)', () => {
-  assert.equal(MAX_CONCURRENCY, 2);
-  assert.equal(sanitizeBatchSettings({ concurrency: 3 }).concurrency, 2);
-  assert.equal(sanitizeBatchSettings({ concurrency: 50 }).concurrency, 2);
-  assert.equal(sanitizeBatchSettings({}).concurrency, 2);
+test('batch: up to 5 songs at once, 5 by default (2026-12-27); old saves move to 5 once', () => {
+  assert.equal(MAX_CONCURRENCY, 5);
+  assert.equal(sanitizeBatchSettings({ concurrency: 3 }).concurrency, 3);
+  assert.equal(sanitizeBatchSettings({ concurrency: 50 }).concurrency, 5);
+  assert.equal(sanitizeBatchSettings({}).concurrency, 5);
   assert.equal(sanitizeBatchSettings({ concurrency: 1 }).concurrency, 1);
+  // a queue saved by the 1-2 control (no concurrencyV) starts at 5; a choice made with the 1-5 control is kept
+  assert.equal(restoreBatch({ v: 1, items: [], settings: { concurrency: 2 } }).settings.concurrency, 5);
+  assert.equal(restoreBatch({ v: 1, items: [], settings: { concurrency: 2, concurrencyV: 2 } }).settings.concurrency, 2);
 });
 
 // ---------- crash-loop guard ----------
