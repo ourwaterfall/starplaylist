@@ -125,7 +125,10 @@ export function voteSongs(votes: ReadonlyArray<SongVote>): FoundSong | null {
       user: Boolean(user),
     };
   });
-  scored.sort((a, b) => Number(b.user) - Number(a.user) || b.confidence - a.confidence);
+  // a sure Shazam fingerprint match beats name / lyric-search votes (they can't tell a cover with the same
+  // lyrics from the original: e2e run 2026-12-27, Rihanna's "Diamonds" lost to a "Diamond" cover at 0.96)
+  const sureShazam = (r: (typeof scored)[number]) => (r.signals.includes('shazam') && r.confidence >= 0.8 ? 1 : 0);
+  scored.sort((a, b) => Number(b.user) - Number(a.user) || sureShazam(b) - sureShazam(a) || b.confidence - a.confidence);
   const [best, ...rest] = scored;
   const { user: _u, ...out } = best;
   return { ...out, alternatives: rest.slice(0, 4).map((r) => ({ title: r.title, artist: r.artist, confidence: r.confidence })) };

@@ -394,3 +394,15 @@ test('pin: with no Shazam position, the clip offset is estimated from matched li
   assert.equal(r.lines[0].start, 3.16);
   assert.equal(estimateSongSecAtClipStart(lines.slice(0, 2), entries), null, 'needs 3 lines');
 });
+
+test('song finder: a sure Shazam match beats a cover found by name + lyric search (Diamonds e2e run)', () => {
+  const r = voteSongs([
+    { title: 'Diamond', artist: 'Florian Cassiede', signal: 'pipeline', weight: 0.9 },
+    { title: 'Diamond', artist: 'Florian Cassiede', signal: 'lyrics-search', weight: 0.6 },
+    { title: 'Diamonds (Remix) [feat. Kanye West]', artist: 'Rihanna', signal: 'shazam', weight: 0.85, songSecAtClipStart: 258.3 },
+  ])!;
+  assert.equal(r.artist, 'Rihanna');
+  assert.equal(r.songSecAtClipStart, 258.3);
+  const u = voteSongs([{ title: 'Diamond', artist: 'Florian Cassiede', signal: 'user', weight: 1 }, { title: 'Diamonds', artist: 'Rihanna', signal: 'shazam', weight: 0.9 }])!;
+  assert.equal(u.artist, 'Florian Cassiede', 'the user still wins');
+});

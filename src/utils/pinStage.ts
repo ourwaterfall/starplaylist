@@ -184,6 +184,15 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
   const rv = autoReviewLyrics({ lines, durationSec: p.durationSec, reference: referenceLines, heardWords: referenceLines ? null : heard, newId: p.newId });
   // the pin itself counts as a fix when it changed the words
   const fixes = rv.fixes.slice();
+  // lines the review added or re-spread (a missing repeat spread over a long gap: the e2e Odetari run,
+  // 2026-12-27, a 2nd "Rage, love, lust, on fire" over 5.8-17.7 s) are checked against the synced lyrics again
+  if (reference?.entries && song && Number.isFinite(songSecAt as number) && rv.lines.length) {
+    const a2 = anchorLinesToLrc(rv.lines as LyricLine[], reference.entries, songSecAt as number, songSpeed || 1, p.durationSec);
+    if (a2.moved) {
+      rv.lines = a2.lines;
+      lrcMoved += a2.moved;
+    }
+  }
   if (lrcMoved) fixes.unshift({ kind: 'order', at: 0, detail: `${lrcMoved} line${lrcMoved === 1 ? '' : 's'} moved to where the song's synced lyrics put ${lrcMoved === 1 ? 'it' : 'them'}` });
   if (song?.pinned) {
     const changed = before.map((l) => l.text.toLowerCase()).join('\n') !== rv.lines.map((l) => l.text.toLowerCase()).join('\n');
