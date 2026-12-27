@@ -30,6 +30,8 @@ export function describeSttFailure(a: { kind?: string; message?: string }): stri
   if (a.kind === 'empty' || /no words/i.test(m)) return 'heard no words';
   if (a.kind === 'network' || /failed to fetch|could not be reached|networkerror|load failed/i.test(m)) return 'could not be reached (blocked by the browser / CORS, or offline)';
   if (a.kind === 'aborted') return 'stopped';
+  const jsonErr = /"error"\s*:\s*"([^"]{1,140})/.exec(m)?.[1];
+  if (jsonErr) return `${jsonErr.slice(0, 90)}${status ? ` (${status})` : ''}`;
   const tail = m.replace(/^[^:]{0,60}:\s*/, '').slice(0, 90);
   return tail || a.kind || 'failed';
 }

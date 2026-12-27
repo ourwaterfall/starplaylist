@@ -286,7 +286,9 @@ export function createFreeSttRouter(deps: FreeSttDeps): express.Router {
     headers['x-stt-client-ip'] = ip(req).slice(0, 64);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 90_000);
-    req.on('close', () => {
+    // the visitor left (res closes before it was answered): stop the upstream call. Not req 'close':
+    // Node fires that as soon as the body has been read, which aborted every call.
+    res.on('close', () => {
       if (!res.writableEnded) ctrl.abort();
     });
     try {

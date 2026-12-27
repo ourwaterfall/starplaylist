@@ -133,6 +133,9 @@ test('/api/stt/cf proxies raw audio + X-STT headers to the Worker server to serv
       fetchFn: async (url, init) => {
         seen.push({ url, init });
         if (init?.method === 'GET') return new Response(JSON.stringify({ ok: true, service: 'ourstarplaylist-stt', models: ['whisper-large-v3-turbo'] }), { status: 200 });
+        // a real Worker takes a moment: the proxy must not abort its own call once the body is read
+        await new Promise((r) => setTimeout(r, 50));
+        if (init?.signal?.aborted) throw new Error('aborted by the proxy');
         return new Response(JSON.stringify({ ok: true, model: 'whisper-large-v3-turbo', result: { text: 'hey', words: [{ word: 'hey', start: 0, end: 0.4 }] } }), { status: 200 });
       },
       sttWorkerUrl: 'https://worker.example/',
