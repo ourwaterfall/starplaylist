@@ -6,6 +6,8 @@
  * passes the same check). Answers in the shape the import pipeline's parts use: line / word times
  * in seconds from the stretch start.
  */
+import { isKeylessSttId } from './keylessStt.ts';
+import { keylessServerAdapter } from './keylessSttClient.ts';
 import { alignOfficialToHeard, parseLrcText, type RescueLine } from './transcribeRescue.ts';
 import { transcriptToParsed, type ModelTranscript } from './transcriptionModels.ts';
 import {
@@ -125,6 +127,7 @@ function buildOne(id: AsrProviderId, opts: Parameters<typeof buildEnsembleAdapte
   if (id === 'ovh-whisper-turbo' || id === 'ovh-whisper-v3') return ovhAdapter(id, { fetchFn: opts.fetchFn });
   if (id === 'local-whisper') return opts.local ? { id: 'local-whisper', transcribe: opts.local.transcribe } : null;
   if (SPACE_SPECS[id]) return spaceAdapter(id, { fetchFn: opts.fetchFn, timeoutMs: id === 'hf-qwen3-asr-demo' || id === 'hf-sensevoice' ? 45_000 : 75_000 });
+  if (isKeylessSttId(id)) return keylessServerAdapter(id, { fetchFn: opts.fetchFn });
   if (SOURCE_BY_ID[id]?.setup === 'key') return serverAdapter(id, { fetchFn: opts.fetchFn, headers: opts.authHeaders });
   return null;
 }

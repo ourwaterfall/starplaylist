@@ -10,6 +10,8 @@
  * Pure: no DOM / Node APIs.
  */
 
+import type { KeylessSttId } from './keylessStt.ts';
+
 export type SttCategory = 'asr' | 'separation' | 'songid' | 'lyrics';
 
 /** Where the call is made from. */
@@ -56,11 +58,12 @@ export type AsrProviderId =
   | 'cohere-transcribe'
   | 'mistral-voxtral'
   | 'gladia'
-  | 'speechmatics';
+  | 'speechmatics'
+  | KeylessSttId;
 
 export type SeparationId = 'sep-spleeter' | 'sep-bs-roformer' | 'sep-bandpass';
 export type SongIdSourceId = 'shazam' | 'netease-lyric-search' | 'lrclib-search' | 'itunes' | 'deezer' | 'musicbrainz' | 'genius' | 'gemini-id' | 'filename';
-export type LyricsSourceId = 'lrclib' | 'netease' | 'kugou' | 'qq' | 'lyrics-ovh' | 'genius-lyrics';
+export type LyricsSourceId = 'lrclib' | 'netease' | 'kugou' | 'qq' | 'lyrics-ovh' | 'genius-lyrics' | 'megalobiz' | 'lyricsplus' | 'lrcmux-deezer' | 'music-utils' | 'popcat' | 'amll' | 'betterlyrics';
 export type FreeSourceId = AsrProviderId | SeparationId | SongIdSourceId | LyricsSourceId;
 
 export interface FreeSourceInfo {
@@ -94,9 +97,18 @@ export const FREE_SOURCES: FreeSourceInfo[] = [
   asr({ id: 'gemini', label: 'Gemini (free models, rotating)', detail: 'Best at sung words. The server picks the free Flash-Lite / Flash models from models.list and rotates them on 429 so each one’s free daily quota is used', runsOn: 'server', setup: 'none', verified: 'docs', wordTimes: true, weight: 1.25, timeWeight: 0.55, defaultOn: true }),
   asr({ id: 'cf-whisper-turbo', label: 'Whisper large-v3-turbo (Cloudflare)', detail: 'The app’s Worker, Workers AI free 10,000 neurons a day (~ several hundred song windows); word timestamps', runsOn: 'worker', setup: 'none', verified: 'live', wordTimes: true, weight: 1, timeWeight: 1.15, defaultOn: true }),
   asr({ id: 'cf-nova-3', label: 'Deepgram Nova-3 (Cloudflare)', detail: 'Through the same Worker (shares the 10,000 free neurons a day, ~473 neurons per audio minute); word timestamps + confidence', runsOn: 'worker', setup: 'redeploy', verified: 'docs', wordTimes: true, weight: 1, timeWeight: 1.2, defaultOn: true }),
+  asr({ id: 'hf-cohere-transcribe', label: 'Cohere Transcribe (Hugging Face, CPU)', detail: 'CohereLabs/cohere-transcribe-03-2026 Space, no key, called by the app’s server; ~2 s a window; text only (timing from the other models)', runsOn: 'server', setup: 'none', verified: 'live', wordTimes: false, weight: 1.05, defaultOn: true }),
   asr({ id: 'ovh-whisper-turbo', label: 'Whisper large-v3-turbo (OVH)', detail: 'No key, no sign-up; 2 requests a minute per IP (called from your browser, so the limit is yours)', runsOn: 'browser', setup: 'none', verified: 'api', wordTimes: true, weight: 1, timeWeight: 1.15, defaultOn: true }),
   asr({ id: 'ovh-whisper-v3', label: 'Whisper large-v3 (OVH)', detail: 'No key; its own 2 a minute per IP on top of turbo', runsOn: 'browser', setup: 'none', verified: 'api', wordTimes: true, weight: 1, timeWeight: 1.2, defaultOn: true }),
   asr({ id: 'hf-qwen3-asr-demo', label: 'Qwen3-ASR (Hugging Face demo)', detail: 'Qwen/Qwen3-ASR-Demo Space, no key, CPU queue; text only (timing from the other models)', runsOn: 'browser', setup: 'none', verified: 'live', wordTimes: false, weight: 0.95, space: 'Qwen/Qwen3-ASR-Demo', defaultOn: true }),
+  asr({ id: 'nv-nemotron-karaoke', label: 'NVIDIA Nemotron karaoke (word timing)', detail: 'nvidia/nemotron-transcribe demo, no key: separates the vocals (Demucs) and times every word; slow (~40-60 s a window, CPU), 45 s max', runsOn: 'server', setup: 'none', verified: 'live', wordTimes: true, weight: 1.05, timeWeight: 1.2, defaultOn: true }),
+  asr({ id: 'hf-onnx-parakeet-v2', label: 'NVIDIA Parakeet TDT v2 (ONNX, Hugging Face CPU)', detail: 'istupakov/onnx-asr Space, no key, server-side; English; text only', runsOn: 'server', setup: 'none', verified: 'live', wordTimes: false, weight: 0.95, defaultOn: true }),
+  asr({ id: 'hf-music-to-lyrics', label: 'Music-To-Lyrics (Demucs + Whisper, Hugging Face)', detail: 'fffiloni/Music-To-Lyrics Space on a T4, no key: isolates the vocals itself, then Whisper; ~20 s a window; text only', runsOn: 'server', setup: 'none', verified: 'live', wordTimes: false, weight: 1, defaultOn: true }),
+  asr({ id: 'k2-cohere-nano', label: 'Cohere Transcribe 2.0 nano (k2-fsa, CPU)', detail: 'k2-fsa/automatic-speech-recognition Space (sherpa-onnx), no key, server-side; 14 languages; text only', runsOn: 'server', setup: 'none', verified: 'live', wordTimes: false, weight: 0.95, defaultOn: true }),
+  asr({ id: 'hf-fun-asr-nano', label: 'Fun-ASR-Nano (Hugging Face, CPU)', detail: 'FunAudioLLM/Fun-ASR-Nano Space, no key, server-side; ~3-12 s; text only', runsOn: 'server', setup: 'none', verified: 'live', wordTimes: false, weight: 0.8, defaultOn: true }),
+  asr({ id: 'k2-qwen3-asr', label: 'Qwen3-ASR 0.6B (k2-fsa, CPU)', detail: 'Same k2-fsa Space, sherpa-onnx Qwen3-ASR int8; 52 languages; text only', runsOn: 'server', setup: 'none', verified: 'live', wordTimes: false, weight: 0.85, defaultOn: true }),
+  asr({ id: 'hf-onnx-canary-v2', label: 'NVIDIA Canary 1B v2 (ONNX, Hugging Face CPU)', detail: 'Same onnx-asr call as Parakeet v2 (one request feeds both); text only; looser on songs', runsOn: 'server', setup: 'none', verified: 'live', wordTimes: false, weight: 0.6, defaultOn: true }),
+  asr({ id: 'hf-fun-asr-mlt', label: 'Fun-ASR-MLT-Nano (Hugging Face, CPU)', detail: 'Fun-ASR-Nano Space, 31-language model; ~20 s; text only', runsOn: 'server', setup: 'none', verified: 'live', wordTimes: false, weight: 0.6, defaultOn: true }),
   asr({ id: 'hf-crisper-whisper-2', label: 'CrisperWhisper 2 turbo (Hugging Face)', detail: 'Verbatim Whisper with word timestamps; free ZeroGPU minutes per visitor a day', runsOn: 'browser', setup: 'none', verified: 'api', wordTimes: true, weight: 1, timeWeight: 1.2, space: 'hugging-apps/crisper-whisper-2-turbo', defaultOn: true }),
   asr({ id: 'hf-whisper-large-v3', label: 'Whisper large-v3 (Hugging Face)', detail: 'hf-audio/whisper-large-v3 Space; free ZeroGPU minutes per visitor a day; text only', runsOn: 'browser', setup: 'none', verified: 'api', wordTimes: false, weight: 1, space: 'hf-audio/whisper-large-v3', defaultOn: true }),
   asr({ id: 'hf-qwen3-asr', label: 'Qwen3-ASR + timestamps (Hugging Face)', detail: 'Qwen/Qwen3-ASR Space with its forced-aligner timestamps; free ZeroGPU minutes', runsOn: 'browser', setup: 'none', verified: 'api', wordTimes: true, weight: 0.95, timeWeight: 1.25, space: 'Qwen/Qwen3-ASR', defaultOn: true }),
@@ -141,6 +153,13 @@ export const FREE_SOURCES: FreeSourceInfo[] = [
   { id: 'qq', category: 'lyrics', label: 'QQ Music', detail: 'Synced LRC, no key', runsOn: 'server', setup: 'none', verified: 'live', defaultOn: true },
   { id: 'lyrics-ovh', category: 'lyrics', label: 'lyrics.ovh', detail: 'Plain lyrics, no key', runsOn: 'server', setup: 'none', verified: 'live', defaultOn: true },
   { id: 'genius-lyrics', category: 'lyrics', label: 'Genius', detail: 'Plain lyrics (existing provider)', runsOn: 'server', setup: 'none', verified: 'docs', defaultOn: true },
+  { id: 'megalobiz', category: 'lyrics', label: 'Megalobiz', detail: 'Official free API, no key (30 a minute per IP): hand-synced LRC', runsOn: 'server', setup: 'none', verified: 'live', defaultOn: true },
+  { id: 'lyricsplus', category: 'lyrics', label: 'LyricsPlus (Apple Music timing)', detail: 'Open-source YouLy+ backend, no key: Apple Music lyrics, word-synced for most songs', runsOn: 'server', setup: 'none', verified: 'live', defaultOn: true },
+  { id: 'lrcmux-deezer', category: 'lyrics', label: 'lrcmux (Deezer word sync)', detail: 'Free public aggregator, no key (60 a minute): Deezer’s word-level synced lyrics', runsOn: 'server', setup: 'none', verified: 'live', defaultOn: true },
+  { id: 'music-utils', category: 'lyrics', label: 'music-utils (LRCLIB-style aggregator)', detail: 'music.gru0.dev, no key: synced lyrics gathered from LRCLIB, Kugou, NetEase, AMLL and more', runsOn: 'server', setup: 'none', verified: 'live', defaultOn: true },
+  { id: 'popcat', category: 'lyrics', label: 'popcat', detail: 'Plain lyrics (YouTube Music’s lyrics), no key', runsOn: 'server', setup: 'none', verified: 'live', defaultOn: true },
+  { id: 'amll', category: 'lyrics', label: 'AMLL TTML database', detail: 'Community word-synced lyrics on GitHub, found by the NetEase song id; fewer songs', runsOn: 'server', setup: 'none', verified: 'live', defaultOn: true },
+  { id: 'betterlyrics', category: 'lyrics', label: 'BetterLyrics (cached songs)', detail: 'Apple TTML; keyless only for songs already in its cache', runsOn: 'server', setup: 'none', verified: 'live', defaultOn: true },
 ];
 
 export const SOURCE_BY_ID: Record<string, FreeSourceInfo> = Object.fromEntries(FREE_SOURCES.map((s) => [s.id, s]));

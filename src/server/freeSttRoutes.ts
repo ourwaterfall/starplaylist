@@ -57,6 +57,7 @@ import {
   type SongHit,
 } from '../utils/lyricsSources.ts';
 import type { ModelTranscript } from '../utils/transcriptionModels.ts';
+import { fetchMoreLyrics } from './moreLyricsSources.ts';
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -155,7 +156,7 @@ export async function searchFreeSources(fetchFn: FetchLike, q: { title?: string;
 }
 
 /** Lyrics for one song from NetEase / QQ / Kugou / lyrics.ovh (synced first). */
-export async function fetchFreeLyrics(fetchFn: FetchLike, hit: SongHit, all: ReadonlyArray<SongHit>): Promise<LyricsHit[]> {
+export async function fetchFreeLyrics(fetchFn: FetchLike, hit: SongHit, all: ReadonlyArray<SongHit>, opts: { more?: boolean } = {}): Promise<LyricsHit[]> {
   const out: LyricsHit[] = [];
   const key = (t: string) => t.toLowerCase().replace(/\W+/g, '');
   const artistKey = (a: string) => key(a.split(',')[0] || '');
@@ -177,7 +178,10 @@ export async function fetchFreeLyrics(fetchFn: FetchLike, hit: SongHit, all: Rea
     })
   );
   jobs.push(getJson(fetchFn, lyricsOvhUrl(hit.artist.split(',')[0].trim(), base), {}, 8000).then((j) => parseLyricsOvh(j, hit)));
+  // the extra keyless sources (moreLyricsSources.ts, 2026-12-27): Megalobiz, LyricsPlus, lrcmux, …
+  const more = opts.more === false ? null : fetchMoreLyrics(fetchFn, { title: base, artist: hit.artist, durationSec: base === hit.title ? hit.durationSec : undefined, album: hit.album }, { neteaseId: ne?.id }).catch(() => null);
   for (const r of await Promise.all(jobs.map((j) => j.catch(() => null)))) if (r) out.push(r);
+  for (const a of (await more)?.found || []) out.push(a);
   return out.sort((a, b) => Number(Boolean(b.synced)) - Number(Boolean(a.synced)));
 }
 
@@ -332,7 +336,7 @@ export function createFreeSttRouter(deps: FreeSttDeps): express.Router {
     let ranked = rankSongHits(hits, { title, artist, heard, durationSec });
     // lyrics for the best few; with heard words, re-rank by how much of them each song contains
     const lyrics = new Map<SongHit, LyricsHit[]>();
-    await Promise.all(ranked.slice(0, 3).map(async (r) => lyrics.set(r.hit, await fetchFreeLyrics(deps.fetchFn, r.hit, hits))));
+    await Promise.all(ranked.slice(0, 3).map(async (r, i) => lyrics.set(r.hit, await fetchFreeLyrics(deps.fetchFn, r.hit, hits, { more: i === 0 }))));
     if (heard) ranked = rankSongHits(hits, { title, artist, heard, durationSec }, (h) => lyrics.get(h)?.[0]?.plain || null);
     const body = { hits: ranked.slice(0, 8), lyrics: ranked.slice(0, 3).flatMap((r) => lyrics.get(r.hit) || []) };
     searchCache.set(key, body, now());

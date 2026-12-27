@@ -1,0 +1,3 @@
+event: complete
+data: [{"path": "/tmp/gradio/598e0c8bd6ed2523c96895341246a042506903783c1fc7fbd43235261339fad8/vocals.wav", "url": "https://fffiloni-music-to-lyrics.hf.space/gradio_api/file=/tmp/gradio/598e0c8bd6ed2523c96895341246a042506903783c1fc7fbd43235261339fad8/vocals.wav", "size": null, "orig_name": "vocals.wav", "mime_type": null, "is_stream": false, "meta": {"_type": "gradio.FileData"}}, "Let me show you how to move, let me show you how to get that bad \nYou ain't never coming last, fuck your man, you know this gon' make a man \nBreak that back, then we make a film on cam \nShake that ass, baby, show them that you bad"]
+

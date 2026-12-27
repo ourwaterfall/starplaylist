@@ -1,0 +1,357 @@
+{
+ "type": "Word",
+ "KpoeTools": "1.7-1-ConvertTTMLtoJSON-DOMParser",
+ "metadata": {
+  "source": "Apple",
+  "sourceUrl": "https://lrc.red/s/USUG11904206",
+  "title": "Blinding Lights",
+  "artist": "The Weeknd",
+  "album": "After Hours",
+  "songWriters": [
+   "Jason 'Daheala' Quenneville",
+   "Ahmad Balshe",
+   "Abel Tesfaye",
+   "Oscar Holter",
+   "Max Martin"
+  ],
+  "agents": {
+   "v1": {
+    "type": "person",
+    "name": "Vocal 1",
+    "alias": "v1"
+   }
+  },
+  "songParts": [
+   {
+    "name": "Verse",
+    "time": 27395,
+    "duration": 21226,
+    "divIndex": 0
+   },
+   {
+    "name": "PreChorus",
+    "time": 49631,
+    "duration": 11333,
+    "divIndex": 1
+   },
+   {
+    "name": "Chorus",
+    "time": 60964,
+    "duration": 23371,
+    "divIndex": 2
+   },
+   {
+    "name": "Verse",
+    "time": 94604,
+    "duration": 12501,
+    "divIndex": 3
+   },
+   {
+    "name": "PreChorus",
+    "time": 107105,
+    "duration": 10001,
+    "divIndex": 4
+   },
+   {
+    "name": "Chorus",
+    "time": 117106,
+    "duration": 21500,
+    "divIndex": 5
+   },
+   {
+    "name": "Bridge",
+    "time": 139610,
+    "duration": 10644,
+    "divIndex": 6
+   },
+   {
+    "name": "Chorus",
+    "time": 150712,
+    "duration": 23452,
+    "divIndex": 7
+   },
+   {
+    "name": "Outro",
+    "time": 184342,
+    "duration": 10528,
+    "divIndex": 8
+   }
+  ],
+  "language": "en",
+  "totalDuration": "3:21.570"
+ },
+ "lyrics": [
+  {
+   "time": 27395,
+   "duration": 1565,
+   "text": "I been tryna call",
+   "syllabus": [
+    {
+     "time": 27395,
+     "duration": 154,
+     "text": "I "
+    },
+    {
+     "time": 27549,
+     "duration": 191,
+     "text": "been "
+    },
+    {
+     "time": 27740,
+     "duration": 337,
+     "text": "tryna "
+    },
+    {
+     "time": 28077,
+     "duration": 883,
+     "text": "call"
+    }
+   ],
+   "element": {
+    "key": "L1",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  },
+  {
+   "time": 30189,
+   "duration": 2340,
+   "text": "I've been on my own for long enough",
+   "syllabus": [
+    {
+     "time": 30189,
+     "duration": 207,
+     "text": "I've "
+    },
+    {
+     "time": 30396,
+     "duration": 246,
+     "text": "been "
+    },
+    {
+     "time": 30642,
+     "duration": 157,
+     "text": "on "
+    },
+    {
+     "time": 30799,
+     "duration": 185,
+     "text": "my "
+    },
+    {
+     "time": 30984,
+     "duration": 261,
+     "text": "own "
+    },
+    {
+     "time": 31245,
+     "duration": 253,
+     "text": "for "
+    },
+    {
+     "time": 31498,
+     "duration": 341,
+     "text": "long "
+    },
+    {
+     "time": 31839,
+     "duration": 157,
+     "text": "e"
+    },
+    {
+     "time": 31996,
+     "duration": 533,
+     "text": "nough"
+    }
+   ],
+   "element": {
+    "key": "L2",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  },
+  {
+   "time": 32873,
+   "duration": 4521,
+   "text": "Maybe you can show me how to love, maybe",
+   "syllabus": [
+    {
+     "time": 32873,
+     "duration": 473,
+     "text": "Maybe "
+    },
+    {
+     "time": 33346,
+     "duration": 167,
+     "text": "you "
+    },
+    {
+     "time": 33513,
+     "duration": 178,
+     "text": "can "
+    },
+    {
+     "time": 33691,
+     "duration": 366,
+     "text": "show "
+    },
+    {
+     "time": 34057,
+     "duration": 203,
+     "text": "me "
+    },
+    {
+     "time": 34260,
+     "duration": 368,
+     "text": "how "
+    },
+    {
+     "time": 34628,
+     "duration": 172,
+     "text": "to "
+    },
+    {
+     "time": 34800,
+     "duration": 582,
+     "text": "love, "
+    },
+    {
+     "time": 35729,
+     "duration": 760,
+     "text": "may"
+    },
+    {
+     "time": 36489,
+     "duration": 905,
+     "text": "be"
+    }
+   ],
+   "element": {
+    "key": "L3",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  },
+  {
+   "time": 38466,
+   "duration": 1793,
+   "text": "I'm going through withdrawals",
+   "syllabus": [
+    {
+     "time": 38466,
+     "duration": 209,
+     "text": "I'm "
+    },
+    {
+     "time": 38675,
+     "duration": 297,
+     "text": "going "
+    },
+    {
+     "time": 38972,
+     "duration": 192,
+     "text": "through "
+    },
+    {
+     "time": 39164,
+     "duration": 143,
+     "text": "with"
+    },
+    {
+     "time": 39307,
+     "duration": 952,
+     "text": "drawals"
+    }
+   ],
+   "element": {
+    "key": "L4",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  },
+  {
+   "time": 41419,
+   "duration": 2468,
+   "text": "You don't even have to do too much",
+   "syllabus": [
+    {
+     "time": 41419,
+     "duration": 220,
+     "text": "You "
+    },
+    {
+     "time": 41639,
+     "duration": 199,
+     "text": "don't "
+    },
+    {
+     "time": 41838,
+     "duration": 306,
+     "text": "even "
+    },
+    {
+     "time": 42144,
+     "duration": 355,
+     "text": "have "
+    },
+    {
+     "time": 42499,
+     "duration": 178,
+     "text": "to "
+    },
+    {
+     "time": 42677,
+     "duration": 295,
+     "text": "do "
+    },
+    {
+     "time": 42972,
+     "duration": 243,
+     "text": "too "
+    },
+    {
+     "time": 43215,
+     "duration": 672,
+     "text": "much"
+    }
+   ],
+   "element": {
+    "key": "L5",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  }
+ ],
+ "cached": "Database",
+ "processingTime": {
+  "timeElapsed": 0,
+  "lastProcessed": 1798385321089,
+  "totalElapsedMs": 0,
+  "winnerSource": "apple",
+  "sourcesStatus": {
+   "apple": {
+    "status": "OK"
+   },
+   "deezer": {
+    "status": "SKIP"
+   },
+   "lyricsplus": {
+    "status": "SKIP"
+   },
+   "qq": {
+    "status": "SKIP"
+   },
+   "spotify": {
+    "status": "SKIP"
+   }
+  },
+  "selectedSongMetadata": {
+   "source": "lrc.red",
+   "title": "Blinding Lights",
+   "artist": "The Weeknd",
+   "album": "After Hours",
+   "duration": 201.57,
+   "songISRC": "USUG11904206"
+  }
+ }
+}
