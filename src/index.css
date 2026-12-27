@@ -1096,7 +1096,8 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
   }
 }
 .mobile-preview-box {
-  width: min(100%, calc(var(--stage-max-h, 40dvh) * var(--stage-ratio, 1.7778)));
+  /* --dock-w / --stage-max-h: the phone preview size the user picked (utils/stageSize.ts) */
+  width: min(calc(100% * var(--dock-w, 1)), calc(var(--stage-max-h, 40dvh) * var(--stage-ratio, 1.7778)));
   aspect-ratio: var(--stage-ratio, 1.7778);
 }
 
