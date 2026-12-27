@@ -160,6 +160,7 @@ export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
   'primo-v1', // primo v1 CD
   'kenn-v1',
   'rincvz-v1',
+  'ezret-v1',
   'natlusmd-v1',
   'evxlyrics-v1',
   'thunderclouds-v1',
@@ -373,6 +374,7 @@ const OWN_WM_FIELD: Partial<Record<LyricAnimationStyle, string>> = {
   'primo-v1': 'primo',
   'kenn-v1': 'kenn',
   'rincvz-v1': 'rincvzV1',
+  'ezret-v1': 'ezretV1',
   'natlusmd-v1': 'natlus',
   'evxlyrics-v1': 'evx',
   'thunderclouds-v1': 'thunder1',
@@ -1408,6 +1410,9 @@ export function tiktokFollowSpot(style: Pick<LyricStyleConfig, 'animationStyle' 
       return 'below-right';
     case 'rincvz-v1':
       return nested('rincvzV1').wmPlace === 'bottom' ? 'below-centre' : 'below-left';
+    case 'ezret-v1':
+      // the @handle sits under the serif line, left or right, following the style's own side
+      return nested('ezretV1').wmSide === 'right' ? 'below-right' : 'below-left';
     case 'thunderclouds-v2': {
       const p = nested('thunder2').wmSpot ?? 'both';
       return p === 'left' ? 'below-left' : p === 'right' ? 'below-right' : odd ? 'below-left' : 'below-right';

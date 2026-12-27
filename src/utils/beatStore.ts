@@ -32,6 +32,8 @@ export function styleNeedsBeats(style: LyricStyleConfig | null | undefined): boo
     const v = vibeyV1Settings(style);
     return v.audioCues && (v.director === 'auto' || v.wStutter > 0);
   }
+  // ezret v1 is driven by the lyric clock alone (no beat data)
+  if (style?.animationStyle === 'ezret-v1') return false;
   if (!style || style.animationStyle !== 'ourplaylist-v2') return false;
   // the resolved setting, not the raw save: Smart is the default (v15) and old saves migrate to it
   // without 'invertMode' written in them

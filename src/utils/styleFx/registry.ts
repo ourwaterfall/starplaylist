@@ -8,6 +8,7 @@ import { KENN_FX } from './kenn';
 import { NATLUS_FX } from './natlus';
 import { EVX_FX } from './evx';
 import { RINCVZ_FX } from './rincvz';
+import { EZRET_FX } from './ezret';
 import { SIR_EROK_FX } from './sirErok';
 import { ILHAM_V5_FX } from './ilhamV5';
 import { THUNDER2_FX } from './thunder2';
@@ -18,4 +19,4 @@ import { OURPLAYLIST_FX } from './ourplaylist';
 import { PRIMO_FX } from './primo';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const STYLE_FX_ADAPTERS: StyleFxAdapter<any>[] = [KENN_FX, NATLUS_FX, EVX_FX, RINCVZ_FX, SIR_EROK_FX, ILHAM_V5_FX, THUNDER2_FX, THUNDER1_FX, RIRI3_FX, VIBEY_FX, OURPLAYLIST_FX, PRIMO_FX];
+export const STYLE_FX_ADAPTERS: StyleFxAdapter<any>[] = [KENN_FX, NATLUS_FX, EVX_FX, RINCVZ_FX, EZRET_FX, SIR_EROK_FX, ILHAM_V5_FX, THUNDER2_FX, THUNDER1_FX, RIRI3_FX, VIBEY_FX, OURPLAYLIST_FX, PRIMO_FX];

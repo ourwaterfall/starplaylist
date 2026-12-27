@@ -57,6 +57,7 @@ import { renderThunder2Frame } from './thunder2Renderer';
 import { renderRiri3Frame } from './riri3Renderer';
 import { renderVibeyV1Frame } from './vibeyV1Renderer';
 import { renderRincvzV1Frame } from './rincvzV1Renderer';
+import { renderEzretV1Frame } from './ezretV1Renderer';
 import { renderSirErokV1Frame } from './sirErokV1Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
@@ -966,6 +967,25 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     return;
   }
 
+  if (style.animationStyle === 'ezret-v1') {
+    // ezret v1: self-contained (two colours cutting on every syllable with a 2-frame cross-dissolve,
+    // an italic serif line typing in, giant squeezed words slammed / built up / outlined and filled
+    // in, a white halo, background flicker, a slow weave and the @handle under a finished line).
+    drawWithDeepGlow((target) =>
+      renderEzretV1Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
   if (style.animationStyle === 'vibey-v1') {
     // vibey v1: self-contained (two colours cutting on every word, star intro, big / script / typed /
     // stacked / single / italic / fading lyric moves). It cuts long lines itself, so it reads the

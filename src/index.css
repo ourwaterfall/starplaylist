@@ -1778,6 +1778,76 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
 }
 
 @font-face {
+  /* ezret v1 lyric line (reference): Instrument Serif Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Serif';
+  src: url('/fonts/InstrumentSerif-Italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: Bodoni Moda Medium Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Bodoni';
+  src: url('/fonts/BodoniModa-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: DM Serif Display Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret DM Serif';
+  src: url('/fonts/DMSerifDisplay-Italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: Crimson Pro Medium Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Crimson';
+  src: url('/fonts/CrimsonPro-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: EB Garamond Medium Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Garamond';
+  src: url('/fonts/EBGaramond-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: Fraunces SemiBold Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Fraunces';
+  src: url('/fonts/Fraunces-SemiBoldItalic.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: Cardo Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Cardo';
+  src: url('/fonts/Cardo-Italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* vibey v1 fading rows: Fraunces (SIL OFL) instanced at wght 700, opsz 72, SOFT 100, WONK 0, Latin subset */
   font-family: 'VibeyV1 Fade';
   src: url('/fonts/FrauncesSoft-Bold.woff2') format('woff2');
