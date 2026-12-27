@@ -142,35 +142,72 @@ export function parseManualLyrics(raw: string | null | undefined): ParsedManualL
 export interface ManualSeedOptions {
   /** Stable ids: pass a prefix (default 'ml') for tests. */
   idPrefix?: string;
+  /**
+   * Where the singing is (vocal phrases of the clip). With no usable vocal-onset analysis the lines
+   * are spread evenly across this region instead of the whole clip (intros / outros stay empty).
+   */
+  vocalPhrases?: ReadonlyArray<{ start: number; end: number }>;
+}
+
+/** How a seed timing was made: on the vocal onsets, or spread evenly (over the vocal region). */
+export type ManualSeedMethod = 'vocal-onsets' | 'even-vocal-region' | 'even';
+
+/** The vocal region [start, end] from the clip's vocal phrases (null when there are none). */
+export function vocalRegion(phrases: ReadonlyArray<{ start: number; end: number }> | null | undefined, durationSec: number): { start: number; end: number } | null {
+  const dur = Math.max(0.5, Number(durationSec) || 0.5);
+  const ps = (phrases || []).filter((p) => p && Number.isFinite(p.start) && Number.isFinite(p.end) && p.end > p.start);
+  if (!ps.length) return null;
+  const start = Math.max(0, Math.min(...ps.map((p) => p.start)));
+  const end = Math.min(dur, Math.max(...ps.map((p) => p.end)));
+  return end - start >= 1 ? { start, end } : null;
 }
 
 /**
- * A first full timing for the pasted lines: every line placed on a vocal phrase of the audio
- * (placeLinesOnVoice), every word spread inside its line. With no audio analysis the lines are
- * spread evenly. The AI word-timing pass and the on-device precision alignment refine this.
+ * A first full timing for the pasted lines, and how it was made: every line placed on a vocal
+ * phrase of the audio (placeLinesOnVoice), every word spread inside its line. With no audio analysis
+ * the lines are spread evenly over the vocal region (or the whole clip). Never empty for a non-empty
+ * paste: this is the timing the pasted lines always fall back to.
  */
-export function manualSeedLines(
+export function manualSeedWithMethod(
   parsed: ParsedManualLyrics | ReadonlyArray<ManualLyricLine>,
   analysis: ManualVocalAnalysis | null | undefined,
   durationSec: number,
   opts: ManualSeedOptions = {}
-): ReviewLine[] {
+): { lines: ReviewLine[]; method: ManualSeedMethod } {
   const items: ReadonlyArray<ManualLyricLine> = Array.isArray(parsed) ? (parsed as ReadonlyArray<ManualLyricLine>) : (parsed as ParsedManualLyrics).lines;
-  if (!items.length) return [];
+  if (!items.length) return { lines: [], method: 'even' };
   const dur = Math.max(0.5, Number(durationSec) || 0.5);
   const texts = items.map((l) => l.text);
   let base: TimedLine[] | null = null;
+  let method: ManualSeedMethod = 'even';
   if (analysis) {
     try {
       const placed = placeLinesOnVoice(texts, analysis, dur);
-      if (placed.lines.length === items.length) base = placed.lines;
+      if (placed.lines.length === items.length && placed.lines.every((l) => Number.isFinite(l.start) && l.words?.length)) {
+        base = placed.lines;
+        method = 'vocal-onsets';
+      }
     } catch {
       base = null;
     }
   }
-  if (!base) base = spreadLinesEvenly(texts, dur);
+  if (!base) {
+    const region = vocalRegion(opts.vocalPhrases, dur);
+    if (region) {
+      base = spreadLinesEvenly(texts, region.end - region.start).map((l) => ({
+        ...l,
+        start: l.start + region.start,
+        end: l.end + region.start,
+        words: l.words.map((w) => ({ ...w, start: w.start + region.start, end: w.end + region.start })),
+      }));
+      method = 'even-vocal-region';
+    } else {
+      base = spreadLinesEvenly(texts, dur);
+      method = 'even';
+    }
+  }
   const prefix = opts.idPrefix ?? 'ml';
-  return items.map((item, i) => {
+  const lines = items.map((item, i) => {
     const t = base![i];
     const words: ReviewWord[] = (t?.words || []).map((w) => ({ text: w.text, start: w.start, end: w.end }));
     const start = Math.max(0, Math.min(dur, t?.start ?? 0));
@@ -184,6 +221,17 @@ export function manualSeedLines(
       words,
     };
   });
+  return { lines, method };
+}
+
+/** The seed lines only (see manualSeedWithMethod). */
+export function manualSeedLines(
+  parsed: ParsedManualLyrics | ReadonlyArray<ManualLyricLine>,
+  analysis: ManualVocalAnalysis | null | undefined,
+  durationSec: number,
+  opts: ManualSeedOptions = {}
+): ReviewLine[] {
+  return manualSeedWithMethod(parsed, analysis, durationSec, opts).lines;
 }
 
 export interface PastedWordsResult {

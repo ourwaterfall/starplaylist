@@ -198,6 +198,8 @@ import { LyricsReviewPanel } from './components/LyricsReviewPanel';
 import { runLyricsReviewClient, LyricsReviewError, type ReviewEvent } from './utils/lyricsReviewClient';
 import { ManualLyricsModal } from './components/ManualLyricsModal';
 import { runManualLyricsSync } from './utils/manualLyricsClient';
+import { heardWordsForPaste } from './utils/pasteHeardWords';
+import { describeRetime, retimeKeepingText, wipesLyrics } from './utils/lyricsTimingGuard';
 import { initialReviewState, reduceReviewEvent, type ReviewPanelState } from './utils/lyricsReviewState';
 import { undoFix as undoReviewFix, undoFixes as undoReviewFixes, type ReviewFix } from './utils/lyricsReview';
 
@@ -3268,7 +3270,6 @@ export default function App() {
         throw new Error('Failed to re-sync lyrics.');
       }
 
-      pushHistory();
       const effectiveDur = computeEffectiveDurationSec(activeProject.durationSec, activeProject.lyrics);
       // Repair + LRCLIB human line anchors (tempo-scaled for sped-up edits) + reveal lead.
       const syncPrefs = loadSyncSettings();
@@ -3285,17 +3286,27 @@ export default function App() {
         previousLines: activeProject.lyrics,
       });
       // clean lyrics: no [ ] ( ) { } or tags in what is saved / shown (lyricClean.ts)
-      const aligned = cleanLyricLinesBrackets(finalized.lines.length > 0 ? finalized.lines : normalizeLyricLines(payload.result.lines, effectiveDur));
+      const candidate = cleanLyricLinesBrackets(finalized.lines.length > 0 ? finalized.lines : normalizeLyricLines(payload.result.lines, effectiveDur));
+      // Re-sync only moves words in time: the user's lines and words stay exactly (2026-12-26: an
+      // empty or low-confidence AI answer used to replace or wipe the lyrics). Where the new timing
+      // does not match, the old timing stays; one undo step puts everything back.
+      const before = activeProject.lyrics;
+      const guarded = retimeKeepingText(before, candidate, { durationSec: effectiveDur });
+      if (!guarded.report.applied) {
+        showToast(`Re-sync: ${describeRetime(guarded.report)}. Your lyrics were not changed.`, guarded.report.reason === 'unchanged' ? 'info' : 'error');
+        return;
+      }
+      const aligned = guarded.lines;
+      pushHistory(before);
       if (finalized.lines.length > 0) setAppliedRevealLead(activeProject.id, syncPrefs.revealLeadMs);
-      if (aligned.length > 0) clearedProjectIdsRef.current.delete(activeProject.id);
-      updateActiveProject((p) => ({ ...p, lyrics: aligned }));
+      clearedProjectIdsRef.current.delete(activeProject.id);
+      updateActiveProject((p) => (p.id === activeProject.id ? { ...p, lyrics: aligned } : p));
       const v3 = finalized.report.v3;
-      const restored = finalized.report.reconcile?.applied ? finalized.report.reconcile.wordsAdded : 0;
       showToast(
         [
           finalized.report.lrcAnchoredLines > 0 ? `Re-synced lyrics · ${finalized.report.lrcAnchoredLines} lines anchored to LRCLIB timing` : 'Re-synced lyrics with AI precision',
           finalized.report.speed && Math.abs(finalized.report.speed - 1) > 0.02 ? `${finalized.report.speed.toFixed(2)}x speed` : '',
-          restored ? `${restored} missing ${restored === 1 ? 'word' : 'words'} restored` : '',
+          describeRetime(guarded.report),
           v3.confidence < 0.6 && v3.warnings[0] ? v3.warnings[0] : '',
         ]
           .filter(Boolean)
@@ -4196,6 +4207,7 @@ export default function App() {
           nextLyrics = done.lines;
         }
         nextLyrics = cleanLyricLinesBrackets(nextLyrics);
+        if (wipesLyrics(before, nextLyrics)) throw new Error('The AI result would have removed most of your lyrics, so nothing was changed.');
         pushHistory(before);
         clearedProjectIdsRef.current.delete(projectId);
         updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
@@ -4278,9 +4290,13 @@ export default function App() {
       const official = known?.confirmed ? await fetchKnownOfficial(projectId) : '';
       const choice = official ? chooseVerifiedLines({ official, heard: before.map((l) => l.text).join('\n'), durationSec: effectiveDur }) : null;
       const officialSung = choice ? choice.lines : [];
-      const doWords = target === 'words' || target === 'all';
-      const doMissing = target === 'missing' || target === 'all';
-      const doTiming = target === 'timing' || target === 'all';
+      // 'All' and 'Timing' only move words in time: the user's lyrics text is never deleted or
+      // replaced (2026-12-26: "it either removes all of the lyrics or just doesn't work at all").
+      // Accuracy / Missing lines are the explicit word-editing targets (guarded against wiping).
+      const timingOnly = target === 'all' || target === 'timing';
+      const doWords = target === 'words';
+      const doMissing = target === 'missing';
+      const doTiming = timingOnly;
       const steps = [doWords, doMissing, doTiming].filter(Boolean).length;
       let step = 0;
       const progress = (p: number) => setImproveProgress((cur) => Math.max(cur, Math.min(0.95, 0.05 + ((step + p) / steps) * 0.9)));
@@ -4394,8 +4410,29 @@ export default function App() {
       setImproveProgress(0.96);
       const led = syncPrefs.revealLeadMs ? applyRevealLead(lines, syncPrefs.revealLeadMs, effectiveDur) : lines;
       // locked lines stay exactly as they were (words, timing and id)
-      const nextLyrics = cleanLyricLinesBrackets(hasLocked ? normalizeLyricLines(mergeWithLockedLines(before, led, { durationSec: effectiveDur }).lines as LyricLine[], effectiveDur) : normalizeLyricLines(led, effectiveDur));
-      if (!assessTimedLyrics(nextLyrics).ok && assessTimedLyrics(before).ok) throw new Error('The models could not hear the lyrics clearly enough. Your lyrics were not changed.');
+      const candidate = cleanLyricLinesBrackets(hasLocked ? normalizeLyricLines(mergeWithLockedLines(before, led, { durationSec: effectiveDur }).lines as LyricLine[], effectiveDur) : normalizeLyricLines(led, effectiveDur));
+      let nextLyrics: LyricLine[];
+      let guardNote = '';
+      if (timingOnly) {
+        // the new timing goes onto the user's own lines, only where it matched (else old timing kept)
+        const guarded = retimeKeepingText(before, candidate, { durationSec: effectiveDur });
+        if (!guarded.report.applied) {
+          const why = describeRetime(guarded.report);
+          setImproveProgress(1);
+          setImproveSummary({ projectId, text: `${title}: ${why}` });
+          showToast(`${title}: ${why}. Your lyrics were not changed.`, guarded.report.reason === 'unchanged' ? 'info' : 'error');
+          return;
+        }
+        nextLyrics = guarded.lines;
+        guardNote = describeRetime(guarded.report);
+      } else {
+        if (wipesLyrics(before, candidate) || (!assessTimedLyrics(candidate).ok && assessTimedLyrics(before).ok)) {
+          setImproveProgress(1);
+          showToast(`${title}: the models' result would have removed most of your lyrics, so nothing was changed.`, 'error');
+          return;
+        }
+        nextLyrics = candidate;
+      }
       const change = timingChange(before, nextLyrics);
       pushHistory(before);
       clearedProjectIdsRef.current.delete(projectId);
@@ -4403,7 +4440,7 @@ export default function App() {
       setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
       setImproveProgress(1);
       const headline = `${title}: ${describeTimingChange(change)}${change.wordsChanged ? ' · words changed' : ''}`;
-      setImproveSummary({ projectId, text: [headline, ...notes.filter(Boolean)].join(' · ') + (aiSources.length ? ` (${aiSources.join(', ')})` : '') });
+      setImproveSummary({ projectId, text: [headline, guardNote, ...notes.filter(Boolean)].filter(Boolean).join(' · ') + (aiSources.length ? ` (${aiSources.join(', ')})` : '') });
       showToast(`${headline} (Undo to go back)`);
       if (change.moved || change.wordsChanged) celebrate();
     } catch (err) {
@@ -4598,7 +4635,16 @@ export default function App() {
   // pasted words and line breaks are kept exactly; the review panel shows every step and fix.
   // One undo step (and Undo all in the panel) puts the project's previous lyrics back.
   const handleManualLyrics = useCallback(async (text: string) => {
-    if (!activeProject || reviewBusy || missingBusy || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
+    if (!activeProject) {
+      showToast('Open a project with its song first, then paste the lyrics.', 'error');
+      return;
+    }
+    // never a silent no-op: say what is still running (the sheet stays open with the text)
+    const busyWith = reviewBusy ? 'the AI Review' : missingBusy ? 'Add missing words' : improveBusy ? 'Improve sync' : aiResyncBusy ? 'AI Resync' : songAgentBusy ? 'Find song + sync' : isRefining ? 'Re-sync' : '';
+    if (busyWith) {
+      showToast(`Wait for ${busyWith} to finish (or cancel it), then tap Verify & sync again.`, 'error');
+      return;
+    }
     const projectId = activeProject.id;
     const before = activeProject.lyrics;
     const ctrl = new AbortController();
@@ -4652,12 +4698,15 @@ export default function App() {
         beforeLines: before,
         signal: ctrl.signal,
         onEvent,
+        heard: (signal) => heardWordsForPaste({ audioBuffer: audio.audioBuffer!, durationSec: effectiveDur, prefs: songProviderPrefs, title: trusted ? known!.title : activeProject.title, artist: trusted ? known!.artist : activeProject.artist, signal }),
       });
       if (reviewLiveTimerRef.current !== null) {
         window.clearTimeout(reviewLiveTimerRef.current);
         reviewLiveTimerRef.current = null;
       }
-      const finalLines = normalizeLyricLines(out.lines as LyricLine[], effectiveDur);
+      // normalizeLyricLines must never cost a pasted line: fall back to the raw timed lines
+      let finalLines = normalizeLyricLines(out.lines as LyricLine[], effectiveDur);
+      if (finalLines.length < out.lines.length) finalLines = (out.lines as LyricLine[]).map((l) => ({ ...l, words: l.words.map((w) => ({ ...w })) }));
       if (finalLines.length && sig(finalLines) !== sig(before)) {
         pushHistory(before);
         clearedProjectIdsRef.current.delete(projectId);
@@ -4666,6 +4715,7 @@ export default function App() {
         updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: before } : p));
       }
       setReview((st) => (st ? { ...st, lines: out.lines, report: out.report, status: 'done', progress: 100, listening: null } : st));
+      showToast(`Pasted lyrics: ${finalLines.length} ${finalLines.length === 1 ? 'line' : 'lines'} on the timeline · timed with ${out.methodLabel} (Undo to go back)`);
     } catch (err) {
       if (reviewLiveTimerRef.current !== null) {
         window.clearTimeout(reviewLiveTimerRef.current);
@@ -4676,13 +4726,14 @@ export default function App() {
       if (ctrl.signal.aborted) {
         setReview((st) => (st ? { ...st, status: 'cancelled', listening: null, lines: before } : st));
       } else {
-        const msg = err instanceof LyricsReviewError ? err.message : formatFetchErrorMessage(err, 'Manual lyrics');
+        const msg = err instanceof LyricsReviewError ? err.message : formatFetchErrorMessage(err, 'Paste lyrics');
         setReview((st) => (st ? { ...st, status: 'error', listening: null, lines: before, error: st.error || { message: msg, code: err instanceof LyricsReviewError ? err.code : 'unknown', ...(err instanceof LyricsReviewError && err.retryAfterSec ? { retryAfterSec: err.retryAfterSec } : {}) } } : st));
+        showToast(`Paste lyrics: ${msg}`, 'error');
       }
     } finally {
       if (reviewAbortRef.current === ctrl) reviewAbortRef.current = null;
     }
-  }, [activeProject, aiResyncBusy, handleSeek, improveBusy, isRefining, loadActiveAudioForAgent, missingBusy, pushHistory, reviewBusy, songAgentBusy, updateActiveProject]);
+  }, [activeProject, aiResyncBusy, handleSeek, improveBusy, isRefining, loadActiveAudioForAgent, missingBusy, pushHistory, reviewBusy, showToast, songAgentBusy, songProviderPrefs, updateActiveProject]);
 
   const handleReviewUndoFix = useCallback((fix: ReviewFix) => {
     if (!activeProject || !review) return;

@@ -411,3 +411,109 @@ test('runManualLyricsSync end to end: real review agent loop (mocked Gemini) ver
   assert.equal(st.steps.compare.status, 'done');
   assert.ok(!st.log.some((l) => /Preparing the clip audio/.test(l.text)));
 });
+
+/* ------------------------- never fail: the pasted lines always reach the timeline ------------------------- */
+
+const failingFetch = (async () => new Response(JSON.stringify({ error: 'AI lyrics are not set up on this server yet: the Gemini API key is missing' }), { status: 503, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
+const failingReview = (async () => {
+  throw new LyricsReviewError('Could not reach the server for the review.', 'network');
+}) as unknown as NonNullable<ManualLyricsRun['review']>;
+const failingPrecision = (async () => {
+  throw new Error('out of memory');
+}) as unknown as NonNullable<ManualLyricsRun['precision']>;
+
+test('runManualLyricsSync never fails: every provider down -> pasted lines spread over the singing, method said plainly', async () => {
+  const { run, events } = baseRun({
+    fetchImpl: failingFetch,
+    review: failingReview,
+    precision: failingPrecision,
+    analyze: () => {
+      throw new Error('no audio analysis');
+    },
+    heard: async () => {
+      throw new Error('every speech-to-text model is rate-limited');
+    },
+    vocalPhrases: [{ start: 4, end: 24 }],
+  });
+  const out = await runManualLyricsSync(run);
+  assert.deepEqual(out.lines.map((l) => l.text), PLAIN);
+  assert.deepEqual(out.lines.flatMap((l) => l.words.map((w) => w.text)), WORDS);
+  assert.equal(out.method, 'even-vocal-region');
+  assert.equal(out.methodLabel, 'even spacing across the singing');
+  assert.ok(out.lines[0].start >= 3.99 && out.lines[out.lines.length - 1].end <= 24.01, 'inside the vocal region');
+  assert.ok(out.lines.every((l, i) => i === 0 || l.start >= out.lines[i - 1].start));
+  assert.equal(out.verifiedBy, 'none');
+  const logs = events.filter((e): e is Extract<ReviewEvent, { type: 'log' }> => e.type === 'log').map((e) => e.text);
+  assert.ok(logs.some((t) => /AI word timing unavailable/.test(t) && /Gemini API key is missing/.test(t)));
+  assert.ok(logs.some((t) => /Speech-to-text unavailable/.test(t) && /rate-limited/.test(t)));
+  assert.ok(logs.some((t) => /On-device re-timing skipped/.test(t)));
+  assert.ok(logs.some((t) => /Timing method: even spacing across the singing/.test(t)));
+  assert.equal(events[events.length - 1].type, 'report');
+});
+
+test('runManualLyricsSync: no vocal phrases either -> evenly spaced across the clip', async () => {
+  const { run } = baseRun({ fetchImpl: failingFetch, review: failingReview, precision: null });
+  const out = await runManualLyricsSync(run);
+  assert.equal(out.method, 'even');
+  assert.equal(out.lines.length, PLAIN.length);
+  assert.ok(out.lines.every((l) => l.start >= 0 && l.end <= 30.001));
+});
+
+test('runManualLyricsSync: AI timing down -> aligned to the words already on the timeline (the import transcript)', async () => {
+  // the project's ASR lines (misheard in places), timed from 5 s
+  const asr = timedLines(['Hold on to the night', 'Hold on to the light', 'We are dancing in a dark', 'Turn it up turn it up', 'Never let it fade'], 5, 0.4).map((l, i) => ({ id: `asr${i}`, ...l }));
+  const { run, events } = baseRun({ fetchImpl: failingFetch, review: failingReview, precision: null, beforeLines: asr });
+  const out = await runManualLyricsSync(run);
+  assert.equal(out.method, 'timeline-words');
+  assert.deepEqual(out.lines.map((l) => l.text), PLAIN, 'the pasted text, not the transcript');
+  assert.ok(Math.abs(out.lines[0].words[0].start - 5) < 0.01, 'took the heard time');
+  assert.ok(events.some((e) => e.type === 'log' && /Using the words already on the timeline/.test(e.text)));
+});
+
+test('runManualLyricsSync: AI timing down -> aligned to speech-to-text words', async () => {
+  const heardWords = timedLines(PLAIN, 7, 0.35).flatMap((l) => l.words);
+  const { run } = baseRun({ fetchImpl: failingFetch, review: failingReview, precision: null, heard: async () => heardWords });
+  const out = await runManualLyricsSync(run);
+  assert.equal(out.method, 'asr-words');
+  assert.equal(out.methodLabel, 'speech-to-text words');
+  assert.deepEqual(out.lines.map((l) => l.text), PLAIN);
+  assert.ok(Math.abs(out.lines[0].start - 7) < 0.01);
+});
+
+test('runManualLyricsSync: a stalled AI timing request times out and falls back (no endless spinner)', async () => {
+  const hanging = ((_u: unknown, init?: RequestInit) =>
+    new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))))) as unknown as typeof fetch;
+  const hangingReview = ((r: LyricsReviewRun) => new Promise((_, reject) => r.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))))) as unknown as NonNullable<ManualLyricsRun['review']>;
+  const { run, events } = baseRun({ fetchImpl: hanging, review: hangingReview, precision: null, timeouts: { aiTiming: 30, review: 30 } });
+  const out = await runManualLyricsSync(run);
+  assert.equal(out.lines.length, PLAIN.length, 'the pasted lines still land (a timeout is not a cancel)');
+  assert.ok(events.some((e) => e.type === 'log' && /took longer than/.test(e.text)));
+  assert.equal(out.verifiedBy, 'none');
+});
+
+test('runManualLyricsSync: a review that would drop pasted lines is not applied', async () => {
+  const droppingReview = (async (r: LyricsReviewRun): Promise<LyricsReviewOutcome> => {
+    const kept = r.lines.slice(0, 2);
+    const report = makeReport(kept, r.durationSec);
+    r.onEvent({ type: 'lines', lines: kept, round: 1 });
+    r.onEvent({ type: 'report', report });
+    return { lines: kept, fixes: [], report };
+  }) as unknown as NonNullable<ManualLyricsRun['review']>;
+  const { run, events } = baseRun({ review: droppingReview });
+  const out = await runManualLyricsSync(run);
+  assert.deepEqual(out.lines.map((l) => l.text), PLAIN);
+  assert.equal(out.method, 'ai-words');
+  assert.equal(out.verifiedBy, 'none');
+  assert.ok(events.some((e) => e.type === 'log' && /would have dropped some of your pasted words/.test(e.text)));
+  // no live event ever showed the shortened sheet
+  assert.ok(events.filter((e): e is Extract<ReviewEvent, { type: 'lines' }> => e.type === 'lines').every((e) => e.lines.length === PLAIN.length));
+});
+
+test('runManualLyricsSync: Cancel still stops the run (the only way the lines are not applied)', async () => {
+  const ctrl = new AbortController();
+  const hanging = ((_u: unknown, init?: RequestInit) =>
+    new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))))) as unknown as typeof fetch;
+  const { run } = baseRun({ fetchImpl: hanging, signal: ctrl.signal });
+  setTimeout(() => ctrl.abort(), 20);
+  await assert.rejects(runManualLyricsSync(run), (err: unknown) => err instanceof Error && err.name === 'AbortError');
+});
