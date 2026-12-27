@@ -177,7 +177,8 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [sheet, setSheet] = useState<null | 'style' | 'copy'>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const now = useNow(items.some((i) => i.status === 'retrying'));
+  const now = useNow(items.some((i) => i.status === 'retrying') || state.holdUntil > Date.now());
+  const holdSec = state.holdUntil > now ? Math.ceil((state.holdUntil - now) / 1000) : 0;
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
   // selection only ever holds items still in the list
@@ -312,7 +313,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
             />
             <Upload className="w-6 h-6 mx-auto text-[var(--accent)]" />
             <div className="text-sm font-semibold mt-1.5">Choose songs or videos</div>
-            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Up to 50 at once · 3 are synced at a time, the rest wait their turn · MP3, WAV, M4A, OGG, FLAC, MP4, MOV, WEBM</div>
+            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Up to 50 at once · 2 are synced at a time, the rest wait their turn · MP3, WAV, M4A, OGG, FLAC, MP4, MOV, WEBM</div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <label className="text-[11px] text-[var(--text-muted)]">
@@ -386,7 +387,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
                 <button type="button" className={ghostBtn} onClick={() => q.pauseAll()} disabled={s.running + s.waiting === 0}>
                   <Pause className="w-3.5 h-3.5" /> Pause all
                 </button>
-                <button type="button" className={ghostBtn} onClick={() => q.resumeAll()} disabled={s.paused === 0}>
+                <button type="button" className={ghostBtn} onClick={() => q.resumeAll()} disabled={s.paused === 0 && !(holdSec > 0 && s.waiting > 0)}>
                   <Play className="w-3.5 h-3.5" /> Resume all
                 </button>
                 <button type="button" className={ghostBtn} onClick={() => q.retryAllFailed()} disabled={s.failed === 0}>
@@ -417,7 +418,21 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
                 </div>
               </div>
               {!state.ready && <p className="text-[11px] text-[var(--text-muted)]">Waiting for the app to finish signing in before the AI starts…</p>}
-              {state.cooldownUntil > now && <p className="text-[11px] text-[var(--text-muted)]">The AI provider asked us to slow down; new songs start in {Math.ceil((state.cooldownUntil - now) / 1000)} s.</p>}
+              {holdSec > 0 && s.waiting > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2" role="status" data-testid="batch-hold">
+                  <p className="text-[11px] text-[var(--text-secondary)] min-w-0">
+                    <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+                      Paused for {holdSec} s ({state.holdReason === 'rate' ? 'rate limit' : 'AI provider busy'})
+                    </span>
+                    <span className="block text-[var(--text-muted)]">
+                      {state.holdReason === 'rate' ? 'The preview server asked the app to slow down. Waiting songs start by themselves when the timer ends.' : 'The AI provider asked us to slow down. Waiting songs start by themselves when the timer ends.'}
+                    </span>
+                  </p>
+                  <button type="button" className={primaryBtn} onClick={() => q.startNow()} data-testid="batch-start-now">
+                    <Play className="w-3.5 h-3.5" /> Start now
+                  </button>
+                </div>
+              )}
             </section>
 
             {/* Select all */}

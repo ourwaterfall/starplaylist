@@ -85,3 +85,22 @@ test('guardFetch: an aborted request stops waiting for the pause', async () => {
   ctrl.abort();
   await assert.rejects(p);
 });
+
+test('rate guard: a burst of "Rate exceeded." answers is one strike; clear() ends the pause and tells listeners (2026-12-26 stuck queue)', () => {
+  let now = 0;
+  const g = createRateGuard({ now: () => now });
+  const seen: number[] = [];
+  g.subscribe((u) => seen.push(u));
+  assert.equal(g.noteRateLimited(), 30_000);
+  now += 100;
+  g.noteRateLimited();
+  g.noteRateLimited();
+  g.noteRateLimited(120);
+  assert.equal(g.pausedFor(), 29_900, 'answers inside the pause do not lengthen or escalate it');
+  assert.equal(seen.length, 1);
+  g.clear();
+  assert.equal(g.pausedFor(), 0);
+  assert.deepEqual(seen, [30_000, 0]);
+  assert.equal(g.takeSlot(), 0, 'a request may go out right after Start now');
+  assert.equal(g.noteRateLimited(), 30_000, 'after clear() the next hit starts again at 30 s');
+});

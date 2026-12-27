@@ -89,6 +89,11 @@ export interface BatchQueueOptions {
    * src/utils/rateGuard.ts), no new song starts before this time.
    */
   pausedUntil?: () => number;
+  /**
+   * The app-wide pause behind `pausedUntil` (rateGuard): the queue listens so a pause that ends,
+   * is cleared or changes re-ticks it at once, and "Start now" / "Resume all" can end it.
+   */
+  pauseControl?: { subscribe(fn: (until: number) => void): () => void; clear(): void };
 }
 
 export interface BatchState {
@@ -98,7 +103,18 @@ export interface BatchState {
   cooldownUntil: number;
   /** False until a runner is attached (nothing starts before the app is ready). */
   ready: boolean;
+  /** No new song starts before this time (the later of cooldownUntil and the app-wide pause). */
+  holdUntil: number;
+  /** Why new songs wait: 'rate' = the preview server said "Rate exceeded.", 'provider' = an AI provider's 429. */
+  holdReason: 'rate' | 'provider' | null;
 }
+
+/**
+ * While songs wait with free slots, the queue looks again this often even if no timer or event
+ * fires (2026-12-26: a pause that ended with nothing to re-tick the queue left it at
+ * "0 working · 5 waiting" for good; phones also throttle timers in background tabs).
+ */
+export const HEARTBEAT_MS = 5_000;
 
 interface Active {
   token: number;
@@ -131,6 +147,9 @@ export class BatchQueue {
   private readonly createId: () => string;
   private readonly onSettled?: (item: BatchItem) => void;
   private readonly pausedUntil?: () => number;
+  private readonly pauseControl?: BatchQueueOptions['pauseControl'];
+  private cooldownAt = 0;
+  private heartbeatTimer: unknown = null;
   private readonly active = new Map<string, Active>();
   private readonly retryTimers = new Map<string, unknown>();
   private cooldownTimer: unknown = null;
@@ -142,6 +161,9 @@ export class BatchQueue {
   constructor(opts: BatchQueueOptions) {
     this.runner = opts.runner ?? null;
     this.pausedUntil = opts.pausedUntil;
+    this.pauseControl = opts.pauseControl;
+    // a pause that starts, ends early or changes: show it and look at the queue again right away
+    this.pauseControl?.subscribe(() => this.retick());
     this.files = opts.files;
     this.persist = opts.persist;
     this.now = opts.now ?? (() => Date.now());
@@ -180,7 +202,25 @@ export class BatchQueue {
 
   detach(): void {
     this.runner = null;
+    this.disarmCooldown();
+    this.disarmHeartbeat();
     this.commit();
+  }
+
+  /** Looks at the queue again now (a pause changed, the tab came back into view). */
+  retick(): void {
+    this.disarmCooldown();
+    this.refresh();
+    this.pump();
+  }
+
+  /** "Start now": ends any wait (a rate-limit pause or a provider cooldown) and starts songs at once. */
+  startNow(): void {
+    this.cooldownUntil = 0;
+    this.pauseControl?.clear();
+    this.disarmCooldown();
+    this.commit();
+    this.pump();
   }
 
   // ------------------------------------------------------------------ adding
@@ -336,10 +376,10 @@ export class BatchQueue {
     for (const it of this.items) if (PENDING_STATUSES.includes(it.status)) this.pause(it.id);
   }
 
+  /** Resumes paused items and ends any wait, so waiting songs start right away. */
   resumeAll(): void {
     this.items = this.items.map((i) => (i.status === 'paused' ? { ...i, status: 'queued' as const, stage: '', progress: 0 } : i));
-    this.commit();
-    this.pump();
+    this.startNow();
   }
 
   cancelAll(): void {
@@ -359,19 +399,48 @@ export class BatchQueue {
   }
 
   // ------------------------------------------------------------------ engine
+  private holdUntil(): number {
+    const paused = Number(this.pausedUntil?.() ?? 0);
+    return Math.max(this.cooldownUntil, Number.isFinite(paused) ? paused : 0);
+  }
+
   private pump(): void {
-    if (!this.runner) return;
-    const now = this.now();
-    const holdUntil = Math.max(this.cooldownUntil, this.pausedUntil?.() ?? 0);
-    if (holdUntil > now) {
-      this.armCooldown(holdUntil - now);
+    if (!this.runner) {
+      this.disarmHeartbeat();
       return;
     }
-    while (runningCount(this.items) < this.settings.concurrency) {
-      const next = nextRunnable(this.items);
-      if (!next) break;
-      this.start(next);
+    const now = this.now();
+    const holdUntil = this.holdUntil();
+    if (holdUntil > now) {
+      this.armCooldown(holdUntil - now);
+    } else {
+      if (this.cooldownUntil && this.cooldownUntil <= now) this.cooldownUntil = 0;
+      while (runningCount(this.items) < this.settings.concurrency) {
+        const next = nextRunnable(this.items);
+        if (!next) break;
+        this.start(next);
+      }
     }
+    // songs still wait with a free slot (held back): keep looking, whatever else happens
+    if (nextRunnable(this.items) && runningCount(this.items) < this.settings.concurrency) this.armHeartbeat();
+    else this.disarmHeartbeat();
+  }
+
+  private armHeartbeat(): void {
+    if (this.heartbeatTimer !== null) return;
+    this.heartbeatTimer = this.setTimer(() => {
+      this.heartbeatTimer = null;
+      const before = this.snapshot.holdUntil;
+      this.pump();
+      // the countdown on screen follows the clock
+      if (this.makeSnapshot().holdUntil !== before) this.refresh();
+    }, HEARTBEAT_MS);
+  }
+
+  private disarmHeartbeat(): void {
+    if (this.heartbeatTimer === null) return;
+    this.clearTimer(this.heartbeatTimer);
+    this.heartbeatTimer = null;
   }
 
   private start(item: BatchItem): void {
@@ -478,11 +547,12 @@ export class BatchQueue {
     if (!permanent && it.attempts < this.settings.maxAttempts) {
       const delay = backoffDelayMs(it.attempts, this.settings, { random: this.random(), rateLimited });
       const at = this.now() + delay;
-      this.update(id, { status: 'retrying', error: message, nextRetryAt: at, stage: `Try ${it.attempts} failed. Trying again in ${Math.ceil(delay / 1000)} s` });
       if (rateLimited) {
-        // the provider is busy: hold back every new start for the same wait
+        // the provider is busy: hold back every new start for the same wait (set before the update
+        // below, so the screen shows the wait at once)
         this.cooldownUntil = Math.max(this.cooldownUntil, at);
       }
+      this.update(id, { status: 'retrying', error: message, nextRetryAt: at, stage: `Try ${it.attempts} failed. Trying again in ${Math.ceil(delay / 1000)} s` });
       this.clearRetry(id);
       this.retryTimers.set(
         id,
@@ -506,12 +576,25 @@ export class BatchQueue {
     }
   }
 
+  /** One timer for the moment the current wait ends (moved when the wait changes). */
   private armCooldown(ms: number): void {
-    if (this.cooldownTimer !== null) return;
+    const at = this.now() + Math.max(0, ms);
+    if (this.cooldownTimer !== null && this.cooldownAt === at) return;
+    this.disarmCooldown();
+    this.cooldownAt = at;
     this.cooldownTimer = this.setTimer(() => {
       this.cooldownTimer = null;
+      this.cooldownAt = 0;
+      this.refresh();
       this.pump();
-    }, Math.max(0, ms));
+    }, Math.max(0, ms) + 50);
+  }
+
+  private disarmCooldown(): void {
+    if (this.cooldownTimer === null) return;
+    this.clearTimer(this.cooldownTimer);
+    this.cooldownTimer = null;
+    this.cooldownAt = 0;
   }
 
   private stop(id: string): void {
@@ -553,7 +636,19 @@ export class BatchQueue {
   }
 
   private makeSnapshot(): BatchState {
-    return { items: sortItems(this.items), settings: this.settings, cooldownUntil: this.cooldownUntil, ready: this.runner !== null };
+    const now = this.now();
+    const paused = Number(this.pausedUntil?.() ?? 0);
+    const rate = Number.isFinite(paused) && paused > now ? paused : 0;
+    const provider = this.cooldownUntil > now ? this.cooldownUntil : 0;
+    const holdUntil = Math.max(rate, provider);
+    return {
+      items: sortItems(this.items),
+      settings: this.settings,
+      cooldownUntil: this.cooldownUntil,
+      ready: this.runner !== null,
+      holdUntil,
+      holdReason: holdUntil === 0 ? null : rate >= provider ? 'rate' : 'provider',
+    };
   }
 
   private saveTimer: unknown = null;
@@ -584,6 +679,16 @@ export class BatchQueue {
         this.saveNow();
       }, 2000);
     }
+    this.notify();
+  }
+
+  /** New snapshot for the screen, nothing saved (a wait started or ended). */
+  private refresh(): void {
+    this.snapshot = this.makeSnapshot();
+    this.notify();
+  }
+
+  private notify(): void {
     if (this.notifying) {
       this.pendingNotify = true;
       return;
