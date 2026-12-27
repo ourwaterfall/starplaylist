@@ -16,8 +16,9 @@
  * Pure: URL builders, answer parsers and the ranking; no network here.
  */
 import { parseLrcText } from './transcribeRescue.ts';
+import type { MoreLyricsSource } from './moreLyrics.ts';
 
-export type FreeLyricsSource = 'netease' | 'kugou' | 'qq' | 'lyrics-ovh' | 'itunes' | 'deezer' | 'musicbrainz' | 'lrclib';
+export type FreeLyricsSource = 'netease' | 'kugou' | 'qq' | 'lyrics-ovh' | 'itunes' | 'deezer' | 'musicbrainz' | 'lrclib' | MoreLyricsSource;
 
 export interface SongHit {
   source: FreeLyricsSource;
@@ -39,6 +40,8 @@ export interface LyricsHit {
   durationSec?: number;
   synced: string | null;
   plain: string | null;
+  /** The source timed every word too (moreLyrics.ts); `synced` keeps the line starts. */
+  wordLevel?: boolean;
 }
 
 export const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36';

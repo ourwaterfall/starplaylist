@@ -18,7 +18,8 @@ import { SOURCE_BY_ID, type AsrProviderId } from './sttProviders.ts';
 import type { ModelTranscript, ModelWord } from './transcriptionModels.ts';
 
 /** Models that hear the full mix even when isolated vocals are available. */
-const PREFERS_MIX = new Set<string>(['gemini', 'local-whisper']);
+// the last two separate the vocals themselves (Demucs), so they get the full mix
+const PREFERS_MIX = new Set<string>(['gemini', 'local-whisper', 'hf-music-to-lyrics', 'nv-nemotron-karaoke']);
 
 export interface MemberTranscriptSummary {
   source: string;
