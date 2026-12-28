@@ -17,6 +17,7 @@
  */
 import { parseLrcText } from './transcribeRescue.ts';
 import type { MoreLyricsSource } from './moreLyrics.ts';
+import { stripAlternatingTranslation, stripTranslationRows } from './lyricLanguage.ts';
 
 export type FreeLyricsSource = 'netease' | 'kugou' | 'qq' | 'lyrics-ovh' | 'itunes' | 'deezer' | 'musicbrainz' | 'lrclib' | MoreLyricsSource;
 
@@ -168,10 +169,13 @@ export function parseMusicbrainz(j: unknown): SongHit[] {
 
 /* ------------------------------------- shared ------------------------------------- */
 
-function toLyricsHit(source: FreeLyricsSource, hit: Pick<SongHit, 'title' | 'artist' | 'durationSec'>, lrc: string): LyricsHit | null {
+function toLyricsHit(source: FreeLyricsSource, hit: Pick<SongHit, 'title' | 'artist' | 'durationSec'>, lrcIn: string): LyricsHit | null {
+  // bilingual LRC (the original row and its translation on the same timestamp, NetEase / QQ / Kugou
+  // style): the original only (2026-12-28, lyricLanguage.ts)
+  const lrc = stripTranslationRows(lrcIn);
   const entries = parseLrcText(lrc).filter((e) => e.text.trim());
   if (!entries.length) {
-    const plain = lrc.replace(/^\s*\[[^\]]*\]\s*/gm, '').trim();
+    const plain = stripAlternatingTranslation(lrc.replace(/^\s*\[[^\]]*\]\s*/gm, '').trim());
     return plain ? { source, title: hit.title, artist: hit.artist, durationSec: hit.durationSec, synced: null, plain } : null;
   }
   return { source, title: hit.title, artist: hit.artist, durationSec: hit.durationSec, synced: lrc, plain: entries.map((e) => e.text).join('\n') };

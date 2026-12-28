@@ -2352,6 +2352,8 @@ export default function App() {
       if (!current) return;
       const snapshot: LyricStyleConfig = { ...current.style, backgroundPhotoIds: [] };
       delete snapshot.customBackdropDataUrl;
+      // "Translate lyrics" is one song's setting, never every new upload's (2026-12-28)
+      delete snapshot.lyricsTranslate;
       setPreferences((prev) => ({ ...prev, defaultStyle: snapshot, updatedAt: Date.now() }));
     }, 420);
   }, []);
@@ -5939,6 +5941,7 @@ export default function App() {
           onSaveCurrentStyleAsDefault={() => {
             const cleanStyle = { ...activeProject.style };
             delete cleanStyle.customBackdropDataUrl;
+            delete cleanStyle.lyricsTranslate;
             handleUpdatePreferences({
               defaultStyle: cleanStyle,
               defaultAspectRatio: activeProject.aspectRatio,

@@ -16,6 +16,7 @@ import { mergeTranscripts, ensembleBadge, type EnsembleMember } from './sttEnsem
 import { isUntimed, type AsrAdapter } from './sttAdapters.ts';
 import { SOURCE_BY_ID, type AsrProviderId } from './sttProviders.ts';
 import type { ModelTranscript, ModelWord } from './transcriptionModels.ts';
+import { detectTextLanguage, keepSongScriptMembers, languageFromHint, type TextLanguage } from './lyricLanguage.ts';
 
 /** Models that hear the full mix even when isolated vocals are available. */
 // the last two separate the vocals themselves (Demucs), so they get the full mix
@@ -74,6 +75,12 @@ export async function runSttEnsemble(params: {
   let low = 0;
   let isolated = 0;
   let heard = '';
+  // the song's language (2026-12-28): a typed language, else what the earlier windows agreed on. A model
+  // that mis-detects a sung window writes it down translated (English heard as Chinese): such an answer
+  // in another script than the others' / the song's is left out of the vote (lyricLanguage.ts)
+  const hinted = languageFromHint(params.language);
+  let songLang: TextLanguage | null = hinted;
+  let droppedForLanguage = 0;
   const aborted = () => {
     if (params.signal?.aborted) throw new SttError('aborted', 'Aborted');
   };
@@ -93,6 +100,18 @@ export async function runSttEnsemble(params: {
     }
     const prompt = params.promptFor(w, heard);
     const members: EnsembleMember[] = [];
+    const leaveOutOtherLanguage = (win: SttWindow) => {
+      const lang = keepSongScriptMembers(members, songLang);
+      if (!lang.dropped.length) return;
+      droppedForLanguage += lang.dropped.length;
+      for (const m of lang.dropped) {
+        steps.push({ window: win.index, provider: m.id, ok: false, kind: 'empty', message: 'answer in another language than the song (left out)' });
+        // (its words stay out of the per-model transcripts Deep Sync votes with, too)
+        const slot = perMemberParts.get(m.id);
+        if (slot) slot.parts = slot.parts.filter((x) => x.window !== win);
+      }
+      members.splice(0, members.length, ...lang.kept);
+    };
     const tried = new Set<string>();
 
     const runOne = async (a: AsrAdapter): Promise<void> => {
@@ -132,6 +151,7 @@ export async function runSttEnsemble(params: {
     const first = available().slice(0, parallel);
     params.onLabel?.(`${params.windows.length > 1 ? `Part ${w.index + 1}/${params.windows.length}: ` : ''}listening with ${first.map((a) => labelOfSource(a.id)).join(' + ') || 'the free models'}…`);
     await Promise.all(first.map(runOne));
+    leaveOutOtherLanguage(w);
     // fill the vote: the next models in order, one at a time, until enough answered (never fail
     // while one model in the list can still answer)
     while (members.length < minAnswers || (members.length && !members.some((m) => m.timed))) {
@@ -141,6 +161,7 @@ export async function runSttEnsemble(params: {
       params.onLabel?.(`${params.windows.length > 1 ? `Part ${w.index + 1}/${params.windows.length}: ` : ''}also asking ${labelOfSource(next.id)}…`);
       await runOne(next);
     }
+    leaveOutOtherLanguage(w);
     // a text-only answer alone has no real timing; keep it (made-up times) rather than nothing
     const merged = members.length ? mergeTranscripts(members, { durationSec: w.end - w.start }) : null;
     const t = merged && merged.transcript.words.length ? merged.transcript : null;
@@ -150,6 +171,10 @@ export async function runSttEnsemble(params: {
     }
     parts.push({ window: w, transcript: t });
     if (t) heard = `${heard} ${t.text}`.trim().slice(-2000);
+    if (!hinted && heard.replace(/\s+/g, '').length >= 40) {
+      const h = detectTextLanguage(heard);
+      if (h.script) songLang = h;
+    }
     await params.onWindowDone?.(w, t, heard);
   }
 
@@ -171,6 +196,7 @@ export async function runSttEnsemble(params: {
   const provider = contributors[0] || null;
   transcript.model = contributors.length > 1 ? 'ensemble' : provider ? `stt-${provider}` : 'ensemble';
   const badge = ensembleBadge(wordsBy, labelOfSource);
+  if (droppedForLanguage) console.info(`STT: ${droppedForLanguage} answer(s) in another language than the song left out.`);
   return { transcript, provider, providerLabel: badge, wordsBy, failedWindows, steps, contributors, badge, lowConfidence: low, vocalsIsolated: isolated, memberTranscripts };
 }
 

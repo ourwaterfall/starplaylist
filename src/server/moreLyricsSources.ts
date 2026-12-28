@@ -29,6 +29,7 @@ import {
   type MoreLyricsAnswer,
   type MoreLyricsSource,
 } from '../utils/moreLyrics.ts';
+import { stripAlternatingTranslation, stripTranslationRows } from '../utils/lyricLanguage.ts';
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -192,7 +193,8 @@ export async function fetchMoreLyrics(
         const row = { source: src, ok: Boolean(a), reason: a ? `found (${a.synced ? (a.wordLevel ? 'word-synced' : 'line-synced') : 'plain'})` : 'not found', ms: now() - t0, at: t0 };
         tried.push(row);
         gate.record(row);
-        if (a) found.push(a);
+        // bilingual answers (original + translation rows): the original only (2026-12-28)
+        if (a) found.push({ ...a, synced: a.synced ? stripTranslationRows(a.synced) : a.synced, plain: a.plain ? stripAlternatingTranslation(a.plain) : a.plain });
       } catch (e) {
         const err = e as SourceError;
         if (err.status === 429) gate.cool(src, err.retryAfter || 60);
