@@ -710,7 +710,8 @@ function drawLightning(o: EdgeFxInput, lt: LightningSettings, traced: Map<EdgeFx
       const ox = shape.ox * k;
       const oy = shape.oy * k;
       const { unit, hug, level } = lightningGeom(lt.distance, shape.size * k, lt.scale);
-      const widthUnit = Math.min(320, Math.max(90, shape.size * k * 1.5));
+      // the glow / core widths' unit (the source: half the canvas height, ~320 px on a phone): smaller on smaller elements
+      const widthUnit = Math.min(240, Math.max(40, shape.size * k * 0.6));
       const outlines = shapeOutlines(shape, level / k, k, ox, oy);
       if (!outlines.length) return;
       const map = arcMapOf(shape);
@@ -719,8 +720,9 @@ function drawLightning(o: EdgeFxInput, lt: LightningSettings, traced: Map<EdgeFx
       const laneK = (lt.distance + 2) / unit;
       const bolts = Math.max(1, Math.min(4, Math.round(lt.bolts)));
       const across = (Math.abs(lt.xOffset) + lt.spread * laneK * (bolts - 1) * 0.5 + hug * 1.3 + 0.35 + (lt.branches > 0 ? 0.95 : 0)) * unit;
-      const glowPx = 0.07 * lt.glow * widthUnit * 6 * (lt.hotSpot ? 1.6 : 1);
-      let region = grow(logoBox(tr, px), across + glowPx + level + 4);
+      const glowPx = 0.07 * lt.glow * widthUnit * 5 * (lt.hotSpot ? 1.6 : 1);
+      const margin = across + glowPx + level + 4;
+      let region = grow(logoBox(tr, px), margin);
       const strikes: number[] = [];
       const info: number[] = [];
       const dir: number[] = [];
@@ -733,7 +735,7 @@ function drawLightning(o: EdgeFxInput, lt: LightningSettings, traced: Map<EdgeFx
         const ey = s.y + s.ny * s.reach * unit;
         region = { x0: Math.min(region.x0, Math.min(s.x, ex) - m), y0: Math.min(region.y0, Math.min(s.y, ey) - m), x1: Math.max(region.x1, Math.max(s.x, ex) + m), y1: Math.max(region.y1, Math.max(s.y, ey) + m) };
       }
-      passes.push({ shape, map: [ox, oy, k], unit, widthUnit, hug, level, laneK, pointer: st.pointer, pointerLoop: st.pointerLoop, strikes, strikeInfo: info, strikeDir: dir, flash: st.flash, intro, region });
+      passes.push({ shape, map: [ox, oy, k], unit, widthUnit, hug, level, laneK, reach: (margin - level - 2) / unit, pointer: st.pointer, pointerLoop: st.pointerLoop, strikes, strikeInfo: info, strikeDir: dir, flash: st.flash, intro, region });
       fallback.push(() => drawLightning2d({ ctx, outlines, s: lt, st, unit, hug, intro, light, color: colorHex, salt }));
     });
   }

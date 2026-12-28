@@ -131,7 +131,7 @@ export function LightningControls(p: { value: LightningSettings; onChange: (v: L
           Reset Lightning settings
         </button>
         <p className={panelHint}>
-          Flickering bolts crawl along the outline of each picked element, with branches forking outward. Bolt scale sets how big the bolts' zig-zags are (100 % = a quarter of the element); Distance keeps their big swings close. Offset moves them out (+) or in (−); Turn moves the pattern round the outline. Drawn on the GPU (a simpler version without GPU support); the export always renders at full quality.
+          Flickering bolts crawl along the outline of each picked element, with branches forking outward. Bolt scale sets how big the bolts' zig-zags are (100 % = an eighth of the element); Distance keeps their big swings close. Offset moves them out (+) or in (−); Turn moves the pattern round the outline. Drawn on the GPU (a simpler version without GPU support); the export always renders at full quality.
         </p>
       </Advanced>
     </>

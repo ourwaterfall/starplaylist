@@ -369,6 +369,7 @@ uniform float uCanvasK;
 uniform float uHug;
 uniform float uLevel;
 uniform float uLaneK;
+uniform float uReach;
 uniform int uOctaves;
 ${SHAPE_GLSL}
 in vec2 vUv;
@@ -478,6 +479,9 @@ vec3 bolt(
   float warp = warpField(q, p.x - pin, 1.3 * max(1.0, uGlow), octaves) - pin;
   float crackle = heat > 0.001 ? heat * 0.012 * gnoise(q * 9.0 + vec2(41.0, 7.0), PERIOD * 9.0) : 0.0;
   float x = p.x + warp + crackle;
+  // op2: away from the outline the bolts' halo follows the outline itself (its distance field is smooth;
+  // the warp there would be read from the nearest loop's far side and streak the haze)
+  if (pinned < 0.5) x = mix(x, p.x, smoothstep(0.08, 0.3, abs(p.x)));
   float d = length(vec2(x, max(front - p.y, 0.0)));
   float energy = glow(d, gWidth * (1.0 + heat * 0.6)) * strength;
   float core = (1.0 - smoothstep(gCore - gPixel, gCore + gPixel, d)) * min(strength, 1.6);
@@ -557,6 +561,8 @@ void main() {
     p.x -= lean * clamp(pointer.x - lane, -0.45, 0.45) * 0.55;
     float reveal = uIntro >= 1.0 ? 1.0 : smoothstep(0.0, 0.08, uv.y - (1.1 - 2.4 * uIntro));
     float strength = flicker(seed) * reveal * (1.0 + heat * 1.4) * (1.0 + uFlash);
+    // op2: the bolts' light ends softly before the edge of their element's region
+    strength *= smoothstep(uReach, uReach * 0.55, abs(local.x));
     vec3 hit = bolt(
       p,
       vec2(float(b) * 3.0, float(b) * 5.0),
@@ -829,6 +835,8 @@ export interface LtPass {
   hug: number;
   level: number;
   laneK: number;
+  /** How far out (source uv units) the bolts' light may reach before it fades out (the region's margin). */
+  reach: number;
   /** Hot spot: share of the way round (0-1), presence, strength; loop index. */
   pointer: [number, number, number, number];
   pointerLoop: number;
@@ -1062,6 +1070,7 @@ export function renderLightningGl(dst: Dst, f: LtFrame): boolean {
       gl.uniform1f(u('uHug'), p.hug);
       gl.uniform1f(u('uLevel'), p.level);
       gl.uniform1f(u('uLaneK'), p.laneK);
+      gl.uniform1f(u('uReach'), p.reach);
       gl.uniform4f(u('uPointer'), p.pointer[0], p.pointer[1], p.pointer[2], p.pointer[3]);
       gl.uniform1f(u('uPointerLoop'), p.pointerLoop);
       gl.uniform4fv(u('uStrikes'), padded(p.strikes, LT_STRIKES * 4));

@@ -111,13 +111,13 @@ export const ELECTRIC_BORDER_RANGES = {
 /**
  * Electric border "Distance" (CSS px): the source's strands wander off the border by about
  * (spread x 22 + chaos x 4.5) x 1.35 px. `hug` scales that wander so it stays within about the distance
- * (+ 0.6 px of crackle), `level` puts the strands' centre line half the distance out from the outline.
+ * (+ 1.5 px of crackle, so the strands still crackle at 0), `level` puts the strands' centre line half the distance out from the outline.
  * A big distance gives back the source's full wander (hug 1).
  */
 export function electricBorderHug(distance: number, spread: number, chaos: number): { hug: number; level: number } {
   const d = Math.max(0, distance);
   const wander = (Math.max(0, spread) * 22 + Math.max(0, chaos) * 4.5) * 1.35;
-  const hug = wander > 1e-6 ? Math.min(1, (d + 0.6) / wander) : 1;
+  const hug = wander > 1e-6 ? Math.min(1, (d + 1.5) / wander) : 1;
   return { hug, level: d * 0.5 };
 }
 
@@ -149,7 +149,7 @@ export interface LightningSettings {
   paused: boolean;
   /** Source `intro`: the bolts sweep in round the outline when an element appears (0.42 s). */
   intro: boolean;
-  /** Bolt scale, % (the source's unit is half the canvas height; here a quarter of the element's size). */
+  /** Bolt scale, % (the source's unit is half the canvas height; here an eighth of the element's size). */
   scale: number;
   /** Distance from the outline, px at 360 (0 = on the edge); the bolts' big swings are kept within about it. */
   distance: number;
@@ -215,13 +215,13 @@ export const LIGHTNING_RANGES = {
 } as const;
 
 /**
- * Lightning geometry for one piece (CSS px): `unit` = px per source uv unit (a quarter of the
- * element's working size x scale, 8 - 160 px), `hug` scales the bolt's three big swings (the warp's
+ * Lightning geometry for one piece (CSS px): `unit` = px per source uv unit (an eighth of the
+ * element's working size x scale, 6 - 80 px), `hug` scales the bolt's three big swings (the warp's
  * first octaves) so they stay within about the distance, `level` = the centre line's distance out
  * from the outline. The fine jag (the higher octaves) and the branches keep the source's shape.
  */
 export function lightningGeom(distance: number, sizeCss: number, scale: number): { unit: number; hug: number; level: number } {
-  const unit = Math.min(160, Math.max(8, sizeCss * 0.25)) * (Math.max(25, scale) / 100);
+  const unit = Math.min(80, Math.max(6, sizeCss * 0.12)) * (Math.max(25, scale) / 100);
   const d = Math.max(0, distance);
   return { unit, hug: Math.min(1, (d + 1.5) / unit), level: d * 0.5 };
 }
