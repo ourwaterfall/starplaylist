@@ -589,6 +589,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       fastSample: Boolean(opts.fastSample) && opts.renderQuality !== 'export',
       // the Moving line's per-video seed: the same song draws the same passes in the preview and the export
       videoKey: `${(opts.title ?? '').trim()}|${(opts.artist ?? '').trim()}` === '|' ? undefined : `${(opts.title ?? '').trim()}|${(opts.artist ?? '').trim()}`,
+      // an Over-everything Moving line also goes over the TikTok stamp: the frame draws the stamp first
+      // (unless the frame is warped afterwards and the stamp is not, which keeps the stamp unbent on top)
+      stampBeforeLine: !shouldWarp || tiktokWarpsWithFrame(style),
     };
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
