@@ -1,13 +1,13 @@
 /**
  * sir.erok v2 renderer: a clear jewel case seen in 3D (yaw 15 deg, drawn as perspective line art) with
  * the project's CD image spinning clockwise inside (170 deg/s), the "@sir.erok" slab-serif handle above
- * it, a dashed waveform with audio bars under it, and white text on the left that builds word by word
- * and long words syllable by syllable (re-wrap + re-fit per reveal, rows left-aligned, letters shrinking
- * left to right); every 4th line lands in red over the previous white line, which fades. The CD movement
- * measured on the user's motion clip (a 1.25 s translation loop; optional slack, shakes, lean, zoom pulse,
- * beat kick, sway) moves the CD, case, handle and waveform while the text stays completely still; ring -> iris -> light-line intro, black
- * until the first lyric, and the outro backwards. The optional extra effects (background flip, accent
- * words, outline words, echo line, glitch, dust, star burst, stretched syllable) are off by default.
+ * it, a dashed waveform with audio bars under it, and white text on the left that types on word by word
+ * as it is sung (one animation; re-split into 1-3 short balanced rows per word, rows left-aligned) on a
+ * text plane turned in 3D (left side toward you) that rotate-swings and sways as in the user's clip. The
+ * CD movement measured on the user's motion clip (a 1.25 s translation loop; optional slack, shakes,
+ * lean, zoom pulse, beat kick, sway) moves the CD, case, handle and waveform; riri v1's measured camera
+ * moves the whole frame; ring -> iris -> light-line intro, black until the first lyric, and the outro
+ * backwards. Optional background flip (off by default).
  *
  * Everything is a pure function of the lyric clock, so preview and export draw the same frame. Text is
  * drawn from cached per-letter sprites (textSpriteCache.ts); the disc print, the case line art (static
@@ -15,7 +15,7 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
-import { clamp01, easeOutCubic, hash3, measureAdvance, textSprite } from './textSpriteCache';
+import { clamp01, hash3, measureAdvance, textSprite } from './textSpriteCache';
 import { sampleWaveformEnergy } from './playbackClock';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { creatorHandle } from './watermarkCreator';
@@ -24,11 +24,9 @@ import {
   EROK2_BARS,
   EROK2_CASE,
   erok2Geo,
-  erok2IsRedLine,
-  erok2LastStep,
+
   erok2Project,
   erok2Tilt,
-  erok2UnderAlpha,
   erok2Visible,
   erok2Curly,
   type Erok2Geo,
@@ -42,18 +40,18 @@ import {
   erok2IsLight,
   erok2Landed,
   erok2Layout,
-  erok2LineFx,
+  erok2FrameCam,
+  EROK2_FRAMECAM_REST,
+  erok2TextMove,
   erok2Overlay,
   erok2SegAt,
   erok2Spin,
-  erok2StretchWord,
   erok2View,
   planErok2,
   sirErokV2Settings,
   type Erok2Layout,
+  type Erok2View,
   type Erok2Seg,
-  type Erok2Stage,
-  type Erok2Word,
   type SirErokV2Settings,
 } from './sirErokV2Style';
 
@@ -170,11 +168,11 @@ function settingsFor(style: LyricStyleConfig): SirErokV2Settings {
   settingsCache = { src: style.sirErokV2, s };
   return s;
 }
-let planCache: { lyrics: LyricLine[]; duration: number; syl: string; plan: Erok2Seg[] } | null = null;
-function planFor(lyrics: LyricLine[], durationSec: number, syl: SirErokV2Settings['syllables']): Erok2Seg[] {
-  if (planCache && planCache.lyrics === lyrics && planCache.duration === durationSec && planCache.syl === syl) return planCache.plan;
-  const plan = planErok2(lyrics, durationSec, 0.4, syl);
-  planCache = { lyrics, duration: durationSec, syl, plan };
+let planCache: { lyrics: LyricLine[]; duration: number; plan: Erok2Seg[] } | null = null;
+function planFor(lyrics: LyricLine[], durationSec: number): Erok2Seg[] {
+  if (planCache && planCache.lyrics === lyrics && planCache.duration === durationSec) return planCache.plan;
+  const plan = planErok2(lyrics, durationSec, 0.4, 'off');
+  planCache = { lyrics, duration: durationSec, plan };
   return plan;
 }
 
@@ -371,26 +369,18 @@ function caseBitmap(px: number, yaw: number, pitch: number, color: string): { cv
   return { cv, ox, oy, px: R };
 }
 const layoutCache = new Map<string, Erok2Layout>();
-/** Row budget for the wrap, in em of the (squeezed) face: white lines ~4.4 ("But there’s" stays,
- *  "no one home" wraps), the red line 5.9 ("My telephone" stays on one row). */
-const WRAP_WHITE = 4.4;
-const WRAP_RED = 5.9;
-/** A lyric face: family, weight, letter width and the row budget of its wrap. */
+/** The lyric face: family, weight and letter width. */
 interface Face {
   fam: string;
   wt: number;
   sq: number;
-  wrap: number;
-  /** Size against the white text (the red line is a little bigger). */
-  size: number;
 }
-function cachedLayout(words: string[], s: SirErokV2Settings, stage: Erok2Stage, face: Face, t: number, rowSeed: number): Erok2Layout {
-  const tick = Math.floor(t / 0.22);
-  const key = `${stage.sw}x${stage.sh}|${face.fam}|${face.wt}|${face.sq}|${face.wrap}|${face.size}|${s.tracking}|${s.gradient}|${s.pitch}|${s.tilt}|${s.wobble}|${s.jitter}|${s.boxWidth}|${s.boxHeight}|${s.maxEm1}|${s.maxEm}|${s.seed}|${s.align}|${rowSeed}|${tick}|${words.join(' ')}`;
+function cachedLayout(words: string[], s: SirErokV2Settings, stage: Erok2View['stage'], face: Face): Erok2Layout {
+  const key = `${stage.sw}x${stage.sh}|${face.fam}|${face.wt}|${face.sq}|${s.tracking}|${s.pitch}|${s.maxRows}|${s.persp}|${s.boxWidth}|${s.boxHeight}|${s.maxEm1}|${s.maxEm}|${s.align}|${words.join(' ')}`;
   const hit = layoutCache.get(key);
   if (hit) return hit;
   const measure = (text: string, px: number) => measureAdvance(text, face.fam, face.wt, px, s.tracking / 100) * face.sq;
-  const lay = erok2Layout(words, s, stage, measure, t, rowSeed, face.wrap, face.size);
+  const lay = erok2Layout(words, s, stage, measure);
   if (layoutCache.size > 120) layoutCache.clear();
   layoutCache.set(key, lay);
   return lay;
@@ -503,141 +493,28 @@ function drawWaveform(c: Ctx, s: SirErokV2Settings, geo: Erok2Geo, ink: string, 
   c.restore();
 }
 
-interface DrawLayoutOpts {
-  alpha: number;
-  /** Horizontal letter scale (letter width setting). */
-  sq?: number;
-  fam: string;
-  wt: number;
-  color: string;
-  accentColor: string;
-  accentGlow: number;
-  outlineWords: Set<number>;
-  accentWords: Set<number>;
-  /** Stage px horizontal ghost copies (word landing smear). 0 = none. */
-  smear: number;
-  /** Stage px max shift of horizontal strips (glitch). 0 = none. */
-  glitch: number;
-  glitchSeed: number;
-  /** Clip rectangle in stage px for the glitch strips. */
-  glitchBox: { x: number; y: number; w: number; h: number };
-}
-
-function drawLayout(c: Ctx, lay: Erok2Layout, cx: number, cy: number, o: DrawLayoutOpts) {
-  const rows = (alpha: number) => {
-    c.globalAlpha = alpha;
-    for (const row of lay.rows) {
+/**
+ * Draws a layout at the block centre: every letter from its cached sprite at its 3D-turned place and size
+ * (plus the turn's horizontal squeeze); `wordAlpha` fades the newest word in.
+ */
+function drawLayout(c: Ctx, lay: Erok2Layout, face: Face, color: string, wordAlpha: (word: number) => number) {
+  for (const row of lay.rows) {
+    for (const L of row.letters) {
+      const a = wordAlpha(L.word);
+      if (a <= 0.004) continue;
+      const sp = textSprite({ text: L.ch, family: face.fam, weight: face.wt, px: L.em, color, tight: true });
+      if (!sp) continue;
+      const kk = L.em / sp.px;
       c.save();
-      c.translate(cx + row.dx, cy + row.y);
-      c.rotate((row.tilt * Math.PI) / 180);
-      for (const L of row.letters) {
-        const outline = o.outlineWords.has(L.word);
-        const accent = !outline && o.accentWords.has(L.word);
-        const color = accent ? o.accentColor : o.color;
-        const glow = accent && o.accentGlow > 0 ? { em: 0.15 * (o.accentGlow / 100), color: o.accentColor, strength: 2 } : undefined;
-        const sp = textSprite({ text: L.ch, family: o.fam, weight: o.wt, px: L.em, color, tight: true, stroke: outline ? 0.026 : undefined, glow });
-        if (!sp) continue;
-        const kk = L.em / sp.px;
-        c.save();
-        c.translate(L.x + row.x0, L.dy);
-        c.rotate((L.rot * Math.PI) / 180);
-        if (o.sq && o.sq !== 1) c.scale(o.sq, 1);
-        c.drawImage(sp.canvas as unknown as CanvasImageSource, (-sp.adv * kk) / 2 - sp.ox * kk, (sp.cap * kk) / 2 - sp.oy * kk, sp.w * kk, sp.h * kk);
-        c.restore();
-      }
-      c.restore();
-    }
-  };
-  if (o.glitch > 0.5) {
-    const n = 8;
-    const bh = o.glitchBox.h / n;
-    for (let i = 0; i < n; i++) {
-      const r = hash3(o.glitchSeed, i, 7);
-      const shift = r < 0.35 ? 0 : (hash3(o.glitchSeed, i, 9) - 0.5) * 2 * o.glitch;
-      c.save();
-      c.beginPath();
-      c.rect(o.glitchBox.x, o.glitchBox.y + i * bh, o.glitchBox.w, bh + 0.5);
-      c.clip();
-      c.translate(shift, 0);
-      rows(o.alpha);
-      c.restore();
-    }
-    return;
-  }
-  if (o.smear > 0.5) {
-    for (const [d, a] of [
-      [-o.smear, 0.3],
-      [o.smear, 0.3],
-      [-o.smear * 0.45, 0.22],
-      [o.smear * 0.45, 0.22],
-    ] as const) {
-      c.save();
-      c.translate(d, 0);
-      rows(o.alpha * a);
+      c.globalAlpha = a;
+      c.translate(L.x, L.y);
+      const sx = face.sq * L.sx;
+      if (sx !== 1) c.scale(sx, 1);
+      c.drawImage(sp.canvas as unknown as CanvasImageSource, (-sp.adv * kk) / 2 - sp.ox * kk, (sp.cap * kk) / 2 - sp.oy * kk, sp.w * kk, sp.h * kk);
       c.restore();
     }
   }
-  rows(o.alpha);
   c.globalAlpha = 1;
-}
-
-function starPath(c: Ctx, cx: number, cy: number, rOut: number, rIn: number, rot: number) {
-  c.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? rOut : rIn;
-    const a = rot + (i * Math.PI) / 5 - Math.PI / 2;
-    const x = cx + Math.cos(a) * r;
-    const y = cy + Math.sin(a) * r;
-    if (i === 0) c.moveTo(x, y);
-    else c.lineTo(x, y);
-  }
-  c.closePath();
-}
-
-function drawStarBurst(c: Ctx, cx: number, cy: number, u: number, size: number, H: number) {
-  const rOut = H * (0.08 + 0.5 * easeOutCubic(u)) * size;
-  const a = Math.pow(1 - u, 1.8) * 0.95;
-  if (a <= 0.01) return;
-  c.save();
-  c.globalCompositeOperation = 'lighter';
-  c.translate(cx, cy);
-  c.rotate(u * 0.5);
-  c.fillStyle = '#FFFFFF';
-  c.globalAlpha = a;
-  starPath(c, 0, 0, rOut, rOut * 0.16, 0);
-  c.fill();
-  c.globalAlpha = a * 0.8;
-  starPath(c, 0, 0, rOut * 0.62, rOut * 0.09, Math.PI / 5);
-  c.fill();
-  // thin flares
-  c.globalAlpha = a * 0.55;
-  c.fillRect(-rOut * 2.4, -rOut * 0.028, rOut * 4.8, rOut * 0.056);
-  c.fillRect(-rOut * 0.028, -rOut * 2.0, rOut * 0.056, rOut * 4.0);
-  c.restore();
-}
-
-function drawDust(c: Ctx, s: SirErokV2Settings, stage: Erok2Stage, t: number) {
-  const n = Math.round((s.dust / 100) * 70);
-  if (n <= 0) return;
-  c.save();
-  c.globalCompositeOperation = 'lighter';
-  c.fillStyle = s.accent;
-  for (let i = 0; i < n; i++) {
-    const h1 = hash3(s.seed + 17, i, 1);
-    const h2 = hash3(s.seed + 17, i, 2);
-    const h3 = hash3(s.seed + 17, i, 3);
-    const h4 = hash3(s.seed + 17, i, 4);
-    const sp = 0.03 + h4 * 0.09;
-    const y = ((((h2 * 1.2 - t * sp) % 1.2) + 1.2) % 1.2) - 0.1;
-    const x = h1 + Math.sin(t * (0.5 + h3) + i * 1.3) * 0.018;
-    const r = 1.1 + h3 * 3.4;
-    const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * (2 + h4 * 4) + i * 1.7));
-    c.globalAlpha = 0.55 * tw;
-    c.beginPath();
-    c.arc(x * stage.sw, y * stage.sh, r, 0, TAU);
-    c.fill();
-  }
-  c.restore();
 }
 
 // ---- intro / outro overlay (frame space) -------------------------------------------------------------------
@@ -803,6 +680,9 @@ function discSource(s: SirErokV2Settings, photos: PreparedPhoto[] | null | undef
   return { src: art ? { id: 'erok2-print', img: art as unknown as Drawable } : null, print: true };
 }
 
+/** The newest word fades in over this long (s): the one lyric animation is a plain type-on. */
+const WORD_FADE = 0.06;
+
 export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   const c = o.ctx as Ctx;
   const W = Math.max(1, o.width);
@@ -812,7 +692,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   const s = settingsFor(style);
   const lyrics = Array.isArray(o.lyrics) ? o.lyrics : [];
   const duration = Math.max(0.2, o.durationSec || 0);
-  const plan = planFor(lyrics, duration, s.syllables);
+  const plan = planFor(lyrics, duration);
   const { stage, k, ox, oy } = erok2View(W, H);
   const geo = erok2Geo(stage, s.cdSize);
 
@@ -822,9 +702,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   const bg = light ? s.bgAlt : s.bg;
   const ink = light ? s.inkAlt : s.ink;
   const energy = sampleWaveformEnergy(o.waveformPeaks, t, duration);
-  const white: Face = { fam: erok2FontFamily(s.font), wt: s.fontWeight, sq: s.squeeze / 100, wrap: WRAP_WHITE, size: 1 };
-  // the red line: its own (narrow, bold) face at its natural width, kept to one row longer
-  const redFace: Face = { fam: erok2FontFamily(s.accentFont), wt: s.accentWeight, sq: 1, wrap: WRAP_RED, size: s.accentSize / 100 };
+  const face: Face = { fam: erok2FontFamily(s.font), wt: s.fontWeight, sq: s.squeeze / 100 };
 
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
@@ -836,17 +714,24 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   // the reference stays black after the intro until the first lyric
   const waiting = s.waitFirst && plan.length > 0 && t < plan[0].start - 1e-6;
 
-  // stage space + CD movement
+  // stage space -> riri v1's camera on the whole frame (about the disc centre) -> CD movement
+  const fcam = erok2FrameCam(t, s, stage);
   const cam = s.camOn ? erok2Move(t, s, beat.pulse) : EROK2_MOVE_REST;
-  // offsets are in case heights; size and roll pivot on the case centre
+  // CD offsets are in case heights; size and roll pivot on the case centre
   const caseH = (EROK2_CASE.bottom - EROK2_CASE.top) * geo.R;
   const pivX = geo.discX + ((EROK2_CASE.left + EROK2_CASE.right) / 2) * geo.R;
   const pivY = geo.discY;
-  // the movement carries the CD / case / handle / waveform only; the text is drawn in plain stage space
-  // so it stays completely still (v3)
-  const toStage = () => c.setTransform(k, 0, 0, k, ox, oy);
+  const toFrame = () => {
+    c.setTransform(k, 0, 0, k, ox, oy);
+    if (fcam !== EROK2_FRAMECAM_REST) {
+      c.translate(geo.discX + fcam.dx, geo.discY + fcam.dy);
+      c.rotate((fcam.rot * Math.PI) / 180);
+      c.scale(fcam.s, fcam.s);
+      c.translate(-geo.discX, -geo.discY);
+    }
+  };
   const toCam = () => {
-    toStage();
+    toFrame();
     c.translate(pivX + cam.dx * caseH, pivY + cam.dy * caseH);
     c.rotate((cam.rot * Math.PI) / 180);
     c.scale(cam.s, cam.s);
@@ -855,72 +740,12 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   toCam();
 
   if (!waiting) {
-    // ---- text plan for this frame ----
-    let words: string[] = [];
-    let fx: ReturnType<typeof erok2LineFx> | null = null;
-    let prevSeg: Erok2Seg | null = null;
-    let lastStart = 0;
-    let morphU = 1;
-    let steps = 0;
-    const red = seg ? erok2IsRedLine(seg, s) : false;
-    const blurP = style.blurProfanity !== false;
-    const shown = (txt: string) => {
-      let text = s.textCase === 'upper' ? txt.toUpperCase() : txt;
-      if (blurP && shouldBlurLyricWord(text, true)) text = maskCurseWord(text);
-      return s.curly ? erok2Curly(text) : text;
-    };
-    if (seg) {
-      words = erok2Visible(seg, t).map(shown);
-      prevSeg = seg.index > 0 ? plan[seg.index - 1] : null;
-      fx = erok2LineFx(seg, s, light, !!prevSeg);
-      lastStart = erok2LastStep(seg, t);
-      steps = lastStart > seg.start + 1e-6 ? 1 : 0;
-      if (steps) morphU = s.morphSec > 0.001 ? clamp01((t - lastStart) / s.morphSec) : 1;
-      // stretched last syllable ("Sta-a-a-ar") while the line holds
-      const lw = seg.words[seg.words.length - 1];
-      if (fx.stretch && words.length === seg.words.length && lw.last && t >= lw.steps[lw.steps.length - 1].start) {
-        const u = clamp01((t - lw.start) / Math.max(0.2, seg.until - lw.start));
-        const sw = erok2StretchWord(words[words.length - 1], u);
-        if (sw) words = words.slice(0, -1).concat(sw);
-      }
-    }
-    const bc = erok2BlockCenter(s, stage);
-    const blockCx = bc.x;
-    const blockCy = bc.y;
-    const rowSeedOf = (sg: Erok2Seg) => sg.key % 9973;
-    const plainOpts = (alpha: number, color: string, face: Face) => ({
-      alpha,
-      sq: face.sq,
-      fam: face.fam,
-      wt: face.wt,
-      color,
-      accentColor: s.accent,
-      accentGlow: 0,
-      outlineWords: new Set<number>(),
-      accentWords: new Set<number>(),
-      smear: 0,
-      glitch: 0,
-      glitchSeed: 0,
-      glitchBox: { x: blockCx - stage.sw * 0.3, y: blockCy - stage.sh * 0.4, w: stage.sw * 0.6, h: stage.sh * 0.8 },
-    });
-
-    // echo: the previous line stays faint behind
-    if (seg && fx && fx.echo && prevSeg && !red) {
-      const pw = prevSeg.words.map((w: Erok2Word) => shown(w.text));
-      const pRed = erok2IsRedLine(prevSeg, s);
-      const pf = pRed ? redFace : white;
-      const pl = cachedLayout(pw, s, stage, pf, t, rowSeedOf(prevSeg));
-      toStage();
-      drawLayout(c, pl, blockCx, blockCy, plainOpts(0.085, pRed ? s.accent : ink, pf));
-      toCam();
-    }
-
     // ---- scene ----
     const tilt = erok2Tilt(t, s);
     const R = geo.R;
     // disc: the picture in the tilted disc plane (affine fit of the 3D view), spinning clockwise
     const ds = discSource(s, o.backdropPhotos);
-    const pxR = R * k * cam.s;
+    const pxR = R * k * cam.s * fcam.s;
     const disc = ds.src ? discBitmap(ds.src, pxR * 2 * (o.exporting ? 1 : 0.85), s.discMono, ds.print) : null;
     if (disc) {
       const pR = erok2Project(1, 0, tilt.yaw, tilt.pitch);
@@ -968,72 +793,29 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
     // waveform
     if (s.waveShow) drawWaveform(c, s, geo, ink, t, energy, beat.pulse, o.waveformPeaks && o.waveformPeaks.length ? (tt: number) => sampleWaveformEnergy(o.waveformPeaks, Math.max(0, tt), duration) : undefined);
 
-    if (s.dust > 0) drawDust(c, s, stage, t);
-
-    // ---- text: static, outside the camera ----
-    toStage();
-    // star burst on the line start
-    if (seg && fx && fx.star) {
-      const u = (t - seg.start) / 0.32;
-      if (u >= 0 && u < 1) drawStarBurst(c, blockCx, blockCy, u, 0.6 + 0.4 * (s.star / 100), stage.sh);
-    }
-    if (seg && fx && words.length) {
-      const rowSeed = rowSeedOf(seg);
-      const color = red ? s.accent : ink;
-      const face = red ? redFace : white;
-      // a red line lands OVER the previous white line, which holds a moment and fades out
-      if (red && prevSeg) {
-        const ua = erok2UnderAlpha(t - seg.start, s.dimSec, s.dimHold);
-        if (ua > 0.004) {
-          const pw = prevSeg.words.map((w: Erok2Word) => shown(w.text));
-          const pl = cachedLayout(pw, s, stage, white, t, rowSeedOf(prevSeg));
-          drawLayout(c, pl, blockCx, blockCy, plainOpts(ua, ink, white));
-        }
-      }
-      const box = { x: blockCx - stage.sw * 0.32, y: blockCy - stage.sh * 0.42, w: stage.sw * 0.64, h: stage.sh * 0.84 };
-      const landingAge = steps ? t - lastStart : 99;
-      const glitchAmt = s.glitch > 0 && landingAge < 0.09 ? (1 - landingAge / 0.09) * (s.glitch / 100) * 150 : 0;
-      const glitchSeed = hash3(s.seed, seg.key % 9973, Math.round(t * 60));
-      const accentWords = red ? new Set<number>() : fx.accentWords;
-
-      if (morphU < 1 && steps) {
-        // the layout before the newest reveal smearing out
-        const before = erok2Visible(seg, lastStart - 1e-4).map(shown);
-        const pl = cachedLayout(before, s, stage, face, t, rowSeed);
-        const out = 1 - morphU;
-        drawLayout(c, pl, blockCx, blockCy, {
-          alpha: Math.pow(out, 1.1),
-          sq: face.sq,
-          fam: face.fam,
-          wt: face.wt,
-          color,
-          accentColor: s.accent,
-          accentGlow: s.accentGlow,
-          outlineWords: fx.outlineWords,
-          accentWords,
-          smear: out * 46 * (s.blur / 100),
-          glitch: 0,
-          glitchSeed: 0,
-          glitchBox: box,
+    // ---- text: words typing on, on the tilted text plane that swings and sways ----
+    if (seg) {
+      const blurP = style.blurProfanity !== false;
+      const shown = (txt: string) => {
+        let text = s.textCase === 'upper' ? txt.toUpperCase() : txt;
+        if (blurP && shouldBlurLyricWord(text, true)) text = maskCurseWord(text);
+        return s.curly ? erok2Curly(text) : text;
+      };
+      // the whole line is laid out once (rows and size never jump); its words appear in place as sung
+      const words = seg.words.map((w) => shown(w.text));
+      if (erok2Visible(seg, t).length) {
+        const bc = erok2BlockCenter(s, stage);
+        const tm = erok2TextMove(t, s, stage.sw);
+        toFrame();
+        c.translate(bc.x + tm.dx, bc.y);
+        c.rotate((tm.rot * Math.PI) / 180);
+        const lay = cachedLayout(words, s, stage, face);
+        drawLayout(c, lay, face, ink, (wi) => {
+          const w = seg.words[wi];
+          if (!w || w.start > t + 1e-6) return 0;
+          return w.start <= seg.start + 1e-6 ? 1 : clamp01((t - w.start) / WORD_FADE);
         });
       }
-      const lay = cachedLayout(words, s, stage, face, t, rowSeed);
-      const inA = morphU < 1 ? Math.pow(morphU, 0.6) : 1;
-      drawLayout(c, lay, blockCx, blockCy, {
-        alpha: inA,
-        sq: face.sq,
-        fam: face.fam,
-        wt: face.wt,
-        color,
-        accentColor: s.accent,
-        accentGlow: s.accentGlow,
-        outlineWords: fx.outlineWords,
-        accentWords,
-        smear: morphU < 1 ? (1 - morphU) * 30 * (s.blur / 100) : 0,
-        glitch: glitchAmt,
-        glitchSeed,
-        glitchBox: box,
-      });
     }
   }
 

@@ -400,15 +400,33 @@ export interface StyleLibraryItem extends StyleLibraryEntry {
   aspectRatio: AspectRatio;
 }
 
+/**
+ * Styles taken out of the pickers (2026-12-28, the user asked to remove the five typography edits).
+ * They stay registered (presets, renderers, panels), so a saved project that uses one still opens and
+ * renders; they are only no longer offered. Delete an id here to bring a style back.
+ */
+export const HIDDEN_STYLES: ReadonlySet<LyricAnimationStyle> = new Set<LyricAnimationStyle>(['typography-edit-v1', 'typography-edit-v2', 'typography-edit-v3', 'typography-edit-v4', 'typography-edit-v5']);
+
+export function isHiddenStyle(id: LyricAnimationStyle | string | null | undefined): boolean {
+  return !!id && HIDDEN_STYLES.has(id as LyricAnimationStyle);
+}
+
+/** The families the pickers show: hidden styles left out, families left empty dropped. */
+export function pickerFamilies(): StyleFamily[] {
+  return STYLE_FAMILIES.map((f) => ({ ...f, styles: f.styles.filter((st) => !isHiddenStyle(st.id)) })).filter((f) => f.styles.length > 0);
+}
+
 function presetFor(id: LyricAnimationStyle): StylePreset | undefined {
   return ANIMATION_STYLES.find((p) => p.id === id);
 }
 
-/** Every library style in display order (families in order, versions in order). */
-export function libraryItems(): StyleLibraryItem[] {
+/** Every library style the pickers offer, in display order (families in order, versions in order);
+ *  `includeHidden` adds the HIDDEN_STYLES back (registry checks). */
+export function libraryItems(opts: { includeHidden?: boolean } = {}): StyleLibraryItem[] {
   const out: StyleLibraryItem[] = [];
   for (const family of STYLE_FAMILIES) {
     for (const entry of family.styles) {
+      if (!opts.includeHidden && isHiddenStyle(entry.id)) continue;
       const preset = presetFor(entry.id);
       if (!preset) continue;
       out.push({
