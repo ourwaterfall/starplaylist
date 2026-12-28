@@ -10,7 +10,8 @@
  * interaction is a function of the song time (new line / every word step / every N seconds), so the
  * preview and the export draw the same frames.
  *
- * Settings live in `style.ourplaylist2.starBorder` / `style.ourplaylist2.electric` (saved per style).
+ * Settings live in `style.ourplaylist2.starBorder` / `style.ourplaylist2.electric` / `.fire` (saved per style).
+ * Fire (Wensity SVG Fire, rebuilt from its description) shares the tracing and the colour modes.
  */
 
 export type EdgeFxTarget = 'text' | 'watermark' | 'symbol' | 'corners';
@@ -244,6 +245,81 @@ export const ELECTRIC_RANGES = {
   distance: [0, 30],
 } as const;
 
+// ---- Fire ----------------------------------------------------------------------------------------
+
+/**
+ * Fire (2026-12-27): Wensity UI's "SVG Fire" (a Pro component: its source is paywalled, so this is
+ * built from its published description and props, not ported line by line): the element's upward
+ * facing edges become fuel, curl noise carries the heat up while uneven cooling tears it into flames,
+ * coloured on a three-stop ramp (cool tip -> body -> hot core), with embers, glow and a heat shimmer
+ * over the artwork. Here the "artwork" is each picked element's traced shape instead of an SVG src.
+ */
+export type FireQuality = ElectricQuality;
+
+export interface FireSettings {
+  on: boolean;
+  targets: EdgeFxTarget[];
+  /**
+   * Colour mode: Custom colours (the default: the source's flame stops), Custom inverted with the
+   * screen, or Match invert colours (a flame ramp from the screen's background to its text colour).
+   */
+  colors: EdgeFxColors;
+  /** Source `colors`: flame stops from the cool tip through the body to the hot core. */
+  tip: string;
+  body: string;
+  core: string;
+  /** Source props: intensity 0.92 (0 = untouched), rise 0.5, distortion 0.72, speed 1, paused false. */
+  intensity: number;
+  /** How tall the flames rise: the source's fraction of its frame; here of twice the element's height. */
+  rise: number;
+  distortion: number;
+  speed: number;
+  paused: boolean;
+  /** Distance from the outline the fuel sits at, px at 360 (as Star border / Electric; 0 = the edge). */
+  distance: number;
+  /** Embers drifting up (0 = none, 1 = the default amount). */
+  embers: number;
+  /** Soft glow round the flames and the burning edges. */
+  glow: number;
+  /** Heat shimmer over the element itself (the source's distortion over the artwork). */
+  shimmer: boolean;
+  /** Fuel from side / downward edges too (0 = upward-facing edges only). */
+  sides: number;
+  /** Render resolution in the editor preview (the export always renders sharp). */
+  quality: FireQuality;
+}
+
+export const FIRE_DEFAULTS: FireSettings = {
+  on: false,
+  targets: ['text'],
+  colors: 'custom',
+  tip: '#d8340f',
+  body: '#ff7a1c',
+  core: '#ffe7a8',
+  intensity: 0.92,
+  rise: 0.5,
+  distortion: 0.72,
+  speed: 1,
+  paused: false,
+  distance: 0.5,
+  embers: 1,
+  glow: 1,
+  shimmer: true,
+  sides: 0.08,
+  quality: 'medium',
+};
+
+export const FIRE_RANGES = {
+  intensity: [0, 1],
+  rise: [0.05, 1.5],
+  distortion: [0, 1],
+  speed: [0, 4],
+  distance: [0, 30],
+  embers: [0, 3],
+  glow: [0, 2],
+  sides: [0, 1],
+} as const;
+
 // ---- sanitizers ----------------------------------------------------------------------------------
 
 const num = (v: unknown, r: readonly [number, number], d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(r[1], Math.max(r[0], v)) : d);
@@ -326,6 +402,31 @@ export function sanitizeElectric(raw: unknown): ElectricSettings {
     quality: pick(r.quality, ['low', 'medium', 'high'] as const, D.quality),
     fitSmall: bool(r.fitSmall, D.fitSmall),
     distance: num(r.distance, R.distance, D.distance),
+  };
+}
+
+export function sanitizeFire(raw: unknown): FireSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const D = FIRE_DEFAULTS;
+  const R = FIRE_RANGES;
+  return {
+    on: bool(r.on, D.on),
+    targets: targets(r.targets, D.targets),
+    colors: pick(r.colors, EDGE_FX_COLORS, D.colors),
+    tip: hex(r.tip, D.tip),
+    body: hex(r.body, D.body),
+    core: hex(r.core, D.core),
+    intensity: num(r.intensity, R.intensity, D.intensity),
+    rise: num(r.rise, R.rise, D.rise),
+    distortion: num(r.distortion, R.distortion, D.distortion),
+    speed: num(r.speed, R.speed, D.speed),
+    paused: bool(r.paused, D.paused),
+    distance: num(r.distance, R.distance, D.distance),
+    embers: num(r.embers, R.embers, D.embers),
+    glow: num(r.glow, R.glow, D.glow),
+    shimmer: bool(r.shimmer, D.shimmer),
+    sides: num(r.sides, R.sides, D.sides),
+    quality: pick(r.quality, ['low', 'medium', 'high'] as const, D.quality),
   };
 }
 

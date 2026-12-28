@@ -13,6 +13,10 @@ import {
   EDGE_FX_TARGET_LABELS,
   ELECTRIC_DEFAULTS,
   ELECTRIC_RANGES as ER,
+  FIRE_DEFAULTS,
+  FIRE_RANGES as FR,
+  type FireQuality,
+  type FireSettings,
   STAR_BORDER_DEFAULTS,
   STAR_BORDER_RANGES as SR,
   type EdgeFxColors,
@@ -253,6 +257,58 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
         </button>
         <p className={panelHint}>
           Electric strands follow the outline of each picked element (the letters themselves for text), with arcs jumping between edges. On trigger = each new line, word step or timer heats a spot on the outline, sends a ripple and a burst of arcs there; Roaming = a hot spot keeps travelling round. Drawn on the GPU (a simpler version without GPU support). The export always renders at full quality.
+        </p>
+      </Advanced>
+    </>
+  );
+}
+
+/** Fire (Wensity SVG Fire, rebuilt from its description): the source's props first, the rest under Advanced. */
+export function FireControls(p: { value: FireSettings; onChange: (v: FireSettings) => void }) {
+  const v = p.value;
+  const set = (patch: Partial<FireSettings>) => p.onChange({ ...v, ...patch });
+  return (
+    <>
+      <EdgeTargetPicker label="Fire on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-fire-targets" />
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Fire intensity" value={v.intensity} min={FR.intensity[0]} max={FR.intensity[1]} step={0.01} digits={2} onChange={(intensity) => set({ intensity })} />
+        <PSlider label="Flame height" value={v.rise} min={FR.rise[0]} max={FR.rise[1]} step={0.05} digits={2} onChange={(rise) => set({ rise })} />
+        <PSlider label="Distortion" value={v.distortion} min={FR.distortion[0]} max={FR.distortion[1]} step={0.01} digits={2} onChange={(distortion) => set({ distortion })} />
+        <PSlider label="Fire speed" value={v.speed} min={FR.speed[0]} max={FR.speed[1]} step={0.05} digits={2} onChange={(speed) => set({ speed })} />
+      </div>
+      <ColorModePick label="Fire colour" value={v.colors} onChange={(colors) => set({ colors })} />
+      {v.colors !== 'match' && (
+        <div className="grid grid-cols-3 gap-3">
+          <PColor label="Tip" value={v.tip} onChange={(tip) => set({ tip })} />
+          <PColor label="Body" value={v.body} onChange={(body) => set({ body })} />
+          <PColor label="Core" value={v.core} onChange={(core) => set({ core })} />
+        </div>
+      )}
+      <DistanceSlider label="Fire distance" value={v.distance} max={FR.distance[1]} onChange={(distance) => set({ distance })} />
+      <Advanced testId="op2-fire-advanced">
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Embers" value={v.embers} min={FR.embers[0]} max={FR.embers[1]} step={0.1} digits={1} onChange={(embers) => set({ embers })} />
+          <PSlider label="Fire glow" value={v.glow} min={FR.glow[0]} max={FR.glow[1]} step={0.05} digits={2} onChange={(glow) => set({ glow })} />
+          <PSlider label="Side flames" value={Math.round(v.sides * 100)} min={0} max={100} unit="%" onChange={(x) => set({ sides: x / 100 })} />
+        </div>
+        <PToggle label="Heat shimmer over the element" checked={v.shimmer} onChange={(shimmer) => set({ shimmer })} />
+        <PToggle label="Freeze the flames" checked={v.paused} onChange={(paused) => set({ paused })} hint="Holds one still frame of fire (the source's paused)." />
+        <span className={capCls}>Preview quality</span>
+        <PSeg<FireQuality>
+          label="Fire preview quality"
+          value={v.quality}
+          options={[
+            ['low', 'Low (fast)'],
+            ['medium', 'Medium'],
+            ['high', 'High'],
+          ]}
+          onChange={(quality) => set({ quality })}
+        />
+        <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={() => p.onChange({ ...FIRE_DEFAULTS, on: v.on, targets: v.targets })}>
+          Reset Fire settings
+        </button>
+        <p className={panelHint}>
+          The top edges of each picked element are the fuel: heat rises from them, swirls and cools unevenly into flames, coloured from the tip through the body to the hot core. Flame height 0.5 = about as tall as the element. Intensity 0 leaves it untouched. Drawn on the GPU (a simpler version without the shimmer on devices without it); the export always renders at full quality.
         </p>
       </Advanced>
     </>

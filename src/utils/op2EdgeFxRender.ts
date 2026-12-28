@@ -15,7 +15,9 @@
  * time jumps (a seek), so an export rendered from the start draws the same frames every time.
  */
 import { boxOutline, findPieces, maskHash, shapeOutlines, traceEdgePiece, EDGE_CELL, type EdgePiece, type EdgeShape, type Outline } from './edgeShape';
-import { edgeFxColor, edgeFxIsLight, edgeFxPx, electricFit, electricHug, edgeFxTriggers, parseColor, type EdgeFxPlanLike, type EdgeFxTarget, type ElectricSettings, type StarBorderSettings } from './op2EdgeFx';
+import { FIRE_DEFAULTS, edgeFxColor, edgeFxIsLight, edgeFxPx, electricFit, electricHug, edgeFxTriggers, parseColor, type EdgeFxPlanLike, type EdgeFxTarget, type ElectricSettings, type FireSettings, type StarBorderSettings } from './op2EdgeFx';
+import { drawEmbers, drawFire2d, fireColors, fireEmbers, fireFuel, fireFuelKey, fireRiseLen, fireShimmer, fireTongue } from './fireFx';
+import { renderFireGl, FIRE_STEPS, type FirePass } from './fireGl';
 import { drawStarBorder, starColors, starState } from './starBorderFx';
 import { drawElectric2d, electricPieceState } from './electricFx';
 import { renderElectricGl, type ElectricPass } from './electricGl';
@@ -49,6 +51,8 @@ export interface EdgeFxInput {
   plan: EdgeFxPlanLike | null;
   sb: StarBorderSettings;
   el: ElectricSettings;
+  /** Fire (Wensity SVG Fire, rebuilt): off when missing. */
+  fire?: FireSettings;
   /** The screen's text and background colours now. */
   ink: string;
   bg: string;
@@ -280,7 +284,8 @@ const TARGET_SALT: Record<EdgeFxTarget, number> = { text: 1, watermark: 2, symbo
 
 export function drawOp2EdgeFx(o: EdgeFxInput): void {
   const { ctx, W, H, t, sb, el } = o;
-  const wanted = new Set<EdgeFxTarget>([...(sb.on ? sb.targets : []), ...(el.on ? el.targets : [])]);
+  const fire = o.fire ?? FIRE_DEFAULTS;
+  const wanted = new Set<EdgeFxTarget>([...(sb.on ? sb.targets : []), ...(el.on ? el.targets : []), ...(fire.on ? fire.targets : [])]);
   if (!wanted.size || W < 4 || H < 4) return;
   const px = edgeFxPx(W, H);
   const mem = memoryFor(`${W}x${H}${o.exporting ? 'e' : ''}`, t, o.stateless === true);
@@ -292,7 +297,8 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
     const list: Traced[] = [];
     for (const mask of readMasks(W, H, paint, FINE_BUDGET)) {
       const gapMask = sb.on && sb.targets.includes(target) && sb.outline === 'shape' ? sb.distance * px * mask.ms : 0;
-      list.push(...traceAll(mask, gapMask + 1, el.on && el.targets.includes(target), msRef));
+      const detail = (el.on && el.targets.includes(target)) || (fire.on && fire.targets.includes(target));
+      list.push(...traceAll(mask, gapMask + 1, detail, msRef));
     }
     traced.set(target, list);
   }
@@ -326,6 +332,7 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
   }
   if (mem) mem.lastT = t;
 
+  if (fire.on) drawFire(o, fire, traced, px);
   if (el.on) drawElectric(o, traced, presence, morphs, px);
   if (sb.on) drawStar(o, traced, px);
 }
@@ -487,4 +494,89 @@ function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, prese
     for (const f of fallback) f();
     ctx.restore();
   }
+}
+
+// ---- Fire ----------------------------------------------------------------------------------------------
+
+/** Fire render budget (canvas px) in the editor preview per quality; the export uses EXPORT_BUDGET. */
+const FIRE_PREVIEW_BUDGET = { low: 0.3e6, medium: 0.8e6, high: 2e6 } as const;
+/** Canvas 2D stand-in: heat cells per frame (all pieces). */
+const FIRE_2D_CELLS = 24_000;
+
+function drawFire(o: EdgeFxInput, fire: FireSettings, traced: Map<EdgeFxTarget, Traced[]>, px: number): void {
+  const { ctx, t, W, H } = o;
+  if (fire.intensity <= 0) return;
+  const cols = fireColors(fire, { ink: o.ink, bg: o.bg, inverted: o.inverted === true });
+  const time = fire.paused ? 0 : t * fire.speed;
+  const passes: FirePass[] = [];
+  const embers: ReturnType<typeof fireEmbers> = [];
+  const shimmers: Array<() => void> = [];
+  for (const target of fire.targets) {
+    const list = traced.get(target);
+    if (!list) continue;
+    list.forEach((tr, i) => {
+      const shape = tr.shape;
+      const k = tr.inv / px; // CSS px per field px
+      const ox = shape.ox * k;
+      const oy = shape.oy * k;
+      const unit = (shape.size * k) / 100;
+      const rise = fireRiseLen(fire.rise, shape.logoHeight * k, shape.size * k);
+      const tongue = fireTongue(unit);
+      const level = fire.distance / k;
+      // the look-back step (field px): the shader's FIRE_STEPS samples over the flame height
+      const step = rise / FIRE_STEPS / k;
+      const fuel = fireFuel(shape, level, fire.sides, step);
+      const lx0 = (shape.ox + shape.pad) * k;
+      const ly0 = (shape.oy + shape.pad) * k;
+      const lx1 = lx0 + shape.logoWidth * k;
+      const ly1 = ly0 + shape.logoHeight * k;
+      const side = tongue * 2 + rise * 0.45 * (0.4 + fire.distortion) * 1.2 + fire.distance + 4;
+      const seed = (TARGET_SALT[target] * 31 + i * 7) % 97;
+      passes.push({
+        shape,
+        fuel,
+        map: [ox, oy, k],
+        rise,
+        tongue,
+        unit,
+        seed,
+        level: fire.distance,
+        region: { x0: lx0 - side, y0: ly0 - rise * 1.15 - fire.distance - 4, x1: lx1 + side, y1: ly1 + 4 + unit * 3 },
+      });
+      if (fire.shimmer && fire.distortion > 0) {
+        // the element's box with a little margin, frame px; nudges up to ~1.3 CSS px on a line of text
+        const m = tongue * 0.5;
+        const amp = fire.distortion * fire.intensity * (0.8 + unit * 0.4) * px;
+        shimmers.push(() => fireShimmer(ctx, { x0: (lx0 - m) * px, y0: (ly0 - m) * px, x1: (lx1 + m) * px, y1: (ly1 + m) * px }, W, H, amp, Math.max(1, px * 1.5), time, tongue * px, seed));
+      }
+      embers.push(...fireEmbers({ shape, fuel, fuelKey: fireFuelKey(level, fire.sides, step), ox, oy, k, time, rise, tongue, amount: fire.embers, intensity: fire.intensity, distortion: fire.distortion, salt: TARGET_SALT[target] * 97 + i }));
+    });
+  }
+  if (!passes.length) return;
+  for (const sh of shimmers) sh();
+  const budget = o.exporting ? EXPORT_BUDGET : FIRE_PREVIEW_BUDGET[fire.quality];
+  const q = Math.min(1, Math.sqrt(budget / (W * H)));
+  const ok = renderFireGl(ctx, {
+    W,
+    H,
+    px,
+    q,
+    time,
+    intensity: fire.intensity,
+    distortion: fire.distortion,
+    glow: fire.glow,
+    add: cols.light ? 0 : 1,
+    tip: unitRgb(cols.tip, [0.85, 0.2, 0.06]),
+    body: unitRgb(cols.body, [1, 0.48, 0.11]),
+    core: unitRgb(cols.core, [1, 0.9, 0.66]),
+    passes,
+  });
+  ctx.save();
+  ctx.setTransform(px, 0, 0, px, 0, 0);
+  if (!ok) {
+    const per = FIRE_2D_CELLS / passes.length;
+    for (const p of passes) drawFire2d(ctx, { fuel: p.fuel, w: p.shape.width, h: p.shape.height, ox: p.map[0], oy: p.map[1], k: p.map[2], rise: p.rise, tongue: p.tongue, time, intensity: fire.intensity, distortion: fire.distortion, seed: p.seed, steps: FIRE_STEPS }, p.region, cols, fire.glow, per);
+  }
+  drawEmbers(ctx, embers, cols, fire.glow);
+  ctx.restore();
 }

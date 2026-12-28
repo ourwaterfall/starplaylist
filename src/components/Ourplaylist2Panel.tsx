@@ -27,7 +27,7 @@ import { thumbSize } from '../utils/effectPicker';
 import { applyTextShadowPreset } from '../utils/textShadow';
 import { EffectPicker, type PickerRow } from './EffectPicker';
 import { Op2FontPicker } from './Op2FontPicker';
-import { ElectricControls, StarBorderControls } from './Op2EdgeFxControls';
+import { ElectricControls, FireControls, StarBorderControls } from './Op2EdgeFxControls';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -44,7 +44,7 @@ const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
 ];
 
 /** The effect rows, top to bottom (the four v20 type effects first). */
-export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'deco', 'symbol'];
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'deco', 'symbol'];
 
 /** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
 function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
@@ -575,6 +575,13 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       toggle: () => set({ electric: { ...s.electric, on: !s.electric.on } }),
       settings: () => <ElectricControls value={s.electric} onChange={(v) => set({ electric: v })} />,
     },
+    fire: {
+      label: 'Fire',
+      hint: 'Flames rise from the top edges of the text, the watermark, the bottom symbol and / or the corner symbols, with embers, glow and a heat shimmer.',
+      on: s.fire.on,
+      toggle: () => set({ fire: { ...s.fire, on: !s.fire.on } }),
+      settings: () => <FireControls value={s.fire} onChange={(v) => set({ fire: v })} />,
+    },
     deco: {
       label: 'Side & corner symbols',
       hint: 'Spinning symbols in the corners / at the sides, in the text colour.',
@@ -769,7 +776,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
-      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="line sweep inside glow shine text spacing tracking random font fonts script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs">
+      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="line sweep inside glow shine text spacing tracking random font fonts script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning">
         <span className="text-[11px] text-[var(--text-muted)]">Switch = on / off · gear = settings · tap a preview to play it (5 s, not saved)</span>
         <EffectPicker label="ourplaylist v2 effects" testId="op2-fx" mode="multi" thumb={thumb} rows={effectRows} onToggle={(id) => fx[id as Op2EffectId].toggle()} mountClosed={() => true} />
       </PSection>
