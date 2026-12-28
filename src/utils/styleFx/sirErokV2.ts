@@ -1,5 +1,5 @@
 /** sir.erok v2 effects (settings in `style.sirErokV2`). See types.ts. */
-import { EROK2_FONTS, SIR_EROK_V2_DEFAULTS, SIR_EROK_V2_SPEC, sirErokV2Settings, type Erok2BgFlip, type SirErokV2Settings } from '../sirErokV2Style';
+import { EROK2_FONTS, SIR_EROK_V2_DEFAULTS, SIR_EROK_V2_SPEC, erok2IsReferenceMove, sirErokV2Settings, type Erok2BgFlip, type SirErokV2Settings } from '../sirErokV2Style';
 import { rowKit, specSlider, type FxCtl, type StyleFxAdapter } from './types';
 
 const D = SIR_EROK_V2_DEFAULTS;
@@ -10,7 +10,7 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
   styleId: 'sir-erok-v2',
   field: 'sirErokV2',
   read: sirErokV2Settings,
-  keywords: 'cd disc jewel case 3d tilt perspective spin cover image camera zoom drift handle watermark waveform audio bars roboto narrow gradient syllable red line telephone fade wobble morph smear accent outline hollow echo ghost glitch tear dust star burst stretch background flip intro outro ring iris light line',
+  keywords: 'cd disc jewel case 3d tilt perspective spin cover image camera movement motion loop amplitude speed slack shake z shake depth lean angle beat zoom drift handle watermark waveform audio bars roboto narrow gradient syllable red line telephone fade wobble morph smear accent outline hollow echo ghost glitch tear dust star burst stretch background flip intro outro ring iris light line',
   thumbBase: () => ({}),
   groups: [
     {
@@ -84,7 +84,25 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
       label: 'CD, case, handle and camera',
       mode: 'multi',
       rows: [
-        bool('camera', 'Camera loop (zoom, drift)', 'camOn', { hint: 'The 2.99 s camera loop on the CD, case and waveform (the text stays still): a zoom in and out and a drift about the centre.', main: [sl('camAmount', 'Strength', '%'), sl('camSpeed', 'Speed', 'x', 2)] }),
+        bool('camera', 'CD movement (your motion clip)', 'camOn', {
+          hint: 'The CD, case, handle and audio bars glide along the loop measured frame by frame on your motion clip (one loop every 1.25 s, no zoom or turn); the text stays still. The defaults are the clip exactly.',
+          main: [
+            { t: 'note', text: (s) => (erok2IsReferenceMove(s) ? 'Matches the reference movement exactly.' : 'Changed from the reference movement (Match reference movement puts it back).') },
+            sl('camAmount', 'Amplitude', '%'),
+            sl('camSpeed', 'Speed', 'x', 2),
+            sl('camStrength', 'Camera strength', '%'),
+          ],
+          more: [
+            sl('moveAngle', 'Path angle', '°'),
+            sl('moveSlack', 'Slack (lag + overshoot)', '%'),
+            sl('shakeXY', 'XY shake', '%'),
+            sl('shakeZ', 'Z shake (depth)', '%'),
+            sl('lean', 'Lean into the movement', '°', 1),
+            sl('zoomPulse', 'Zoom pulse', '%'),
+            sl('beatReact', 'Beat kick', '%'),
+            sl('moveSeed', 'Shake seed'),
+          ],
+        }),
         amount('spin', 'CD spin', 'spin', D.spin, { hint: 'Your CD image (or the first background photo) spins clockwise on the disc.', preview: () => ({ spin: 360 }), main: [sl('spin', 'Speed', '°/s')], more: [{ t: 'seg', key: 'discSource', label: 'Disc picture', options: [['cover', 'CD image / photo'], ['print', 'Built-in print']] }, { t: 'toggle', key: 'discMono', label: 'Black and white picture' }] }),
         {
           id: 'tilt',

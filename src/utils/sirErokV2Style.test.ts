@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { LyricLine } from '../types/studio';
 import {
-  EROK2_CAM_PERIOD,
+  EROK2_MOVE_PERIOD,
+  EROK2_MOVE_KEYS,
   EROK2_CASE,
   EROK2_FONTS,
   EROK2_LAND,
@@ -12,7 +13,9 @@ import {
   erok2BarHeights,
   erok2BlockCenter,
   erok2Box,
-  erok2Cam,
+  erok2Move,
+  erok2MatchReferenceMove,
+  erok2IsReferenceMove,
   erok2Curly,
   erok2Geo,
   erok2IsRedLine,
@@ -93,7 +96,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(s.maxEm1, 60);
   assert.equal(s.maxEm, 8);
   assert.equal(s.pitch, 1.8);
-  assert.equal(s.camAmount, 250);
+  assert.equal(s.camAmount, 300);
   assert.equal(s.camSpeed, 0.25);
   assert.equal(s.spin, 0);
   assert.equal(s.fontWeight, 500); // rounded to the 100 steps the font has
@@ -114,16 +117,23 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(old.spin, SIR_EROK_V2_DEFAULTS.spin);
   assert.equal(old.maxEm1, SIR_EROK_V2_DEFAULTS.maxEm1);
   assert.equal(old.handleText, '@me');
-  assert.equal(old.camAmount, 50);
+  assert.equal(old.camAmount, 100); // v4: every old save takes the measured movement
   assert.equal(old.accentMode, 'random');
   assert.equal(old.dust, 40);
-  assert.equal(old.v, 3);
-  // a v2 save that holds the old defaults takes the v3 motion (still text, stronger / faster CD);
-  // values the person changed are kept
+  assert.equal(old.v, 4);
+  // a v2 save that holds the old defaults takes the v3 text (still) and the v4 movement; text values
+  // the person changed are kept
   const v2 = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 } as never });
-  assert.deepEqual([v2.tilt, v2.wobble, v2.jitter, v2.camAmount, v2.camSpeed, v2.spin, v2.tiltSway], [0, 0, 0, 180, 1.3, 170, 2.5]);
+  assert.deepEqual([v2.tilt, v2.wobble, v2.jitter, v2.camAmount, v2.camSpeed, v2.spin, v2.tiltSway], [0, 0, 0, 100, 1, 170, 0]);
   const v2own = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 5, camAmount: 60, spin: 200 } as never });
-  assert.deepEqual([v2own.tilt, v2own.camAmount, v2own.spin], [5, 60, 200]);
+  assert.deepEqual([v2own.tilt, v2own.camAmount, v2own.spin], [5, 100, 200]);
+  // v3 (the old 2.99 s camera at 180 % / 1.3x, sway 2.5): the movement becomes the measured one, the rest stays
+  const v3 = sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 180, camSpeed: 1.3, tiltSway: 2.5, spin: 222, camOn: false, dust: 12 } as never });
+  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.dust, v3.v], [100, 1, 0, 222, false, 12, 4]);
+  assert.ok(erok2IsReferenceMove(sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 140, camSpeed: 2 } as never })));
+  // a v4 save keeps every movement setting
+  const v4 = sirErokV2Settings({ sirErokV2: { v: 4, camAmount: 140, camSpeed: 2, moveSlack: 30, shakeZ: 20, moveSeed: 7 } as never });
+  assert.deepEqual([v4.camAmount, v4.camSpeed, v4.moveSlack, v4.shakeZ, v4.moveSeed], [140, 2, 30, 20, 7]);
   assert.equal(sirErokV2Settings({ sirErokV2: { v: 1, accentMode: 'off' } as never }).accentMode, SIR_EROK_V2_DEFAULTS.accentMode);
   // the CD image id survives a round trip (the panel saves the whole settings object)
   assert.equal(sirErokV2Settings({ sirErokV2: { cdImageId: 'photo_9' } as never }).cdImageId, 'photo_9');
@@ -219,49 +229,109 @@ test('3D case: yaw 15 deg makes the right side 1.19x taller, the disc an ellipse
   const w = erok2Project(1, 0, y, 0).x - erok2Project(-1, 0, y, 0).x;
   const h = erok2Project(0, 1, y, 0).y - erok2Project(0, -1, y, 0).y;
   assert.ok(Math.abs(w / h - 0.97) < 0.02, `ellipse ${w / h}`);
-  // flat case at 0 / 0; a small sway (2.5 deg, at the camera speed) moves the pose by default
+  // flat case at 0 / 0; no sway by default (the motion clip's case never turns), the slider adds one
   const flat = erok2Project(0.5, -0.5, 0, 0);
   assert.ok(Math.abs(flat.x - 0.5) < 1e-12 && Math.abs(flat.y + 0.5) < 1e-12 && Math.abs(flat.k - 1) < 1e-12);
   assert.deepEqual(erok2Tilt(3.3, S({ tiltSway: 0 })), { yaw: 15, pitch: 0 });
-  const def = erok2Tilt(1.5, S());
-  assert.ok(Math.abs(def.yaw - 15) <= 2.5 + 1e-9 && Math.abs(def.yaw - 15) > 0.1, `default sway ${def.yaw}`);
+  assert.deepEqual(erok2Tilt(1.5, S()), { yaw: 15, pitch: 0 });
   const sw = erok2Tilt(1.5, S({ tiltSway: 10 }));
   assert.ok(Math.abs(sw.yaw - 15) > 1, 'sway moves the tilt');
 });
 
-test('camera: a closed 2.99 s loop, scaled by strength and speed, flat at 0', () => {
-  assert.equal(EROK2_CAM_PERIOD, 2.99);
-  const a = erok2Cam(0);
-  const b = erok2Cam(EROK2_CAM_PERIOD);
-  assert.ok(Math.abs(a.s - b.s) < 1e-9 && Math.abs(a.rot - b.rot) < 1e-9 && Math.abs(a.dx - b.dx) < 1e-6 && Math.abs(a.dy - b.dy) < 1e-6);
-  let lo = Infinity;
-  let hi = -Infinity;
-  let rot = 0;
-  let dx = 0;
-  for (let t = 0; t < EROK2_CAM_PERIOD; t += 0.05) {
-    const c = erok2Cam(t);
-    lo = Math.min(lo, c.s);
-    hi = Math.max(hi, c.s);
-    rot = Math.max(rot, Math.abs(c.rot));
-    dx = Math.max(dx, Math.abs(c.dx));
+// measured on the motion clip (work/sir-erok-cd/analysis/trans.npy): [time s, dx, dy] in case heights about the loop mean
+const REF_SAMPLES: Array<[number, number, number]> = [
+  [2.0, -0.0034, -0.0175],
+  [3.49167, -0.0613, -0.0256],
+  [5.0, -0.0132, 0.0083],
+  [8.255, -0.0034, -0.0175],
+  [12.59333, 0.0176, 0.0133],
+  [16.89833, -0.0134, 0.0066],
+];
+
+test('CD movement: the measured 1.25 s loop by default (translation only), exact at the clip frames', () => {
+  const D = SIR_EROK_V2_DEFAULTS;
+  assert.equal(EROK2_MOVE_PERIOD, 1.25);
+  assert.ok(erok2IsReferenceMove(D));
+  for (const [t, x, y] of REF_SAMPLES) {
+    const m = erok2Move(t, D);
+    // 0.4 % of the case height = 2.4 px at the clip's 1080p (frame-time jitter of the recording)
+    assert.ok(Math.abs(m.dx - x) < 0.004 && Math.abs(m.dy - y) < 0.004, `t ${t}: ${m.dx}, ${m.dy} vs ${x}, ${y}`);
+    assert.equal(m.s, 1);
+    assert.equal(m.rot, 0);
   }
-  // measured on the clip (fold x1.2): zoom ~0.965 .. 1.02, drift up to ~32 px, no rotation
-  assert.ok(lo > 0.955 && lo < 0.975, `zoom lo ${lo}`);
-  assert.ok(hi > 1.01 && hi < 1.03, `zoom hi ${hi}`);
-  assert.ok(rot < 1e-9, `rot ${rot}`);
-  assert.ok(dx > 25 && dx < 40, `dx ${dx}`);
-  const off = erok2Cam(1.3, 0);
-  assert.equal(off.s, 1);
-  assert.ok(Math.abs(off.rot) < 1e-12 && Math.abs(off.dx) < 1e-12 && Math.abs(off.dy) < 1e-12);
-  // twice the speed is the same loop at twice the time
-  const fast = erok2Cam(1.0, 100, 2);
-  const slow = erok2Cam(0.5, 100, 1);
-  assert.ok(Math.abs(fast.s - slow.s) < 1e-9 && Math.abs(fast.dx - slow.dx) < 1e-9);
-  // the disc spins clockwise, a bit faster than the measured 130 deg/s; the camera runs 1.8x / 1.3x
-  assert.equal(SIR_EROK_V2_DEFAULTS.spin, 170);
-  assert.equal(SIR_EROK_V2_DEFAULTS.camAmount, 180);
-  assert.equal(SIR_EROK_V2_DEFAULTS.camSpeed, 1.3);
+  // closed loop, zero mean, the measured extents
+  let lx = Infinity, hx = -Infinity, ly = Infinity, hy = -Infinity, mx = 0, my = 0;
+  const N = 400;
+  for (let i = 0; i < N; i++) {
+    const m = erok2Move((i / N) * EROK2_MOVE_PERIOD, D);
+    lx = Math.min(lx, m.dx); hx = Math.max(hx, m.dx); ly = Math.min(ly, m.dy); hy = Math.max(hy, m.dy);
+    mx += m.dx / N; my += m.dy / N;
+  }
+  assert.ok(Math.abs(mx) < 1e-9 && Math.abs(my) < 1e-9);
+  assert.ok(Math.abs(lx + 0.072) < 0.002 && Math.abs(hx - 0.065) < 0.002, `x ${lx}..${hx}`);
+  assert.ok(Math.abs(ly + 0.034) < 0.002 && Math.abs(hy - 0.0265) < 0.002, `y ${ly}..${hy}`);
+  const a = erok2Move(0.3, D);
+  const b = erok2Move(0.3 + EROK2_MOVE_PERIOD * 7, D);
+  assert.ok(Math.abs(a.dx - b.dx) < 1e-9 && Math.abs(a.dy - b.dy) < 1e-9);
+  // the disc in the clip does not spin; the spin stays a separate (picture) setting
+  assert.equal(D.spin, 170);
   assert.ok(Math.abs(erok2Spin(1, 130) - (130 * Math.PI) / 180) < 1e-12);
+});
+
+test('CD movement settings: amplitude, speed, angle, strength, slack, shakes, lean, zoom, beat', () => {
+  const D = SIR_EROK_V2_DEFAULTS;
+  const at = (t: number, p: Partial<typeof D> = {}, beat = 0) => erok2Move(t, { ...D, ...p }, beat);
+  const base = at(0.4);
+  // amplitude and strength scale the path; 0 stops it
+  const big = at(0.4, { camAmount: 200 });
+  assert.ok(Math.abs(big.dx - 2 * base.dx) < 1e-12 && Math.abs(big.dy - 2 * base.dy) < 1e-12);
+  const half = at(0.4, { camStrength: 50 });
+  assert.ok(Math.abs(half.dx - base.dx / 2) < 1e-12);
+  const off = at(0.4, { camAmount: 0 });
+  assert.ok(Math.abs(off.dx) < 1e-12 && Math.abs(off.dy) < 1e-12 && off.s === 1);
+  // speed 2 = the same loop at twice the time
+  const fast = at(0.4, { camSpeed: 2 });
+  const slow = at(0.8);
+  assert.ok(Math.abs(fast.dx - slow.dx) < 1e-12 && Math.abs(fast.dy - slow.dy) < 1e-12);
+  // the angle turns the path (90 deg: x -> y)
+  const turned = at(0.4, { moveAngle: 90 });
+  assert.ok(Math.abs(turned.dx + base.dy) < 1e-9 && Math.abs(turned.dy - base.dx) < 1e-9);
+  // slack lags the path (still a closed loop, still zero mean) and changes it more as it grows
+  const err = (p: Partial<typeof D>) => {
+    let e = 0;
+    for (let i = 0; i < 100; i++) {
+      const t = (i / 100) * 1.25;
+      const r = at(t);
+      const m = at(t, p);
+      e += Math.hypot(m.dx - r.dx, m.dy - r.dy);
+    }
+    return e / 100;
+  };
+  assert.ok(err({ moveSlack: 10 }) > 1e-4 && err({ moveSlack: 100 }) > err({ moveSlack: 10 }));
+  const sa = at(0.2, { moveSlack: 70 });
+  const sb = at(0.2 + 1.25 * 3, { moveSlack: 70 });
+  assert.ok(Math.abs(sa.dx - sb.dx) < 1e-9);
+  // shakes: seeded, deterministic, add sideways / size motion
+  const sh = at(0.4, { shakeXY: 100, moveSeed: 5 });
+  assert.deepEqual(sh, at(0.4, { shakeXY: 100, moveSeed: 5 }));
+  assert.ok(Math.hypot(sh.dx - base.dx, sh.dy - base.dy) > 0.002);
+  assert.notDeepEqual(sh, at(0.4, { shakeXY: 100, moveSeed: 6 }));
+  const z = at(0.4, { shakeZ: 100 });
+  assert.ok(Math.abs(z.s - 1) > 1e-4 && Math.abs(z.s - 1) <= 0.03 * 3 + 1e-9);
+  // lean rolls with the sideways speed; zoom pulse breathes once a loop; the beat kicks
+  assert.ok(Math.abs(at(0.3, { lean: 8 }).rot) > 0.5);
+  assert.ok(at(0.625, { zoomPulse: 100 }).s > 1.05);
+  assert.ok(Math.abs(at(0, { zoomPulse: 100 }).s - 1) < 1e-12);
+  const kick = at(0.4, { beatReact: 100 }, 1);
+  assert.ok(kick.s > 1.05 && kick.dy > base.dy);
+  assert.equal(at(0.4, {}, 1).s, 1);
+  // Match reference movement puts back only the movement
+  const changed = { ...D, camAmount: 40, shakeZ: 30, tiltSway: 4, spin: 99, dust: 20 };
+  const m = erok2MatchReferenceMove(changed);
+  assert.ok(erok2IsReferenceMove(m));
+  assert.equal(m.spin, 99);
+  assert.equal(m.dust, 20);
+  for (const k of EROK2_MOVE_KEYS) assert.equal(m[k], D[k]);
 });
 
 test('syllables: long words reveal syllable by syllable ("te", "tele", "telephone")', () => {

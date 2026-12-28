@@ -16,8 +16,13 @@
  *    reveal re-wraps (~4.7 em a row) and re-fits the block; letters shrink left to right.
  *  - Every 4th line is RED (#EE0201, a narrow face) and lands OVER the previous white line, which holds
  *    ~0.13 s and then fades out over ~0.4 s.
- *  - Camera: a 2.99 s loop (zoom ~0.965..1.02, drift about +-25 px, no rotation), since v3 run 1.8x
- *    stronger and 1.3x faster by default and applied to the CD / case / waveform only: the text is static.
+ *  - CD movement (settings v4, 2026-12-28): the user's motion clip files/uploads/1000039748 (1920x1080,
+ *    59 fps VFR, 17.2 s) tracked frame by frame (phase correlation + affine ECC, work/sir-erok-cd/analysis):
+ *    the case only TRANSLATES (scale 1 +- 0.0002, rotation 0 +- 0.004 deg, disc does not spin) along one
+ *    closed loop that repeats every 1.25 s exactly; a 6-harmonic Fourier series of it leaves 0.13 px
+ *    across the path (the rest is the screen recorder's frame-time jitter). Applied to the CD / case /
+ *    handle / waveform only: the text is static. Extra (off at the reference): amplitude, speed, angle,
+ *    slack (spring lag + overshoot), XY shake, Z shake, lean, zoom pulse, beat kick, camera strength.
  *  - Intro: glowing ring dot -> iris with a bright band -> light line sweep (0..0.8 s), then black until
  *    the first lyric; outro: the same backwards over the last 0.8 s.
  *  - Extra effects kept from the first v2 (other clip, off by default): background flip, accent words,
@@ -27,7 +32,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
 
-export const SIR_EROK_V2_VERSION = 3;
+export const SIR_EROK_V2_VERSION = 4;
 
 // ---- fonts -------------------------------------------------------------------------------------------------
 
@@ -132,10 +137,27 @@ export interface SirErokV2Settings {
   /** Horizontal smear of the morph, % (reference 100). */
   blur: number;
 
-  /** Camera loop on / off, strength % and speed (1 = the reference 2.9 s loop). */
+  /** CD movement on / off, loop amplitude % (100 = the reference path) and speed (1 = the reference 1.25 s loop). */
   camOn: boolean;
   camAmount: number;
   camSpeed: number;
+  /** Everything the movement does (loop, shakes, lean, zoom, beat kick) scaled together, % (reference 100). */
+  camStrength: number;
+  /** The loop path turned on screen, degrees (reference 0). */
+  moveAngle: number;
+  /** Slack: the CD follows the path on a spring (lags and overshoots), % (reference 0 = rigid). */
+  moveSlack: number;
+  /** Seeded hand-held shake across (XY) and in depth (Z = size), % (reference 0). */
+  shakeXY: number;
+  shakeZ: number;
+  /** The CD leans (rolls) into its sideways movement, degrees at full speed (reference 0). */
+  lean: number;
+  /** Zoom in / out once a loop, % (reference 0). */
+  zoomPulse: number;
+  /** Kick on each beat (zoom + dip), % (reference 0). */
+  beatReact: number;
+  /** Seed of the shake pattern. */
+  moveSeed: number;
   /** CD spin, degrees per second clockwise (reference 130; 0 = still). */
   spin: number;
   /** Disc picture: the project's CD image / first photo (reference: the album cover) or the built-in print. */
@@ -225,14 +247,23 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   morphSec: 0,
   blur: 60,
   camOn: true,
-  camAmount: 180,
-  camSpeed: 1.3,
+  camAmount: 100,
+  camSpeed: 1,
+  camStrength: 100,
+  moveAngle: 0,
+  moveSlack: 0,
+  shakeXY: 0,
+  shakeZ: 0,
+  lean: 0,
+  zoomPulse: 0,
+  beatReact: 0,
+  moveSeed: 1,
   spin: 170,
   discSource: 'cover',
   discMono: false,
   caseYaw: 15,
   casePitch: 0,
-  tiltSway: 2.5,
+  tiltSway: 0,
   cdSize: 100,
   waitFirst: true,
   handleShow: true,
@@ -280,8 +311,17 @@ export const SIR_EROK_V2_SPEC = {
   boxHeight: { min: 30, max: 90, step: 1 },
   morphSec: { min: 0, max: 0.3, step: 0.01 },
   blur: { min: 0, max: 300, step: 5 },
-  camAmount: { min: 0, max: 250, step: 5 },
-  camSpeed: { min: 0.25, max: 2.5, step: 0.05 },
+  camAmount: { min: 0, max: 300, step: 5 },
+  camSpeed: { min: 0.25, max: 3, step: 0.05 },
+  camStrength: { min: 0, max: 200, step: 5 },
+  moveAngle: { min: -180, max: 180, step: 1 },
+  moveSlack: { min: 0, max: 100, step: 1 },
+  shakeXY: { min: 0, max: 100, step: 1 },
+  shakeZ: { min: 0, max: 100, step: 1 },
+  lean: { min: 0, max: 20, step: 0.5 },
+  zoomPulse: { min: 0, max: 100, step: 1 },
+  beatReact: { min: 0, max: 100, step: 1 },
+  moveSeed: { min: 0, max: 99999, step: 1 },
   spin: { min: 0, max: 400, step: 1 },
   caseYaw: { min: -40, max: 40, step: 0.5 },
   casePitch: { min: -30, max: 30, step: 0.5 },
@@ -347,11 +387,24 @@ function migrateV2(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * v4 (2026-12-28): the CD movement is replaced by the one measured on the user's motion clip (a 1.25 s
+ * translation loop, no zoom, no sway). The old loop's strength / speed / sway numbers described a
+ * different movement, so every v1-v3 save takes the new reference movement; everything else is kept.
+ */
+export const EROK2_MOVE_KEYS = ['camOn', 'camAmount', 'camSpeed', 'camStrength', 'moveAngle', 'moveSlack', 'shakeXY', 'shakeZ', 'lean', 'zoomPulse', 'beatReact', 'moveSeed', 'tiltSway'] as const;
+function migrateV3(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  for (const k of ['camAmount', 'camSpeed', 'tiltSway']) delete out[k];
+  return out;
+}
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
   const raw = (style?.sirErokV2 && typeof style.sirErokV2 === 'object' ? style.sirErokV2 : {}) as Record<string, unknown>;
   const r1 = raw.v === 1 ? migrateV1(raw) : raw;
-  const r = raw.v === 1 || raw.v === 2 ? migrateV2(r1) : r1;
+  const r2 = raw.v === 1 || raw.v === 2 ? migrateV2(r1) : r1;
+  const r = typeof raw.v === 'number' && raw.v < 4 ? migrateV3(r2) : r2;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
@@ -372,6 +425,7 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   out.handleText = typeof r.handleText === 'string' ? r.handleText.slice(0, 64) : D.handleText;
   out.cdImageId = typeof r.cdImageId === 'string' ? r.cdImageId.slice(0, 120) : D.cdImageId;
   out.seed = typeof r.seed === 'number' && Number.isFinite(r.seed) ? Math.round(Math.min(99999, Math.max(0, r.seed))) : D.seed;
+  out.moveSeed = Math.round(out.moveSeed);
   out.v = SIR_EROK_V2_VERSION;
   return out;
 }
@@ -387,6 +441,18 @@ export function erok2ResetToReference(s: SirErokV2Settings): SirErokV2Settings {
     discSource: s.discSource,
     cdImageId: s.cdImageId,
   };
+}
+
+/** The CD movement back to the measured reference (every other setting kept). */
+export function erok2MatchReferenceMove(s: SirErokV2Settings): SirErokV2Settings {
+  const out = { ...s } as unknown as Record<string, unknown>;
+  for (const k of EROK2_MOVE_KEYS) out[k] = SIR_EROK_V2_DEFAULTS[k];
+  return out as unknown as SirErokV2Settings;
+}
+
+/** True when the CD movement is exactly the measured reference. */
+export function erok2IsReferenceMove(s: SirErokV2Settings): boolean {
+  return EROK2_MOVE_KEYS.every((k) => s[k] === SIR_EROK_V2_DEFAULTS[k]);
 }
 
 /** Straight apostrophes to curly ones ("you're" -> "you’re"), as the reference prints them. */
@@ -564,79 +630,178 @@ export function erok2Box(s: Pick<SirErokV2Settings, 'boxWidth' | 'boxHeight'>, s
   return { w: (s.boxWidth / 100) * stage.sw, h: (s.boxHeight / 100) * stage.sh };
 }
 
-// ---- camera ------------------------------------------------------------------------------------------------
+// ---- CD movement --------------------------------------------------------------------------------------------
 
 /**
- * The reference camera loop, measured on the disc (centre + radius per frame, folded at the 2.99 s
- * period = 6 beats at 120 bpm; work/sir-erok-v2/meas/fold.py, camtable.json): one period sampled every
- * ~0.1 s as [phase s, zoom, rotation deg, dx, dy] about the frame centre, in reference px. Deviations are
- * scaled x1.2 from the fold average (folding a slightly irregular loop flattens its peaks). Rotation
- * measured ~0 (+-0.4 deg noise).
+ * The reference CD movement, measured on the user's motion clip (files/uploads/1000039748, 1920x1080,
+ * 1015 frames; work/sir-erok-cd/analysis: trans.py phase correlation of every frame, affine.py ECC,
+ * spin.py hub polar correlation, coeffs.py fit). The jewel case only translates: scale stayed 1 +- 0.0002,
+ * rotation 0 +- 0.004 deg and the disc did not turn. Its path is one closed loop repeating every
+ * EROK2_MOVE_PERIOD s (least-squares period 1.25003 s over 13.8 loops), phase 0 at the clip start.
+ * Offsets are in case heights (the reference case was 609.5 px tall), +x right, +y down, about the
+ * loop's mean: dx(t) = sum_k X[k-1][0] cos(k w t) + X[k-1][1] sin(k w t), w = 2 pi / period. Six
+ * harmonics fit every frame to 0.93 px rms (0.13 px across the path; the rest is frame-time jitter of
+ * the screen recording, 4.8 ms rms); the loop spans x -7.2..+6.5 % and y -3.4..+2.7 % of the case height.
  */
-export const EROK2_CAM_PERIOD = 2.99;
-export const EROK2_CAM_CYCLE: ReadonlyArray<readonly [number, number, number, number, number]> = [
-  [0.0, 1.0128, 0, 1.3, 7.6],
-  [0.1, 1.0131, 0, -4.2, 17.8],
-  [0.199, 1.0058, 0, -11.5, 20.3],
-  [0.299, 0.9974, 0, -16.4, 13.7],
-  [0.399, 0.9896, 0, -20.8, 4.9],
-  [0.498, 0.9878, 0, -29.2, 1.7],
-  [0.598, 0.9915, 0, -32.2, 6.5],
-  [0.698, 0.998, 0, -22.9, 12.2],
-  [0.797, 1.0084, 0, -9.5, 13.1],
-  [0.897, 1.0175, 0, 1.0, 10.3],
-  [0.997, 1.0212, 0, 7.0, 9.7],
-  [1.096, 1.0186, 0, 8.3, 10.7],
-  [1.196, 1.0169, 0, 6.2, 5.2],
-  [1.296, 1.0157, 0, 7.3, -6.2],
-  [1.395, 1.0026, 0, 11.3, -15.4],
-  [1.495, 0.9921, 0, 8.9, -16.6],
-  [1.595, 0.9893, 0, 5.0, -11.3],
-  [1.694, 0.9867, 0, 9.2, -6.1],
-  [1.794, 0.9935, 0, 14.9, -5.2],
-  [1.894, 1.0047, 0, 17.4, -6.6],
-  [1.993, 1.0144, 0, 17.5, -4.4],
-  [2.093, 1.0196, 0, 13.3, 0.2],
-  [2.193, 1.0151, 0, 9.8, 0.0],
-  [2.292, 1.0067, 0, 10.8, -6.1],
-  [2.392, 0.9911, 0, 9.8, -13.6],
-  [2.492, 0.9729, 0, 2.3, -16.1],
-  [2.591, 0.9648, 0, -5.3, -12.2],
-  [2.691, 0.9678, 0, -6.2, -7.6],
-  [2.791, 0.9827, 0, -2.8, -4.2],
-  [2.89, 1.0018, 0, 1.3, -0.4],
+export const EROK2_MOVE_PERIOD = 1.25;
+export const EROK2_MOVE_X: ReadonlyArray<readonly [number, number]> = [
+  [-0.012115, 0.052364],
+  [-0.013521, 0.017402],
+  [0.010641, -0.001095],
+  [-0.001326, -0.000791],
+  [-0.000442, -0.001106],
+  [-0.000042, 0.000008],
+];
+export const EROK2_MOVE_Y: ReadonlyArray<readonly [number, number]> = [
+  [0.000853, 0.018183],
+  [0.013432, -0.009333],
+  [-0.000134, 0.001402],
+  [-0.002849, -0.000192],
+  [-0.000707, 0.000453],
+  [-0.000471, 0.000134],
 ];
 
-export interface Erok2Cam {
-  /** Zoom about the frame centre. */
+export interface Erok2Move {
+  /** Size about the case centre (1 = rest). */
   s: number;
-  /** Rotation, degrees (positive = clockwise on screen). */
+  /** Roll, degrees (positive = clockwise on screen). */
   rot: number;
-  /** Drift in stage px (the reference clip's px; scale by the stage). */
+  /** Offset of the case, in case heights (scale by the case height on the stage). */
   dx: number;
   dy: number;
 }
+export const EROK2_MOVE_REST: Erok2Move = { s: 1, rot: 0, dx: 0, dy: 0 };
 
-/** Camera at a time: the 2.99 s loop (interpolated), scaled by strength and speed. */
-export function erok2Cam(tSec: number, amount = 100, speed = 1): Erok2Cam {
-  const n = EROK2_CAM_CYCLE.length;
-  const step = EROK2_CAM_PERIOD / n;
-  const tt = Math.max(0, tSec) / Math.max(0.05, speed);
-  const ph = (((tt % EROK2_CAM_PERIOD) + EROK2_CAM_PERIOD) % EROK2_CAM_PERIOD) / step;
-  const i0 = Math.floor(ph) % n;
-  const i1 = (i0 + 1) % n;
-  const f = ph - Math.floor(ph);
-  // smooth (cosine) blend between the 0.1 s samples so the velocity never jumps
-  const w = 0.5 - 0.5 * Math.cos(Math.PI * f);
-  const a = EROK2_CAM_CYCLE[i0];
-  const b = EROK2_CAM_CYCLE[i1];
-  const m = amount / 100;
-  return {
-    s: 1 + ((a[1] + (b[1] - a[1]) * w) - 1) * m,
-    rot: (a[2] + (b[2] - a[2]) * w) * m,
-    dx: (a[3] + (b[3] - a[3]) * w) * m,
-    dy: (a[4] + (b[4] - a[4]) * w) * m,
-  };
+type MoveSettings = Pick<SirErokV2Settings, 'camAmount' | 'camSpeed' | 'camStrength' | 'moveAngle' | 'moveSlack' | 'shakeXY' | 'shakeZ' | 'lean' | 'zoomPulse' | 'beatReact' | 'moveSeed'>;
+
+/** One sinusoid of the movement: a cos(wt) + b sin(wt) at angular frequency w (rad/s of video time). */
+interface Partial3 {
+  w: number;
+  ax: number;
+  bx: number;
+  ay: number;
+  by: number;
+}
+
+/**
+ * Slack: the CD hangs on a damped spring that follows the path. The path is a sum of sinusoids, so the
+ * spring's steady state is exact per sinusoid (gain and lag of a 2nd-order low-pass at that frequency):
+ * no state, no warm-up, the same frame at the same time in preview and export. 0 = rigid (exact path).
+ */
+function slackGain(w: number, w1: number, slack: number): { re: number; im: number } {
+  if (slack <= 0) return { re: 1, im: 0 };
+  const u = Math.min(1, slack / 100);
+  const w0 = w1 * (1.6 + 10.4 * (1 - u) * (1 - u));
+  const z = 0.7 + (0.35 - 0.7) * u;
+  // H = w0^2 / (w0^2 - w^2 + 2 j z w0 w)
+  const dr = w0 * w0 - w * w;
+  const di = 2 * z * w0 * w;
+  const n = w0 * w0;
+  const m = dr * dr + di * di;
+  return { re: (n * dr) / m, im: (-n * di) / m };
+}
+/** a cos + b sin through a complex gain: (a - jb) * H = a' - j b'. */
+function through(a: number, b: number, g: { re: number; im: number }): [number, number] {
+  return [a * g.re + b * g.im, -(-b * g.re + a * g.im)];
+}
+
+/** Seeded shake sinusoids (3 per axis), unit peak size, frequencies 2.2-7 Hz at speed 1. */
+function shakeParts(seed: number): { f: number; px: number; py: number; ps: number; kx: number; ky: number; ks: number }[] {
+  const out = [];
+  for (let i = 0; i < 3; i++) {
+    out.push({
+      f: 2.2 + hash3(seed, i, 11) * (2.2 + i * 1.3),
+      px: hash3(seed, i, 12) * Math.PI * 2,
+      py: hash3(seed, i, 13) * Math.PI * 2,
+      ps: hash3(seed, i, 14) * Math.PI * 2,
+      kx: (0.55 + 0.45 * hash3(seed, i, 15)) / (1 + i * 0.6),
+      ky: (0.55 + 0.45 * hash3(seed, i, 16)) / (1 + i * 0.6),
+      ks: (0.55 + 0.45 * hash3(seed, i, 17)) / (1 + i * 0.6),
+    });
+  }
+  return out;
+}
+const shakeCache = new Map<number, ReturnType<typeof shakeParts>>();
+const shakeOf = (seed: number) => {
+  let p = shakeCache.get(seed);
+  if (!p) {
+    p = shakeParts(seed);
+    if (shakeCache.size > 32) shakeCache.clear();
+    shakeCache.set(seed, p);
+  }
+  return p;
+};
+// peak sideways speed of the reference loop (case heights / s), for the lean
+const LEAN_NORM = (() => {
+  let m = 1e-6;
+  const w = (Math.PI * 2) / EROK2_MOVE_PERIOD;
+  for (let i = 0; i < 500; i++) {
+    const t = (i / 500) * EROK2_MOVE_PERIOD;
+    let v = 0;
+    EROK2_MOVE_X.forEach(([a, b], j) => {
+      const k = (j + 1) * w;
+      v += k * (-a * Math.sin(k * t) + b * Math.cos(k * t));
+    });
+    m = Math.max(m, Math.abs(v));
+  }
+  return m;
+})();
+
+/**
+ * The CD movement at a video time (pure): the measured loop scaled by amplitude and speed, turned by the
+ * angle, through the slack spring, plus the seeded XY / Z shake, the lean, the zoom pulse and the beat
+ * kick (`beatPulse` 0..1, 1 on the beat), all scaled by the camera strength. At the defaults it is the
+ * reference path exactly.
+ */
+export function erok2Move(tSec: number, s: MoveSettings, beatPulse = 0): Erok2Move {
+  const t = Math.max(0, tSec);
+  const sp = Math.max(0.05, s.camSpeed);
+  const amp = s.camAmount / 100;
+  const str = s.camStrength / 100;
+  const w1 = ((Math.PI * 2) / EROK2_MOVE_PERIOD) * sp;
+  const parts: Partial3[] = [];
+  for (let j = 0; j < EROK2_MOVE_X.length; j++) {
+    const [ax, bx] = EROK2_MOVE_X[j];
+    const [ay, by] = EROK2_MOVE_Y[j];
+    parts.push({ w: w1 * (j + 1), ax: ax * amp, bx: bx * amp, ay: ay * amp, by: by * amp });
+  }
+  const shXY = (s.shakeXY / 100) * 0.035;
+  if (shXY > 0) {
+    for (const p of shakeOf(s.moveSeed)) {
+      // a phase shift is a rotation of (a, b): a cos(wt + phi) = a cos(phi) cos(wt) - a sin(phi) sin(wt)
+      const w = Math.PI * 2 * p.f * sp;
+      parts.push({ w, ax: shXY * p.kx * Math.cos(p.px), bx: -shXY * p.kx * Math.sin(p.px), ay: shXY * p.ky * Math.cos(p.py), by: -shXY * p.ky * Math.sin(p.py) });
+    }
+  }
+  const ang = (s.moveAngle * Math.PI) / 180;
+  const ca = Math.cos(ang);
+  const sa = Math.sin(ang);
+  let dx = 0;
+  let dy = 0;
+  let vx = 0;
+  for (const p of parts) {
+    const g = slackGain(p.w, w1, s.moveSlack);
+    const [ax, bx] = through(p.ax, p.bx, g);
+    const [ay, by] = through(p.ay, p.by, g);
+    const c = Math.cos(p.w * t);
+    const si = Math.sin(p.w * t);
+    const x = ax * c + bx * si;
+    const y = ay * c + by * si;
+    dx += x * ca - y * sa;
+    dy += x * sa + y * ca;
+    vx += p.w * (-ax * si + bx * c) * ca - p.w * (-ay * si + by * c) * sa;
+  }
+  let scale = 0;
+  const shZ = (s.shakeZ / 100) * 0.03;
+  if (shZ > 0) for (const p of shakeOf(s.moveSeed)) scale += shZ * p.ks * Math.sin(Math.PI * 2 * p.f * 1.17 * sp * t + p.ps);
+  if (s.zoomPulse > 0) scale += (s.zoomPulse / 100) * 0.06 * (0.5 - 0.5 * Math.cos(w1 * t));
+  const bp = Math.max(0, Math.min(1, beatPulse)) * (s.beatReact / 100);
+  if (bp > 0) {
+    scale += bp * 0.06;
+    dy += bp * 0.025;
+  }
+  const rot = s.lean > 0 ? (s.lean * Math.max(-1.5, Math.min(1.5, vx / (LEAN_NORM * sp * Math.max(0.05, amp))))) : 0;
+  return { s: 1 + scale * str, rot: rot * str, dx: dx * str, dy: dy * str };
 }
 
 /** Disc spin angle at a time, radians clockwise (reference 130 deg/s). */
