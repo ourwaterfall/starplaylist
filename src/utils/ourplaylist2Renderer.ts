@@ -103,6 +103,7 @@ import {
 } from './op2TextFx';
 import { livePreviewFor } from './livePreview';
 import { drawOp2EdgeFx } from './op2EdgeFxRender';
+import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 
 export interface Ourplaylist2FrameInput {
@@ -127,6 +128,8 @@ export interface Ourplaylist2FrameInput {
   settingsPatch?: Partial<Ourplaylist2Settings>;
   /** The live player is falling behind (PreviewCanvas' fast sampling; never in an export): GPU edge effects drop to their low budget. */
   fastSample?: boolean;
+  /** The video's key for the Moving line's per-video seed (title | artist); falls back to the first lyric lines. */
+  videoKey?: string;
 }
 
 /**
@@ -467,6 +470,11 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   // inverted = an odd number of colour swaps so far (strobe flash included): the same flag the script
   // overlay's 'Follow invert' and the edge effects' "Custom, inverted with screen" colours use
   const inverted = (op2FlipCount(plan.flips, t) % 2 === 1) !== swapped;
+  // 2026-12-28 Moving line (movingLineFx.ts): one line crossing the video, behind the lyrics (default) or over them
+  const mlSeed = s.movingLine.on ? mlVideoSeed(input.videoKey || mlVideoKey(undefined, undefined, input.lyrics), s.movingLine.seed) : 0;
+  const movingLine = () =>
+    drawMovingLine({ ctx, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
+  if (s.movingLine.on && s.movingLine.layer === 'behind') movingLine();
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
   if (line) {
     // v16 Script overlay colour: the text colour, or the own colour (inverting only with 'Follow invert')
@@ -518,6 +526,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
       },
     });
   }
+  if (s.movingLine.on && s.movingLine.layer === 'over') movingLine();
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
   // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything

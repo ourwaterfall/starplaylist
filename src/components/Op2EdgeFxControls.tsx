@@ -47,6 +47,23 @@ import {
   type LightningSettings,
   type MetallicSettings,
 } from '../utils/op2EdgeFx';
+import {
+  ML_ENTRIES,
+  ML_EXITS,
+  ML_MATERIALS,
+  ML_MATERIAL_LABELS,
+  ML_PATTERNS,
+  ML_PATTERN_LABELS,
+  MOVING_LINE_DEFAULTS,
+  MOVING_LINE_RANGES as MLR,
+  type MovingLineEntry,
+  type MovingLineExit,
+  type MovingLineMaterial,
+  type MovingLinePattern,
+  type MovingLineQuality,
+  type MovingLineSettings,
+  type MovingLineTiming,
+} from '../utils/movingLineFx';
 
 const capCls = 'text-[11px] text-[var(--text-muted)]';
 
@@ -598,6 +615,130 @@ export function MetallicControls(p: { value: MetallicSettings; onChange: (v: Met
           Reset Metallic paint settings
         </button>
         <p className={panelHint}>React Bits Metallic paint: each picked element's own shape is the mask, so the letters / symbols turn into flowing liquid metal (stripes bend round its depth). Drawn on the GPU (simple metal stripes without it); the export always renders at full quality.</p>
+      </Advanced>
+    </>
+  );
+}
+
+/** A thumb-sized chip grid (one choice) for lists too long for a segmented row on a phone. */
+function ChipPick<T extends string>(p: { label: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void; testId: string; cols?: 2 | 3 }) {
+  return (
+    <PickItem label={p.label}>
+      <div className="space-y-1">
+        <span className={capCls}>{p.label}</span>
+        <div role="radiogroup" aria-label={p.label} data-testid={p.testId} className={`grid gap-1.5 ${p.cols === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+          {p.options.map(([v, l]) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={p.value === v}
+              data-testid={`${p.testId}-${v}`}
+              onClick={() => p.onChange(v)}
+              className={`min-h-9 px-2 rounded-md border text-[11.5px] text-left truncate ${p.value === v ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'}`}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+    </PickItem>
+  );
+}
+
+const ML_ENTRY_LABELS: Record<MovingLineEntry, string> = { random: 'Random', slide: 'Slide in', draw: 'Draw on', fade: 'Fade in' };
+const ML_EXIT_LABELS: Record<MovingLineExit, string> = { random: 'Random', slide: 'Slide off', fade: 'Fade', dissolve: 'Dissolve', shrink: 'Shrink', retract: 'Retract' };
+const ML_MATERIAL_HINT: Record<MovingLineMaterial, string> = {
+  plain: 'A clean solid line, no glow.',
+  glow: 'A neon line with a hot core and a soft bloom.',
+  forcefield: 'Shimmering energy: bright edges with rippling light inside.',
+  fluid: 'A smooth liquid / metallic ribbon with highlights flowing along it.',
+};
+
+/**
+ * Moving line (2026-12-28): one smooth line crosses the video at a time, in a new pattern and
+ * direction each pass (from the song, so every video differs; Shuffle picks another set).
+ */
+export function MovingLineControls(p: { value: MovingLineSettings; onChange: (v: MovingLineSettings) => void }) {
+  const v = p.value;
+  const set = (patch: Partial<MovingLineSettings>) => p.onChange({ ...v, ...patch });
+  return (
+    <>
+      <ChipPick<MovingLineMaterial> label="Line material" value={v.material} options={ML_MATERIALS.map((m) => [m, ML_MATERIAL_LABELS[m]])} onChange={(material) => set({ material })} testId="op2-ml-material" cols={2} />
+      <p className={panelHint}>{ML_MATERIAL_HINT[v.material]}</p>
+      <ChipPick<MovingLinePattern | 'random'>
+        label="Line pattern"
+        value={v.pattern}
+        options={(['random', ...ML_PATTERNS] as const).map((x) => [x, x === 'random' ? 'Random' : ML_PATTERN_LABELS[x]])}
+        onChange={(pattern) => set({ pattern })}
+        testId="op2-ml-pattern"
+      />
+      <PickItem label="Shuffle line patterns">
+        <div className="flex items-center justify-between gap-2">
+          <p className={panelHint}>Each video gets its own patterns and directions from the song. Shuffle picks a new set (preview = export).</p>
+          <button
+            type="button"
+            data-testid="op2-ml-shuffle"
+            onClick={() => set({ seed: (v.seed + 1 + Math.floor(Math.random() * 9998)) % 99999 })}
+            className="shrink-0 min-h-9 px-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11.5px] text-[var(--text-primary)]"
+          >
+            Shuffle
+          </button>
+        </div>
+      </PickItem>
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Line thickness" value={v.thickness} min={MLR.thickness[0]} max={MLR.thickness[1]} step={0.5} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
+        <PSlider label="Line length" value={v.length} min={MLR.length[0]} max={MLR.length[1]} step={0.05} digits={2} onChange={(length) => set({ length })} />
+        <PSlider label="Line speed" value={v.speed} min={MLR.speed[0]} max={MLR.speed[1]} step={0.05} digits={2} onChange={(speed) => set({ speed })} />
+        {v.material !== 'plain' && <PSlider label="Line glow" value={v.glow} min={MLR.glow[0]} max={MLR.glow[1]} step={0.05} digits={2} onChange={(glow) => set({ glow })} />}
+      </div>
+      <ColorModePick label="Line colour" value={v.colors} onChange={(colors) => set({ colors })} />
+      {v.colors !== 'match' && <PColor label="Line colour" value={v.color} onChange={(color) => set({ color })} />}
+      <span className={capCls}>A new line</span>
+      <PSeg<MovingLineTiming>
+        label="A new line"
+        value={v.timing}
+        options={[
+          ['interval', 'Every few seconds'],
+          ['line', 'Each lyric line'],
+        ]}
+        onChange={(timing) => set({ timing })}
+      />
+      {v.timing === 'interval' && <PSlider label="Every" value={v.every} min={MLR.every[0]} max={MLR.every[1]} step={0.5} digits={1} unit=" s" onChange={(every) => set({ every })} />}
+      <Advanced testId="op2-ml-advanced">
+        <span className={capCls}>Layer</span>
+        <PSeg<'behind' | 'over'>
+          label="Line layer"
+          value={v.layer}
+          options={[
+            ['behind', 'Behind lyrics'],
+            ['over', 'Over lyrics'],
+          ]}
+          onChange={(layer) => set({ layer })}
+        />
+        <ChipPick<MovingLineEntry> label="Comes on by" value={v.entry} options={ML_ENTRIES.map((x) => [x, ML_ENTRY_LABELS[x]])} onChange={(entry) => set({ entry })} testId="op2-ml-entry" cols={2} />
+        <ChipPick<MovingLineExit> label="Leaves by" value={v.exit} options={ML_EXITS.map((x) => [x, ML_EXIT_LABELS[x]])} onChange={(exit) => set({ exit })} testId="op2-ml-exit" />
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Smoothness" value={Math.round(v.smoothness * 100)} min={0} max={100} unit="%" onChange={(x) => set({ smoothness: x / 100 })} />
+          <PSlider label="Line opacity" value={v.opacity} min={0} max={100} unit="%" onChange={(opacity) => set({ opacity })} />
+        </div>
+        <span className={capCls}>Preview quality</span>
+        <PSeg<MovingLineQuality>
+          label="Line preview quality"
+          value={v.quality}
+          options={[
+            ['low', 'Low (fast)'],
+            ['medium', 'Medium'],
+            ['high', 'High'],
+          ]}
+          onChange={(quality) => set({ quality })}
+        />
+        <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={() => p.onChange({ ...MOVING_LINE_DEFAULTS, on: v.on, seed: v.seed })}>
+          Reset Moving line settings
+        </button>
+        <p className={panelHint}>
+          Only one line is on screen at a time. Random pattern uses every shape once per 8 passes; the direction turns every pass. Length is × the frame's short side; thickness is px at 360 px frame width (×3 on a 1080 px export). Drawn on the GPU (a simpler version without it); the export always renders sharp.
+        </p>
       </Advanced>
     </>
   );
