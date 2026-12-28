@@ -13,6 +13,10 @@ import {
   EDGE_FX_TARGET_LABELS,
   ELECTRIC_DEFAULTS,
   ELECTRIC_RANGES as ER,
+  FIRE_DEFAULTS,
+  FIRE_RANGES as FR,
+  type FireQuality,
+  type FireSettings,
   STAR_BORDER_DEFAULTS,
   STAR_BORDER_RANGES as SR,
   type EdgeFxColors,
@@ -97,6 +101,16 @@ function ColorModePick(p: { label: string; value: EdgeFxColors; onChange: (v: Ed
   );
 }
 
+/** Distance from the outline: 0 = hugging the glyph / symbol edge (the default is 0.5, as close as it looks clean). */
+export function DistanceSlider(p: { label: string; value: number; max: number; onChange: (v: number) => void }) {
+  return (
+    <>
+      <PSlider label={p.label} value={p.value} min={0} max={p.max} step={0.5} digits={1} unit=" px" onChange={p.onChange} />
+      <p className={panelHint}>Distance from the outline: 0 hugs the letters / symbols, higher spreads it out. px at 360 px frame width (×3 on a 1080 px export).</p>
+    </>
+  );
+}
+
 export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v: StarBorderSettings) => void }) {
   const v = p.value;
   const set = (patch: Partial<StarBorderSettings>) => p.onChange({ ...v, ...patch });
@@ -113,6 +127,7 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
         ]}
         onChange={(outline) => set({ outline })}
       />
+      <DistanceSlider label="Star border distance" value={v.distance} max={SR.distance[1]} onChange={(distance) => set({ distance })} />
       <div className="grid grid-cols-2 gap-3">
         <PSlider label="Lap time" value={v.duration} min={SR.duration[0]} max={SR.duration[1]} step={0.1} digits={1} unit=" s" onChange={(duration) => set({ duration })} />
         <PSlider label="Trail length" value={Math.round(v.trailLength * 100)} min={0} max={100} unit="%" onChange={(x) => set({ trailLength: x / 100 })} />
@@ -125,7 +140,6 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
       <Advanced testId="op2-sb-advanced">
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Star line width" value={v.thickness} min={SR.thickness[0]} max={SR.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
-          <PSlider label="Gap" value={v.gap} min={SR.gap[0]} max={SR.gap[1]} unit=" px" onChange={(gap) => set({ gap })} />
           {v.outline === 'box' && <PSlider label="Corner radius" value={v.radius} min={SR.radius[0]} max={SR.radius[1]} unit=" px" onChange={(radius) => set({ radius })} />}
         </div>
         <PSeg<'clockwise' | 'counterclockwise'>
@@ -178,6 +192,7 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
   return (
     <>
       <EdgeTargetPicker label="Electric on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-el-targets" />
+      <DistanceSlider label="Electric distance" value={v.distance} max={ER.distance[1]} onChange={(distance) => set({ distance })} />
       <div className="grid grid-cols-2 gap-3">
         <PSlider label="Electric intensity" value={v.intensity} min={ER.intensity[0]} max={ER.intensity[1]} step={0.05} digits={2} onChange={(intensity) => set({ intensity })} />
         <PSlider label="Electric glow" value={v.glow} min={ER.glow[0]} max={ER.glow[1]} step={0.05} digits={2} onChange={(glow) => set({ glow })} />
@@ -242,6 +257,58 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
         </button>
         <p className={panelHint}>
           Electric strands follow the outline of each picked element (the letters themselves for text), with arcs jumping between edges. On trigger = each new line, word step or timer heats a spot on the outline, sends a ripple and a burst of arcs there; Roaming = a hot spot keeps travelling round. Drawn on the GPU (a simpler version without GPU support). The export always renders at full quality.
+        </p>
+      </Advanced>
+    </>
+  );
+}
+
+/** Fire (Wensity SVG Fire, rebuilt from its description): the source's props first, the rest under Advanced. */
+export function FireControls(p: { value: FireSettings; onChange: (v: FireSettings) => void }) {
+  const v = p.value;
+  const set = (patch: Partial<FireSettings>) => p.onChange({ ...v, ...patch });
+  return (
+    <>
+      <EdgeTargetPicker label="Fire on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-fire-targets" />
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Fire intensity" value={v.intensity} min={FR.intensity[0]} max={FR.intensity[1]} step={0.01} digits={2} onChange={(intensity) => set({ intensity })} />
+        <PSlider label="Flame height" value={v.rise} min={FR.rise[0]} max={FR.rise[1]} step={0.05} digits={2} onChange={(rise) => set({ rise })} />
+        <PSlider label="Distortion" value={v.distortion} min={FR.distortion[0]} max={FR.distortion[1]} step={0.01} digits={2} onChange={(distortion) => set({ distortion })} />
+        <PSlider label="Fire speed" value={v.speed} min={FR.speed[0]} max={FR.speed[1]} step={0.05} digits={2} onChange={(speed) => set({ speed })} />
+      </div>
+      <ColorModePick label="Fire colour" value={v.colors} onChange={(colors) => set({ colors })} />
+      {v.colors !== 'match' && (
+        <div className="grid grid-cols-3 gap-3">
+          <PColor label="Tip" value={v.tip} onChange={(tip) => set({ tip })} />
+          <PColor label="Body" value={v.body} onChange={(body) => set({ body })} />
+          <PColor label="Core" value={v.core} onChange={(core) => set({ core })} />
+        </div>
+      )}
+      <DistanceSlider label="Fire distance" value={v.distance} max={FR.distance[1]} onChange={(distance) => set({ distance })} />
+      <Advanced testId="op2-fire-advanced">
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Embers" value={v.embers} min={FR.embers[0]} max={FR.embers[1]} step={0.1} digits={1} onChange={(embers) => set({ embers })} />
+          <PSlider label="Fire glow" value={v.glow} min={FR.glow[0]} max={FR.glow[1]} step={0.05} digits={2} onChange={(glow) => set({ glow })} />
+          <PSlider label="Side flames" value={Math.round(v.sides * 100)} min={0} max={100} unit="%" onChange={(x) => set({ sides: x / 100 })} />
+        </div>
+        <PToggle label="Heat shimmer over the element" checked={v.shimmer} onChange={(shimmer) => set({ shimmer })} />
+        <PToggle label="Freeze the flames" checked={v.paused} onChange={(paused) => set({ paused })} hint="Holds one still frame of fire (the source's paused)." />
+        <span className={capCls}>Preview quality</span>
+        <PSeg<FireQuality>
+          label="Fire preview quality"
+          value={v.quality}
+          options={[
+            ['low', 'Low (fast)'],
+            ['medium', 'Medium'],
+            ['high', 'High'],
+          ]}
+          onChange={(quality) => set({ quality })}
+        />
+        <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={() => p.onChange({ ...FIRE_DEFAULTS, on: v.on, targets: v.targets })}>
+          Reset Fire settings
+        </button>
+        <p className={panelHint}>
+          The top edges of each picked element are the fuel: heat rises from them, swirls and cools unevenly into flames, coloured from the tip through the body to the hot core. Flame height 0.5 = about as tall as the element. Intensity 0 leaves it untouched. Drawn on the GPU (a simpler version without the shimmer on devices without it); the export always renders at full quality.
         </p>
       </Advanced>
     </>

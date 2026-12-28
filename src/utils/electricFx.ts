@@ -30,8 +30,13 @@ export interface ElArc {
   life: number;
 }
 
-/** Source spawnArc with a seeded generator. `focus` (field px) limits the start point to near it. */
-export function spawnArc(shape: EdgeShape, time: number, rand: () => number, focus: { x: number; y: number; radius: number } | null): ElArc | null {
+/**
+ * Source spawnArc with a seeded generator. `focus` (field px) limits the start point to near it.
+ * `hug` (Distance, 1 = the source) shrinks the arc's span (8 - 30 % of the shape) and so its bow, down
+ * to a quarter, so a close Distance keeps the arcs as short sparks along the edge.
+ */
+export function spawnArc(shape: EdgeShape, time: number, rand: () => number, focus: { x: number; y: number; radius: number } | null, hug = 1): ElArc | null {
+  const span = Math.max(0.25, Math.min(1, hug));
   const { edges, logoWidth, logoHeight } = shape;
   const count = edges.length / 2;
   if (count < 2) return null;
@@ -56,10 +61,10 @@ export function spawnArc(shape: EdgeShape, time: number, rand: () => number, foc
     const bx = edges[j * 2];
     const by = edges[j * 2 + 1];
     const len = Math.hypot(bx - ax, by - ay);
-    if (len < size * 0.08 || len > size * 0.3) continue;
+    if (len < size * 0.08 * span || len > size * 0.3 * span) continue;
     const nx = -(by - ay) / len;
     const ny = (bx - ax) / len;
-    const bow = len * (0.2 + rand() * 0.3);
+    const bow = len * (0.2 + rand() * 0.3) * (span < 1 ? Math.max(0.15, hug / span) : 1);
     const mx = (ax + bx) / 2;
     const my = (ay + by) / 2;
     const left = sampleField(shape, mx + nx * bow, my + ny * bow);
@@ -119,7 +124,7 @@ export interface ElPieceState {
  * Everything the shader needs that changes over time, for one piece. `salt` tells pieces apart,
  * `presence` gates new arcs (source: presence > 0.8), `fieldPx` = frame CSS px per field px.
  */
-export function electricPieceState(s: ElectricSettings, shape: EdgeShape, t: number, triggers: readonly number[], salt: number, presence: number, fieldPx: number): ElPieceState {
+export function electricPieceState(s: ElectricSettings, shape: EdgeShape, t: number, triggers: readonly number[], salt: number, presence: number, fieldPx: number, hug = 1): ElPieceState {
   const speed = Math.max(0, s.speed);
   const tau = t * speed;
   // hot spot
@@ -184,7 +189,7 @@ export function electricPieceState(s: ElectricSettings, shape: EdgeShape, t: num
   for (const c of cands) {
     const alive = accepted.filter((a) => a.born + a.life > c.born).length;
     if (alive >= ELECTRIC_ARCS) continue;
-    const arc = spawnArc(shape, c.born, rng(c.seed), c.focus);
+    const arc = spawnArc(shape, c.born, rng(c.seed), c.focus, hug);
     if (!arc) continue;
     arc.life = c.life;
     accepted.push(arc);
@@ -221,6 +226,9 @@ export interface Electric2dInput {
   light: boolean;
   color: string;
   glowColor: string;
+  /** Distance (electricHug): wander scale and the strands' offset from the outline (CSS px). */
+  hug?: number;
+  level?: number;
 }
 
 /**
@@ -231,7 +239,8 @@ export interface Electric2dInput {
 export function drawElectric2d(o: Electric2dInput): void {
   const { ctx, shape, k, dx, dy, s, st, t, unit, presence, light } = o;
   const tau = t * s.speed;
-  const loops = shapeOutlines(shape, 0, k, dx, dy);
+  const hug = o.hug ?? 1;
+  const loops = shapeOutlines(shape, (o.level ?? 0) / k, k, dx, dy);
   if (!loops.length || presence <= 0) return;
   ctx.save();
   ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
@@ -242,7 +251,7 @@ export function drawElectric2d(o: Electric2dInput): void {
   const p = { x: 0, y: 0, nx: 0, ny: 0 };
   for (let i = 0; i < strands; i++) {
     const lead = i === 0;
-    const amp = (s.bend * 8 * unit * (lead ? 0.35 : 0.6 + i * 0.2) + s.crackle * 1.2) * presence;
+    const amp = (s.bend * 8 * unit * (lead ? 0.35 : 0.6 + i * 0.2) + s.crackle * 1.2) * presence * hug;
     const vis = lead ? 1 : 0.3 + 0.45 * (0.5 + 0.5 * noise1(tau * 0.21 + i * 3.7, 50 + i));
     for (const loop of loops) {
       const n = Math.max(12, Math.min(600, Math.ceil(loop.total / 3)));
@@ -251,7 +260,7 @@ export function drawElectric2d(o: Electric2dInput): void {
         const d = (j / n) * loop.total;
         loop.pointAt(d, p);
         const q = d / Math.max(1, unit * 10);
-        const off = noise1(q * 0.9 + tau * (1 + i * 0.19), 10 + i) * amp + noise1(q * 6 + tau * 2.7, 20 + i) * s.crackle * 1.5;
+        const off = noise1(q * 0.9 + tau * (1 + i * 0.19), 10 + i) * amp + noise1(q * 6 + tau * 2.7, 20 + i) * s.crackle * 1.5 * hug;
         const x = p.x + p.nx * off;
         const y = p.y + p.ny * off;
         if (j === 0) ctx.moveTo(x, y);
@@ -280,7 +289,7 @@ export function drawElectric2d(o: Electric2dInput): void {
     ctx.beginPath();
     for (let j = 0; j <= 24; j++) {
       const u = j / 24;
-      const off = (a.bow * k + noise1(u * 6 + a.seed * 3, Math.floor(a.seed * 131)) * s.crackle * (1.5 + len * 0.05)) * Math.sin(Math.PI * u);
+      const off = (a.bow * k + noise1(u * 6 + a.seed * 3, Math.floor(a.seed * 131)) * s.crackle * (1.5 + len * 0.05) * Math.max(0.3, hug)) * Math.sin(Math.PI * u);
       const x = ax + (bx - ax) * u + nx * off;
       const y = ay + (by - ay) * u + ny * off;
       if (j === 0) ctx.moveTo(x, y);

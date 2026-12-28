@@ -32,6 +32,7 @@ export type Op2EffectId =
   | 'shadow'
   | 'starBorder'
   | 'electric'
+  | 'fire'
   | 'deco'
   | 'symbol';
 
@@ -65,6 +66,8 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
       return { patch: { starBorder: { ...s.starBorder, on: true, targets: s.starBorder.targets.length ? s.starBorder.targets : ['text'] } } };
     case 'electric':
       return { patch: { electric: { ...s.electric, on: true, targets: s.electric.targets.length ? s.electric.targets : ['text'] } } };
+    case 'fire':
+      return { patch: { fire: { ...s.fire, on: true, targets: s.fire.targets.length ? s.fire.targets : ['text'] } } };
     case 'deco':
       return { patch: { decoOn: true } };
     case 'symbol':

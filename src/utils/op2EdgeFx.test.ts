@@ -17,16 +17,17 @@ import {
   edgeFxIsLight,
   edgeFxTriggers,
   electricFit,
+  electricHug,
   sanitizeElectric,
   sanitizeStarBorder,
 } from './op2EdgeFx';
-import { boxOutline, fieldContours, findPieces, polylineOutline, sampleField, traceEdgePiece } from './edgeShape';
+import { boxOutline, fieldContours, findPieces, polylineOutline, sampleField, shapeOutlines, smoothField, smoothLoop, traceEdgePiece } from './edgeShape';
 import { starColors, starState } from './starBorderFx';
-import { electricPieceState, ELECTRIC_ARCS } from './electricFx';
+import { electricPieceState, spawnArc, ELECTRIC_ARCS } from './electricFx';
 import { ELECTRIC_FS } from './electricGl';
 import { OP2_DEFAULTS, ourplaylist2Settings } from './ourplaylist2Style';
 import { op2EffectPreview } from './op2Preview';
-import { electricColors, scaledContext } from './op2EdgeFxRender';
+import { electricColors, elementRegions, scaledContext } from './op2EdgeFxRender';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 
 test('defaults are the source components\' own (off until switched on, text picked)', () => {
@@ -406,4 +407,165 @@ test('frames: Match invert colours flips with the screen on the invert frame; Cu
     // preview == export on the invert frame
     assert.equal(diffBox(await frame(napi, on('match'), invT), await frame(napi, on('match'), invT, true)).n, 0, `${which} preview == export`);
   }
+});
+
+// ---- Distance (2026-12-27: "too far from the text ... make it as close as possible and smooth") -----
+
+/** A w x h anti-aliased disc mask of radius r at (cx, cy). */
+function disc(w: number, h: number, cx: number, cy: number, r: number): Uint8Array {
+  const a = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy) - r;
+      a[y * w + x] = Math.round(255 * Math.min(1, Math.max(0, 0.5 - d)));
+    }
+  return a;
+}
+
+test('Distance: both effects default close (0.5 px at 360 = 1.5 px on a 1080 export), 0 allowed, old Gap dropped', () => {
+  assert.equal(STAR_BORDER_DEFAULTS.distance, 0.5);
+  assert.equal(ELECTRIC_DEFAULTS.distance, 0.5);
+  assert.equal('gap' in STAR_BORDER_DEFAULTS, false);
+  // a save from before (the old 6 px gap) comes back close; a chosen distance is kept and clamped
+  assert.equal(sanitizeStarBorder({ gap: 6 }).distance, 0.5);
+  assert.equal(sanitizeStarBorder({ distance: 0 }).distance, 0);
+  assert.equal(sanitizeStarBorder({ distance: 12.5 }).distance, 12.5);
+  assert.equal(sanitizeStarBorder({ distance: 99 }).distance, 40);
+  assert.equal(sanitizeElectric({}).distance, 0.5);
+  assert.equal(sanitizeElectric({ distance: -2 }).distance, 0);
+  assert.equal(sanitizeElectric({ distance: 99 }).distance, 30);
+});
+
+test('Distance: Electric wander shrinks to hug the outline, grows back to the source wander as it rises', () => {
+  const unit = 2.6; // a line of text ~ 260 CSS px
+  const e = ELECTRIC_DEFAULTS;
+  const at = (d: number) => electricHug(d, e.bend, e.crackle, unit, e.thickness);
+  // the source wander is ~ bend x 9 x unit + crackle x 2 = 17 px; at 0 it is cut to ~ 0.4 px
+  const z = at(0);
+  assert.ok(z.hug > 0 && z.hug * (e.bend * 9 * unit + e.crackle * 2) <= 0.41, `hug at 0 ${z.hug}`);
+  // at 0 the strand's inner side touches the edge: centre line out by ~ a third of its width
+  assert.ok(z.level > 0 && z.level <= e.thickness * 0.35 + 1e-9, `level at 0 ${z.level}`);
+  // monotonic: more distance = more wander and further out
+  let prev = z;
+  for (const d of [0.5, 1, 2, 4, 8, 16, 30]) {
+    const c = at(d);
+    assert.ok(c.hug >= prev.hug && c.level >= prev.level - 1e-9, `monotonic at ${d}`);
+    prev = c;
+  }
+  // far enough: the source's full wander (hug 1), the band pushed out by half the distance
+  const far = at(30);
+  assert.equal(far.hug, 1);
+  assert.equal(far.level, 15);
+  // no bend / crackle: nothing to scale
+  assert.equal(electricHug(0, 0, 0, unit, 1.5).hug, 1);
+});
+
+test('Distance: the shader scales the wander by uHug and offsets the strands by uLevel (source at 1 / 0)', () => {
+  for (const s of ['float bendAmp = uBend * 8.0 * reachScale * uHug;', 'float dw = shape(warped, k) - uLevel;', 'float spread = shape(pr + sway, k) - uLevel;', 'float edge = abs(base - uLevel);'])
+    assert.ok(ELECTRIC_FS.includes(s), s);
+});
+
+test('Distance: arcs stay short sparks near the edge when hugging', () => {
+  const w = 200;
+  const h = 200;
+  const a = disc(w, h, 100, 100, 60);
+  const P = findPieces(a, w, h, 4, 3, 12);
+  const shape = traceEdgePiece(a, w, h, P, P.pieces[0], 1, true)!;
+  const lens = (hug: number) => {
+    const out: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      const arc = spawnArc(shape, 0, rng01(i + 1), null, hug);
+      if (arc) out.push(Math.hypot(arc.bx - arc.ax, arc.by - arc.ay), Math.abs(arc.bow));
+    }
+    return out;
+  };
+  const src = lens(1);
+  const tight = lens(0.05);
+  assert.ok(src.length > 20 && tight.length > 20);
+  const maxTight = Math.max(...tight);
+  assert.ok(maxTight <= shape.size * 0.3 * 0.25 + 1e-6, `tight arcs ${maxTight} vs size ${shape.size}`);
+  assert.ok(Math.max(...src) > maxTight * 2, 'source arcs are longer');
+});
+function rng01(seed: number) {
+  let x = seed * 9301 + 49297;
+  return () => ((x = (x * 9301 + 49297) % 233280) / 233280);
+}
+
+test('Distance: a Star border outline sits at the distance from the shape, smooth (no pixel steps)', () => {
+  const w = 160;
+  const h = 160;
+  const a = disc(w, h, 80, 80, 40);
+  const P = findPieces(a, w, h, 4, 3, 12);
+  for (const level of [0, 0.5, 3, 10]) {
+    const shape = traceEdgePiece(a, w, h, P, P.pieces[0], level + 1, false)!;
+    const [o] = shapeOutlines(shape, level, 1, shape.ox, shape.oy);
+    assert.ok(o, `outline at ${level}`);
+    const p = { x: 0, y: 0, nx: 0, ny: 0 };
+    let worst = 0;
+    let turn = 0;
+    let prev: number | null = null;
+    const n = 400;
+    for (let i = 0; i < n; i++) {
+      o.pointAt((i / n) * o.total, p);
+      worst = Math.max(worst, Math.abs(Math.hypot(p.x - 80, p.y - 80) - (40 + level)));
+      const ang = Math.atan2(p.ny, p.nx);
+      if (prev !== null) turn = Math.max(turn, Math.abs(Math.atan2(Math.sin(ang - prev), Math.cos(ang - prev))));
+      prev = ang;
+    }
+    assert.ok(worst < 0.6, `radius error at ${level}: ${worst}`);
+    // a circle of ~ 250 px: neighbours (every ~0.6 px) turn by well under 10 degrees, no staircase
+    assert.ok(turn < (10 * Math.PI) / 180, `max turn at ${level}: ${((turn * 180) / Math.PI).toFixed(1)} deg`);
+  }
+  // the field blur keeps a straight edge where it was, and smoothLoop does not shrink a square loop much
+  const f = new Float32Array(9 * 9).map((_, i) => (i % 9) - 4);
+  smoothField(f, 9, 9);
+  assert.ok(Math.abs(f[4 * 9 + 4]) < 1e-6);
+  const sq: number[] = [];
+  for (let i = 0; i < 40; i++) sq.push(Math.cos((i / 40) * Math.PI * 2) * 20, Math.sin((i / 40) * Math.PI * 2) * 20);
+  const sm = smoothLoop(sq);
+  assert.ok(Math.abs(Math.hypot(sm[0], sm[1]) - 20) < 0.2);
+});
+
+test('Distance: the element is found on a coarse grid and traced again sharper over its own regions', () => {
+  // two blobs far apart = two regions; close ones merge; many are one
+  const w = 100;
+  const h = 100;
+  const a = new Uint8Array(w * h);
+  const blob = (x0: number, y0: number) => {
+    for (let y = y0; y < y0 + 6; y++) for (let x = x0; x < x0 + 6; x++) a[y * w + x] = 255;
+  };
+  blob(2, 2);
+  blob(90, 90);
+  const r = elementRegions(a, w, h, 0.25, 400, 400, 4);
+  assert.equal(r.length, 2);
+  for (const b of r) assert.ok(b.x1 - b.x0 < 60 && b.y1 - b.y0 < 60, JSON.stringify(b));
+  // the regions cover the blobs (frame px = mask px / 0.25)
+  assert.ok(r.some((b) => b.x0 <= 8 && b.x1 >= 32) && r.some((b) => b.x0 <= 360 && b.x1 >= 384));
+  for (let i = 0; i < 10; i++) blob(10 + i * 8, 50);
+  assert.ok(elementRegions(a, w, h, 0.25, 400, 400, 4).length <= 4);
+  // the scaled context also shifts: an absolute setTransform lands in the region's own grid
+  const calls: number[][] = [];
+  const fake = { setTransform: (...v: number[]) => calls.push(v) };
+  scaledContext(fake, 2, -10, -20).setTransform(1, 0, 0, 1, 5, 5);
+  assert.deepEqual(calls[0], [2, 0, 0, 2, 0, -10]);
+});
+
+test('frames: Distance 0 keeps Electric and Star border light next to the shape; a big distance spreads it out', async (t) => {
+  const napi = await napiOrSkip(t);
+  if (!napi) return;
+  const T = 1.5;
+  const base = await frame(napi, {}, T);
+  const spread = (fx: Uint8ClampedArray) => {
+    const b = diffBox(base, fx);
+    return { n: b.n, area: (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1) };
+  };
+  const el = (distance: number) => ({ electric: { ...ELECTRIC_DEFAULTS, on: true, targets: ['symbol'], arcs: 0, react: 'off', distance } });
+  const e0 = spread(await frame(napi, el(0), T));
+  const e30 = spread(await frame(napi, el(30), T));
+  assert.ok(e0.n > 10, 'electric drawn at 0');
+  assert.ok(e0.area < e30.area, `electric close ${JSON.stringify(e0)} < far ${JSON.stringify(e30)}`);
+  const sb = (distance: number) => ({ starBorder: { ...STAR_BORDER_DEFAULTS, on: true, targets: ['symbol'], still: true, track: true, trackOpacity: 100, distance } });
+  const s0 = spread(await frame(napi, sb(0), T));
+  const s20 = spread(await frame(napi, sb(20), T));
+  assert.ok(s0.n > 10 && s0.area < s20.area, `star border close ${JSON.stringify(s0)} < far ${JSON.stringify(s20)}`);
 });
