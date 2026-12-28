@@ -88,7 +88,9 @@ export const GALAXY_DEFAULTS: GalaxySettings = {
   light: false,
   background: '#000000',
   layer: 'behind',
-  blend: 'normal',
+  // 'screen': on a dark frame exactly the source's see-through look; on a light frame the faint glow
+  // haze no longer greys the picture (the source composites 'normal', made for dark pages)
+  blend: 'screen',
   quality: 'medium',
 };
 
@@ -163,7 +165,7 @@ export function galaxySettings(style: Pick<LyricStyleConfig, 'galaxy'> | undefin
   out.light = g.light === true;
   out.background = typeof g.background === 'string' && HEX.test(g.background) ? g.background : D.background;
   out.layer = pick(g.layer, ['behind', 'over'] as const, D.layer);
-  out.blend = pick(g.blend, ['normal', 'screen', 'add', 'lighten'] as const, D.blend);
+  out.blend = pick(g.blend, ['screen', 'normal', 'add', 'lighten'] as const, D.blend);
   out.quality = pick(g.quality, ['low', 'medium', 'high', 'full'] as const, D.quality);
   return out;
 }
@@ -601,10 +603,18 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
 
 const BLEND: Record<GalaxyBlend, GlobalCompositeOperation> = { normal: 'source-over', screen: 'screen', add: 'lighter', lighten: 'lighten' };
 
+/**
+ * The blend actually used: a solid background must cover the frame, and light mode's dark ink must
+ * darken it, so both draw 'normal'; the blend choice is for the see-through (dark mode) stars.
+ */
+export function galaxyBlend(s: Pick<GalaxySettings, 'blend' | 'backdrop' | 'light'>): GalaxyBlend {
+  return s.backdrop === 'solid' || s.light ? 'normal' : s.blend;
+}
+
 /** The stars for this frame as a canvas (GPU, else the CPU twin), and the size they were drawn at. */
-function galaxyLayer(s: GalaxySettings, W: number, H: number, t: number, lineStarts: readonly number[] | null | undefined): { canvas: CanvasImageSource; w: number; h: number; result: GalaxyResult } | null {
+function galaxyLayer(s: GalaxySettings, W: number, H: number, t: number, lineStarts: readonly number[] | null | undefined, light = false): { canvas: CanvasImageSource; w: number; h: number; result: GalaxyResult } | null {
   if (!forceCpu && isGalaxyGlAvailable()) {
-    const [w, h] = galaxyRenderSize(W, H, GALAXY_PIXEL_BUDGET[s.quality]);
+    const [w, h] = galaxyRenderSize(W, H, light ? Math.min(GALAXY_PIXEL_BUDGET.low, GALAXY_PIXEL_BUDGET[s.quality]) : GALAXY_PIXEL_BUDGET[s.quality]);
     const f = galaxyFrame(s, t, w, h, lineStarts);
     const c = renderGalaxyGl(f, w, h);
     if (c) return { canvas: c as CanvasImageSource, w, h, result: 'gpu' };
@@ -648,26 +658,27 @@ function resetCtx(c: ScratchCtx): void {
  * Lays the stars over a frame drawn WITHOUT its lyrics (used by the raindrops' own lyric-free pass,
  * so the rain sees the galaxy that sits behind the lyrics).
  */
-export function drawGalaxyBehind(ctx: Ctx2D, width: number, height: number, t: number, s: GalaxySettings, lineStarts?: readonly number[] | null): void {
+export function drawGalaxyBehind(ctx: Ctx2D, width: number, height: number, t: number, s: GalaxySettings, lineStarts?: readonly number[] | null, light = false): void {
   if (!s.enabled || width < 2 || height < 2) return;
   const W = Math.round(width);
   const H = Math.round(height);
-  const layer = galaxyLayer(s, W, H, t, lineStarts);
-  if (layer) drawLayer(ctx, layer, W, H, s.blend);
+  const layer = galaxyLayer(s, W, H, t, lineStarts, light);
+  if (layer) drawLayer(ctx, layer, W, H, galaxyBlend(s));
 }
 
 /**
  * Galaxy particles over the frame already drawn in ctx. 'over': the stars over everything. 'behind':
  * when the frame has text, `drawStyle` draws it again without text, the stars go over that, and every
- * pixel where the lyrics (and watermark) were is put back from the original frame.
+ * pixel where the lyrics (and watermark) were is put back from the original frame. `light`: the live
+ * player is falling behind (never an export): the stars render at the 'low' pixel budget meanwhile.
  */
-export function applyGalaxy(ctx: Ctx2D, width: number, height: number, t: number, s: GalaxySettings, drawStyle: (ctx: Ctx2D) => void, lineStarts?: readonly number[] | null): GalaxyResult {
+export function applyGalaxy(ctx: Ctx2D, width: number, height: number, t: number, s: GalaxySettings, drawStyle: (ctx: Ctx2D) => void, lineStarts?: readonly number[] | null, light = false): GalaxyResult {
   galaxyStats.result = 'none';
   if (!s.enabled || width < 2 || height < 2) return 'none';
   const t0 = now();
   const W = Math.round(width);
   const H = Math.round(height);
-  const layer = galaxyLayer(s, W, H, t, lineStarts);
+  const layer = galaxyLayer(s, W, H, t, lineStarts, light);
   if (!layer) return 'none';
   galaxyStats.w = layer.w;
   galaxyStats.h = layer.h;
@@ -675,7 +686,7 @@ export function applyGalaxy(ctx: Ctx2D, width: number, height: number, t: number
   const sameSize = Boolean(full && full.width === W && full.height === H);
   const behind = s.layer === 'behind' && sameSize && frameHasText();
   galaxyStats.layer = behind ? 'behind' : 'over';
-  if (!behind || !behindPass(ctx, full as AnyCanvas, layer, W, H, s, drawStyle)) drawLayer(ctx, layer, W, H, s.blend);
+  if (!behind || !behindPass(ctx, full as AnyCanvas, layer, W, H, s, drawStyle)) drawLayer(ctx, layer, W, H, galaxyBlend(s));
   galaxyStats.result = layer.result;
   galaxyStats.ms = now() - t0;
   return layer.result;
@@ -694,7 +705,7 @@ function behindPass(ctx: Ctx2D, full: AnyCanvas, layer: { canvas: CanvasImageSou
   mix.ctx.globalCompositeOperation = 'copy';
   mix.ctx.drawImage(bg.canvas as CanvasImageSource, 0, 0);
   mix.ctx.globalCompositeOperation = 'source-over';
-  drawLayer(mix.ctx as Ctx2D, layer, W, H, s.blend);
+  drawLayer(mix.ctx as Ctx2D, layer, W, H, galaxyBlend(s));
   const mixed = !forceCpu ? protectMixGl(full, bg.canvas as AnyCanvas, mix.canvas as AnyCanvas, W, H) : null;
   if (mixed) {
     blit(ctx, mixed as CanvasImageSource, W, H);

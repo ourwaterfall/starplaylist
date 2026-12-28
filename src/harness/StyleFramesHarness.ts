@@ -211,7 +211,7 @@ async function mbStats() {
 
 declare global {
   interface Window {
-    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[]; mbStats: typeof mbStats };
+    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[]; mbStats: typeof mbStats; galaxyStats: () => Promise<Record<string, unknown>> };
   }
 }
 window.styleFrames = {
@@ -220,6 +220,8 @@ window.styleFrames = {
   rainCheck,
   loadAllFonts,
   mbStats,
+  /** What the last frame's Galaxy particles did ('gpu' / 'cpu', layer, render size, ms). */
+  galaxyStats: async () => ({ ...(await import('../utils/galaxy')).galaxyStats }),
   fonts: () => Array.from(document.fonts).map((f) => `${f.family} ${f.weight} ${f.style} ${f.status}`),
 };
 document.title = 'style-frames ready';

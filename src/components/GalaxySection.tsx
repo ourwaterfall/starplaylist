@@ -95,12 +95,13 @@ export function GalaxySection(p: { style: LyricStyleConfig; onUpdateStyle: (patc
         ['behind', 'Behind lyrics'],
         ['over', 'Over everything'],
       ])}
-      {Seg('Blend', 'blend', [
-        ['normal', 'Normal'],
+      {g.backdrop === 'solid' || g.light ? null : Seg('Blend', 'blend', [
         ['screen', 'Screen'],
+        ['normal', 'Normal'],
         ['add', 'Add'],
         ['lighten', 'Lighten'],
       ])}
+      <p className={panelHint}>On a light background white stars barely show: try Light mode (dark stars) or a solid background in Advanced.</p>
       <FxAdvanced testId="galaxy-advanced">
         {Seg('Direction', 'direction', [
           ['forward', 'Forward'],
@@ -117,8 +118,8 @@ export function GalaxySection(p: { style: LyricStyleConfig; onUpdateStyle: (patc
         </div>
         {Seg('Repulsion', 'repel', [
           ['off', 'Off'],
-          ['centre', 'From centre'],
-          ['orbit', 'Orbiting point'],
+          ['centre', 'Centre'],
+          ['orbit', 'Orbit'],
         ])}
         <div className="grid grid-cols-2 gap-3">
           {g.repel !== 'off' && S('repelStrength')}
@@ -126,7 +127,7 @@ export function GalaxySection(p: { style: LyricStyleConfig; onUpdateStyle: (patc
           {g.repel === 'orbit' && S('orbitSize')}
           {g.repel === 'off' && S('sway')}
         </div>
-        <p className={panelHint}>A video has no mouse: repulsion pushes the stars away from the centre or from a point circling it; sway is the slow mouse-follow drift.</p>
+        <p className={panelHint}>A video has no mouse: repulsion pushes the stars away from the centre (Centre) or from a point circling it (Orbit); sway is the slow mouse-follow drift.</p>
         {Seg('Warp bursts', 'warp', [
           ['off', 'Off'],
           ['lines', 'Every line'],
@@ -147,10 +148,11 @@ export function GalaxySection(p: { style: LyricStyleConfig; onUpdateStyle: (patc
         <PToggle label="Light mode (dark stars)" checked={g.light} onChange={(on) => set('light', on)} />
         {Seg('Quality', 'quality', [
           ['low', 'Low'],
-          ['medium', 'Medium (phones)'],
+          ['medium', 'Medium'],
           ['high', 'High'],
           ['full', 'Full'],
         ])}
+        <p className={panelHint}>Quality: Medium suits phones; High / Full are sharper but heavier.</p>
         <button type="button" className={panelBtn} onClick={() => p.onUpdateStyle({ galaxy: { ...GALAXY_DEFAULTS, enabled: g.enabled } })}>
           Reset galaxy settings
         </button>

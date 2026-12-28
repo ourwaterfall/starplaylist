@@ -210,12 +210,15 @@ export const GALAXY_MAIN: EffectSetting[] = [
     ['behind', 'Behind lyrics'],
     ['over', 'Over everything'],
   ]),
-  seg('galaxy.blend', 'Blend', [
-    ['normal', 'Normal'],
-    ['screen', 'Screen'],
-    ['add', 'Add'],
-    ['lighten', 'Lighten'],
-  ]),
+  when(
+    seg('galaxy.blend', 'Blend', [
+      ['screen', 'Screen'],
+      ['normal', 'Normal'],
+      ['add', 'Add'],
+      ['lighten', 'Lighten'],
+    ]),
+    (st: Style) => readPath(st, 'galaxy.backdrop') !== 'solid' && !readPath(st, 'galaxy.light')
+  ),
 ];
 /** Galaxy particles, the closed Advanced group under the essentials. */
 export const GALAXY_MORE: EffectSetting[] = [
@@ -232,8 +235,8 @@ export const GALAXY_MORE: EffectSetting[] = [
   galSl('focalY'),
   seg('galaxy.repel', 'Repulsion', [
     ['off', 'Off'],
-    ['centre', 'From centre'],
-    ['orbit', 'Orbiting point'],
+    ['centre', 'Centre'],
+    ['orbit', 'Orbit'],
   ]),
   when(galSl('repelStrength'), isNot('galaxy.repel', 'off')),
   when(galSl('orbitSpeed'), is('galaxy.repel', 'orbit')),
@@ -256,7 +259,7 @@ export const GALAXY_MORE: EffectSetting[] = [
   when(col('galaxy.background', 'Background colour'), is('galaxy.backdrop', 'solid')),
   seg('galaxy.quality', 'Quality', [
     ['low', 'Low'],
-    ['medium', 'Medium (phones)'],
+    ['medium', 'Medium'],
     ['high', 'High'],
     ['full', 'Full'],
   ]),

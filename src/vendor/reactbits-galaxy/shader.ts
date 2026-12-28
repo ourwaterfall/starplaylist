@@ -1,7 +1,8 @@
 /**
  * Galaxy particles: the GLSL of the React Bits "Galaxy" background (the user's pasted Galaxy.jsx,
  * 2026-12-27), copied unchanged. React Bits by David Haz, https://reactbits.dev
- * (https://github.com/DavidHDev/react-bits), MIT + Commons Clause licence.
+ * (https://github.com/DavidHDev/react-bits), MIT + Commons Clause licence (./LICENSE.md): used as part of
+ * this app, never redistributed on its own.
  *
  * The fragment shader is compiled with up to three #defines inserted after its first line, exactly as
  * the original does: PALETTE (star colours from uColors), REPEL (stars pushed away from a point), WARP

@@ -9,6 +9,7 @@ import {
   GALAXY_PIXEL_BUDGET,
   GALAXY_SLIDERS,
   applyGalaxy,
+  galaxyBlend,
   galaxyBoost,
   galaxyFrame,
   galaxyFragmentCpu,
@@ -126,7 +127,7 @@ test("defaults are the source component's prop defaults; bad values are clamped 
   assert.equal(bad.density, 0.1);
   assert.equal(bad.twinkle, 1);
   assert.equal(bad.color1, GALAXY_DEFAULTS.color1);
-  assert.equal(bad.blend, 'normal');
+  assert.equal(bad.blend, 'screen');
   assert.equal(bad.quality, 'medium');
   assert.equal(bad.hueShift, 140);
   for (const s of GALAXY_SLIDERS) {
@@ -326,6 +327,10 @@ test('applyGalaxy without WebGL2: the CPU stars drawn over the frame with the ch
     assert.equal(draw.blend, 'screen');
     assert.deepEqual(draw.args.slice(5), [0, 0, 360, 640], 'scaled up to the whole frame');
     assert.ok(galaxyStats.w * galaxyStats.h <= GALAXY_CPU_BUDGET);
+    // a solid background covers and light mode's ink darkens: both draw normally whatever the blend
+    assert.equal(galaxyBlend(galaxySettings({ galaxy: { blend: 'screen', backdrop: 'solid' } })), 'normal');
+    assert.equal(galaxyBlend(galaxySettings({ galaxy: { blend: 'add', light: true } })), 'normal');
+    assert.equal(galaxyBlend(galaxySettings({})), 'screen');
     // off: nothing
     const quiet = fakeCanvas(360, 640);
     assert.equal(applyGalaxy(quiet.ctx as never, 360, 640, 4, galaxySettings({}), () => {}), 'none');

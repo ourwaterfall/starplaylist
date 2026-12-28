@@ -463,7 +463,9 @@ function renderComposedFrame(opts: RenderFrameOptions) {
   // function of the media time, before the rain so the drops bend the stars too.
   const galaxy = galaxySettings(opts.style);
   const lineStarts = galaxy.enabled && galaxy.warp === 'lines' ? galaxyLineStarts(opts.lyrics, opts.timingOffsetMs) : null;
-  if (galaxy.enabled) applyGalaxy(opts.ctx, opts.width, opts.height, opts.currentTimeSec, galaxy, (ctx) => renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D }), lineStarts);
+  // the live player falling behind (fast sampling, never an export) renders the stars at the low budget
+  const galaxyLight = Boolean(opts.fastSample) && opts.renderQuality !== 'export';
+  if (galaxy.enabled) applyGalaxy(opts.ctx, opts.width, opts.height, opts.currentTimeSec, galaxy, (ctx) => renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D }), lineStarts, galaxyLight);
   // Raindrops (every style, off by default): v1 over the whole composed frame like rain on a
   // window in front of the video; v2 / v3 (and v1 with "keep lyrics sharp") rain over the frame
   // drawn without its lyrics and put the lyrics back on top. Their time base is the media time,
@@ -473,7 +475,7 @@ function renderComposedFrame(opts: RenderFrameOptions) {
     applyRain(opts.ctx, opts.width, opts.height, opts.currentTimeSec, rain, (ctx) => {
       renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D });
       // the rain's lyric-free frame keeps the galaxy that sits behind the lyrics
-      if (galaxy.enabled) drawGalaxyBehind(ctx, opts.width, opts.height, opts.currentTimeSec, galaxy, lineStarts);
+      if (galaxy.enabled) drawGalaxyBehind(ctx, opts.width, opts.height, opts.currentTimeSec, galaxy, lineStarts, galaxyLight);
     });
 }
 
