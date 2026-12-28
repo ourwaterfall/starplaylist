@@ -30,6 +30,8 @@ export type Op2EffectId =
   | 'fill'
   | 'strobe'
   | 'shadow'
+  | 'starBorder'
+  | 'electric'
   | 'deco'
   | 'symbol';
 
@@ -59,6 +61,10 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
       return { patch: { blackOn: true, blackWhere: 'both' } };
     case 'shadow':
       return { patch: s.textShadow.preset === 'none' ? { textShadow: applyTextShadowPreset({ ...s.textShadow, lyrics: true }, 'soft') } : {} };
+    case 'starBorder':
+      return { patch: { starBorder: { ...s.starBorder, on: true, targets: s.starBorder.targets.length ? s.starBorder.targets : ['text'] } } };
+    case 'electric':
+      return { patch: { electric: { ...s.electric, on: true, targets: s.electric.targets.length ? s.electric.targets : ['text'] } } };
     case 'deco':
       return { patch: { decoOn: true } };
     case 'symbol':

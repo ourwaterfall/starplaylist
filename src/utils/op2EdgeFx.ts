@@ -1,0 +1,394 @@
+/**
+ * ourplaylist v2 "Star border" and "Electric" effects: settings, defaults, sanitizers and the pure
+ * timing helpers both effects share (2026-12-27).
+ *
+ * Star border is a port of the React StarBorder component (a comet of light running round a border,
+ * with a trail, bloom, sparkle dust, themes and lap / brighten / reveal hover modes); Electric is a
+ * port of ElectricLogo (WebGL electric strands, arcs and ripples hugging a shape, from its distance
+ * field). Both trace the outline of the elements picked in "Apply to": the lyric text, the watermark,
+ * the bottom symbol and the corner symbols. The source components react to the mouse; here every
+ * interaction is a function of the song time (new line / every word step / every N seconds), so the
+ * preview and the export draw the same frames.
+ *
+ * Settings live in `style.ourplaylist2.starBorder` / `style.ourplaylist2.electric` (saved per style).
+ */
+
+export type EdgeFxTarget = 'text' | 'watermark' | 'symbol' | 'corners';
+export const EDGE_FX_TARGETS: readonly EdgeFxTarget[] = ['text', 'watermark', 'symbol', 'corners'];
+export const EDGE_FX_TARGET_LABELS: Record<EdgeFxTarget, string> = {
+  text: 'Text',
+  watermark: 'Watermark',
+  symbol: 'Bottom symbol',
+  corners: 'Corner symbols',
+};
+
+/** What makes the effect "react" (the source's hover / click): each new line, each word step, or a timer. */
+export type EdgeFxTrigger = 'line' | 'step' | 'interval';
+export type EdgeFxTheme = 'auto' | 'dark' | 'light';
+
+// ---- Star border ---------------------------------------------------------------------------------
+
+export type StarBorderOutline = 'shape' | 'box';
+export type StarBorderAnim = 'lap' | 'brighten' | 'reveal' | 'none';
+export type StarBorderColorMode = 'theme' | 'ink' | 'custom';
+
+export interface StarBorderSettings {
+  on: boolean;
+  /** Which elements get the border (multi-select). */
+  targets: EdgeFxTarget[];
+  /** Around each element's own shape (glyphs / symbol outline) or around its box. */
+  outline: StarBorderOutline;
+  /** Space between the element and the border, px at 360 px frame width. */
+  gap: number;
+  /** Box corner radius (source `radius`, 12), px at 360 px. */
+  radius: number;
+  /** Source `theme` (dark: light added on top; light: dark ink). Auto follows the screen's colours. */
+  theme: EdgeFxTheme;
+  /** Star colour: the theme's light (source default), the text colour, or an own colour. */
+  colorMode: StarBorderColorMode;
+  color: string;
+  /** Trail colour: the star's colour (source default) or an own one. */
+  trailOwn: boolean;
+  trailColor: string;
+  /** Seconds per lap (source `duration`, 4). */
+  duration: number;
+  /** Line thickness, px at 360 (source 1). */
+  thickness: number;
+  /** Trail length, share of a lap (source 0.3). */
+  trailLength: number;
+  /** Stars running round each outline (source 1, 1 - 6). */
+  stars: number;
+  /** Bloom (source `glow`, 0.6). */
+  glow: number;
+  /** Sparkle head (cross + core) and dust (source false). */
+  sparkle: boolean;
+  direction: 'clockwise' | 'counterclockwise';
+  /** Source `hover`: what happens on each trigger (lap = an extra fast lap). */
+  anim: StarBorderAnim;
+  /** When it triggers (source: pointer enter / focus). */
+  trigger: EdgeFxTrigger;
+  /** Interval trigger: seconds between triggers. */
+  every: number;
+  /** How long a trigger counts as "hovered" (brighten / reveal), seconds. */
+  engageSec: number;
+  /** Source `clickPulse`: two sparks shoot both ways round the border, with a ring flash. */
+  pulse: boolean;
+  /** The faint static border under the light (the button's border, source track colour). */
+  track: boolean;
+  /** Track opacity, % (source 10 % dark / 12 % light). */
+  trackOpacity: number;
+  /** Source reduced motion: the star stays still and glows both ways. */
+  still: boolean;
+}
+
+export const STAR_BORDER_DEFAULTS: StarBorderSettings = {
+  on: false,
+  targets: ['text'],
+  outline: 'shape',
+  gap: 6,
+  radius: 12,
+  theme: 'auto',
+  colorMode: 'theme',
+  color: '#ffffff',
+  trailOwn: false,
+  trailColor: '#ffffff',
+  duration: 4,
+  thickness: 1,
+  trailLength: 0.3,
+  stars: 1,
+  glow: 0.6,
+  sparkle: false,
+  direction: 'clockwise',
+  anim: 'lap',
+  trigger: 'line',
+  every: 4,
+  engageSec: 1,
+  pulse: true,
+  track: true,
+  trackOpacity: 10,
+  still: false,
+};
+
+export const STAR_BORDER_RANGES = {
+  gap: [0, 40],
+  radius: [0, 60],
+  duration: [0.3, 20],
+  thickness: [0.5, 8],
+  trailLength: [0, 1],
+  stars: [1, 6],
+  glow: [0, 1],
+  every: [0.5, 20],
+  engageSec: [0.2, 4],
+  trackOpacity: [0, 100],
+} as const;
+
+// ---- Electric ------------------------------------------------------------------------------------
+
+export type ElectricReact = 'change' | 'roam' | 'off';
+export type ElectricQuality = 'low' | 'medium' | 'high';
+
+export interface ElectricSettings {
+  on: boolean;
+  targets: EdgeFxTarget[];
+  /** Core colour: own (source '#ecc7ff') or the text colour. */
+  colorMode: 'custom' | 'ink';
+  color: string;
+  /** Glow colour (source '#ad6dff'). */
+  glowColor: string;
+  /** Source defaults: intensity 1, glow 1, thickness 1.5, strands 4, bend 0.6, crackle 1.5, arcs 1, flicker 0.6, fill 0, speed 2.5. */
+  intensity: number;
+  glow: number;
+  thickness: number;
+  strands: number;
+  bend: number;
+  crackle: number;
+  arcs: number;
+  flicker: number;
+  fill: number;
+  speed: number;
+  /** Size of the wander / bend (the source's unit is 1 % of the logo; here 1 % of the element), %. */
+  arcScale: number;
+  /** Source `interactive`: hot spot + ripple on each trigger, a hot spot roaming round the outline, or nothing. */
+  react: ElectricReact;
+  reactOn: EdgeFxTrigger;
+  every: number;
+  /** Ripple rings on each trigger (the source's click pulse). */
+  pulses: boolean;
+  /** Source cursorIntensity 0.75 / cursorRadius 100 (px at 360). */
+  cursorIntensity: number;
+  cursorRadius: number;
+  theme: EdgeFxTheme;
+  /** When the text changes (a new word), the old shape melts into the new one over this long (0 = snap). */
+  morphSec: number;
+  /** The strands grow in when an element appears, seconds (source 1.4). */
+  growSec: number;
+  /** Render resolution in the editor preview (the export always renders sharp). */
+  quality: ElectricQuality;
+}
+
+export const ELECTRIC_DEFAULTS: ElectricSettings = {
+  on: false,
+  targets: ['text'],
+  colorMode: 'custom',
+  color: '#ecc7ff',
+  glowColor: '#ad6dff',
+  intensity: 1,
+  glow: 1,
+  thickness: 1.5,
+  strands: 4,
+  bend: 0.6,
+  crackle: 1.5,
+  arcs: 1,
+  flicker: 0.6,
+  fill: 0,
+  speed: 2.5,
+  arcScale: 100,
+  react: 'change',
+  reactOn: 'line',
+  every: 4,
+  pulses: true,
+  cursorIntensity: 0.75,
+  cursorRadius: 100,
+  theme: 'auto',
+  morphSec: 0.3,
+  growSec: 1.4,
+  quality: 'medium',
+};
+
+export const ELECTRIC_RANGES = {
+  intensity: [0, 3],
+  glow: [0, 3],
+  thickness: [0.3, 6],
+  strands: [1, 6],
+  bend: [0, 3],
+  crackle: [0, 5],
+  arcs: [0, 4],
+  flicker: [0, 1],
+  fill: [0, 1],
+  speed: [0, 8],
+  arcScale: [25, 300],
+  every: [0.5, 20],
+  cursorIntensity: [0, 2],
+  cursorRadius: [10, 400],
+  morphSec: [0, 1.6],
+  growSec: [0, 4],
+} as const;
+
+// ---- sanitizers ----------------------------------------------------------------------------------
+
+const num = (v: unknown, r: readonly [number, number], d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(r[1], Math.max(r[0], v)) : d);
+const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+const pick = <T extends string>(v: unknown, list: readonly T[], d: T): T => (typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : d);
+const hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
+function targets(v: unknown, d: EdgeFxTarget[]): EdgeFxTarget[] {
+  if (!Array.isArray(v)) return [...d];
+  return EDGE_FX_TARGETS.filter((t) => v.includes(t));
+}
+const TRIGGERS: readonly EdgeFxTrigger[] = ['line', 'step', 'interval'];
+const THEMES: readonly EdgeFxTheme[] = ['auto', 'dark', 'light'];
+
+export function sanitizeStarBorder(raw: unknown): StarBorderSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const D = STAR_BORDER_DEFAULTS;
+  const R = STAR_BORDER_RANGES;
+  return {
+    on: bool(r.on, D.on),
+    targets: targets(r.targets, D.targets),
+    outline: pick(r.outline, ['shape', 'box'] as const, D.outline),
+    gap: num(r.gap, R.gap, D.gap),
+    radius: num(r.radius, R.radius, D.radius),
+    theme: pick(r.theme, THEMES, D.theme),
+    colorMode: pick(r.colorMode, ['theme', 'ink', 'custom'] as const, D.colorMode),
+    color: hex(r.color, D.color),
+    trailOwn: bool(r.trailOwn, D.trailOwn),
+    trailColor: hex(r.trailColor, D.trailColor),
+    duration: num(r.duration, R.duration, D.duration),
+    thickness: num(r.thickness, R.thickness, D.thickness),
+    trailLength: num(r.trailLength, R.trailLength, D.trailLength),
+    stars: Math.round(num(r.stars, R.stars, D.stars)),
+    glow: num(r.glow, R.glow, D.glow),
+    sparkle: bool(r.sparkle, D.sparkle),
+    direction: pick(r.direction, ['clockwise', 'counterclockwise'] as const, D.direction),
+    anim: pick(r.anim, ['lap', 'brighten', 'reveal', 'none'] as const, D.anim),
+    trigger: pick(r.trigger, TRIGGERS, D.trigger),
+    every: num(r.every, R.every, D.every),
+    engageSec: num(r.engageSec, R.engageSec, D.engageSec),
+    pulse: bool(r.pulse, D.pulse),
+    track: bool(r.track, D.track),
+    trackOpacity: num(r.trackOpacity, R.trackOpacity, D.trackOpacity),
+    still: bool(r.still, D.still),
+  };
+}
+
+export function sanitizeElectric(raw: unknown): ElectricSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const D = ELECTRIC_DEFAULTS;
+  const R = ELECTRIC_RANGES;
+  return {
+    on: bool(r.on, D.on),
+    targets: targets(r.targets, D.targets),
+    colorMode: pick(r.colorMode, ['custom', 'ink'] as const, D.colorMode),
+    color: hex(r.color, D.color),
+    glowColor: hex(r.glowColor, D.glowColor),
+    intensity: num(r.intensity, R.intensity, D.intensity),
+    glow: num(r.glow, R.glow, D.glow),
+    thickness: num(r.thickness, R.thickness, D.thickness),
+    strands: Math.round(num(r.strands, R.strands, D.strands)),
+    bend: num(r.bend, R.bend, D.bend),
+    crackle: num(r.crackle, R.crackle, D.crackle),
+    arcs: num(r.arcs, R.arcs, D.arcs),
+    flicker: num(r.flicker, R.flicker, D.flicker),
+    fill: num(r.fill, R.fill, D.fill),
+    speed: num(r.speed, R.speed, D.speed),
+    arcScale: num(r.arcScale, R.arcScale, D.arcScale),
+    react: pick(r.react, ['change', 'roam', 'off'] as const, D.react),
+    reactOn: pick(r.reactOn, TRIGGERS, D.reactOn),
+    every: num(r.every, R.every, D.every),
+    pulses: bool(r.pulses, D.pulses),
+    cursorIntensity: num(r.cursorIntensity, R.cursorIntensity, D.cursorIntensity),
+    cursorRadius: num(r.cursorRadius, R.cursorRadius, D.cursorRadius),
+    theme: pick(r.theme, THEMES, D.theme),
+    morphSec: num(r.morphSec, R.morphSec, D.morphSec),
+    growSec: num(r.growSec, R.growSec, D.growSec),
+    quality: pick(r.quality, ['low', 'medium', 'high'] as const, D.quality),
+  };
+}
+
+// ---- shared timing helpers (pure) ------------------------------------------------------------------
+
+/** Minimal view of the style's plan the triggers read. */
+export interface EdgeFxPlanLike {
+  lines: ReadonlyArray<{ start: number }>;
+  mirrors?: readonly number[];
+}
+
+/**
+ * Trigger times at or before `t` (sorted, at most `max`, newest last), looking back at most `window` s.
+ * line = each line / big screen start, step = each word / syllable reveal step, interval = every N s
+ * from 0.
+ */
+export function edgeFxTriggers(plan: EdgeFxPlanLike | null, mode: EdgeFxTrigger, every: number, t: number, window = 4, max = 8): number[] {
+  const lo = t - window;
+  const out: number[] = [];
+  if (mode === 'interval') {
+    const n = Math.max(0.5, every);
+    const k1 = Math.floor(t / n + 1e-9);
+    for (let k = Math.max(0, Math.ceil(lo / n)); k <= k1; k++) out.push(k * n);
+  } else if (plan) {
+    const list = mode === 'step' ? plan.mirrors ?? [] : plan.lines.map((l) => l.start);
+    // sorted lists: binary search for the last time <= t
+    let a = 0;
+    let b = list.length;
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (list[m] <= t) a = m + 1;
+      else b = m;
+    }
+    for (let i = a - 1; i >= 0 && list[i] >= lo; i--) out.push(list[i]);
+    out.reverse();
+  }
+  return out.length > max ? out.slice(out.length - max) : out;
+}
+
+/** Relative luminance of a #rrggbb / rgb() colour (0 dark .. 1 light); 0 when it can't be read. */
+export function edgeFxLuma(c: string): number {
+  const rgb = parseColor(c);
+  if (!rgb) return 0;
+  const lin = (v: number) => {
+    const x = v / 255;
+    return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+}
+
+/** #rgb / #rrggbb / rgb(a)() -> [r, g, b] 0-255, or null. */
+export function parseColor(c: string): [number, number, number] | null {
+  if (typeof c !== 'string') return null;
+  const s = c.trim();
+  if (s.startsWith('#')) {
+    let h = s.slice(1);
+    if (h.length === 3) h = h.replace(/./g, (x) => x + x);
+    const n = parseInt(h.slice(0, 6), 16);
+    return Number.isNaN(n) ? null : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const m = s.match(/[\d.]+/g);
+  if (m && m.length >= 3) return [Number(m[0]), Number(m[1]), Number(m[2])];
+  return null;
+}
+
+/** Light or dark look for a theme setting on a screen with background `bg`. */
+export function edgeFxIsLight(theme: EdgeFxTheme, bg: string): boolean {
+  if (theme === 'auto') return edgeFxLuma(bg) > 0.4;
+  return theme === 'light';
+}
+
+/** A small, stable hash -> [0, 1). */
+export function hash01(...v: number[]): number {
+  let h = 2166136261 >>> 0;
+  for (const x of v) {
+    const n = Math.floor(x * 1000) | 0;
+    h ^= n & 0xffff;
+    h = Math.imul(h, 16777619) >>> 0;
+    h ^= n >>> 16;
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  h ^= h >>> 13;
+  h = Math.imul(h, 0x5bd1e995) >>> 0;
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+/** A seeded generator (mulberry32) for the arcs / dust picks. */
+export function rng(seed: number): () => number {
+  let a = (Math.floor(seed * 4294967296) ^ 0x9e3779b9) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The frame's "CSS px": the source components are sized in CSS px; a 360 px wide frame is 1:1. */
+export const edgeFxPx = (W: number, H: number) => Math.max(0.25, Math.min(W, H) / 360);

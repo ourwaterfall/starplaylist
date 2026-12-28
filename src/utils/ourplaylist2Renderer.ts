@@ -102,6 +102,7 @@ import {
   op2SweepX,
 } from './op2TextFx';
 import { livePreviewFor } from './livePreview';
+import { drawOp2EdgeFx } from './op2EdgeFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 
 export interface Ourplaylist2FrameInput {
@@ -480,6 +481,32 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const flipTimes = op2SymbolFlipTimes(plan, s.mirrorOnSteps);
   if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink, flipTimes);
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid, flipTimes);
+  // 2026-12-27 Star border / Electric round the picked elements (op2EdgeFxRender.ts): each element is
+  // painted again, white, into a mask by the same code as above (no shadow / sweep / liquid / grunge)
+  if (s.starBorder.on || s.electric.on) {
+    const m: Ourplaylist2Settings = { ...s, textShadow: { ...s.textShadow, lyrics: false, watermark: false }, sweepOn: false, liq2On: false, grunge: 0, symbolOpacity: 100, symbolGlow: 0, decoOpacity: 100, decoGlow: 0 };
+    const shows = line !== null && op2Visible(line, t).text;
+    drawOp2EdgeFx({
+      ctx,
+      W,
+      H,
+      t,
+      plan,
+      sb: s.starBorder,
+      el: s.electric,
+      ink,
+      bg,
+      exporting: input.exporting,
+      stateless: Boolean(input.settingsPatch),
+      painters: {
+        text: shows ? (c) => drawLine(c, W, H, u, k, t, line, m, style, '#ffffff', '#ffffff') : undefined,
+        watermark: line && s.wmShow ? (c) => drawWatermarks(c, W, H, u, t, plan, line, m, style, '#ffffff', 'rgba(0,0,0,0)') : undefined,
+        symbol: s.symbol ? (c) => drawStar(c, W, H, u, t, m, '#ffffff', flipTimes) : undefined,
+        corners: s.decoOn ? (c) => drawCornerDecos(c, W, H, u, t, m, '#ffffff', decoIdx, 1, undefined, avoid, flipTimes) : undefined,
+        textBox: shows ? () => lineTextBox(ctx, W, H, u, line, s, style, t) : undefined,
+      },
+    });
+  }
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
   // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything

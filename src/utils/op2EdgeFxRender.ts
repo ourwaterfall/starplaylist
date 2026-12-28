@@ -1,0 +1,373 @@
+/**
+ * ourplaylist v2 edge effects, drawing (Star border + Electric).
+ *
+ * Each picked element (text, watermark, bottom symbol, corner symbols) is painted again, white, into a
+ * mask by the style's own drawing code (op2 renderer passes `painters`), shrunk to a small coverage
+ * grid (MASK_BUDGET px), split into pieces and traced (edgeShape.ts: distance field, glow, edges,
+ * outlines). A traced piece is cached by a hash of its mask, so a line of text that does not change is
+ * traced once; a turning symbol is small and cheap to trace every frame.
+ *  - Star border runs its comet round each piece's outline at `gap` (or round its box).
+ *  - Electric draws the source shader per piece on WebGL2 (electricGl.ts), or the Canvas 2D stand-in.
+ * The few things the source keeps from frame to frame (the strands growing in when an element
+ * appears, the old text shape melting into the new one) are kept per output size and reset when the
+ * time jumps (a seek), so an export rendered from the start draws the same frames every time.
+ */
+import { boxOutline, findPieces, maskHash, shapeOutlines, traceEdgePiece, EDGE_CELL, type EdgePiece, type EdgeShape, type Outline } from './edgeShape';
+import { edgeFxIsLight, edgeFxPx, edgeFxTriggers, parseColor, type EdgeFxPlanLike, type EdgeFxTarget, type ElectricSettings, type StarBorderSettings } from './op2EdgeFx';
+import { drawStarBorder, starColors, starState } from './starBorderFx';
+import { drawElectric2d, electricPieceState } from './electricFx';
+import { renderElectricGl, type ElectricPass } from './electricGl';
+import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
+
+type Ctx = CanvasRenderingContext2D;
+
+/** Coverage grid budget (px) the elements are traced at. */
+const MASK_BUDGET = 240_000;
+/** Electric render budget (canvas px): export, and the editor preview per quality. */
+const EXPORT_BUDGET = 4e6;
+const PREVIEW_BUDGET = { low: 0.35e6, medium: 0.9e6, high: 2.2e6 } as const;
+
+export interface EdgeFxPainters {
+  text?: (c: Ctx) => void;
+  watermark?: (c: Ctx) => void;
+  symbol?: (c: Ctx) => void;
+  corners?: (c: Ctx) => void;
+  /** The text's stable box (frame px) for the Star border's box outline. */
+  textBox?: () => { x0: number; y0: number; x1: number; y1: number } | null;
+}
+
+export interface EdgeFxInput {
+  ctx: Ctx;
+  W: number;
+  H: number;
+  t: number;
+  plan: EdgeFxPlanLike | null;
+  sb: StarBorderSettings;
+  el: ElectricSettings;
+  /** The screen's text and background colours now. */
+  ink: string;
+  bg: string;
+  painters: EdgeFxPainters;
+  exporting?: boolean;
+  /** Thumbnails: no frame-to-frame memory (no grow-in, no morph). */
+  stateless?: boolean;
+}
+
+interface Traced {
+  shape: EdgeShape;
+  /** Mask px -> frame px. */
+  inv: number;
+  piece: EdgePiece;
+}
+
+// ---- masks -----------------------------------------------------------------------------------------
+
+let small: { canvas: ScratchCanvas; ctx: ScratchCtx } | null = null;
+
+function smallCanvas(w: number, h: number): ScratchCtx | null {
+  if (!small) {
+    const c = newCanvas(w, h);
+    if (!c) return null;
+    const x = (c as HTMLCanvasElement).getContext('2d', { willReadFrequently: true } as CanvasRenderingContext2DSettings) as ScratchCtx | null;
+    if (!x) return null;
+    small = { canvas: c, ctx: x };
+  }
+  if (small.canvas.width !== w || small.canvas.height !== h) {
+    small.canvas.width = w;
+    small.canvas.height = h;
+  }
+  return small.ctx;
+}
+
+/** Paints one element white into a full-size mask, then reads it back as a small coverage grid. */
+function readMask(W: number, H: number, paint: (c: Ctx) => void): { alpha: Uint8Array; w: number; h: number; ms: number } | null {
+  const full = scratchCanvas(`op2-edge-mask-${W}x${H}`, W, H);
+  if (!full) return null;
+  const fc = full.ctx as Ctx;
+  fc.save();
+  fc.setTransform(1, 0, 0, 1, 0, 0);
+  fc.globalAlpha = 1;
+  fc.globalCompositeOperation = 'source-over';
+  fc.filter = 'none';
+  fc.clearRect(0, 0, W, H);
+  try {
+    paint(fc);
+  } finally {
+    fc.restore();
+  }
+  const ms = Math.min(1, Math.sqrt(MASK_BUDGET / (W * H)));
+  const w = Math.max(2, Math.round(W * ms));
+  const h = Math.max(2, Math.round(H * ms));
+  const sc = smallCanvas(w, h);
+  if (!sc) return null;
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.globalCompositeOperation = 'source-over';
+  sc.globalAlpha = 1;
+  sc.clearRect(0, 0, w, h);
+  sc.imageSmoothingEnabled = true;
+  sc.drawImage(full.canvas as CanvasImageSource, 0, 0, W, H, 0, 0, w, h);
+  const data = sc.getImageData(0, 0, w, h).data;
+  const alpha = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) alpha[i] = data[i * 4 + 3];
+  return { alpha, w, h, ms: w / W };
+}
+
+// ---- traced-shape cache ------------------------------------------------------------------------------
+
+const shapeCache = new Map<number, EdgeShape>();
+const SHAPE_CACHE_MAX = 64;
+
+function traceAll(mask: { alpha: Uint8Array; w: number; h: number; ms: number }, minPadMask: number): Traced[] {
+  const { alpha, w, h, ms } = mask;
+  const P = findPieces(alpha, w, h, EDGE_CELL, 3, 12);
+  const out: Traced[] = [];
+  for (const piece of P.pieces) {
+    const key = maskHash(alpha, w, piece.x0, piece.y0, piece.x1, piece.y1, Math.round(minPadMask * 4) * 7919 + piece.id);
+    let shape = shapeCache.get(key);
+    if (shape) {
+      shapeCache.delete(key);
+      shapeCache.set(key, shape);
+    } else {
+      shape = traceEdgePiece(alpha, w, h, P, piece, minPadMask) ?? undefined;
+      if (!shape) continue;
+      shapeCache.set(key, shape);
+      while (shapeCache.size > SHAPE_CACHE_MAX) shapeCache.delete(shapeCache.keys().next().value as number);
+    }
+    out.push({ shape, inv: 1 / ms, piece });
+  }
+  return out;
+}
+
+// ---- frame-to-frame memory (grow-in, morph) --------------------------------------------------------
+
+interface MemShape {
+  shape: EdgeShape;
+  box: [number, number, number, number];
+  inv: number;
+}
+interface TargetMemory {
+  present: boolean;
+  appearT: number;
+  shapes: MemShape[];
+  morph: { start: number; from: MemShape[] } | null;
+}
+interface StreamMemory {
+  lastT: number;
+  targets: Partial<Record<EdgeFxTarget, TargetMemory>>;
+}
+const streams = new Map<string, StreamMemory>();
+
+function memoryFor(key: string, t: number, stateless: boolean): StreamMemory | null {
+  if (stateless) return null;
+  let m = streams.get(key);
+  if (!m || t < m.lastT - 1e-6 || t - m.lastT > 1) {
+    // first frame / a seek: start fresh, with everything already "grown in"
+    m = { lastT: t, targets: {} };
+    streams.set(key, m);
+    if (streams.size > 6) streams.delete(streams.keys().next().value as string);
+  }
+  return m;
+}
+
+const boxOf = (tr: Traced): [number, number, number, number] => {
+  const s = tr.shape;
+  return [(s.ox + s.pad) * tr.inv, (s.oy + s.pad) * tr.inv, (s.ox + s.pad + s.logoWidth) * tr.inv, (s.oy + s.pad + s.logoHeight) * tr.inv];
+};
+const overlap = (a: [number, number, number, number], b: [number, number, number, number]) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+
+// ---- main ------------------------------------------------------------------------------------------
+
+const TARGET_SALT: Record<EdgeFxTarget, number> = { text: 1, watermark: 2, symbol: 3, corners: 4 };
+
+export function drawOp2EdgeFx(o: EdgeFxInput): void {
+  const { ctx, W, H, t, sb, el } = o;
+  const wanted = new Set<EdgeFxTarget>([...(sb.on ? sb.targets : []), ...(el.on ? el.targets : [])]);
+  if (!wanted.size || W < 4 || H < 4) return;
+  const px = edgeFxPx(W, H);
+  const mem = memoryFor(`${W}x${H}${o.exporting ? 'e' : ''}`, t, o.stateless === true);
+  const traced = new Map<EdgeFxTarget, Traced[]>();
+  for (const target of wanted) {
+    const paint = o.painters[target];
+    if (!paint) continue;
+    const mask = readMask(W, H, paint);
+    if (!mask) continue;
+    const gapMask = sb.on && sb.targets.includes(target) && sb.outline === 'shape' ? sb.gap * px * mask.ms : 0;
+    traced.set(target, traceAll(mask, gapMask + 1));
+  }
+  // memory: appearance (grow-in) and morph sources
+  const presence = new Map<EdgeFxTarget, number>();
+  const morphs = new Map<EdgeFxTarget, TargetMemory['morph']>();
+  for (const target of wanted) {
+    const list = traced.get(target) ?? [];
+    if (!mem) {
+      presence.set(target, 1);
+      continue;
+    }
+    let tm = mem.targets[target];
+    const present = list.length > 0;
+    if (!tm) {
+      tm = { present, appearT: -Infinity, shapes: [], morph: null };
+      mem.targets[target] = tm;
+    } else if (present && !tm.present) tm.appearT = t;
+    tm.present = present;
+    const now = list.map((x) => ({ shape: x.shape, box: boxOf(x), inv: x.inv }));
+    // text / watermark: a new shape melts from the old one (symbols turn every frame: never)
+    if ((target === 'text' || target === 'watermark') && el.on && el.morphSec > 0 && tm.shapes.length && now.length) {
+      const same = now.length === tm.shapes.length && now.every((n, i) => n.shape === tm!.shapes[i].shape);
+      if (!same) tm.morph = { start: t, from: tm.shapes };
+    }
+    if (tm.morph && t - tm.morph.start >= el.morphSec) tm.morph = null;
+    tm.shapes = now;
+    morphs.set(target, tm.morph);
+    const g = el.growSec > 0 ? Math.min(1, Math.max(0, (t - tm.appearT) / el.growSec)) : 1;
+    presence.set(target, g * g * (3 - 2 * g));
+  }
+  if (mem) mem.lastT = t;
+
+  if (el.on) drawElectric(o, traced, presence, morphs, px);
+  if (sb.on) drawStar(o, traced, px);
+}
+
+function drawStar(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, px: number): void {
+  const { ctx, sb, t } = o;
+  const light = edgeFxIsLight(sb.theme, o.bg);
+  const colors = starColors(sb, light, o.ink);
+  ctx.save();
+  ctx.setTransform(px, 0, 0, px, 0, 0);
+  for (const target of sb.targets) {
+    const list = traced.get(target);
+    if (!list || !list.length) continue;
+    const outlines: Outline[] = [];
+    const g = sb.gap;
+    if (sb.outline === 'box') {
+      const tb = target === 'text' ? o.painters.textBox?.() : null;
+      if (tb) outlines.push(boxOutline(tb.x0 / px - g, tb.y0 / px - g, (tb.x1 - tb.x0) / px + 2 * g, (tb.y1 - tb.y0) / px + 2 * g, sb.radius));
+      else
+        for (const tr of list) {
+          const b = boxOf(tr);
+          outlines.push(boxOutline(b[0] / px - g, b[1] / px - g, (b[2] - b[0]) / px + 2 * g, (b[3] - b[1]) / px + 2 * g, sb.radius));
+        }
+    } else {
+      for (const tr of list) {
+        const k = tr.inv / px;
+        const level = sb.gap / k;
+        outlines.push(...shapeOutlines(tr.shape, level, k, tr.shape.ox * k, tr.shape.oy * k));
+      }
+    }
+    if (!outlines.length) continue;
+    const triggers = edgeFxTriggers(o.plan, sb.trigger, sb.every, t, 4, 12);
+    const state = starState(sb, triggers, t);
+    drawStarBorder({ ctx, outlines, s: sb, state, colors, t, triggers, salt: TARGET_SALT[target] });
+  }
+  ctx.restore();
+}
+
+const unitRgb = (c: string, d: [number, number, number]): [number, number, number] => {
+  const v = parseColor(c);
+  return v ? [v[0] / 255, v[1] / 255, v[2] / 255] : d;
+};
+
+function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, presence: Map<EdgeFxTarget, number>, morphs: Map<EdgeFxTarget, TargetMemory['morph']>, px: number): void {
+  const { ctx, el, t, W, H } = o;
+  const light = edgeFxIsLight(el.theme, o.bg);
+  const coreHex = el.colorMode === 'ink' ? o.ink : el.color;
+  const passes: ElectricPass[] = [];
+  const fallback: Array<() => void> = [];
+  const triggers = edgeFxTriggers(o.plan, el.reactOn, el.every, t, 2.5, 6);
+  for (const target of el.targets) {
+    const list = traced.get(target);
+    if (!list || !list.length) continue;
+    const pres = presence.get(target) ?? 1;
+    if (pres <= 0) continue;
+    const morph = morphs.get(target) ?? null;
+    list.forEach((tr, i) => {
+      const k = tr.inv / px; // CSS px per field px
+      const shape = tr.shape;
+      const ox = shape.ox * k;
+      const oy = shape.oy * k;
+      const unit = ((shape.size * k) / 100) * (el.arcScale / 100);
+      const salt = TARGET_SALT[target] * 97 + i;
+      const st = electricPieceState(el, shape, t, triggers, salt, pres, k);
+      // morph source: the old piece overlapping this one most
+      let from: MemShape | null = null;
+      let mk = 1;
+      if (morph && el.morphSec > 0) {
+        const b = boxOf(tr);
+        let best = 0;
+        for (const f of morph.from) {
+          const ov = overlap(b, f.box);
+          if (ov > best) {
+            best = ov;
+            from = f;
+          }
+        }
+        mk = Math.min(1, (t - morph.start) / el.morphSec);
+      }
+      const reach = (unit * el.bend * 16 + el.crackle * 3) * 2.8 + el.thickness * 20 + 8 + 150 * unit * 0.2;
+      const gx0 = (shape.ox + shape.glowOffset) * k;
+      const gy0 = (shape.oy + shape.glowOffset) * k;
+      const region = {
+        x0: Math.min(ox, gx0) - reach,
+        y0: Math.min(oy, gy0) - reach,
+        x1: Math.max(ox + shape.width * k, gx0 + shape.glowWidth * EDGE_CELL * k) + reach,
+        y1: Math.max(oy + shape.height * k, gy0 + shape.glowHeight * EDGE_CELL * k) + reach,
+      };
+      const pulses: number[] = [];
+      for (const p of st.pulses) pulses.push(p.x * k + ox, p.y * k + oy, p.age, 1);
+      const arcEnds: number[] = [];
+      const arcShape: number[] = [];
+      const tau = t * el.speed;
+      for (const a of st.arcs) {
+        arcEnds.push(ox + a.ax * k, oy + a.ay * k, ox + a.bx * k, oy + a.by * k);
+        arcShape.push(a.bow * k, Math.sin(Math.PI * Math.min(1, Math.max(0, (tau - a.born) / a.life))) * pres, a.seed, 0);
+      }
+      const fk = from ? from.inv / px : 1;
+      passes.push({
+        to: shape,
+        map: [ox, oy, k],
+        from: from && mk < 1 ? from.shape : null,
+        fromMap: from ? [from.shape.ox * fk, from.shape.oy * fk, fk] : undefined,
+        morph: mk,
+        unit,
+        time: tau,
+        presence: pres,
+        hover: [st.hover.x * k + ox, st.hover.y * k + oy, st.hover.power * Math.max(0, el.cursorIntensity)],
+        hoverRadius: Math.max(1, el.cursorRadius),
+        pulses,
+        pulseBoost: st.boost,
+        flash: st.flash,
+        arcEnds,
+        arcShape,
+        region,
+      });
+      fallback.push(() => drawElectric2d({ ctx, shape, k, dx: ox, dy: oy, s: el, st, t, unit, presence: pres, light, color: coreHex, glowColor: el.glowColor }));
+    });
+  }
+  if (!passes.length) return;
+  const budget = o.exporting ? EXPORT_BUDGET : PREVIEW_BUDGET[el.quality];
+  const q = Math.min(1, Math.sqrt(budget / (W * H)));
+  const ok = renderElectricGl(ctx, {
+    W,
+    H,
+    px,
+    q,
+    color: unitRgb(coreHex, [0.93, 0.78, 1]),
+    glowColor: unitRgb(el.glowColor, [0.68, 0.43, 1]),
+    intensity: el.intensity,
+    glow: el.glow,
+    thickness: el.thickness,
+    strands: el.strands,
+    bend: el.bend,
+    crackle: el.crackle,
+    flicker: el.flicker,
+    fill: el.fill,
+    ink: light ? 1 : 0,
+    passes,
+  });
+  if (!ok) {
+    ctx.save();
+    ctx.setTransform(px, 0, 0, px, 0, 0);
+    for (const f of fallback) f();
+    ctx.restore();
+  }
+}
