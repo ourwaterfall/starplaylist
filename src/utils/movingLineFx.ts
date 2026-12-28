@@ -643,6 +643,9 @@ export interface MlRibbon {
   n: number;
 }
 
+/** Ribbon width per material (x the line thickness). */
+export const ML_BODY: Record<MovingLineMaterial, number> = { plain: 1, glow: 1, forcefield: 2.4, fluid: 2 };
+
 /** Samples of the visible part of the ribbon (tapered comet tail, round head), at most `maxN`. */
 export function mlRibbon(st: MlState, s: MovingLineSettings, W: number, H: number, t: number, maxN: number): MlRibbon | null {
   const sh = st.shape;
@@ -650,7 +653,8 @@ export function mlRibbon(st: MlState, s: MovingLineSettings, W: number, H: numbe
   const s1 = Math.min(sh.L, st.head);
   if (s1 - s0 < 0.5) return null;
   const px = edgeFxPx(W, H);
-  const half = Math.max(0.35, s.thickness * px * 0.5) * st.widthK;
+  // the forcefield and fluid ribbons need body to read (rims / shading across them): drawn wider than the line thickness
+  const half = Math.max(0.35, s.thickness * px * 0.5) * st.widthK * ML_BODY[s.material];
   const n = Math.max(2, Math.min(maxN, Math.ceil((s1 - s0) / sh.step) + 1));
   const R: MlRibbon = { x: new Float32Array(n), y: new Float32Array(n), nx: new Float32Array(n), ny: new Float32Array(n), hw: new Float32Array(n), s: new Float32Array(n), v: new Float32Array(n), n };
   const fluid = s.material === 'fluid';

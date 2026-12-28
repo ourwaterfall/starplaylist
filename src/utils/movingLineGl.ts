@@ -78,7 +78,7 @@ void main() {
     float n2 = noise(vec2(s * 0.031 + uTime * 1.3, uSeed * 3.1 + uTime * 0.4));
     float bands = 0.5 + 0.5 * sin(s * 0.42 - uTime * 9.0 + n * 5.0);
     float rim = smoothstep(0.45, 0.95, r) * core;
-    float inner = core * (0.14 + 0.42 * n * bands + 0.2 * n2);
+    float inner = core * (0.22 + 0.5 * n * bands + 0.2 * n2);
     float halo = g * 0.65 * min(1.5, uGlow) * (0.6 + 0.4 * n2);
     a = max(max(rim, inner), halo);
     col = mix(uCol, white, (rim * 0.4 + inner * 0.25) * uWhite);
