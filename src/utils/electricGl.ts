@@ -1,5 +1,7 @@
 /**
- * Electric on WebGL2: the ElectricLogo fragment shader, unchanged apart from its array sizes, drawn
+ * Electric on WebGL2: the ElectricLogo fragment shader, unchanged apart from its array sizes and the
+ * Distance setting (2026-12-27: uHug scales the strands' wander, uLevel moves them out from the
+ * outline; uHug 1 + uLevel 0 is the source exactly), drawn
  * without ogl on one shared offscreen WebGL2 canvas and composited onto the 2D frame.
  *
  * One pass per traced piece (its distance field + glow grid as R16F / RG16F textures, cached per
@@ -23,7 +25,7 @@ void main() {
 }
 `;
 
-/** The source fragment shader (ElectricLogo), verbatim. */
+/** The source fragment shader (ElectricLogo), verbatim apart from uHug / uLevel (Distance). */
 export const ELECTRIC_FS = `#version 300 es
 precision highp float;
 precision highp int;
@@ -57,6 +59,8 @@ uniform float uCrackle;
 uniform float uFlicker;
 uniform float uFill;
 uniform float uInk;
+uniform float uHug;
+uniform float uLevel;
 uniform vec4 uArcEnds[${ELECTRIC_ARCS}];
 uniform vec4 uArcShape[${ELECTRIC_ARCS}];
 
@@ -158,9 +162,9 @@ vec2 wander(vec2 p, float t, uint seed, float reachScale, out mat2 jac, out vec2
   vec2 b = drift(q * 0.085 + a * 0.4 + vec2(t * 0.83, -t * 0.61) + 17.0, seed + 1u, jb);
   vec2 c = drift(p / 9.0 + b * 0.6 + vec2(t * 1.9, t * 1.3) + 5.0, seed + 2u, jc);
   vec2 d = drift(p / 4.1 + vec2(-t * 2.7, t * 2.2) + 11.0, seed + 3u, jd);
-  float bendAmp = uBend * 8.0 * reachScale;
-  float rippleAmp = uBend * 3.2 * reachScale;
-  float crinkleAmp = uCrackle * 1.5 * reachScale;
+  float bendAmp = uBend * 8.0 * reachScale * uHug;
+  float rippleAmp = uBend * 3.2 * reachScale * uHug;
+  float crinkleAmp = uCrackle * 1.5 * reachScale * uHug;
   jac = ja * (0.028 * bendAmp) + jb * (0.085 * rippleAmp) + jc * (crinkleAmp / 9.0) + jd * (crinkleAmp * 0.35 / 4.1);
   sway = (a * bendAmp + b * rippleAmp) * uUnit;
   return sway + (c + d * 0.35) * crinkleAmp;
@@ -191,7 +195,7 @@ void addArc(vec2 p, vec4 ends, vec4 info, float t, inout vec3 light, inout float
     float jag = 0.0;
     float jagSlope = 0.0;
     float wave = max(len * 0.3, 14.0);
-    float weight = uCrackle * (1.5 + len * 0.05) * (c == 0 ? 1.0 : 1.5);
+    float weight = uCrackle * (1.5 + len * 0.05) * (c == 0 ? 1.0 : 1.5) * max(uHug, 0.3);
     for (int o = 0; o < 3; o++) {
       mat2 jac;
       float n = drift(vec2(s / wave + info.z * 3.0, t * (1.4 + float(o) * 1.1)), seed + uint(o), jac).x;
@@ -232,7 +236,7 @@ void main() {
   float breath = 1.0 + uFlicker * 0.6 * wobble(vec2(t * 2.1, 7.0), 3u);
   float grow = uPresence;
 
-  float edge = abs(base);
+  float edge = abs(base - uLevel);
   vec2 halo = aura(pr, k);
   float ink = uInk;
   float bloom = (halo.x * 0.16 + halo.y * 0.08) * (1.0 - ink * 0.65) * uGlow * (1.0 + heat * 1.2);
@@ -241,7 +245,7 @@ void main() {
   energy += bloom * grow * grow;
 
   float reachScale = mix(0.15, 1.0, grow) * (1.0 + heat * 0.9);
-  float reach = (uUnit * uBend * 16.0 + uCrackle * 3.0) * (1.0 + heatCap * 0.9) + uThickness * 20.0 + 8.0;
+  float reach = (uUnit * uBend * 16.0 + uCrackle * 3.0) * uHug * (1.0 + heatCap * 0.9) + uThickness * 20.0 + 8.0;
   if (edge < reach && grow > 0.0) {
     float fade = smoothstep(reach, reach * 0.55, edge);
     vec2 q = pr / uUnit;
@@ -257,10 +261,10 @@ void main() {
       vec2 sway;
       float lead = i == 0 ? 1.0 : 0.0;
       vec2 warped = pr + wander(pr, t * (1.0 + fi * 0.19), seed, reachScale * mix(0.6 + fi * 0.2, 0.7, lead), jac, sway);
-      float dw = shape(warped, k);
-      vec2 slope = vec2(shape(warped + vec2(1.0, 0.0), k), shape(warped + vec2(0.0, 1.0), k)) - dw;
+      float dw = shape(warped, k) - uLevel;
+      vec2 slope = vec2(shape(warped + vec2(1.0, 0.0), k), shape(warped + vec2(0.0, 1.0), k)) - uLevel - dw;
       float d = dw / max(length(slope + jac * slope), 0.3);
-      float spread = shape(pr + sway, k);
+      float spread = shape(pr + sway, k) - uLevel;
       float swell = 0.5 + 0.5 * wobble(q * 0.06 + vec2(t * 0.9, fi * 5.1 - t * 0.6), seed + 8u);
       float w = uThickness * mix(0.5, 1.0, lead) * (0.5 + swell);
       float vis = mix(0.3 + 0.45 * smoothstep(-0.25, 0.2, wobble(q * 0.035 + vec2(t * 0.21, fi * 3.7), seed + 5u)), 1.0, lead);
@@ -296,7 +300,7 @@ void main() {
 const UNIFORMS = [
   'tFieldFrom', 'tGlowFrom', 'tFieldTo', 'tGlowTo', 'uMapFrom', 'uSizeFrom', 'uMapTo', 'uSizeTo', 'uMorph', 'uResolution', 'uUnit', 'uTime',
   'uPresence', 'uHover', 'uHoverRadius', 'uPulses', 'uPulseBoost', 'uFlash', 'uColor', 'uGlowColor', 'uIntensity', 'uGlow', 'uThickness',
-  'uStrands', 'uBend', 'uCrackle', 'uFlicker', 'uFill', 'uInk', 'uArcEnds', 'uArcShape',
+  'uStrands', 'uBend', 'uCrackle', 'uFlicker', 'uFill', 'uInk', 'uArcEnds', 'uArcShape', 'uHug', 'uLevel',
 ] as const;
 type U = Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
 
@@ -432,6 +436,9 @@ export interface ElectricPass {
   /** Strand thickness / crackle for this piece (px). */
   thickness: number;
   crackle: number;
+  /** Distance (electricHug): wander scale (1 = source) and the strands' offset from the outline, CSS px. */
+  hug?: number;
+  level?: number;
   time: number;
   presence: number;
   hover: [number, number, number];
@@ -548,6 +555,8 @@ export function renderElectricGl(dst: Dst, f: ElectricFrame): boolean {
       gl.uniform1f(u.uUnit, p.unit);
       gl.uniform1f(u.uThickness, p.thickness);
       gl.uniform1f(u.uCrackle, p.crackle);
+      gl.uniform1f(u.uHug, p.hug ?? 1);
+      gl.uniform1f(u.uLevel, p.level ?? 0);
       gl.uniform1f(u.uTime, p.time);
       gl.uniform1f(u.uPresence, p.presence);
       gl.uniform3f(u.uHover, p.hover[0], p.hover[1], p.hover[2]);

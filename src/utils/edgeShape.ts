@@ -236,7 +236,10 @@ export function traceEdgePiece(alpha: ArrayLike<number>, w: number, h: number, P
   const logoHeight = bottom - top + 1;
   const size = edgeSize(logoWidth, logoHeight);
   const glowPad = Math.ceil((size * 0.7) / EDGE_CELL);
-  const pad = Math.min(Math.max(Math.ceil(size * 0.25) + 2, Math.ceil(minPad) + 3), (glowPad - 1) * EDGE_CELL + Math.ceil(minPad) + 3);
+  // the field runs a little past the shape (the source: a quarter of its size): beyond it fieldAt /
+  // sampleField extend it by the distance to its border, which is plenty for strands that now stay
+  // close (Distance), and keeps the finer trace (2026-12-27) cheap
+  const pad = Math.min(Math.max(Math.ceil(size * 0.1) + 2, Math.ceil(minPad) + 3), (glowPad - 1) * EDGE_CELL + Math.ceil(minPad) + 3);
   const gpad = Math.max(glowPad, Math.ceil(pad / EDGE_CELL) + 1);
   const width = logoWidth + pad * 2;
   const height = logoHeight + pad * 2;
@@ -263,6 +266,7 @@ export function traceEdgePiece(alpha: ArrayLike<number>, w: number, h: number, P
   transformGrid(inner, width, height);
   const field = new Float32Array(width * height);
   for (let i = 0; i < width * height; i++) field[i] = Math.sqrt(outer[i]) - Math.sqrt(inner[i]);
+  smoothField(field, width, height);
 
   // the outline only (Star border): no edge points / glow grid
   const points: number[] = [];
@@ -327,6 +331,79 @@ export function traceEdgePiece(alpha: ArrayLike<number>, w: number, h: number, P
     cy: pad + logoHeight / 2,
     outlines: new Map(),
   };
+}
+
+/**
+ * One light [1 2 1] / 4 blur of a distance field, each way (2026-12-27, "smooth"): takes the
+ * last staircase out of the traced edge so outlines and strands follow the glyph curves. A straight
+ * edge's zero level does not move; a sharp corner rounds by well under a pixel.
+ */
+export function smoothField(field: Float32Array, w: number, h: number): void {
+  if (w < 3 || h < 3) return;
+  const tmp = new Float32Array(field.length);
+  for (let y = 0; y < h; y++) {
+    const r = y * w;
+    tmp[r] = field[r];
+    tmp[r + w - 1] = field[r + w - 1];
+    for (let x = 1; x < w - 1; x++) tmp[r + x] = (field[r + x - 1] + 2 * field[r + x] + field[r + x + 1]) * 0.25;
+  }
+  for (let x = 0; x < w; x++) {
+    field[x] = tmp[x];
+    field[(h - 1) * w + x] = tmp[(h - 1) * w + x];
+    for (let y = 1; y < h - 1; y++) field[y * w + x] = (tmp[(y - 1) * w + x] + 2 * tmp[y * w + x] + tmp[(y + 1) * w + x]) * 0.25;
+  }
+}
+
+/**
+ * Smooths a closed polyline (x / y pairs) with `passes` rounds of Taubin smoothing (shrink, then
+ * grow back), so a marching-squares outline loses its pixel steps without pulling in from the shape.
+ */
+export function smoothLoop(pts: number[], passes = 2, spacing = 2): number[] {
+  if (pts.length / 2 < 5) return pts;
+  let a = resampleLoop(pts, spacing);
+  const n = a.length / 2;
+  let b = new Array<number>(pts.length);
+  for (let pass = 0; pass < passes * 2; pass++) {
+    const f = pass % 2 === 0 ? 0.5 : -0.53;
+    for (let i = 0; i < n; i++) {
+      const p = ((i + n - 1) % n) * 2;
+      const q = ((i + 1) % n) * 2;
+      b[i * 2] = a[i * 2] + f * ((a[p] + a[q]) / 2 - a[i * 2]);
+      b[i * 2 + 1] = a[i * 2 + 1] + f * ((a[p + 1] + a[q + 1]) / 2 - a[i * 2 + 1]);
+    }
+    [a, b] = [b, a];
+  }
+  return a;
+}
+
+/** A closed polyline resampled at an even `spacing` (at least 24 points): marching-squares points sit on grid lines, unevenly. */
+export function resampleLoop(pts: number[], spacing: number): number[] {
+  const n = pts.length / 2;
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    total += Math.hypot(pts[j * 2] - pts[i * 2], pts[j * 2 + 1] - pts[i * 2 + 1]);
+  }
+  const m = Math.max(24, Math.round(total / Math.max(0.25, spacing)));
+  if (!(total > 0) || m >= n) return pts.slice();
+  const out: number[] = [];
+  const step = total / m;
+  let seg = 0;
+  let segStart = 0;
+  let segLen = Math.hypot(pts[2] - pts[0], pts[3] - pts[1]);
+  for (let k = 0; k < m; k++) {
+    const d = k * step;
+    while (segStart + segLen < d && seg < n - 1) {
+      segStart += segLen;
+      seg++;
+      const j = (seg + 1) % n;
+      segLen = Math.hypot(pts[j * 2] - pts[seg * 2], pts[j * 2 + 1] - pts[seg * 2 + 1]);
+    }
+    const j = (seg + 1) % n;
+    const u = segLen > 0 ? Math.min(1, Math.max(0, (d - segStart) / segLen)) : 0;
+    out.push(pts[seg * 2] + (pts[j * 2] - pts[seg * 2]) * u, pts[seg * 2 + 1] + (pts[j * 2 + 1] - pts[seg * 2 + 1]) * u);
+  }
+  return out;
 }
 
 /** Bilinear field sample with the source's off-grid extension (sampleField). */
@@ -633,7 +710,7 @@ export function shapeOutlines(shape: EdgeShape, level: number, k: number, dx: nu
   if (!list) {
     list = [];
     for (const loop of fieldContours(shape, key, Math.max(6, shape.size * 0.15)).slice(0, 8)) {
-      const o = polylineOutline(loop);
+      const o = polylineOutline(smoothLoop(loop));
       if (o) list.push(o);
     }
     shape.outlines.set(key, list);

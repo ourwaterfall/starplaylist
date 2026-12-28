@@ -97,6 +97,16 @@ function ColorModePick(p: { label: string; value: EdgeFxColors; onChange: (v: Ed
   );
 }
 
+/** Distance from the outline: 0 = hugging the glyph / symbol edge (the default is 0.5, as close as it looks clean). */
+export function DistanceSlider(p: { label: string; value: number; max: number; onChange: (v: number) => void }) {
+  return (
+    <>
+      <PSlider label={p.label} value={p.value} min={0} max={p.max} step={0.5} digits={1} unit=" px" onChange={p.onChange} />
+      <p className={panelHint}>Distance from the outline: 0 hugs the letters / symbols, higher spreads it out. px at 360 px frame width (×3 on a 1080 px export).</p>
+    </>
+  );
+}
+
 export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v: StarBorderSettings) => void }) {
   const v = p.value;
   const set = (patch: Partial<StarBorderSettings>) => p.onChange({ ...v, ...patch });
@@ -113,6 +123,7 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
         ]}
         onChange={(outline) => set({ outline })}
       />
+      <DistanceSlider label="Star border distance" value={v.distance} max={SR.distance[1]} onChange={(distance) => set({ distance })} />
       <div className="grid grid-cols-2 gap-3">
         <PSlider label="Lap time" value={v.duration} min={SR.duration[0]} max={SR.duration[1]} step={0.1} digits={1} unit=" s" onChange={(duration) => set({ duration })} />
         <PSlider label="Trail length" value={Math.round(v.trailLength * 100)} min={0} max={100} unit="%" onChange={(x) => set({ trailLength: x / 100 })} />
@@ -125,7 +136,6 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
       <Advanced testId="op2-sb-advanced">
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Star line width" value={v.thickness} min={SR.thickness[0]} max={SR.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
-          <PSlider label="Gap" value={v.gap} min={SR.gap[0]} max={SR.gap[1]} unit=" px" onChange={(gap) => set({ gap })} />
           {v.outline === 'box' && <PSlider label="Corner radius" value={v.radius} min={SR.radius[0]} max={SR.radius[1]} unit=" px" onChange={(radius) => set({ radius })} />}
         </div>
         <PSeg<'clockwise' | 'counterclockwise'>
@@ -178,6 +188,7 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
   return (
     <>
       <EdgeTargetPicker label="Electric on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-el-targets" />
+      <DistanceSlider label="Electric distance" value={v.distance} max={ER.distance[1]} onChange={(distance) => set({ distance })} />
       <div className="grid grid-cols-2 gap-3">
         <PSlider label="Electric intensity" value={v.intensity} min={ER.intensity[0]} max={ER.intensity[1]} step={0.05} digits={2} onChange={(intensity) => set({ intensity })} />
         <PSlider label="Electric glow" value={v.glow} min={ER.glow[0]} max={ER.glow[1]} step={0.05} digits={2} onChange={(glow) => set({ glow })} />
