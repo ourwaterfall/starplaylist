@@ -585,6 +585,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       fps: opts.fps,
       // a Style-panel "Preview" (5 s, not saved) shows only in the live player, never in an export
       livePreview: Boolean(opts.livePreview) && opts.renderQuality !== 'export',
+      // the live player is falling behind: the GPU edge effects render at their low budget
+      fastSample: Boolean(opts.fastSample) && opts.renderQuality !== 'export',
     };
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
@@ -952,6 +954,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       durationSec,
       exporting: opts.renderQuality === 'export',
       livePreview: Boolean(opts.livePreview) && opts.renderQuality !== 'export',
+      // the live player is falling behind: the GPU edge effects render at their low budget
+      fastSample: Boolean(opts.fastSample) && opts.renderQuality !== 'export',
     };
     drawWithDeepGlow((target) => {
       const layer = shouldWarp ? getSceneCanvas(width, height) : null;

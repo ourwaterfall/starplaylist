@@ -437,6 +437,17 @@ export function maskHash(alpha: ArrayLike<number>, w: number, x0: number, y0: nu
 
 // ---- outlines ---------------------------------------------------------------------------------------
 
+/**
+ * Where an outline starts (its arc length 0): 'top' = the point straight up from its centre (follows
+ * a turning symbol round), 'corner' = its furthest point up-left (stays on the same spot of a letter).
+ */
+export type OutlineStart = 'top' | 'corner';
+/** Or start at the point nearest the direction `angle` (screen radians) from (x, y), field px: a turning symbol's own "up". */
+export type OutlineStartRule = OutlineStart | { x: number; y: number; angle: number };
+
+/** The most outlines one traced piece gives (a long lyric line has one per letter; was 8, which left letters bare). */
+export const MAX_PIECE_OUTLINES = 64;
+
 /** A closed path walked by arc length (StarBorder's pointAt), clockwise on screen. */
 export interface Outline {
   total: number;
@@ -555,7 +566,7 @@ export function boxOutline(x: number, y: number, width: number, height: number, 
  * clockwise on screen, starting at the top (so the star's start point stays put as a symbol turns),
  * at least `minLen` long. Points are in field px.
  */
-export function fieldContours(shape: Pick<EdgeShape, 'field' | 'width' | 'height'>, level: number, minLen = 6): number[][] {
+export function fieldContours(shape: Pick<EdgeShape, 'field' | 'width' | 'height'>, level: number, minLen = 6, start: OutlineStart = 'top'): number[][] {
   const { field, width: W, height: H } = shape;
   // vertex (x, y) = cell centre (x + 0.5, y + 0.5); inside = field < level
   const ex = (x: number, y: number) => 2 * (y * W + x); // edge (x, y)-(x + 1, y)
@@ -679,6 +690,22 @@ export function fieldContours(shape: Pick<EdgeShape, 'field' | 'width' | 'height
       for (let i = pts.length - 2; i >= 0; i -= 2) r.push(pts[i], pts[i + 1]);
       pts = r;
     }
+    if (start === 'corner') {
+      // the outline's furthest point up and a little left (2026-12-27): it stays on the same spot of a
+      // letter however the line around it is laid out, so a star counted from it never jumps (the
+      // "straight up from the centre" point flips between the tops of a W, a Y or an M as the text moves)
+      let best = 0;
+      let bestV = Infinity;
+      for (let i = 0; i < pts.length; i += 2) {
+        const v = pts[i + 1] + pts[i] * 0.35;
+        if (v < bestV - 1e-9) {
+          bestV = v;
+          best = i;
+        }
+      }
+      out.push(best ? [...pts.slice(best), ...pts.slice(0, best)] : pts);
+      continue;
+    }
     // start at the top (the point nearest straight up from the centre)
     let cx = 0;
     let cy = 0;
@@ -704,19 +731,61 @@ export function fieldContours(shape: Pick<EdgeShape, 'field' | 'width' | 'height
 }
 
 /** Outlines of a traced piece at `level` field px from it, mapped by (x, y) -> (x * k + dx, y * k + dy), cached per level. */
-export function shapeOutlines(shape: EdgeShape, level: number, k: number, dx: number, dy: number): Outline[] {
-  const key = Math.round(level * 4) / 4;
+export function shapeOutlines(shape: EdgeShape, level: number, k: number, dx: number, dy: number, rule: OutlineStartRule = 'top'): Outline[] {
+  if (typeof rule === 'object') {
+    // the cached outlines (from the top), each started again at the point nearest the direction
+    const base = shapeLoops(shape, level, 'top');
+    const out: Outline[] = [];
+    for (const pts of base) {
+      let best = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < pts.length; i += 2) {
+        const a = Math.atan2(pts[i + 1] - rule.y, pts[i] - rule.x);
+        const d = Math.abs(wrap(a - rule.angle + Math.PI, Math.PI * 2) - Math.PI);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      const o = polylineOutline(best ? [...pts.slice(best), ...pts.slice(0, best)] : pts);
+      if (o) out.push(k === 1 && dx === 0 && dy === 0 ? o : mapOutline(o, k, dx, dy));
+    }
+    return out;
+  }
+  const start = rule;
+  const lv = Math.round(level * 4) / 4;
+  // the cache key: the level, and the start rule in the sign of a tiny offset
+  const key = start === 'corner' ? -1 - lv : lv;
   let list = shape.outlines.get(key);
   if (!list) {
     list = [];
-    for (const loop of fieldContours(shape, key, Math.max(6, shape.size * 0.15)).slice(0, 8)) {
-      const o = polylineOutline(smoothLoop(loop));
+    // small loops (an i's dot, a full stop) are kept too: only specks under 6 field px are dropped (was 15 % of the piece, which dropped dots)
+    for (const pts of shapeLoops(shape, lv, start)) {
+      const o = polylineOutline(pts);
       if (o) list.push(o);
     }
     shape.outlines.set(key, list);
   }
   if (k === 1 && dx === 0 && dy === 0) return list;
   return list.map((o) => mapOutline(o, k, dx, dy));
+}
+
+/** The smoothed outline polylines of a piece at a level (cached on the shape). */
+const loopCache = new WeakMap<EdgeShape, Map<number, number[][]>>();
+function shapeLoops(shape: EdgeShape, level: number, start: OutlineStart): number[][] {
+  const lv = Math.round(level * 4) / 4;
+  const key = start === 'corner' ? -1 - lv : lv;
+  let m = loopCache.get(shape);
+  if (!m) loopCache.set(shape, (m = new Map()));
+  let loops = m.get(key);
+  if (!loops) {
+    // small loops (an i's dot, a full stop) are kept too: only specks under ~6 field px are dropped (was 15 % of the piece, which dropped dots)
+    loops = fieldContours(shape, lv, Math.max(6, Math.min(shape.size * 0.15, 6 + shape.size * 0.02)), start)
+      .slice(0, MAX_PIECE_OUTLINES)
+      .map((l) => smoothLoop(l));
+    m.set(key, loops);
+  }
+  return loops;
 }
 
 function mapOutline(o: Outline, k: number, dx: number, dy: number): Outline {

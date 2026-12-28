@@ -1,5 +1,6 @@
 /**
- * ourplaylist v2 Star border / Electric settings (the gear of each effect row): the elements it goes
+ * ourplaylist v2 edge effect settings (Star border, Electric, Fire, and the React Bits Electric border,
+ * Fluid glass, Lightning and Metallic paint) (the gear of each effect row): the elements it goes
  * round (multi-select), the essentials, then a closed Advanced group with every other setting of the
  * source components. Values are saved in `style.ourplaylist2.starBorder` / `.electric`.
  */
@@ -28,6 +29,23 @@ import {
   type StarBorderAnim,
   type StarBorderOutline,
   type StarBorderSettings,
+  ELECTRIC_BORDER_DEFAULTS,
+  ELECTRIC_BORDER_RANGES as EBR,
+  FLUID_GLASS_DEFAULTS,
+  FLUID_GLASS_RANGES as GR,
+  FLUID_GLASS_SHAPES,
+  FLUID_GLASS_SHAPE_LABELS,
+  LIGHTNING_DEFAULTS,
+  LIGHTNING_RANGES as LR,
+  METALLIC_DEFAULTS,
+  METALLIC_RANGES as MR,
+  type EdgeFxQuality,
+  type ElectricBorderSettings,
+  type FluidGlassSettings,
+  type FluidGlassShape,
+  type LightningAim,
+  type LightningSettings,
+  type MetallicSettings,
 } from '../utils/op2EdgeFx';
 
 const capCls = 'text-[11px] text-[var(--text-muted)]';
@@ -78,6 +96,42 @@ export function EdgeTargetPicker(p: { label: string; value: EdgeFxTarget[]; onCh
   );
 }
 
+/**
+ * "Speed-ups & bursts" (2026-12-27): one clear switch near the top of each effect's settings. Off (the
+ * default) = steady, constant motion only; on = the effect also reacts on its triggers (fast laps,
+ * pulse sparks, surges, hot spots, strikes...), with the trigger settings shown under it.
+ */
+export function BurstsToggle(p: { effect: string; checked: boolean; onChange: (v: boolean) => void; testId: string; what: string }) {
+  const label = `${p.effect} speed-ups & bursts`;
+  return (
+    <PickItem label={label}>
+      <div className={`rounded-md border px-2.5 py-2 ${p.checked ? 'border-[var(--accent)] bg-[var(--accent)]/10' : 'border-[var(--border-subtle)] bg-[var(--bg-input)]'}`}>
+        <div className="flex items-center justify-between gap-2 min-h-9">
+          <span className="text-xs font-medium text-[var(--text-primary)]">Speed-ups &amp; bursts</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={p.checked}
+            aria-label={label}
+            data-testid={p.testId}
+            onClick={() => p.onChange(!p.checked)}
+            className={`relative shrink-0 w-11 h-6 rounded-full transition-colors ${p.checked ? 'bg-[var(--accent)]' : 'bg-[var(--border-subtle)]'}`}
+          >
+            <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${p.checked ? 'left-[22px]' : 'left-0.5'}`} />
+          </button>
+        </div>
+        <p className={panelHint}>{p.checked ? `On: ${p.what}` : 'Off: steady, constant motion only. Nothing speeds up, bursts or flashes on new lines or words.'}</p>
+      </div>
+    </PickItem>
+  );
+}
+
+const QUALITY_OPTIONS: Array<[EdgeFxQuality, string]> = [
+  ['low', 'Low (fast)'],
+  ['medium', 'Medium'],
+  ['high', 'High'],
+];
+
 const TRIGGERS: Array<[EdgeFxTrigger, string]> = [
   ['line', 'New line'],
   ['step', 'Every word'],
@@ -117,6 +171,7 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
   return (
     <>
       <EdgeTargetPicker label="Star border on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-sb-targets" />
+      <BurstsToggle effect="Star border" checked={v.bursts} onChange={(bursts) => set({ bursts })} testId="op2-sb-bursts" what="the star races a fast lap, brightens or reveals and sends pulse sparks on each trigger (set them under Advanced)." />
       <span className={capCls}>Border follows</span>
       <PSeg<StarBorderOutline>
         label="Star border follows"
@@ -153,6 +208,8 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
         />
         {v.colors !== 'match' && <PToggle label="Own trail colour" checked={v.trailOwn} onChange={(trailOwn) => set({ trailOwn })} />}
         {v.colors !== 'match' && v.trailOwn && <PColor label="Trail colour" value={v.trailColor} onChange={(trailColor) => set({ trailColor })} />}
+        {v.bursts && (
+        <>
         <span className={capCls}>On each trigger</span>
         <PSeg<StarBorderAnim>
           label="Star border animation"
@@ -172,6 +229,8 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
           {(v.anim === 'brighten' || v.anim === 'reveal') && <PSlider label="Trigger lasts" value={v.engageSec} min={SR.engageSec[0]} max={SR.engageSec[1]} step={0.1} digits={1} unit=" s" onChange={(engageSec) => set({ engageSec })} />}
         </div>
         <PToggle label="Pulse on each trigger (sparks both ways + ring flash)" checked={v.pulse} onChange={(pulse) => set({ pulse })} />
+        </>
+        )}
         <PToggle label="Faint border track" checked={v.track} onChange={(track) => set({ track })} />
         {v.track && <PSlider label="Track opacity" value={v.trackOpacity} min={SR.trackOpacity[0]} max={SR.trackOpacity[1]} unit="%" onChange={(trackOpacity) => set({ trackOpacity })} />}
         <PToggle label="Still star (no lap, glows both ways)" checked={v.still} onChange={(still) => set({ still })} />
@@ -179,7 +238,7 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
           Reset Star border settings
         </button>
         <p className={panelHint}>
-          Fast lap = the star races once round when it triggers; Brighten = the glow swells; Reveal = the light only shows after a trigger. Triggers: each new line (or big screen), every word step, or a timer. A colour lighter than the screen adds light; a darker one paints over it as ink. Sizes are px at 360 px frame width.
+          The stars run at one steady speed along every letter (Lap time = about one lap of a lyric letter), so new words never make them speed up. With Speed-ups &amp; bursts on: Fast lap = the star races once round when it triggers; Brighten = the glow swells; Reveal = the light only shows after a trigger. Triggers: each new line (or big screen), every word step, or a timer. A colour lighter than the screen adds light; a darker one paints over it as ink. Sizes are px at 360 px frame width.
         </p>
       </Advanced>
     </>
@@ -192,6 +251,7 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
   return (
     <>
       <EdgeTargetPicker label="Electric on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-el-targets" />
+      <BurstsToggle effect="Electric" checked={v.bursts} onChange={(bursts) => set({ bursts })} testId="op2-el-bursts" what="a hot spot, a ripple and a burst of arcs on each trigger (set them under Advanced)." />
       <DistanceSlider label="Electric distance" value={v.distance} max={ER.distance[1]} onChange={(distance) => set({ distance })} />
       <div className="grid grid-cols-2 gap-3">
         <PSlider label="Electric intensity" value={v.intensity} min={ER.intensity[0]} max={ER.intensity[1]} step={0.05} digits={2} onChange={(intensity) => set({ intensity })} />
@@ -218,6 +278,8 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
           <PSlider label="Grow in" value={v.growSec} min={ER.growSec[0]} max={ER.growSec[1]} step={0.1} digits={1} unit=" s" onChange={(growSec) => set({ growSec })} />
           <PSlider label="Morph" value={v.morphSec} min={ER.morphSec[0]} max={ER.morphSec[1]} step={0.05} digits={2} unit=" s" onChange={(morphSec) => set({ morphSec })} />
         </div>
+        {v.bursts && (
+        <>
         <span className={capCls}>Reacts (hot spot + burst of arcs)</span>
         <PSeg<ElectricReact>
           label="Electric reacts"
@@ -239,6 +301,8 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
             </div>
             <PToggle label="Ripple ring on each trigger" checked={v.pulses} onChange={(pulses) => set({ pulses })} />
           </>
+        )}
+        </>
         )}
         <PToggle label="Thinner strands on small elements" checked={v.fitSmall} onChange={(fitSmall) => set({ fitSmall })} hint="Off = the same px sizes on a small watermark or symbol as on big text." />
         <span className={capCls}>Preview quality</span>
@@ -310,6 +374,230 @@ export function FireControls(p: { value: FireSettings; onChange: (v: FireSetting
         <p className={panelHint}>
           The top edges of each picked element are the fuel: heat rises from them, swirls and cools unevenly into flames, coloured from the tip through the body to the hot core. Flame height 0.5 = about as tall as the element. Intensity 0 leaves it untouched. Drawn on the GPU (a simpler version without the shimmer on devices without it); the export always renders at full quality.
         </p>
+      </Advanced>
+    </>
+  );
+}
+
+
+/** The trigger picker shown under a Speed-ups & bursts switch that is on (new line / every word / timer). */
+function TriggerPick(p: { effect: string; trigger: EdgeFxTrigger; every: number; range: readonly [number, number]; onTrigger: (v: EdgeFxTrigger) => void; onEvery: (v: number) => void }) {
+  return (
+    <>
+      <span className={capCls}>Trigger</span>
+      <PSeg<EdgeFxTrigger> label={`${p.effect} trigger`} value={p.trigger} options={TRIGGERS} onChange={p.onTrigger} />
+      {p.trigger === 'interval' && <PSlider label={`${p.effect} timer`} value={p.every} min={p.range[0]} max={p.range[1]} step={0.5} digits={1} unit=" s" onChange={p.onEvery} />}
+    </>
+  );
+}
+
+/** Electric border (React Bits ElectricBorder): the source props first, the rest under Advanced. */
+export function ElectricBorderControls(p: { value: ElectricBorderSettings; onChange: (v: ElectricBorderSettings) => void }) {
+  const v = p.value;
+  const set = (patch: Partial<ElectricBorderSettings>) => p.onChange({ ...v, ...patch });
+  return (
+    <>
+      <EdgeTargetPicker label="Electric border on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-eb-targets" />
+      <BurstsToggle effect="Electric border" checked={v.bursts} onChange={(bursts) => set({ bursts })} testId="op2-eb-bursts" what="a surge races round the border both ways, with a hot spot and a burst of arcs, on each trigger." />
+      {v.bursts && <TriggerPick effect="Electric border" trigger={v.trigger} every={v.every} range={EBR.every} onTrigger={(trigger) => set({ trigger })} onEvery={(every) => set({ every })} />}
+      <span className={capCls}>Border follows</span>
+      <PSeg<StarBorderOutline>
+        label="Electric border follows"
+        value={v.outline}
+        options={[
+          ['shape', 'Its own shape'],
+          ['box', 'A box'],
+        ]}
+        onChange={(outline) => set({ outline })}
+      />
+      <DistanceSlider label="Electric border distance" value={v.distance} max={EBR.distance[1]} onChange={(distance) => set({ distance })} />
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Border speed" value={v.speed} min={EBR.speed[0]} max={EBR.speed[1]} step={0.05} digits={2} onChange={(speed) => set({ speed })} />
+        <PSlider label="Chaos" value={v.chaos} min={EBR.chaos[0]} max={EBR.chaos[1]} step={0.05} digits={2} onChange={(chaos) => set({ chaos })} />
+        <PSlider label="Border glow" value={v.glow} min={EBR.glow[0]} max={EBR.glow[1]} step={0.05} digits={2} onChange={(glow) => set({ glow })} />
+        <PSlider label="Border intensity" value={v.intensity} min={EBR.intensity[0]} max={EBR.intensity[1]} step={0.05} digits={2} onChange={(intensity) => set({ intensity })} />
+      </div>
+      <ColorModePick label="Electric border colour" value={v.colors} onChange={(colors) => set({ colors })} />
+      {v.colors !== 'match' && <PColor label="Border colour" value={v.color} onChange={(color) => set({ color })} />}
+      <Advanced testId="op2-eb-advanced">
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Spread" value={v.spread} min={EBR.spread[0]} max={EBR.spread[1]} step={0.05} digits={2} onChange={(spread) => set({ spread })} />
+          <PSlider label="Border thickness" value={v.thickness} min={EBR.thickness[0]} max={EBR.thickness[1]} step={0.05} digits={2} unit=" px" onChange={(thickness) => set({ thickness })} />
+          <PSlider label="Border strands" value={v.strands} min={EBR.strands[0]} max={EBR.strands[1]} onChange={(strands) => set({ strands })} />
+          <PSlider label="Border arcs" value={v.arcs} min={EBR.arcs[0]} max={EBR.arcs[1]} step={0.1} digits={1} onChange={(arcs) => set({ arcs })} />
+          <PSlider label="Border flicker" value={v.flicker} min={EBR.flicker[0]} max={EBR.flicker[1]} step={0.05} digits={2} onChange={(flicker) => set({ flicker })} />
+          {v.outline === 'box' && <PSlider label="Border radius" value={v.radius} min={EBR.radius[0]} max={EBR.radius[1]} unit=" px" onChange={(radius) => set({ radius })} />}
+          {v.bursts && <PSlider label="Hot spot radius" value={v.cursorRadius} min={EBR.cursorRadius[0]} max={EBR.cursorRadius[1]} step={5} unit=" px" onChange={(cursorRadius) => set({ cursorRadius })} />}
+        </div>
+        {v.colors !== 'match' && <PToggle label="Own border glow colour" checked={v.glowOwn} onChange={(glowOwn) => set({ glowOwn })} />}
+        {v.colors !== 'match' && v.glowOwn && <PColor label="Border glow colour" value={v.glowColor} onChange={(glowColor) => set({ glowColor })} />}
+        <PToggle label="Draw in when it appears" checked={v.intro} onChange={(intro) => set({ intro })} hint="The border sweeps in from the top when an element appears (the source's intro)." />
+        <span className={capCls}>Preview quality</span>
+        <PSeg<EdgeFxQuality> label="Electric border preview quality" value={v.quality} options={QUALITY_OPTIONS} onChange={(quality) => set({ quality })} />
+        <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={() => p.onChange({ ...ELECTRIC_BORDER_DEFAULTS, on: v.on, targets: v.targets })}>
+          Reset Electric border settings
+        </button>
+        <p className={panelHint}>React Bits Electric border: electric strands run along the border of each picked element (round its letters / symbol, or a rounded box), with arcs jumping along it. Sizes are px at 360 px frame width; the export always renders at full quality.</p>
+      </Advanced>
+    </>
+  );
+}
+
+/** Fluid glass (React Bits FluidGlass): shape and the glass props first, the rest under Advanced. */
+export function FluidGlassControls(p: { value: FluidGlassSettings; onChange: (v: FluidGlassSettings) => void }) {
+  const v = p.value;
+  const set = (patch: Partial<FluidGlassSettings>) => p.onChange({ ...v, ...patch });
+  return (
+    <>
+      <EdgeTargetPicker label="Fluid glass on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-fg-targets" />
+      <BurstsToggle effect="Fluid glass" checked={v.bursts} onChange={(bursts) => set({ bursts })} testId="op2-fg-bursts" what="the glass morphs to the next shape with a wobble on each trigger." />
+      {v.bursts && <TriggerPick effect="Fluid glass" trigger={v.trigger} every={v.every} range={GR.every} onTrigger={(trigger) => set({ trigger })} onEvery={(every) => set({ every })} />}
+      <PickItem label="Glass shape">
+        <label className="block min-w-0 space-y-1">
+          <span className={capCls}>Glass shape</span>
+          <select aria-label="Glass shape" data-testid="op2-fg-shape" className="w-full min-h-9 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[12px]" value={v.shape} onChange={(e) => set({ shape: e.target.value as FluidGlassShape })}>
+            {FLUID_GLASS_SHAPES.map((x) => (
+              <option key={x} value={x}>
+                {FLUID_GLASS_SHAPE_LABELS[x]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </PickItem>
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Refraction" value={v.refraction} min={GR.refraction[0]} max={GR.refraction[1]} step={0.05} digits={2} onChange={(refraction) => set({ refraction })} />
+        <PSlider label="Dispersion" value={v.dispersion} min={GR.dispersion[0]} max={GR.dispersion[1]} step={0.05} digits={2} onChange={(dispersion) => set({ dispersion })} />
+        <PSlider label="Reflection" value={v.reflection} min={GR.reflection[0]} max={GR.reflection[1]} step={0.05} digits={2} onChange={(reflection) => set({ reflection })} />
+        {v.shape === 'element' ? (
+          <PSlider label="Glass depth" value={v.depth} min={GR.depth[0]} max={GR.depth[1]} step={0.5} digits={1} unit=" px" onChange={(depth) => set({ depth })} />
+        ) : (
+          <PSlider label="Glass size" value={v.size} min={GR.size[0]} max={GR.size[1]} step={5} unit="%" onChange={(size) => set({ size })} />
+        )}
+      </div>
+      <ColorModePick label="Glass colour" value={v.colors} onChange={(colors) => set({ colors })} />
+      {v.colors !== 'match' && <PColor label="Glass tint colour" value={v.color} onChange={(color) => set({ color })} />}
+      <Advanced testId="op2-fg-advanced">
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Tint" value={v.tint} min={GR.tint[0]} max={GR.tint[1]} step={0.05} digits={2} onChange={(tint) => set({ tint })} />
+          <PSlider label="Frost" value={v.frost} min={GR.frost[0]} max={GR.frost[1]} step={0.05} digits={2} onChange={(frost) => set({ frost })} />
+          <PSlider label="Glass shadow" value={v.shadow} min={GR.shadow[0]} max={GR.shadow[1]} step={0.05} digits={2} onChange={(shadow) => set({ shadow })} />
+          <PSlider label="Elevation" value={v.elevation} min={GR.elevation[0]} max={GR.elevation[1]} step={0.05} digits={2} onChange={(elevation) => set({ elevation })} />
+          <PSlider label="Spin" value={v.spin} min={GR.spin[0]} max={GR.spin[1]} step={0.05} digits={2} onChange={(spin) => set({ spin })} />
+          <PSlider label="Wobble" value={v.wobble} min={GR.wobble[0]} max={GR.wobble[1]} step={0.05} digits={2} onChange={(wobble) => set({ wobble })} />
+          {v.shape === 'element' && <PSlider label="Glass size" value={v.size} min={GR.size[0]} max={GR.size[1]} step={5} unit="%" onChange={(size) => set({ size })} />}
+          {v.shape !== 'element' && <PSlider label="Glass depth" value={v.depth} min={GR.depth[0]} max={GR.depth[1]} step={0.5} digits={1} unit=" px" onChange={(depth) => set({ depth })} />}
+        </div>
+        <PToggle label="Idle drift" checked={v.idle} onChange={(idle) => set({ idle })} hint="The glass body drifts gently round the element (source idle)." />
+        <PToggle label="Grow in when it appears" checked={v.intro} onChange={(intro) => set({ intro })} />
+        <span className={capCls}>Preview quality</span>
+        <PSeg<EdgeFxQuality> label="Fluid glass preview quality" value={v.quality} options={QUALITY_OPTIONS} onChange={(quality) => set({ quality })} />
+        <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={() => p.onChange({ ...FLUID_GLASS_DEFAULTS, on: v.on, targets: v.targets })}>
+          Reset Fluid glass settings
+        </button>
+        <p className={panelHint}>React Bits Fluid glass: Its own shape turns the picked element into thick glass that bends the frame behind it; the other shapes set the source's glass body (lens, blob, cube...) on the element. Drawn on the GPU (a simple highlight without it); the export always renders at full quality.</p>
+      </Advanced>
+    </>
+  );
+}
+
+/** Lightning (React Bits Lightning): bolts from the element's outline; the source props first. */
+export function LightningControls(p: { value: LightningSettings; onChange: (v: LightningSettings) => void }) {
+  const v = p.value;
+  const set = (patch: Partial<LightningSettings>) => p.onChange({ ...v, ...patch });
+  return (
+    <>
+      <EdgeTargetPicker label="Lightning on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-lt-targets" />
+      <BurstsToggle effect="Lightning" checked={v.bursts} onChange={(bursts) => set({ bursts })} testId="op2-lt-bursts" what="a strike races in with a flash, and the bolts lean towards a hot spot, on each trigger." />
+      {v.bursts && <TriggerPick effect="Lightning" trigger={v.trigger} every={v.every} range={LR.every} onTrigger={(trigger) => set({ trigger })} onEvery={(every) => set({ every })} />}
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Bolts" value={v.bolts} min={LR.bolts[0]} max={LR.bolts[1]} onChange={(bolts) => set({ bolts })} />
+        <PSlider label="Branches" value={v.branches} min={LR.branches[0]} max={LR.branches[1]} step={0.05} digits={2} onChange={(branches) => set({ branches })} />
+        <PSlider label="Bolt reach" value={v.reach} min={LR.reach[0]} max={LR.reach[1]} step={0.05} digits={2} onChange={(reach) => set({ reach })} />
+        <PSlider label="Lightning speed" value={v.speed} min={LR.speed[0]} max={LR.speed[1]} step={0.05} digits={2} onChange={(speed) => set({ speed })} />
+      </div>
+      <ColorModePick label="Lightning colour" value={v.colors} onChange={(colors) => set({ colors })} />
+      {v.colors !== 'match' && <PColor label="Bolt colour" value={v.color} onChange={(color) => set({ color })} />}
+      <DistanceSlider label="Lightning distance" value={v.distance} max={LR.distance[1]} onChange={(distance) => set({ distance })} />
+      <Advanced testId="op2-lt-advanced">
+        <span className={capCls}>Bolts point</span>
+        <PSeg<LightningAim>
+          label="Bolts point"
+          value={v.aim}
+          options={[
+            ['out', 'Out from the edge'],
+            ['up', 'Up'],
+          ]}
+          onChange={(aim) => set({ aim })}
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Bolt angle" value={v.angle} min={LR.angle[0]} max={LR.angle[1]} step={5} unit="°" onChange={(angle) => set({ angle })} />
+          <PSlider label="Bolt spread" value={v.spread} min={LR.spread[0]} max={LR.spread[1]} step={0.05} digits={2} onChange={(spread) => set({ spread })} />
+          <PSlider label="Bolt size" value={v.size} min={LR.size[0]} max={LR.size[1]} step={0.05} digits={2} onChange={(size) => set({ size })} />
+          <PSlider label="Bolt thickness" value={v.thickness} min={LR.thickness[0]} max={LR.thickness[1]} step={0.05} digits={2} onChange={(thickness) => set({ thickness })} />
+          <PSlider label="Bolt glow" value={v.glow} min={LR.glow[0]} max={LR.glow[1]} step={0.05} digits={2} onChange={(glow) => set({ glow })} />
+          <PSlider label="Lightning intensity" value={v.intensity} min={LR.intensity[0]} max={LR.intensity[1]} step={0.05} digits={2} onChange={(intensity) => set({ intensity })} />
+          <PSlider label="Lightning flicker" value={v.flicker} min={LR.flicker[0]} max={LR.flicker[1]} step={0.05} digits={2} onChange={(flicker) => set({ flicker })} />
+          <PSlider label="Lightning opacity" value={v.opacity} min={LR.opacity[0]} max={LR.opacity[1]} step={0.05} digits={2} onChange={(opacity) => set({ opacity })} />
+          {v.bursts && <PSlider label="Hot spot pull" value={v.strength} min={LR.strength[0]} max={LR.strength[1]} step={0.05} digits={2} onChange={(strength) => set({ strength })} />}
+        </div>
+        <PToggle label="Freeze the bolts" checked={v.paused} onChange={(paused) => set({ paused })} hint="Holds one still frame (the source's paused)." />
+        <span className={capCls}>Preview quality</span>
+        <PSeg<EdgeFxQuality> label="Lightning preview quality" value={v.quality} options={QUALITY_OPTIONS} onChange={(quality) => set({ quality })} />
+        <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={() => p.onChange({ ...LIGHTNING_DEFAULTS, on: v.on, targets: v.targets })}>
+          Reset Lightning settings
+        </button>
+        <p className={panelHint}>React Bits Lightning: flickering bolts with branches leave the outline of each picked element. Bolt reach is a share of the element's size; sizes are px at 360 px frame width. The export always renders at full quality.</p>
+      </Advanced>
+    </>
+  );
+}
+
+/** Metallic paint (React Bits MetallicPaint): the element becomes flowing liquid metal; the source props first. */
+export function MetallicControls(p: { value: MetallicSettings; onChange: (v: MetallicSettings) => void }) {
+  const v = p.value;
+  const set = (patch: Partial<MetallicSettings>) => p.onChange({ ...v, ...patch });
+  return (
+    <>
+      <EdgeTargetPicker label="Metallic paint on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-mp-targets" />
+      <BurstsToggle effect="Metallic paint" checked={v.bursts} onChange={(bursts) => set({ bursts })} testId="op2-mp-bursts" what="the metal tilts and catches the light on each trigger." />
+      {v.bursts && <TriggerPick effect="Metallic paint" trigger={v.trigger} every={v.every} range={MR.every} onTrigger={(trigger) => set({ trigger })} onEvery={(every) => set({ every })} />}
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Density" value={v.density} min={MR.density[0]} max={MR.density[1]} step={0.1} digits={1} onChange={(density) => set({ density })} />
+        <PSlider label="Metal speed" value={v.speed} min={MR.speed[0]} max={MR.speed[1]} step={0.05} digits={2} onChange={(speed) => set({ speed })} />
+        <PSlider label="Edge bend" value={v.edgeBend} min={MR.edgeBend[0]} max={MR.edgeBend[1]} step={0.05} digits={2} onChange={(edgeBend) => set({ edgeBend })} />
+        <PSlider label="Metal dispersion" value={v.dispersion} min={MR.dispersion[0]} max={MR.dispersion[1]} step={0.05} digits={2} onChange={(dispersion) => set({ dispersion })} />
+      </div>
+      <ColorModePick label="Metal colour" value={v.colors} onChange={(colors) => set({ colors })} />
+      {v.colors !== 'match' && <PColor label="Metal tint" value={v.color} onChange={(color) => set({ color })} />}
+      <Advanced testId="op2-mp-advanced">
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Softness" value={v.softness} min={MR.softness[0]} max={MR.softness[1]} step={0.05} digits={2} onChange={(softness) => set({ softness })} />
+          <PSlider label="Metal distortion" value={v.distortion} min={MR.distortion[0]} max={MR.distortion[1]} step={0.01} digits={2} onChange={(distortion) => set({ distortion })} />
+          <PSlider label="Stripe angle" value={v.angle} min={MR.angle[0]} max={MR.angle[1]} step={5} unit="°" onChange={(angle) => set({ angle })} />
+          <PSlider label="Pattern scale" value={v.scale} min={MR.scale[0]} max={MR.scale[1]} step={0.05} digits={2} onChange={(scale) => set({ scale })} />
+          <PSlider label="Pattern rotation" value={v.rotation} min={MR.rotation[0]} max={MR.rotation[1]} step={5} unit="°" onChange={(rotation) => set({ rotation })} />
+          <PSlider label="Metal amount" value={Math.round(v.amount * 100)} min={0} max={100} unit="%" onChange={(x) => set({ amount: x / 100 })} />
+          {v.bursts && <PSlider label="Tilt" value={v.tilt} min={MR.tilt[0]} max={MR.tilt[1]} step={0.05} digits={2} onChange={(tilt) => set({ tilt })} />}
+        </div>
+        <span className={capCls}>Light look</span>
+        <PSeg<'auto' | 'on' | 'off'>
+          label="Metal light look"
+          value={v.light}
+          options={[
+            ['auto', 'Auto'],
+            ['on', 'Light'],
+            ['off', 'Dark'],
+          ]}
+          onChange={(light) => set({ light })}
+        />
+        <PToggle label="Pour in when it appears" checked={v.intro} onChange={(intro) => set({ intro })} hint="The metal pours in from the edges when an element appears (the source's intro)." />
+        <PToggle label="Freeze the metal" checked={v.paused} onChange={(paused) => set({ paused })} />
+        <span className={capCls}>Preview quality</span>
+        <PSeg<EdgeFxQuality> label="Metallic paint preview quality" value={v.quality} options={QUALITY_OPTIONS} onChange={(quality) => set({ quality })} />
+        <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={() => p.onChange({ ...METALLIC_DEFAULTS, on: v.on, targets: v.targets })}>
+          Reset Metallic paint settings
+        </button>
+        <p className={panelHint}>React Bits Metallic paint: each picked element's own shape is the mask, so the letters / symbols turn into flowing liquid metal (stripes bend round its depth). Drawn on the GPU (simple metal stripes without it); the export always renders at full quality.</p>
       </Advanced>
     </>
   );

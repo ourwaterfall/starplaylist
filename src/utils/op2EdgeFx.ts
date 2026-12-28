@@ -50,6 +50,12 @@ export type StarBorderAnim = 'lap' | 'brighten' | 'reveal' | 'none';
 
 export interface StarBorderSettings {
   on: boolean;
+  /**
+   * "Speed-ups & bursts" (2026-12-27, the user: "make sure I can turn off the random speed up
+   * things"): off (the default) = the star only cruises at its steady speed: no fast lap, no
+   * brighten / reveal, no pulse sparks or ring flash on the triggers. On = the trigger settings below.
+   */
+  bursts: boolean;
   /** Which elements get the border (multi-select). */
   targets: EdgeFxTarget[];
   /** Around each element's own shape (glyphs / symbol outline) or around its box. */
@@ -101,6 +107,7 @@ export interface StarBorderSettings {
 
 export const STAR_BORDER_DEFAULTS: StarBorderSettings = {
   on: false,
+  bursts: false,
   targets: ['text'],
   outline: 'shape',
   distance: 0.5,
@@ -146,6 +153,8 @@ export type ElectricQuality = 'low' | 'medium' | 'high';
 
 export interface ElectricSettings {
   on: boolean;
+  /** "Speed-ups & bursts": off (the default) = no hot spots, ripples, surges or arc bursts on triggers (React is ignored); the steady strands and ambient arcs stay. */
+  bursts: boolean;
   targets: EdgeFxTarget[];
   /** Colour mode (as Star border): match the screen's inverting colours (core + glow = the text colour), or own colours. */
   colors: EdgeFxColors;
@@ -197,6 +206,7 @@ export interface ElectricSettings {
 
 export const ELECTRIC_DEFAULTS: ElectricSettings = {
   on: false,
+  bursts: false,
   targets: ['text'],
   colors: 'match',
   color: '#ecc7ff',
@@ -320,6 +330,334 @@ export const FIRE_RANGES = {
   sides: [0, 1],
 } as const;
 
+
+// ---- React Bits effects (2026-12-27): Electric border, Fluid glass, Lightning, Metallic paint -------------
+
+/**
+ * Four ports of React Bits components (https://reactbits.dev, MIT + Commons Clause; the pasted sources
+ * are kept in src/components/reactbits/), each applied to the picked elements like the effects above:
+ * the element's traced shape (edgeShape.ts) stands in for the source's DOM box / image, and the
+ * source's pointer / click reactions become song-time triggers that only run with that effect's
+ * "Speed-ups & bursts" on (off by default: steady motion only). Settings are saved per style under
+ * `style.ourplaylist2.electricBorder` / `.fluidGlass` / `.lightning` / `.metallic`.
+ */
+export type EdgeFxQuality = ElectricQuality;
+
+/** Electric border (ElectricBorder.jsx): electric strands along a border, with arcs and surges racing round it. */
+export interface ElectricBorderSettings {
+  on: boolean;
+  /** Surges (the source's click: a surge racing both ways at SURGE_SPEED), hot spot (hover) and arc bursts on triggers; off by default. */
+  bursts: boolean;
+  targets: EdgeFxTarget[];
+  /** Round the element's own shape (default) or round its box (the source's rounded rectangle). */
+  outline: StarBorderOutline;
+  /** Source `offset`, px at 360 (0 = on the edge; Distance like the other effects). */
+  distance: number;
+  /** Source `borderRadius` 24 (box outline). */
+  radius: number;
+  colors: EdgeFxColors;
+  /** Source `color` '#7df9ff' (the core is it lifted 55 % towards white, as in the source). */
+  color: string;
+  /** Source `glowColor` (defaults to `color`). */
+  glowOwn: boolean;
+  glowColor: string;
+  /** Source props: speed 1, chaos 0.5, spread 0.6, thickness 1.5, strands 3, glow 0.6, intensity 0.8, arcs 1, flicker 0.5. */
+  speed: number;
+  chaos: number;
+  spread: number;
+  thickness: number;
+  strands: number;
+  glow: number;
+  intensity: number;
+  arcs: number;
+  flicker: number;
+  /** Source `intro`: the border draws itself in from the top when an element appears (0.9 s). */
+  intro: boolean;
+  /** Source `cursorRadius` 90 (hot spot size on a trigger), px at 360. */
+  cursorRadius: number;
+  trigger: EdgeFxTrigger;
+  every: number;
+  quality: EdgeFxQuality;
+}
+
+export const ELECTRIC_BORDER_DEFAULTS: ElectricBorderSettings = {
+  on: false,
+  bursts: false,
+  targets: ['text'],
+  outline: 'shape',
+  distance: 0.5,
+  radius: 24,
+  colors: 'custom',
+  color: '#7df9ff',
+  glowOwn: false,
+  glowColor: '#7df9ff',
+  speed: 1,
+  chaos: 0.5,
+  spread: 0.6,
+  thickness: 1.5,
+  strands: 3,
+  glow: 0.6,
+  intensity: 0.8,
+  arcs: 1,
+  flicker: 0.5,
+  intro: true,
+  cursorRadius: 90,
+  trigger: 'line',
+  every: 4,
+  quality: 'medium',
+};
+
+export const ELECTRIC_BORDER_RANGES = {
+  distance: [0, 30],
+  radius: [0, 60],
+  speed: [0, 4],
+  chaos: [0, 2],
+  spread: [0, 2],
+  thickness: [0.25, 6],
+  strands: [1, 6],
+  glow: [0, 3],
+  intensity: [0, 3],
+  arcs: [0, 4],
+  flicker: [0, 1],
+  cursorRadius: [10, 300],
+  every: [0.5, 20],
+} as const;
+
+/** Fluid glass (FluidGlass.jsx): a ray-marched refractive glass body over the frame. */
+export type FluidGlassShape = 'element' | 'lens' | 'blob' | 'cube' | 'pill' | 'torus' | 'prism' | 'diamond';
+export const FLUID_GLASS_SHAPES: readonly FluidGlassShape[] = ['element', 'lens', 'blob', 'cube', 'pill', 'torus', 'prism', 'diamond'];
+export const FLUID_GLASS_SHAPE_LABELS: Record<FluidGlassShape, string> = {
+  element: 'Its own shape',
+  lens: 'Lens',
+  blob: 'Blob',
+  cube: 'Cube',
+  pill: 'Pill',
+  torus: 'Torus',
+  prism: 'Prism',
+  diamond: 'Diamond',
+};
+
+export interface FluidGlassSettings {
+  on: boolean;
+  /** Morph to the next shape on each trigger, with the wobble (the source's morphOnClick); off by default. */
+  bursts: boolean;
+  targets: EdgeFxTarget[];
+  /** 'element' = glass in the element's own shape (the letters / symbol become glass); else the source's glass body sitting on the element. */
+  shape: FluidGlassShape;
+  /** Source `size` (260 px): here the glass body's size as % of the element (source shapes). */
+  size: number;
+  /** Glass thickness of the element-shaped glass, px at 360. */
+  depth: number;
+  /** Source props: refraction 1, dispersion 0.35, reflection 1, frost 0, color '#ffffff', tint 0, shadow 0.5, elevation 0.4, wobble 0.5, spin 0.3, idle true, intro true. */
+  refraction: number;
+  dispersion: number;
+  reflection: number;
+  frost: number;
+  colors: EdgeFxColors;
+  color: string;
+  tint: number;
+  shadow: number;
+  elevation: number;
+  wobble: number;
+  spin: number;
+  idle: boolean;
+  intro: boolean;
+  trigger: EdgeFxTrigger;
+  every: number;
+  quality: EdgeFxQuality;
+}
+
+export const FLUID_GLASS_DEFAULTS: FluidGlassSettings = {
+  on: false,
+  bursts: false,
+  targets: ['text'],
+  shape: 'element',
+  size: 120,
+  depth: 10,
+  refraction: 1,
+  dispersion: 0.35,
+  reflection: 1,
+  frost: 0,
+  colors: 'custom',
+  color: '#ffffff',
+  tint: 0,
+  shadow: 0.5,
+  elevation: 0.4,
+  wobble: 0.5,
+  spin: 0.3,
+  idle: true,
+  intro: true,
+  trigger: 'line',
+  every: 4,
+  quality: 'medium',
+};
+
+export const FLUID_GLASS_RANGES = {
+  size: [30, 300],
+  depth: [1, 30],
+  refraction: [0, 2],
+  dispersion: [0, 1],
+  reflection: [0, 2],
+  frost: [0, 1],
+  tint: [0, 1],
+  shadow: [0, 1],
+  elevation: [0, 3],
+  wobble: [0, 1],
+  spin: [-3, 3],
+  every: [0.5, 20],
+} as const;
+
+/** Lightning (Lightning.jsx): fbm-warped bolts with branches and flicker; here striking out from the element's outline. */
+export type LightningAim = 'out' | 'up';
+export interface LightningSettings {
+  on: boolean;
+  /** Strikes (the source's clickStrike: a leader races in, then the flash) and the hot spot (mouse) on triggers; off by default. */
+  bursts: boolean;
+  targets: EdgeFxTarget[];
+  colors: EdgeFxColors;
+  /** Source `color` '#4d6bff'. */
+  color: string;
+  /** Source props: bolts 1 (here per element), spread 0.6, branches 0.5, angle 0, size 1, thickness 1, glow 1, intensity 1, speed 1, flicker 0.6, opacity 1, paused false. */
+  bolts: number;
+  spread: number;
+  branches: number;
+  /** Bolts leave the outline along its outward normal, or all point up; `angle` turns them (source angle, degrees). */
+  aim: LightningAim;
+  angle: number;
+  size: number;
+  thickness: number;
+  glow: number;
+  intensity: number;
+  speed: number;
+  flicker: number;
+  opacity: number;
+  paused: boolean;
+  /** How far the bolts reach out from the element, as a share of its size. */
+  reach: number;
+  distance: number;
+  /** Source mouseStrength 1: how hard the hot spot leans the bolts on a trigger. */
+  strength: number;
+  trigger: EdgeFxTrigger;
+  every: number;
+  quality: EdgeFxQuality;
+}
+
+export const LIGHTNING_DEFAULTS: LightningSettings = {
+  on: false,
+  bursts: false,
+  targets: ['text'],
+  colors: 'custom',
+  color: '#4d6bff',
+  bolts: 1,
+  spread: 0.6,
+  branches: 0.5,
+  aim: 'out',
+  angle: 0,
+  size: 1,
+  thickness: 1,
+  glow: 1,
+  intensity: 1,
+  speed: 1,
+  flicker: 0.6,
+  opacity: 1,
+  paused: false,
+  reach: 1.2,
+  distance: 0.5,
+  strength: 1,
+  trigger: 'line',
+  every: 4,
+  quality: 'medium',
+};
+
+export const LIGHTNING_RANGES = {
+  bolts: [1, 4],
+  spread: [0, 1],
+  branches: [0, 1],
+  angle: [-180, 180],
+  size: [0.2, 3],
+  thickness: [0, 4],
+  glow: [0.1, 3],
+  intensity: [0, 3],
+  speed: [0, 4],
+  flicker: [0, 1],
+  opacity: [0, 1],
+  reach: [0.1, 3],
+  distance: [0, 30],
+  strength: [0, 2],
+  every: [0.5, 20],
+} as const;
+
+/** Metallic paint (MetallicPaint.jsx): flowing liquid-metal stripes over a shape's depth (its Poisson dome). */
+export interface MetallicSettings {
+  on: boolean;
+  /** The source's mouse tilt, as a tilt swing on each trigger; off by default. */
+  bursts: boolean;
+  targets: EdgeFxTarget[];
+  colors: EdgeFxColors;
+  /** Source `color` '#ffffff' (the tint). */
+  color: string;
+  /** Source props: density 2, softness 0.1, dispersion 0.3, distortion 0.07, edgeBend 0.6, angle 70, speed 1, scale 0.6 (here the pattern scale), rotation 0, mouseTilt 0.5, lightMode, intro true, paused false. */
+  density: number;
+  softness: number;
+  dispersion: number;
+  distortion: number;
+  edgeBend: number;
+  angle: number;
+  speed: number;
+  scale: number;
+  rotation: number;
+  tilt: number;
+  /** Source lightMode: the light (silver on white) look; Auto picks it on the light screens. */
+  light: 'auto' | 'on' | 'off';
+  intro: boolean;
+  paused: boolean;
+  /** How much of the element turns to metal (1 = all of it). */
+  amount: number;
+  trigger: EdgeFxTrigger;
+  every: number;
+  quality: EdgeFxQuality;
+}
+
+export const METALLIC_DEFAULTS: MetallicSettings = {
+  on: false,
+  bursts: false,
+  targets: ['text'],
+  colors: 'custom',
+  color: '#ffffff',
+  density: 2,
+  softness: 0.1,
+  dispersion: 0.3,
+  distortion: 0.07,
+  edgeBend: 0.6,
+  angle: 70,
+  speed: 1,
+  scale: 0.6,
+  rotation: 0,
+  tilt: 0.5,
+  light: 'auto',
+  intro: true,
+  paused: false,
+  amount: 1,
+  trigger: 'line',
+  every: 4,
+  quality: 'medium',
+};
+
+export const METALLIC_RANGES = {
+  density: [0.5, 12],
+  softness: [0, 1],
+  dispersion: [-1, 1],
+  distortion: [0, 1],
+  edgeBend: [0, 1],
+  angle: [-180, 180],
+  speed: [0, 4],
+  scale: [0.05, 3],
+  rotation: [-180, 180],
+  tilt: [0, 1.5],
+  amount: [0, 1],
+  every: [0.5, 20],
+} as const;
+
 // ---- sanitizers ----------------------------------------------------------------------------------
 
 const num = (v: unknown, r: readonly [number, number], d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(r[1], Math.max(r[0], v)) : d);
@@ -341,8 +679,12 @@ export function sanitizeStarBorder(raw: unknown): StarBorderSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const D = STAR_BORDER_DEFAULTS;
   const R = STAR_BORDER_RANGES;
+  const anim = pick(r.anim, ['lap', 'brighten', 'reveal', 'none'] as const, D.anim);
+  const trigger = pick(r.trigger, TRIGGERS, D.trigger);
   return {
     on: bool(r.on, D.on),
+    // saved before the toggle existed: off, unless a trigger look other than the old default (fast lap on each new line) was picked
+    bursts: typeof r.bursts === 'boolean' ? r.bursts : anim === 'brighten' || anim === 'reveal' || (anim !== 'none' && trigger !== 'line'),
     targets: targets(r.targets, D.targets),
     outline: pick(r.outline, ['shape', 'box'] as const, D.outline),
     // 'gap' (saved before 2026-12-27, default 6 px) is dropped: the user asked for the border close by default
@@ -359,8 +701,8 @@ export function sanitizeStarBorder(raw: unknown): StarBorderSettings {
     glow: num(r.glow, R.glow, D.glow),
     sparkle: bool(r.sparkle, D.sparkle),
     direction: pick(r.direction, ['clockwise', 'counterclockwise'] as const, D.direction),
-    anim: pick(r.anim, ['lap', 'brighten', 'reveal', 'none'] as const, D.anim),
-    trigger: pick(r.trigger, TRIGGERS, D.trigger),
+    anim,
+    trigger,
     every: num(r.every, R.every, D.every),
     engageSec: num(r.engageSec, R.engageSec, D.engageSec),
     pulse: bool(r.pulse, D.pulse),
@@ -374,8 +716,12 @@ export function sanitizeElectric(raw: unknown): ElectricSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const D = ELECTRIC_DEFAULTS;
   const R = ELECTRIC_RANGES;
+  const react = pick(r.react, ['change', 'roam', 'off'] as const, D.react);
+  const reactOn = pick(r.reactOn, TRIGGERS, D.reactOn);
   return {
     on: bool(r.on, D.on),
+    // saved before the toggle existed: off, unless Roaming or a trigger other than the old default (each new line) was picked
+    bursts: typeof r.bursts === 'boolean' ? r.bursts : react === 'roam' || (react === 'change' && reactOn !== 'line'),
     targets: targets(r.targets, D.targets),
     colors: colorsOf(r, D.colors),
     color: hex(r.color, D.color),
@@ -391,8 +737,8 @@ export function sanitizeElectric(raw: unknown): ElectricSettings {
     fill: num(r.fill, R.fill, D.fill),
     speed: num(r.speed, R.speed, D.speed),
     arcScale: num(r.arcScale, R.arcScale, D.arcScale),
-    react: pick(r.react, ['change', 'roam', 'off'] as const, D.react),
-    reactOn: pick(r.reactOn, TRIGGERS, D.reactOn),
+    react,
+    reactOn,
     every: num(r.every, R.every, D.every),
     pulses: bool(r.pulses, D.pulses),
     cursorIntensity: num(r.cursorIntensity, R.cursorIntensity, D.cursorIntensity),
@@ -428,6 +774,163 @@ export function sanitizeFire(raw: unknown): FireSettings {
     sides: num(r.sides, R.sides, D.sides),
     quality: pick(r.quality, ['low', 'medium', 'high'] as const, D.quality),
   };
+}
+
+
+const QUALITIES = ['low', 'medium', 'high'] as const;
+const rec = (raw: unknown) => (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+
+export function sanitizeElectricBorder(raw: unknown): ElectricBorderSettings {
+  const r = rec(raw);
+  const D = ELECTRIC_BORDER_DEFAULTS;
+  const R = ELECTRIC_BORDER_RANGES;
+  return {
+    on: bool(r.on, D.on),
+    bursts: bool(r.bursts, D.bursts),
+    targets: targets(r.targets, D.targets),
+    outline: pick(r.outline, ['shape', 'box'] as const, D.outline),
+    distance: num(r.distance, R.distance, D.distance),
+    radius: num(r.radius, R.radius, D.radius),
+    colors: pick(r.colors, EDGE_FX_COLORS, D.colors),
+    color: hex(r.color, D.color),
+    glowOwn: bool(r.glowOwn, D.glowOwn),
+    glowColor: hex(r.glowColor, D.glowColor),
+    speed: num(r.speed, R.speed, D.speed),
+    chaos: num(r.chaos, R.chaos, D.chaos),
+    spread: num(r.spread, R.spread, D.spread),
+    thickness: num(r.thickness, R.thickness, D.thickness),
+    strands: Math.round(num(r.strands, R.strands, D.strands)),
+    glow: num(r.glow, R.glow, D.glow),
+    intensity: num(r.intensity, R.intensity, D.intensity),
+    arcs: num(r.arcs, R.arcs, D.arcs),
+    flicker: num(r.flicker, R.flicker, D.flicker),
+    intro: bool(r.intro, D.intro),
+    cursorRadius: num(r.cursorRadius, R.cursorRadius, D.cursorRadius),
+    trigger: pick(r.trigger, TRIGGERS, D.trigger),
+    every: num(r.every, R.every, D.every),
+    quality: pick(r.quality, QUALITIES, D.quality),
+  };
+}
+
+export function sanitizeFluidGlass(raw: unknown): FluidGlassSettings {
+  const r = rec(raw);
+  const D = FLUID_GLASS_DEFAULTS;
+  const R = FLUID_GLASS_RANGES;
+  return {
+    on: bool(r.on, D.on),
+    bursts: bool(r.bursts, D.bursts),
+    targets: targets(r.targets, D.targets),
+    shape: pick(r.shape, FLUID_GLASS_SHAPES, D.shape),
+    size: num(r.size, R.size, D.size),
+    depth: num(r.depth, R.depth, D.depth),
+    refraction: num(r.refraction, R.refraction, D.refraction),
+    dispersion: num(r.dispersion, R.dispersion, D.dispersion),
+    reflection: num(r.reflection, R.reflection, D.reflection),
+    frost: num(r.frost, R.frost, D.frost),
+    colors: pick(r.colors, EDGE_FX_COLORS, D.colors),
+    color: hex(r.color, D.color),
+    tint: num(r.tint, R.tint, D.tint),
+    shadow: num(r.shadow, R.shadow, D.shadow),
+    elevation: num(r.elevation, R.elevation, D.elevation),
+    wobble: num(r.wobble, R.wobble, D.wobble),
+    spin: num(r.spin, R.spin, D.spin),
+    idle: bool(r.idle, D.idle),
+    intro: bool(r.intro, D.intro),
+    trigger: pick(r.trigger, TRIGGERS, D.trigger),
+    every: num(r.every, R.every, D.every),
+    quality: pick(r.quality, QUALITIES, D.quality),
+  };
+}
+
+export function sanitizeLightning(raw: unknown): LightningSettings {
+  const r = rec(raw);
+  const D = LIGHTNING_DEFAULTS;
+  const R = LIGHTNING_RANGES;
+  return {
+    on: bool(r.on, D.on),
+    bursts: bool(r.bursts, D.bursts),
+    targets: targets(r.targets, D.targets),
+    colors: pick(r.colors, EDGE_FX_COLORS, D.colors),
+    color: hex(r.color, D.color),
+    bolts: Math.round(num(r.bolts, R.bolts, D.bolts)),
+    spread: num(r.spread, R.spread, D.spread),
+    branches: num(r.branches, R.branches, D.branches),
+    aim: pick(r.aim, ['out', 'up'] as const, D.aim),
+    angle: num(r.angle, R.angle, D.angle),
+    size: num(r.size, R.size, D.size),
+    thickness: num(r.thickness, R.thickness, D.thickness),
+    glow: num(r.glow, R.glow, D.glow),
+    intensity: num(r.intensity, R.intensity, D.intensity),
+    speed: num(r.speed, R.speed, D.speed),
+    flicker: num(r.flicker, R.flicker, D.flicker),
+    opacity: num(r.opacity, R.opacity, D.opacity),
+    paused: bool(r.paused, D.paused),
+    reach: num(r.reach, R.reach, D.reach),
+    distance: num(r.distance, R.distance, D.distance),
+    strength: num(r.strength, R.strength, D.strength),
+    trigger: pick(r.trigger, TRIGGERS, D.trigger),
+    every: num(r.every, R.every, D.every),
+    quality: pick(r.quality, QUALITIES, D.quality),
+  };
+}
+
+export function sanitizeMetallic(raw: unknown): MetallicSettings {
+  const r = rec(raw);
+  const D = METALLIC_DEFAULTS;
+  const R = METALLIC_RANGES;
+  return {
+    on: bool(r.on, D.on),
+    bursts: bool(r.bursts, D.bursts),
+    targets: targets(r.targets, D.targets),
+    colors: pick(r.colors, EDGE_FX_COLORS, D.colors),
+    color: hex(r.color, D.color),
+    density: num(r.density, R.density, D.density),
+    softness: num(r.softness, R.softness, D.softness),
+    dispersion: num(r.dispersion, R.dispersion, D.dispersion),
+    distortion: num(r.distortion, R.distortion, D.distortion),
+    edgeBend: num(r.edgeBend, R.edgeBend, D.edgeBend),
+    angle: num(r.angle, R.angle, D.angle),
+    speed: num(r.speed, R.speed, D.speed),
+    scale: num(r.scale, R.scale, D.scale),
+    rotation: num(r.rotation, R.rotation, D.rotation),
+    tilt: num(r.tilt, R.tilt, D.tilt),
+    light: pick(r.light, ['auto', 'on', 'off'] as const, D.light),
+    intro: bool(r.intro, D.intro),
+    paused: bool(r.paused, D.paused),
+    amount: num(r.amount, R.amount, D.amount),
+    trigger: pick(r.trigger, TRIGGERS, D.trigger),
+    every: num(r.every, R.every, D.every),
+    quality: pick(r.quality, QUALITIES, D.quality),
+  };
+}
+
+/** How many triggers have fired at or before `t` (whole song): Fluid glass's shape cycle. */
+export function edgeFxTriggerCount(plan: EdgeFxPlanLike | null, mode: EdgeFxTrigger, every: number, t: number): number {
+  if (t < 0) return 0;
+  if (mode === 'interval') return Math.floor(t / Math.max(0.5, every) + 1e-9) + 1;
+  if (!plan) return 0;
+  const list = mode === 'step' ? plan.mirrors ?? [] : plan.lines.map((l) => l.start);
+  let a = 0;
+  let b = list.length;
+  while (a < b) {
+    const m = (a + b) >> 1;
+    if (list[m] <= t) a = m + 1;
+    else b = m;
+  }
+  return a;
+}
+
+/** The start of the line on screen at `t` (the last line start at or before it; 0 before the first). */
+export function edgeFxLineStart(plan: EdgeFxPlanLike | null, t: number): number {
+  if (!plan || !plan.lines.length) return 0;
+  let a = 0;
+  let b = plan.lines.length;
+  while (a < b) {
+    const m = (a + b) >> 1;
+    if (plan.lines[m].start <= t) a = m + 1;
+    else b = m;
+  }
+  return a > 0 ? plan.lines[a - 1].start : 0;
 }
 
 // ---- shared timing helpers (pure) ------------------------------------------------------------------

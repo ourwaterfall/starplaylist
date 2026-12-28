@@ -81,7 +81,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
 import { TEXT_SHADOW_DEFAULTS, sanitizeTextShadow, type TextShadowSettings } from './textShadow';
-import { ELECTRIC_DEFAULTS, FIRE_DEFAULTS, STAR_BORDER_DEFAULTS, sanitizeElectric, sanitizeFire, sanitizeStarBorder, type ElectricSettings, type FireSettings, type StarBorderSettings } from './op2EdgeFx';
+import { ELECTRIC_BORDER_DEFAULTS, ELECTRIC_DEFAULTS, FIRE_DEFAULTS, FLUID_GLASS_DEFAULTS, LIGHTNING_DEFAULTS, METALLIC_DEFAULTS, STAR_BORDER_DEFAULTS, sanitizeElectric, sanitizeElectricBorder, sanitizeFire, sanitizeFluidGlass, sanitizeLightning, sanitizeMetallic, sanitizeStarBorder, type ElectricBorderSettings, type ElectricSettings, type FireSettings, type FluidGlassSettings, type LightningSettings, type MetallicSettings, type StarBorderSettings } from './op2EdgeFx';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { hexDeltaE } from './colorDedupe';
 import { hexToOklch, oklchRoomFor, oklchToHex } from './op2Oklch';
@@ -498,6 +498,11 @@ export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings,
   electric: ElectricSettings;
   /** 2026-12-27 Fire (op2EdgeFx.ts / fireFx.ts, Wensity SVG Fire rebuilt): flames rising from the text / watermark / symbols. Off by default. */
   fire: FireSettings;
+  /** 2026-12-27 React Bits Electric border / Fluid glass / Lightning / Metallic paint (op2EdgeFx.ts) on the picked elements. Off by default. */
+  electricBorder: ElectricBorderSettings;
+  fluidGlass: FluidGlassSettings;
+  lightning: LightningSettings;
+  metallic: MetallicSettings;
   /**
    * v19: keep the two colours steady (no auto invert at all: no swaps per screen, step or beat). Off
    * by default; the Liquid text quick looks switch it on (both references keep one background).
@@ -642,6 +647,10 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   starBorder: { ...STAR_BORDER_DEFAULTS, targets: [...STAR_BORDER_DEFAULTS.targets] },
   electric: { ...ELECTRIC_DEFAULTS, targets: [...ELECTRIC_DEFAULTS.targets] },
   fire: { ...FIRE_DEFAULTS, targets: [...FIRE_DEFAULTS.targets] },
+  electricBorder: { ...ELECTRIC_BORDER_DEFAULTS, targets: [...ELECTRIC_BORDER_DEFAULTS.targets] },
+  fluidGlass: { ...FLUID_GLASS_DEFAULTS, targets: [...FLUID_GLASS_DEFAULTS.targets] },
+  lightning: { ...LIGHTNING_DEFAULTS, targets: [...LIGHTNING_DEFAULTS.targets] },
+  metallic: { ...METALLIC_DEFAULTS, targets: [...METALLIC_DEFAULTS.targets] },
   invertOff: false,
   // v19 (2026-12-25): word extend, word pop, liquid drops, Liquid text v1 / v2 - all off by default
   ...OP2_LIQUID_DEFAULTS,
@@ -1066,6 +1075,10 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     starBorder: sanitizeStarBorder(r.starBorder),
     electric: sanitizeElectric(r.electric),
     fire: sanitizeFire(r.fire),
+    electricBorder: sanitizeElectricBorder(r.electricBorder),
+    fluidGlass: sanitizeFluidGlass(r.fluidGlass),
+    lightning: sanitizeLightning(r.lightning),
+    metallic: sanitizeMetallic(r.metallic),
     invertOff: bool(r.invertOff, D.invertOff),
     ...sanitizeOp2Liquid(r, D),
     ...sanitizeOp2TextFx(r, D),
