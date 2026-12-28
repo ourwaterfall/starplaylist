@@ -462,10 +462,12 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   frameInk = ink;
 
   const line = op2LineAt(plan, t);
+  // inverted = an odd number of colour swaps so far (strobe flash included): the same flag the script
+  // overlay's 'Follow invert' and the edge effects' "Custom, inverted with screen" colours use
+  const inverted = (op2FlipCount(plan.flips, t) % 2 === 1) !== swapped;
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
   if (line) {
     // v16 Script overlay colour: the text colour, or the own colour (inverting only with 'Follow invert')
-    const inverted = (op2FlipCount(plan.flips, t) % 2 === 1) !== swapped;
     drawLine(ctx, W, H, u, k, t, line, s, style, ink, op2ScriptColor(s, ink, inverted));
     drawWatermarks(ctx, W, H, u, t, plan, line, s, style, ink, bg);
     if (op2Visible(line, t).text) {
@@ -496,6 +498,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
       el: s.electric,
       ink,
       bg,
+      inverted,
       exporting: input.exporting,
       stateless: Boolean(input.settingsPatch),
       painters: {

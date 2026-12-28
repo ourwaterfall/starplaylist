@@ -50,7 +50,7 @@ test('settings: Apply to (4 elements, any mix), essentials, a closed Advanced gr
   for (const label of ['Text', 'Watermark', 'Bottom symbol', 'Corner symbols']) assert.ok(html.includes(label), label);
   assert.match(html, /data-testid="op2-sb-advanced"[\s\S]*?aria-expanded="false"/);
   assert.match(html, /data-testid="op2-el-advanced"[\s\S]*?aria-expanded="false"/);
-  for (const l of ['Lap time', 'Trail length', 'Stars', 'Star glow', 'Star colour', 'Electric intensity', 'Electric glow', 'Electric speed', 'Strands', 'Glow colour', 'Bend', 'Crackle', 'Arcs', 'Flicker', 'Inside fill', 'Star border animation', 'Electric reacts']) assert.ok(html.includes(`aria-label="${l}"`) || html.includes(`>${l}<`), l);
+  for (const l of ['Lap time', 'Trail length', 'Stars', 'Star glow', 'Star colour', 'Electric intensity', 'Electric glow', 'Electric speed', 'Strands', 'Electric colour', 'Bend', 'Crackle', 'Arcs', 'Flicker', 'Inside fill', 'Star border animation', 'Electric reacts']) assert.ok(html.includes(`aria-label="${l}"`) || html.includes(`>${l}<`), l);
 });
 
 test('every Star border / Electric setting has a control that writes it', () => {
@@ -58,4 +58,13 @@ test('every Star border / Electric setting has a control that writes it', () => 
   const writes = (k: string) => new RegExp(`set\\(\\{ ${k}[ ,}:]|\\b${k}: [^,}]+ \\}\\)|\\.\\.\\.s\\.(starBorder|electric), ${k}:`).test(src);
   const missing = [...Object.keys(STAR_BORDER_DEFAULTS).map((k) => `starBorder.${k}`), ...Object.keys(ELECTRIC_DEFAULTS).map((k) => `electric.${k}`)].filter((k) => !writes(k.split('.')[1]));
   assert.deepEqual(missing, []);
+});
+
+test('Colour: Match invert colours (default) / Custom colours / Custom, inverted with screen; pickers only for custom; no Theme', () => {
+  const html = render({ v: 21, starBorder: { on: true }, electric: { on: true } });
+  for (const l of ['Match invert colours', 'Custom colours', 'Custom, inverted with screen']) assert.ok(html.includes(l), l);
+  assert.ok(!html.includes('Own star colour') && !html.includes('Core colour') && !html.includes('Glow colour'), 'no pickers in match mode');
+  assert.ok(!/aria-label="(Star border|Electric) theme"/.test(html), 'Theme setting removed');
+  const custom = render({ v: 21, starBorder: { on: true, colors: 'custom' }, electric: { on: true, colors: 'customInvert' } });
+  for (const l of ['Own star colour', 'Core colour', 'Glow colour']) assert.ok(custom.includes(l), l);
 });

@@ -7,20 +7,21 @@ import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { PColor, PSeg, PSlider, PToggle, PickItem, panelHint } from './styleControls';
 import {
+  EDGE_FX_COLORS,
+  EDGE_FX_COLOR_LABELS,
   EDGE_FX_TARGETS,
   EDGE_FX_TARGET_LABELS,
   ELECTRIC_DEFAULTS,
   ELECTRIC_RANGES as ER,
   STAR_BORDER_DEFAULTS,
   STAR_BORDER_RANGES as SR,
+  type EdgeFxColors,
   type EdgeFxTarget,
-  type EdgeFxTheme,
   type EdgeFxTrigger,
   type ElectricQuality,
   type ElectricReact,
   type ElectricSettings,
   type StarBorderAnim,
-  type StarBorderColorMode,
   type StarBorderOutline,
   type StarBorderSettings,
 } from '../utils/op2EdgeFx';
@@ -78,11 +79,23 @@ const TRIGGERS: Array<[EdgeFxTrigger, string]> = [
   ['step', 'Every word'],
   ['interval', 'Timer'],
 ];
-const THEMES: Array<[EdgeFxTheme, string]> = [
-  ['auto', 'Auto'],
-  ['dark', 'Dark'],
-  ['light', 'Light'],
-];
+const COLOR_MODES: Array<[EdgeFxColors, string]> = EDGE_FX_COLORS.map((c) => [c, EDGE_FX_COLOR_LABELS[c]]);
+const COLOR_HINT: Record<EdgeFxColors, string> = {
+  match: "Uses the style's two colours and flips the moment the screen inverts: light on the dark screens, dark on the light ones.",
+  custom: 'Your own colours, kept the same on every screen (never inverted).',
+  customInvert: 'Your own colours on the normal screens, swapped to their opposite on the inverted ones.',
+};
+
+/** Colour: Match invert colours (default) / Custom colours / Custom, inverted with screen. */
+function ColorModePick(p: { label: string; value: EdgeFxColors; onChange: (v: EdgeFxColors) => void }) {
+  return (
+    <>
+      <span className={capCls}>Colour</span>
+      <PSeg<EdgeFxColors> label={p.label} value={p.value} options={COLOR_MODES} onChange={p.onChange} />
+      <p className={panelHint}>{COLOR_HINT[p.value]}</p>
+    </>
+  );
+}
 
 export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v: StarBorderSettings) => void }) {
   const v = p.value;
@@ -106,18 +119,8 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
         <PSlider label="Stars" value={v.stars} min={SR.stars[0]} max={SR.stars[1]} onChange={(stars) => set({ stars })} />
         <PSlider label="Star glow" value={Math.round(v.glow * 100)} min={0} max={100} unit="%" onChange={(x) => set({ glow: x / 100 })} />
       </div>
-      <span className={capCls}>Star colour</span>
-      <PSeg<StarBorderColorMode>
-        label="Star colour"
-        value={v.colorMode}
-        options={[
-          ['theme', 'Theme light'],
-          ['ink', 'Text colour'],
-          ['custom', 'Own colour'],
-        ]}
-        onChange={(colorMode) => set({ colorMode })}
-      />
-      {v.colorMode === 'custom' && <PColor label="Own star colour" value={v.color} onChange={(color) => set({ color })} />}
+      <ColorModePick label="Star colour" value={v.colors} onChange={(colors) => set({ colors })} />
+      {v.colors !== 'match' && <PColor label="Own star colour" value={v.color} onChange={(color) => set({ color })} />}
       <PToggle label="Sparkle (star point + dust)" checked={v.sparkle} onChange={(sparkle) => set({ sparkle })} />
       <Advanced testId="op2-sb-advanced">
         <div className="grid grid-cols-2 gap-3">
@@ -125,8 +128,6 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
           <PSlider label="Gap" value={v.gap} min={SR.gap[0]} max={SR.gap[1]} unit=" px" onChange={(gap) => set({ gap })} />
           {v.outline === 'box' && <PSlider label="Corner radius" value={v.radius} min={SR.radius[0]} max={SR.radius[1]} unit=" px" onChange={(radius) => set({ radius })} />}
         </div>
-        <span className={capCls}>Theme</span>
-        <PSeg<EdgeFxTheme> label="Star border theme" value={v.theme} options={THEMES} onChange={(theme) => set({ theme })} />
         <PSeg<'clockwise' | 'counterclockwise'>
           label="Direction"
           value={v.direction}
@@ -136,8 +137,8 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
           ]}
           onChange={(direction) => set({ direction })}
         />
-        <PToggle label="Own trail colour" checked={v.trailOwn} onChange={(trailOwn) => set({ trailOwn })} />
-        {v.trailOwn && <PColor label="Trail colour" value={v.trailColor} onChange={(trailColor) => set({ trailColor })} />}
+        {v.colors !== 'match' && <PToggle label="Own trail colour" checked={v.trailOwn} onChange={(trailOwn) => set({ trailOwn })} />}
+        {v.colors !== 'match' && v.trailOwn && <PColor label="Trail colour" value={v.trailColor} onChange={(trailColor) => set({ trailColor })} />}
         <span className={capCls}>On each trigger</span>
         <PSeg<StarBorderAnim>
           label="Star border animation"
@@ -164,7 +165,7 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
           Reset Star border settings
         </button>
         <p className={panelHint}>
-          Fast lap = the star races once round when it triggers; Brighten = the glow swells; Reveal = the light only shows after a trigger. Triggers: each new line (or big screen), every word step, or a timer. Auto theme = light added on the dark screens, dark ink on the light ones. Sizes are px at 360 px frame width.
+          Fast lap = the star races once round when it triggers; Brighten = the glow swells; Reveal = the light only shows after a trigger. Triggers: each new line (or big screen), every word step, or a timer. A colour lighter than the screen adds light; a darker one paints over it as ink. Sizes are px at 360 px frame width.
         </p>
       </Advanced>
     </>
@@ -183,20 +184,13 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
         <PSlider label="Electric speed" value={v.speed} min={ER.speed[0]} max={ER.speed[1]} step={0.1} digits={1} onChange={(speed) => set({ speed })} />
         <PSlider label="Strands" value={v.strands} min={ER.strands[0]} max={ER.strands[1]} onChange={(strands) => set({ strands })} />
       </div>
-      <span className={capCls}>Core colour</span>
-      <PSeg<'custom' | 'ink'>
-        label="Electric core colour"
-        value={v.colorMode}
-        options={[
-          ['custom', 'Own colour'],
-          ['ink', 'Text colour'],
-        ]}
-        onChange={(colorMode) => set({ colorMode })}
-      />
-      <div className="grid grid-cols-2 gap-3">
-        {v.colorMode === 'custom' && <PColor label="Core colour" value={v.color} onChange={(color) => set({ color })} />}
-        <PColor label="Glow colour" value={v.glowColor} onChange={(glowColor) => set({ glowColor })} />
-      </div>
+      <ColorModePick label="Electric colour" value={v.colors} onChange={(colors) => set({ colors })} />
+      {v.colors !== 'match' && (
+        <div className="grid grid-cols-2 gap-3">
+          <PColor label="Core colour" value={v.color} onChange={(color) => set({ color })} />
+          <PColor label="Glow colour" value={v.glowColor} onChange={(glowColor) => set({ glowColor })} />
+        </div>
+      )}
       <Advanced testId="op2-el-advanced">
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Strand width" value={v.thickness} min={ER.thickness[0]} max={ER.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
@@ -209,8 +203,6 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
           <PSlider label="Grow in" value={v.growSec} min={ER.growSec[0]} max={ER.growSec[1]} step={0.1} digits={1} unit=" s" onChange={(growSec) => set({ growSec })} />
           <PSlider label="Morph" value={v.morphSec} min={ER.morphSec[0]} max={ER.morphSec[1]} step={0.05} digits={2} unit=" s" onChange={(morphSec) => set({ morphSec })} />
         </div>
-        <span className={capCls}>Theme</span>
-        <PSeg<EdgeFxTheme> label="Electric theme" value={v.theme} options={THEMES} onChange={(theme) => set({ theme })} />
         <span className={capCls}>Reacts (hot spot + burst of arcs)</span>
         <PSeg<ElectricReact>
           label="Electric reacts"

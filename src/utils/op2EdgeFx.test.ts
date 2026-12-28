@@ -12,6 +12,8 @@ import {
   EDGE_FX_TARGETS,
   ELECTRIC_DEFAULTS,
   STAR_BORDER_DEFAULTS,
+  edgeFxColor,
+  edgeFxInvertHex,
   edgeFxIsLight,
   edgeFxTriggers,
   electricFit,
@@ -19,12 +21,12 @@ import {
   sanitizeStarBorder,
 } from './op2EdgeFx';
 import { boxOutline, fieldContours, findPieces, polylineOutline, sampleField, traceEdgePiece } from './edgeShape';
-import { starState } from './starBorderFx';
+import { starColors, starState } from './starBorderFx';
 import { electricPieceState, ELECTRIC_ARCS } from './electricFx';
 import { ELECTRIC_FS } from './electricGl';
 import { OP2_DEFAULTS, ourplaylist2Settings } from './ourplaylist2Style';
 import { op2EffectPreview } from './op2Preview';
-import { scaledContext } from './op2EdgeFxRender';
+import { electricColors, scaledContext } from './op2EdgeFxRender';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 
 test('defaults are the source components\' own (off until switched on, text picked)', () => {
@@ -81,9 +83,53 @@ test('triggers: new lines, word steps, a timer; only the recent past', () => {
   assert.deepEqual(edgeFxTriggers(plan, 'step', 4, 3.5), [1, 1.3, 1.6, 3, 3.4]);
   assert.deepEqual(edgeFxTriggers(plan, 'interval', 2, 5.1), [2, 4]);
   assert.deepEqual(edgeFxTriggers(null, 'line', 4, 5), []);
-  assert.equal(edgeFxIsLight('auto', '#A6D8FA'), true);
-  assert.equal(edgeFxIsLight('auto', '#00314D'), false);
-  assert.equal(edgeFxIsLight('light', '#000000'), true);
+  // light look (dark ink painted over) = the effect colour is darker than the screen
+  assert.equal(edgeFxIsLight('#00314D', '#A6D8FA'), true);
+  assert.equal(edgeFxIsLight('#A6D8FA', '#00314D'), false);
+  assert.equal(edgeFxIsLight('#ffffff', '#000000'), false);
+});
+
+test('colour modes: Match invert colours follows the screen and flips on invert; Custom stays; Custom inverted swaps', () => {
+  const dark = { ink: '#A6D8FA', bg: '#00314D', inverted: false };
+  const light = { ink: '#00314D', bg: '#A6D8FA', inverted: true };
+  assert.equal(STAR_BORDER_DEFAULTS.colors, 'match');
+  assert.equal(ELECTRIC_DEFAULTS.colors, 'match');
+  assert.equal(edgeFxInvertHex('#ff0000'), '#00ffff');
+  assert.equal(edgeFxInvertHex('#000000'), '#ffffff');
+  // match: the screen's text colour, the light glow on the dark screen, the dark colour on the light one
+  assert.equal(edgeFxColor('match', '#ff0000', dark), '#A6D8FA');
+  assert.equal(edgeFxColor('match', '#ff0000', light), '#00314D');
+  const sbM = { ...STAR_BORDER_DEFAULTS, trailOwn: true, trailColor: '#00ff00' };
+  const a = starColors(sbM, dark);
+  const b = starColors(sbM, light);
+  assert.deepEqual([a.head, a.tail, a.track, a.light], [[0xa6, 0xd8, 0xfa], [0xa6, 0xd8, 0xfa], [0xa6, 0xd8, 0xfa], false]);
+  assert.deepEqual([b.head, b.tail, b.track, b.light], [[0x00, 0x31, 0x4d], [0x00, 0x31, 0x4d], [0x00, 0x31, 0x4d], true]);
+  const eM = electricColors(ELECTRIC_DEFAULTS, dark);
+  const eL = electricColors(ELECTRIC_DEFAULTS, light);
+  assert.deepEqual([eM.coreHex, eM.glowHex, eM.light], ['#A6D8FA', '#A6D8FA', false]);
+  assert.deepEqual([eL.coreHex, eL.glowHex, eL.light], ['#00314D', '#00314D', true]);
+  // custom: the own pickers as they are, on both screens
+  const sbC = { ...STAR_BORDER_DEFAULTS, colors: 'custom' as const, color: '#ff0000', trailOwn: true, trailColor: '#00ff00' };
+  for (const scr of [dark, light]) {
+    const c = starColors(sbC, scr);
+    assert.deepEqual([c.head, c.tail], [[255, 0, 0], [0, 255, 0]]);
+    assert.deepEqual(electricColors({ ...ELECTRIC_DEFAULTS, colors: 'custom' }, scr), { coreHex: '#ecc7ff', glowHex: '#ad6dff', light: edgeFxIsLight('#ecc7ff', scr.bg) });
+  }
+  // custom inverted with the screen: the own colours, their inverse on the inverted screen
+  const sbI = { ...sbC, colors: 'customInvert' as const };
+  assert.deepEqual(starColors(sbI, dark).head, [255, 0, 0]);
+  assert.deepEqual(starColors(sbI, light).head, [0, 255, 255]);
+  assert.deepEqual(starColors(sbI, light).tail, [255, 0, 255]);
+  const eI = electricColors({ ...ELECTRIC_DEFAULTS, colors: 'customInvert' }, light);
+  assert.deepEqual([eI.coreHex, eI.glowHex], [edgeFxInvertHex('#ecc7ff'), edgeFxInvertHex('#ad6dff')]);
+  // saved before the colour mode existed: an own colour stays own, the rest match the screen
+  assert.equal(sanitizeStarBorder({ colorMode: 'custom', theme: 'dark' }).colors, 'custom');
+  assert.equal(sanitizeStarBorder({ colorMode: 'theme' }).colors, 'match');
+  assert.equal(sanitizeElectric({ colorMode: 'ink' }).colors, 'match');
+  assert.equal(sanitizeElectric({ colorMode: 'custom' }).colors, 'custom');
+  assert.equal(sanitizeElectric({ colors: 'customInvert' }).colors, 'customInvert');
+  assert.equal(sanitizeElectric({ colors: 'rainbow' }).colors, 'match');
+  assert.equal('theme' in sanitizeStarBorder({ theme: 'light' }), false);
 });
 
 /** A w x h alpha grid with filled rectangles. */
@@ -296,4 +342,68 @@ test('frames: each target lights only round its own element; off = unchanged; se
   // Electric without WebGL2 (node): the Canvas 2D stand-in still draws round the element
   const el = diffBox(base, await frame(napi, { electric: { ...ELECTRIC_DEFAULTS, on: true, targets: ['symbol'] } }, T));
   assert.ok(el.n > 20 && el.y0 > H * 0.45, `electric 2d ${JSON.stringify(el)}`);
+});
+
+/** Mean colour of the pixels an effect changed (vs the same frame with it off) and the screen colour there. */
+function changed(base: Uint8ClampedArray, fx: Uint8ClampedArray): { n: number; rgb: [number, number, number]; luma: number; d: [number, number, number] } {
+  let n = 0;
+  const sum = [0, 0, 0];
+  const dsum = [0, 0, 0];
+  for (let i = 0; i < base.length; i += 4) {
+    if (Math.abs(base[i] - fx[i]) + Math.abs(base[i + 1] - fx[i + 1]) + Math.abs(base[i + 2] - fx[i + 2]) > 60) {
+      n++;
+      for (let c = 0; c < 3; c++) {
+        sum[c] += fx[i + c];
+        dsum[c] += fx[i + c] - base[i + c];
+      }
+    }
+  }
+  const rgb = sum.map((v) => (n ? v / n : 0)) as [number, number, number];
+  const d = dsum.map((v) => (n ? v / n : 0)) as [number, number, number];
+  return { n, rgb, d, luma: (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 };
+}
+const lumaAt = (d: Uint8ClampedArray, x: number, y: number) => {
+  const i = (y * W + x) * 4;
+  return (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+};
+
+test('frames: Match invert colours flips with the screen on the invert frame; Custom stays; Custom inverted swaps (both effects)', async (t) => {
+  const napi = await napiOrSkip(t);
+  if (!napi) return;
+  // find a dark screen and the inverted (light) screen after it: sample the background above the text
+  const times = [0.5, 0.8, 1.2, 1.6, 2.2, 2.6, 3.0, 3.6, 4.2, 4.6];
+  const bases = new Map<number, Uint8ClampedArray>();
+  for (const tt of times) bases.set(tt, await frame(napi, {}, tt));
+  const bgL = (tt: number) => lumaAt(bases.get(tt)!, Math.round(W / 2), 6);
+  const darkT = times.find((tt) => bgL(tt) < 0.4);
+  const lightT = times.find((tt) => bgL(tt) > 0.4);
+  assert.ok(darkT !== undefined && lightT !== undefined, `need both screens ${times.map(bgL).join(',')}`);
+  const darkFirst = darkT! < lightT!; // the start screen is the non-inverted one
+  const startT = darkFirst ? darkT! : lightT!;
+  const invT = darkFirst ? lightT! : darkT!;
+  for (const which of ['starBorder', 'electric'] as const) {
+    const on = (colors: string, own: Record<string, unknown> = {}) =>
+      which === 'starBorder'
+        ? { starBorder: { ...STAR_BORDER_DEFAULTS, on: true, targets: ['symbol', 'corners'], track: true, trackOpacity: 60, colors, ...own } }
+        : { electric: { ...ELECTRIC_DEFAULTS, on: true, targets: ['symbol', 'corners'], intensity: 2, colors, ...own } };
+    // match: lighter than the screen on the dark one, darker than the screen on the light one
+    const mD = changed(bases.get(darkT!)!, await frame(napi, on('match'), darkT!));
+    const mL = changed(bases.get(lightT!)!, await frame(napi, on('match'), lightT!));
+    assert.ok(mD.n > 20 && mL.n > 20, `${which} match drawn ${mD.n} ${mL.n}`);
+    assert.ok(mD.luma > bgL(darkT!) + 0.15, `${which} match light on dark ${mD.luma} vs ${bgL(darkT!)}`);
+    assert.ok(mL.luma < bgL(lightT!) - 0.15, `${which} match dark on light ${mL.luma} vs ${bgL(lightT!)}`);
+    // custom red: pushes the pixels towards red on both screens (more red than green / blue)
+    const red = which === 'starBorder' ? { color: '#ff0000' } : { color: '#ff0000', glowColor: '#ff0000' };
+    for (const tt of [darkT!, lightT!]) {
+      const c = changed(bases.get(tt)!, await frame(napi, on('custom', red), tt));
+      assert.ok(c.n > 20 && c.d[0] > c.d[1] + 30 && c.d[0] > c.d[2] + 30, `${which} custom red at ${tt} ${JSON.stringify(c)}`);
+    }
+    // custom inverted: red on the start screen, cyan (its inverse) on the inverted one
+    const s0 = changed(bases.get(startT)!, await frame(napi, on('customInvert', red), startT));
+    const s1 = changed(bases.get(invT)!, await frame(napi, on('customInvert', red), invT));
+    assert.ok(s0.d[0] > s0.d[1] + 30 && s0.d[0] > s0.d[2] + 30, `${which} customInvert red ${JSON.stringify(s0)}`);
+    assert.ok(s1.d[1] > s1.d[0] + 30 && s1.d[2] > s1.d[0] + 30, `${which} customInvert cyan ${JSON.stringify(s1)}`);
+    // preview == export on the invert frame
+    assert.equal(diffBox(await frame(napi, on('match'), invT), await frame(napi, on('match'), invT, true)).n, 0, `${which} preview == export`);
+  }
 });
