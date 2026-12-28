@@ -136,7 +136,7 @@ function drawItem(ctx: Ctx, it: IntroItem, p: IntroPalette, W: number, H: number
     if (it.alpha <= 0.002 || it.scale <= 0.05) return;
     ctx.save();
     ctx.globalAlpha = Math.min(1, it.alpha);
-    const col = colourOf(p, it.role);
+    const col = it.role2 && (it.mix ?? 0) > 0 ? mix(colourOf(p, it.role), colourOf(p, it.role2), Math.min(1, it.mix ?? 0)) : colourOf(p, it.role);
     if (it.blur > 0.4 && canFilter(ctx)) ctx.filter = `blur(${it.blur.toFixed(1)}px)`;
     if (it.glow && it.glow > 0.5) {
       ctx.shadowColor = colourOf(p, it.glowRole ?? it.role);

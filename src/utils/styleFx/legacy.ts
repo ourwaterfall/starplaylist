@@ -14,6 +14,8 @@ import type { LyricAnimationStyle, LyricStyleConfig, RiriSettings } from '../../
 import { ilhamFxSettings, type IlhamFxSettings } from '../ilhamFx';
 import { RIRI_MEASURED_RPM, ririSettings } from '../ririStyle';
 import { rowKit, type FxCtl, type FxRow, type FxSettings, type StyleFxAdapter } from './types';
+import { hasLyricIntro, lyricIntroSettings, LYRIC_INTRO_PICK_OPTIONS, type LyricIntroSettings } from '../lyricIntro';
+import { VIBEY_SYMBOLS } from '../vibeySymbols';
 
 // ---- shared: top-level flash ---------------------------------------------------------------------------
 
@@ -58,6 +60,91 @@ export function classicFxSettings(style: LyricStyleConfig) {
     boxedNarrowMotionBlurBlend: style.boxedNarrowMotionBlurBlend ?? 55,
     boxedNarrowMotionBlurDirection: style.boxedNarrowMotionBlurDirection ?? 'backward',
     boxedNarrowMotionBlurSamples: style.boxedNarrowMotionBlurSamples ?? 4,
+    ...introFlat(lyricIntroSettings(style.lyricIntro)),
+  };
+}
+
+/** The lyric intro's settings (style.lyricIntro), copied flat so the controls can show them. */
+function introFlat(li: LyricIntroSettings) {
+  return {
+    lyricIntro: li,
+    introEnabled: li.enabled,
+    introPick: li.pick,
+    introSymbol: li.symbol,
+    introDurationMode: li.durationMode,
+    introSeconds: li.seconds,
+    introMinSec: li.minSec,
+    introMaxSec: li.maxSec,
+    introSpeed: li.speed,
+    introIntensity: li.intensity,
+    introColour: li.colour,
+    introCustomColor: li.customColor,
+    introShowTitle: li.showTitle,
+    introShowArtist: li.showArtist,
+    introSeed: li.seed,
+  };
+}
+
+/** A control on one lyric-intro setting writes the whole normalised `lyricIntro` object back. */
+function introWrite<S extends { lyricIntro: LyricIntroSettings }>(field: keyof LyricIntroSettings) {
+  return (v: never, s: S) => ({ lyricIntro: lyricIntroSettings({ ...s.lyricIntro, [field]: v }) }) as unknown as Partial<S>;
+}
+
+export const INTRO_SYMBOL_OPTIONS: Array<[string, string]> = [
+  ['auto', "The intro's own"],
+  ['bottom', 'Same as bottom symbol'],
+  ['sparkleRef', 'Sparkle (reference)'],
+  ...VIBEY_SYMBOLS.map((d): [string, string] => [d.id, d.label]),
+];
+
+/** "Intro before the lyrics" (shared lyric intro, lyricIntro.ts). */
+function introRow<S extends ClassicFx>(): FxRow<S> {
+  const w = (f: keyof LyricIntroSettings) => introWrite<S>(f);
+  return {
+    id: 'intro',
+    label: 'Intro before the lyrics',
+    hint: 'A symbol or title intro from the start of the video until the first lyric, ending on the background.',
+    on: (s) => s.lyricIntro.enabled,
+    set: (s, on) => ({ lyricIntro: { ...s.lyricIntro, enabled: on } }) as unknown as Partial<S>,
+    main: [
+      { t: 'select', key: 'introPick', label: 'Intro', options: LYRIC_INTRO_PICK_OPTIONS, write: w('pick') },
+      { t: 'slider', key: 'introSeed', label: 'Random variation', min: 0, max: 99, step: 1, write: w('seed'), when: (s) => s.lyricIntro.pick === 'random' },
+      { t: 'select', key: 'introSymbol', label: 'Symbol', options: INTRO_SYMBOL_OPTIONS, write: w('symbol') },
+      {
+        t: 'seg',
+        key: 'introDurationMode',
+        label: 'Length',
+        options: [
+          ['natural', 'As designed'],
+          ['fit', 'Fill the gap'],
+          ['fixed', 'Fixed'],
+        ],
+        write: w('durationMode'),
+      },
+      { t: 'slider', key: 'introSeconds', label: 'Seconds', min: 0.5, max: 12, step: 0.1, unit: ' s', digits: 1, write: w('seconds'), when: (s) => s.lyricIntro.durationMode === 'fixed' },
+      { t: 'slider', key: 'introSpeed', label: 'Speed', min: 25, max: 300, step: 5, unit: '%', write: w('speed') },
+      { t: 'slider', key: 'introIntensity', label: 'Intensity', min: 0, max: 200, step: 5, unit: '%', write: w('intensity') },
+    ],
+    more: [
+      {
+        t: 'seg',
+        key: 'introColour',
+        label: 'Starts on',
+        options: [
+          ['style', "Intro's own"],
+          ['black', 'Black'],
+          ['inverted', 'Text colour'],
+          ['custom', 'Custom'],
+        ],
+        write: w('colour'),
+      },
+      { t: 'color', key: 'introCustomColor', label: 'Start colour', write: w('customColor'), when: (s) => s.lyricIntro.colour === 'custom' },
+      { t: 'toggle', key: 'introShowTitle', label: 'Song title in word intros', write: w('showTitle') },
+      { t: 'toggle', key: 'introShowArtist', label: 'Artist in word intros', write: w('showArtist') },
+      { t: 'slider', key: 'introMinSec', label: 'Skip when the first lyric comes sooner than', min: 0.3, max: 5, step: 0.1, unit: ' s', digits: 1, write: w('minSec') },
+      { t: 'slider', key: 'introMaxSec', label: 'Longest intro', min: 0.5, max: 15, step: 0.1, unit: ' s', digits: 1, write: w('maxSec') },
+      { t: 'note', text: 'Plays in the export and while the preview plays. It uses the song title / artist from the project.' },
+    ],
   };
 }
 
@@ -83,6 +170,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
       ],
     },
   ];
+  if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
   if (styleId === 'boxed-narrow') {
     rows.push(
       bool('blur', 'Motion blur', 'boxedNarrowMotionBlurEnabled', {
@@ -103,7 +191,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
     styleId,
     field: null,
     read: classicFxSettings,
-    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur',
+    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur intro symbol intro title card opening',
     groups: [{ id: 'fx', label: 'Effects', mode: 'multi', rows }],
   };
 }

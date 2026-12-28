@@ -279,6 +279,9 @@ export interface IntroSymItem {
   sy: number;
   alpha: number;
   role: IntroRole;
+  /** Blend towards this colour by `mix` (0..1): a symbol shown in the text colour turning into the background as it flies through. */
+  role2?: IntroRole;
+  mix?: number;
   blur: number;
   /** Soft glow around it (px radius), in `glowRole`. */
   glow?: number;
@@ -623,7 +626,7 @@ const BUILDERS: Record<string, Builder> = {
     const dim = 0.16 * clamp01(c.k);
     // 15 Hz steps on the real clock (it is a frame-rate texture, it does not speed up)
     const step = Math.floor(t * 15 + 1e-6);
-    const fadeOut = 1 - smooth((T - (c.N - 0.35)) / 0.35);
+    const fadeOut = 1 - smooth((T - (c.N - 0.4)) / 0.35);
     const exposure = step % 2 === 1 ? 1 : 1 - dim * fadeOut;
     const items: IntroItem[] = [];
     if (T >= Tc) items.push(full());
@@ -766,7 +769,7 @@ const BUILDERS: Record<string, Builder> = {
       items.push({ k: 'fill', shape: { t: 'circle', cx: c.cx, cy: c.cy, r: s0 * (1.1 + 2.6 * easeOutCubic(u)) }, role: 'fg', alpha: (1 - u) * 0.55 * Math.min(1, k), stroke: Math.max(1, S * 0.006 * (1 - u * 0.6)), glow: S * 0.02 * k });
     }
     const glow = T < Tz ? S * 0.06 * k * (0.6 + 0.4 * Math.sin(T * 5)) * smooth((T - 0.3) / 0.3) : S * 0.06 * k * (1 - smooth((T - Tz) / 0.4));
-    if (sc > 0.5) items.push(symAt(c, c.cx, c.cy, sc, -0.25 * (1 - smooth((T - 0.15) / 0.6)), { glow, glowRole: 'fg' }));
+    if (sc > 0.5) items.push(symAt(c, c.cx, c.cy, sc, -0.25 * (1 - smooth((T - 0.15) / 0.6)), { glow, glowRole: 'fg', role: 'fg', role2: 'bg', mix: smooth((T - Tz) / 0.4) }));
     return frame('base', items);
   },
 
@@ -845,7 +848,7 @@ const BUILDERS: Record<string, Builder> = {
     const s0 = S * 0.15;
     const sc = T < Tz ? s0 * (1.9 - 0.9 * e) : s0 * Math.pow(coverScale(c) / s0, easeInCubic((T - Tz) / (Tc - Tz)));
     const blur = T < Tz ? (1 - e) * S * 0.07 * k : 0;
-    items.push(symAt(c, c.cx, c.cy - S * 0.08 * (T < Tz ? 1 : 1 - smooth((T - Tz) / 0.3)), sc, 0, { alpha: Math.min(1, 0.15 + e * 1.2), blur }));
+    items.push(symAt(c, c.cx, c.cy - S * 0.08 * (T < Tz ? 1 : 1 - smooth((T - Tz) / 0.3)), sc, 0, { alpha: Math.min(1, 0.15 + e * 1.2), blur, role: 'fg', role2: 'bg', mix: smooth((T - Tz) / 0.4) }));
     const w = words(c);
     const txt = w.title || w.artist;
     if (txt && T < Tz + 0.3) {
@@ -864,7 +867,7 @@ const BUILDERS: Record<string, Builder> = {
     if (!txt) {
       const u = T < 0.9 ? bounceEase((T - 0.1) / 0.8) : 1;
       const y = lerp(-S * 0.2, c.cy, u) + (T > 2.2 ? easeInCubic((T - 2.2) / 0.6) * c.H * 0.7 : 0);
-      items.push(symAt(c, c.cx, y, S * 0.13, (T > 2.2 ? (T - 2.2) * 2 : 0), { role: 'fg' }));
+      items.push(symAt(c, c.cx, y, S * 0.13, T > 2.2 ? (T - 2.2) * 2 : 0, { role: 'fg', alpha: 1 - smooth((T - 2.4) / 0.4) }));
       return frame('bg', items, bottomIn(T, 2.65, 0.35));
     }
     const n = txt.length;
@@ -877,7 +880,7 @@ const BUILDERS: Record<string, Builder> = {
       const tout = 2.05 + (i / Math.max(1, n - 1)) * 0.45;
       const o = easeInCubic((T - tout) / 0.45);
       const h = vibeyHash(c.seed, 701, i) - 0.5;
-      letters.push({ dx: o * h * size * 1.2, dy: -(1 - b) * (c.H * 0.55) + o * c.H * 0.6, rot: (1 - smooth(u)) * h * 0.6 * k + o * h * 2.4, scale: 1, alpha: u <= 0 ? 0 : 1 });
+      letters.push({ dx: o * h * size * 1.2, dy: -(1 - b) * (c.H * 0.55) + o * c.H * 0.6, rot: (1 - smooth(u)) * h * 0.6 * k + o * h * 2.4, scale: 1, alpha: u <= 0 ? 0 : 1 - smooth((T - tout - 0.15) / 0.3) });
     }
     items.push({ k: 'text', text: txt, x: c.cx, y: c.cy, size, alpha: 1, role: 'fg', letters, caps: true });
     if (w.title && w.artist) {
@@ -996,11 +999,11 @@ const BUILDERS: Record<string, Builder> = {
     if (T < 1.0 && k > 0) {
       for (let g = 4; g >= 1; g--) {
         const p = pose(T - g * 0.03);
-        if (p.sc > 0.5) items.push(symAt(c, c.cx, c.cy, p.sc, p.rot, { alpha: 0.13 * (5 - g) * Math.min(1, k) * 0.5 }));
+        if (p.sc > 0.5) items.push(symAt(c, c.cx, c.cy, p.sc, p.rot, { role: 'fg', alpha: 0.13 * (5 - g) * Math.min(1, k) * 0.5 }));
       }
     }
     const p = pose(T);
-    if (p.sc > 0.5) items.push(symAt(c, c.cx, c.cy, p.sc, p.rot, { sx: p.sx, sy: p.sy }));
+    if (p.sc > 0.5) items.push(symAt(c, c.cx, c.cy, p.sc, p.rot, { sx: p.sx, sy: p.sy, role: 'fg', role2: 'bg', mix: smooth((T - Tz) / 0.4) }));
     return frame('base', items);
   },
 
@@ -1064,7 +1067,8 @@ const BUILDERS: Record<string, Builder> = {
     // beat times on the natural clock
     let cuts = c.beats.filter((b) => b > 0.15 && b < c.D - 0.15).map((b) => (b * c.N) / c.D);
     if (cuts.length < 3 || cuts.length > 10) cuts = [0.3, 0.7, 1.1, 1.5];
-    cuts = cuts.slice(-6);
+    cuts = cuts.filter((b) => b <= c.N - 0.3).slice(-6);
+    if (cuts.length < 2) cuts = [0.3, 0.7, 1.1, 1.5];
     let n = -1;
     for (let i = 0; i < cuts.length; i++) if (T >= cuts[i]) n = i;
     const items: IntroItem[] = [];
@@ -1078,7 +1082,7 @@ const BUILDERS: Record<string, Builder> = {
     items.push(full(roleBg));
     const step = (n + 1) / cuts.length;
     const sc = S * (0.08 + 0.2 * step) * (1 + 0.12 * (1 - smooth(since / 0.15)));
-    if (!isLast) items.push(symAt(c, c.cx, c.cy, sc, n * 0.3 * k, { role: roleBg === 'bg' ? 'fg' : 'bg' }));
+    if (!isLast) items.push(symAt(c, c.cx, c.cy, sc, n * 0.3 * k, { role: 'fg', glow: roleBg === 'base' ? S * 0.03 * k : 0, glowRole: 'fg' }));
     if (flash > 0.01) items.push(full('white', flash));
     void t;
     return frame('base', items);
@@ -1208,7 +1212,7 @@ export function lyricIntroFrame(
   // a solid symbol that already holds the frame: just the background (cheaper, and exact)
   const items: IntroItem[] = [];
   for (const it of f.items) {
-    if (it.k === 'sym' && it.role === 'bg' && introCovers(it, W, H)) {
+    if (it.k === 'sym' && (it.role === 'bg' || (it.role2 === 'bg' && (it.mix ?? 0) >= 1)) && introCovers(it, W, H)) {
       items.length = 0;
       items.push(full());
       continue;
