@@ -18,7 +18,7 @@
  * Drawing (trail segments, bloom, sparkle head, pulses, dust) is the source's own code.
  */
 import type { Outline } from './edgeShape';
-import { hash01, parseColor, type StarBorderSettings } from './op2EdgeFx';
+import { edgeFxColor, edgeFxIsLight, hash01, parseColor, type EdgeFxScreen, type StarBorderSettings } from './op2EdgeFx';
 
 type RGB = [number, number, number];
 const LAP = 0.9;
@@ -110,12 +110,16 @@ export interface StarColors {
   light: boolean;
 }
 
-/** The star / trail / track colours for a screen (theme light, the text colour, or own colours). */
-export function starColors(s: StarBorderSettings, light: boolean, ink: string): StarColors {
-  const themeLight: RGB = light ? [24, 24, 27] : WHITE;
-  const head: RGB = s.colorMode === 'theme' ? themeLight : s.colorMode === 'ink' ? parseColor(ink) ?? themeLight : parseColor(s.color) ?? themeLight;
-  const tail: RGB = s.trailOwn ? parseColor(s.trailColor) ?? head : head;
-  return { head, tail, track: s.colorMode === 'theme' ? themeLight : head, light };
+/**
+ * The star / trail / track colours on a screen: the screen's text colour (Match invert colours, flips
+ * with every invert), the own colours as they are (Custom), or the own colours inverted on the
+ * inverted screens (Custom, inverted with screen). Light look = the star is darker than the screen.
+ */
+export function starColors(s: StarBorderSettings, scr: EdgeFxScreen): StarColors {
+  const headHex = edgeFxColor(s.colors, s.color, scr);
+  const head: RGB = parseColor(headHex) ?? WHITE;
+  const tail: RGB = s.colors !== 'match' && s.trailOwn ? parseColor(edgeFxColor(s.colors, s.trailColor, scr)) ?? head : head;
+  return { head, tail, track: head, light: edgeFxIsLight(headHex, scr.bg) };
 }
 
 export interface StarDrawInput {

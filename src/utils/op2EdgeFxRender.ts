@@ -13,7 +13,7 @@
  * time jumps (a seek), so an export rendered from the start draws the same frames every time.
  */
 import { boxOutline, findPieces, maskHash, shapeOutlines, traceEdgePiece, EDGE_CELL, type EdgePiece, type EdgeShape, type Outline } from './edgeShape';
-import { edgeFxIsLight, edgeFxPx, electricFit, edgeFxTriggers, parseColor, type EdgeFxPlanLike, type EdgeFxTarget, type ElectricSettings, type StarBorderSettings } from './op2EdgeFx';
+import { edgeFxColor, edgeFxIsLight, edgeFxPx, electricFit, edgeFxTriggers, parseColor, type EdgeFxPlanLike, type EdgeFxTarget, type ElectricSettings, type StarBorderSettings } from './op2EdgeFx';
 import { drawStarBorder, starColors, starState } from './starBorderFx';
 import { drawElectric2d, electricPieceState } from './electricFx';
 import { renderElectricGl, type ElectricPass } from './electricGl';
@@ -47,6 +47,8 @@ export interface EdgeFxInput {
   /** The screen's text and background colours now. */
   ink: string;
   bg: string;
+  /** The screen is inverted now (odd number of swaps, strobe included): the "Custom, inverted with screen" colours flip. */
+  inverted?: boolean;
   painters: EdgeFxPainters;
   exporting?: boolean;
   /** Thumbnails: no frame-to-frame memory (no grow-in, no morph). */
@@ -248,8 +250,7 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
 
 function drawStar(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, px: number): void {
   const { ctx, sb, t } = o;
-  const light = edgeFxIsLight(sb.theme, o.bg);
-  const colors = starColors(sb, light, o.ink);
+  const colors = starColors(sb, { ink: o.ink, bg: o.bg, inverted: o.inverted === true });
   ctx.save();
   ctx.setTransform(px, 0, 0, px, 0, 0);
   for (const target of sb.targets) {
@@ -285,10 +286,20 @@ const unitRgb = (c: string, d: [number, number, number]): [number, number, numbe
   return v ? [v[0] / 255, v[1] / 255, v[2] / 255] : d;
 };
 
+/**
+ * Electric's core / glow colours on a screen: both the screen's text colour (Match invert colours: a
+ * light glow on the dark screens, the dark colour on the light ones), the own colours as they are, or
+ * the own colours inverted on the inverted screens. Light look (dark ink) = the core is darker than the screen.
+ */
+export function electricColors(el: Pick<ElectricSettings, 'colors' | 'color' | 'glowColor'>, scr: { ink: string; bg: string; inverted: boolean }): { coreHex: string; glowHex: string; light: boolean } {
+  const coreHex = edgeFxColor(el.colors, el.color, scr);
+  const glowHex = edgeFxColor(el.colors, el.glowColor, scr);
+  return { coreHex, glowHex, light: edgeFxIsLight(coreHex, scr.bg) };
+}
+
 function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, presence: Map<EdgeFxTarget, number>, morphs: Map<EdgeFxTarget, TargetMemory['morph']>, px: number): void {
   const { ctx, el, t, W, H } = o;
-  const light = edgeFxIsLight(el.theme, o.bg);
-  const coreHex = el.colorMode === 'ink' ? o.ink : el.color;
+  const { coreHex, glowHex, light } = electricColors(el, { ink: o.ink, bg: o.bg, inverted: o.inverted === true });
   const passes: ElectricPass[] = [];
   const fallback: Array<() => void> = [];
   const triggers = edgeFxTriggers(o.plan, el.reactOn, el.every, t, 2.5, 6);
@@ -362,7 +373,7 @@ function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, prese
         arcShape,
         region,
       });
-      fallback.push(() => drawElectric2d({ ctx, shape, k, dx: ox, dy: oy, s: elp, st, t, unit, presence: pres, light, color: coreHex, glowColor: el.glowColor }));
+      fallback.push(() => drawElectric2d({ ctx, shape, k, dx: ox, dy: oy, s: elp, st, t, unit, presence: pres, light, color: coreHex, glowColor: glowHex }));
     });
   }
   if (!passes.length) return;
@@ -374,7 +385,7 @@ function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, prese
     px,
     q,
     color: unitRgb(coreHex, [0.93, 0.78, 1]),
-    glowColor: unitRgb(el.glowColor, [0.68, 0.43, 1]),
+    glowColor: unitRgb(glowHex, [0.68, 0.43, 1]),
     intensity: el.intensity,
     glow: el.glow,
     strands: el.strands,
