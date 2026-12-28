@@ -8,6 +8,8 @@ import type { LyricStyleConfig } from '../types/studio';
 import {
   EROK2_FONTS,
   SIR_EROK_V2_SPEC,
+  erok2IsReferenceMove,
+  erok2MatchReferenceMove,
   erok2ResetToReference,
   sirErokV2Settings,
   type Erok2BgFlip,
@@ -112,7 +114,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
 
       {/* ---------------- text block ---------------- */}
       <PSection group="layout" title="Text block" testId="sirerokv2-layout" keywords="box size width height centre fit gradient shrink tilt fan wobble jitter letters">
-        <p className={panelHint}>Every word (and syllable of a long word) that lands re-wraps and re-fits the whole line inside this box: one word alone may be giant, two or more cap at the multi-word size; rows are left-aligned and letters shrink from the left of each row to its right. The text stays still (the camera moves only the CD); row fan, wobble and letter tilt are off by default.</p>
+        <p className={panelHint}>Every word (and syllable of a long word) that lands re-wraps and re-fits the whole line inside this box: one word alone may be giant, two or more cap at the multi-word size; rows are left-aligned and letters shrink from the left of each row to its right. The text stays still (the movement carries only the CD); row fan, wobble and letter tilt are off by default.</p>
         <Grid>
           {sl('boxWidth', 'Box width', '%')}
           {sl('boxHeight', 'Box height', '%')}
@@ -129,11 +131,33 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       </PSection>
 
       {/* ---------------- camera / CD / transitions ---------------- */}
-      <PSection group="motion" title="Camera, CD & transitions" testId="sirerokv2-motion" keywords="camera zoom drift loop spin disc cd tilt 3d turn lean sway size morph smear blur intro outro ring iris black wait">
-        <PToggle label="Camera loop (zoom, drift)" checked={s.camOn} onChange={(v) => set({ camOn: v })}>
+      <PSection group="motion" title="CD movement, camera & transitions" testId="sirerokv2-motion" keywords="camera movement motion loop amplitude speed angle slack lag overshoot shake z shake depth lean zoom pulse beat kick seed spin disc cd tilt 3d turn sway size morph smear blur intro outro ring iris black wait reference">
+        <PToggle label="CD movement (your motion clip)" checked={s.camOn} onChange={(v) => set({ camOn: v })}>
+          <p className={panelHint} data-testid="sirerokv2-move-state">
+            {erok2IsReferenceMove(s) ? 'Matches the reference movement exactly: ' : 'Changed from the reference movement. The reference: '}
+            the case glides along one loop every 1.25 s (measured frame by frame on your clip), no zoom, no turn; the text stays still.
+          </p>
+          <div className="flex gap-1.5 flex-wrap">
+            <button type="button" data-testid="sirerokv2-move-match" className={panelBtn} onClick={() => set(erok2MatchReferenceMove(s))}>
+              <RotateCcw className="w-3 h-3" /> Match reference movement
+            </button>
+            <button type="button" className={panelBtn} onClick={() => set({ moveSeed: Math.floor(Math.random() * 99999) })}>
+              <Shuffle className="w-3 h-3" /> New shake
+            </button>
+          </div>
           <Grid>
-            {sl('camAmount', 'Strength', '%')}
+            {sl('camAmount', 'Amplitude', '%')}
             {sl('camSpeed', 'Speed', 'x', 2)}
+            {sl('camStrength', 'Camera strength', '%')}
+            {sl('moveAngle', 'Path angle', '°')}
+            {sl('moveSlack', 'Slack (lag + overshoot)', '%')}
+            {sl('shakeXY', 'XY shake', '%')}
+            {sl('shakeZ', 'Z shake (depth)', '%')}
+            {sl('lean', 'Lean into movement', '°', 1)}
+            {sl('zoomPulse', 'Zoom pulse', '%')}
+            {sl('beatReact', 'Beat kick', '%')}
+            {sl('tiltSway', 'CD sway (3D)', '°', 1)}
+            {sl('moveSeed', 'Shake seed')}
           </Grid>
         </PToggle>
         <Grid>
@@ -141,7 +165,6 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           {sl('cdSize', 'CD size', '%')}
           {sl('caseYaw', 'CD turn', '°', 1)}
           {sl('casePitch', 'CD lean', '°', 1)}
-          {sl('tiltSway', 'CD sway', '°', 1)}
           {sl('introSec', 'Intro / outro', ' s', 2)}
           {sl('morphSec', 'Word morph', ' s', 2)}
           {sl('blur', 'Morph smear', '%')}

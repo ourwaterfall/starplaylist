@@ -691,8 +691,8 @@ interface Partial3 {
 function slackGain(w: number, w1: number, slack: number): { re: number; im: number } {
   if (slack <= 0) return { re: 1, im: 0 };
   const u = Math.min(1, slack / 100);
-  const w0 = w1 * (12 + (1.15 - 12) * u);
-  const z = 0.7 + (0.3 - 0.7) * u;
+  const w0 = w1 * (1.6 + 10.4 * (1 - u) * (1 - u));
+  const z = 0.7 + (0.35 - 0.7) * u;
   // H = w0^2 / (w0^2 - w^2 + 2 j z w0 w)
   const dr = w0 * w0 - w * w;
   const di = 2 * z * w0 * w;

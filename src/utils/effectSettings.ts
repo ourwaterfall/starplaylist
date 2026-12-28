@@ -909,7 +909,7 @@ const SIREROK2: Record<string, EffectSetting[]> = {
       ['all', 'Every word'],
     ]),
   ],
-  camera: [pct('sirErokV2.camAmount', 'Strength', 0, 250), sl('sirErokV2.camSpeed', 'Speed', 0.25, 2.5, 'x', 0.05, 2)],
+  camera: [pct('sirErokV2.camAmount', 'Amplitude', 0, 300), sl('sirErokV2.camSpeed', 'Speed', 0.25, 3, 'x', 0.05, 2), pct('sirErokV2.camStrength', 'Camera strength', 0, 200)],
   spin: [sl('sirErokV2.spin', 'Speed', 0, 400, '°/s', 1, 0)],
   handle: [pct('sirErokV2.handleSize', 'Size', 40, 220), tg('sirErokV2.handleHideAt', 'Without the "@"')],
   wave: [pct('sirErokV2.waveAmp', 'Height', 0, 250)],
