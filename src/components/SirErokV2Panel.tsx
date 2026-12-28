@@ -114,8 +114,10 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
 
       {/* ---------------- text block ---------------- */}
       <PSection group="layout" title="Text block & motion" testId="sirerokv2-layout" keywords="box size width height centre fit rows balanced short lines tilt 3d perspective roll swing rotate sway">
-        <p className={panelHint}>One lyric animation: the words type on as they are sung. Each line is split into at most this many short, balanced rows (the reference: 1-3) and sized to fill the box; the text sits on a plane turned toward you on the left and swings and sways like your clip.</p>
+        <p className={panelHint}>One lyric animation: the words appear one by one as they are sung (no fade). Each line is split into short rows of one or two words (1-5 rows); the first word shows big and the block re-fits smaller as each word arrives, with a one-frame kick. The text sits on a plane turned toward you on the left and swings and sways like your clip.</p>
         <Grid>
+          {sl('wordKick', 'Word kick', '%')}
+          {sl('rowLen', 'Longest row', ' em', 1)}
           {sl('maxRows', 'Most rows per line')}
           {sl('pitch', 'Row spacing', ' em', 2)}
           {sl('boxWidth', 'Box width', '%')}
@@ -140,6 +142,10 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
             {sl('frameCamStrength', 'Strength', '%')}
             {sl('frameCamSpeed', 'Speed', '%')}
           </Grid>
+          <PToggle label="Glow on camera moves" checked={s.moveGlow} onChange={(v) => set({ moveGlow: v })}>
+            <p className={panelHint} data-testid="sirerokv2-moveglow">riri v1’s camera glow: a bloom burst on every camera move, back to nothing on each hold (50 % = riri v1).</p>
+            <Grid>{sl('moveGlowStrength', 'Glow strength', '%')}</Grid>
+          </PToggle>
         </PToggle>
         <PToggle label="CD movement (your motion clip)" checked={s.camOn} onChange={(v) => set({ camOn: v })}>
           <p className={panelHint} data-testid="sirerokv2-move-state">

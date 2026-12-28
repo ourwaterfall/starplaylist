@@ -18,6 +18,11 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
       label: 'Lyrics (one animation: words type on as sung)',
       mode: 'multi',
       rows: [
+        amount('wordKick', 'Word kick (shrinks as words come)', 'wordKick', 100, {
+          hint: 'Words appear one by one as they are sung (no fade). The first word shows big and the block re-fits smaller as each word arrives, with a one-frame motion smear, like your clip. 0 % = a plain cut.',
+          preview: () => ({ wordKick: 200 }),
+          main: [sl('wordKick', 'Kick', '%'), sl('rowLen', 'Longest row', ' em', 1), sl('maxRows', 'Most rows per line')],
+        }),
         amount('swing', 'Text rotate-swing', 'swing', 100, {
           hint: 'The text block swings around its centre like your clip (±2.7° every 1.3 s at 100 %).',
           preview: () => ({ swing: 250 }),
@@ -39,6 +44,11 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
         bool('frameCam', 'Camera movement (riri v1)', 'frameCam', {
           hint: 'riri v1’s measured camera (zoom, roll and drift) moves the whole frame (text, CD, handle and bars) for the entire video.',
           main: [sl('frameCamStrength', 'Strength', '%'), sl('frameCamSpeed', 'Speed', '%')],
+        }),
+        bool('moveGlow', 'Glow on camera moves', 'moveGlow', {
+          hint: 'riri v1’s camera glow: the frame blooms in a burst on every camera move and settles on each hold (needs the camera movement on).',
+          preview: () => ({ moveGlowStrength: 100 }),
+          main: [sl('moveGlowStrength', 'Strength', '%')],
         }),
         {
           id: 'bgFlip',
@@ -101,7 +111,6 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
   more: [
     { t: 'seg', key: 'textCase', label: 'Letter case', options: [['asis', 'As written'], ['upper', 'CAPITALS']] },
     { t: 'seg', key: 'align', label: 'Rows', options: [['left', 'Left-aligned'], ['center', 'Centred']] },
-    sl('maxRows', 'Most rows per line'),
     sl('squeeze', 'Letter width', '%'),
     { t: 'select', key: 'font', label: 'Font', options: EROK2_FONTS.map((f) => [f.id, f.label] as [string, string]) },
   ],
