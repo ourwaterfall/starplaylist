@@ -20,7 +20,7 @@
  * Each intro is written on its own natural clock T (seconds, as measured on the reference), and played
  * over the real intro length D: T = t * N / D (N = its natural length).
  */
-import { vibeySymbol, vibeySymbolGeo, vibeyComputeSymbolGeo, VIBEY_SYMBOL_IDS, type VibeySymbolDef, type VibeySymbolGeo } from './vibeySymbols';
+import { vibeySymbol, vibeySymbolGeo, vibeyComputeSymbolGeo, vibeyInside, vibeySymbolPolys, VIBEY_SYMBOL_IDS, type VibeySymbolDef, type VibeySymbolGeo } from './vibeySymbols';
 import { vibeyIntroFrame, VIBEY_INTRO_ANIMS } from './vibeyIntro';
 import { vibeyHash } from './vibeyV1Style';
 
@@ -95,10 +95,19 @@ export interface LyricIntroDef {
   /** Its own start colour ('base' = black, 'bg' = the style background, 'fg' = the text colour). */
   start: 'black' | 'bg' | 'fg';
   hint: string;
+  /**
+   * Natural time it may hold on when it gets more room than it needs ('Fill the gap' / a long fixed
+   * length): it plays at its speed up to here, holds, and plays the rest just before the first lyric.
+   * Default: its end.
+   */
+  hold?: number;
 }
 
-const REF = (id: string, label: string, natural: number, symbol: string, hint: string, words = false): LyricIntroDef => ({ id, label, group: 'reference', natural, symbol, start: 'black', hint, words });
-const DES = (id: string, label: string, natural: number, symbol: string, start: LyricIntroDef['start'], hint: string, words = false): LyricIntroDef => ({ id, label, group: 'design', natural, symbol, start, hint, words });
+/** Hold points (natural s): the frame is full / the title is up. */
+const HOLDS: Record<string, number> = {'star-rise': 2.37, 'sparkle-bloom': 3.0, 'sparkle-flicker': 2.3, 'star-bounce': 3.77, 'pop-glow': 2.15, 'title-card': 2.3, 'mask-wipe': 1.5, 'focus-pull': 2.45, 'letter-cascade': 1.9, 'light-sweep': 2.7, 'glitch-in': 1.95, 'spin-in': 2.25, 'ink-spread': 2.1, 'split-reveal': 1.65, 'iris': 1.3};
+
+const REF = (id: string, label: string, natural: number, symbol: string, hint: string, words = false): LyricIntroDef => ({ id, label, group: 'reference', natural, symbol, start: 'black', hint, words, hold: HOLDS[id] });
+const DES = (id: string, label: string, natural: number, symbol: string, start: LyricIntroDef['start'], hint: string, words = false): LyricIntroDef => ({ id, label, group: 'design', natural, symbol, start, hint, words, hold: HOLDS[id] });
 
 /** The bottom-symbol ids (canvasSymbols) and the intro shapes that draw them. */
 export const BOTTOM_TO_INTRO_SYMBOL: Record<string, string> = {
@@ -121,11 +130,11 @@ export const BOTTOM_TO_INTRO_SYMBOL: Record<string, string> = {
 
 export const LYRIC_INTROS: LyricIntroDef[] = [
   // ---- the five reference clips (measured) -------------------------------------------------------------
-  REF('star-rise', 'Star rise', 3.13, 'star5', 'A small star rises from the bottom, spinning, then grows until it fills the frame (ref 1).'),
-  REF('sparkle-bloom', 'Sparkle bloom', 3.3, 'sparkleRef', 'A four-point sparkle opens from the centre and slowly fills the frame (ref 2).'),
+  REF('star-rise', 'Star rise', 3.08, 'star5', 'A small star rises from the bottom, spinning, then grows until it fills the frame (ref 1).'),
+  REF('sparkle-bloom', 'Sparkle bloom', 3.25, 'sparkleRef', 'A four-point sparkle opens from the centre and slowly fills the frame (ref 2).'),
   REF('sparkle-flicker', 'Sparkle film flicker', 3.0, 'sparkleRef', 'A sparkle grows faster and faster with a film flicker that keeps going after it fills (ref 3).'),
   REF('flash-cut', 'Flash cut title', 2.5, 'star5', 'The title types on word by word while the frame flips colours, then the artist punches in big (ref 4).', true),
-  REF('star-bounce', 'Star rise & bounce zoom', 4.65, 'star5', 'A star rises, grows, shrinks back, then bursts to fill the frame (ref 5).'),
+  REF('star-bounce', 'Star rise & bounce zoom', 4.6, 'star5', 'A star rises, grows, shrinks back, then bursts to fill the frame (ref 5).'),
   // ---- designs -------------------------------------------------------------------------------------------
   DES('pop-glow', 'Symbol pop + glow', 2.4, 'bottom', 'black', 'The symbol pops in with a glow and a shock ring, then zooms through the frame.'),
   DES('title-card', 'Title card', 3.2, 'bottom', 'bg', 'Song title rises in letter by letter, the artist tracks in under a drawn line, then it all lifts away.', true),
@@ -141,7 +150,7 @@ export const LYRIC_INTROS: LyricIntroDef[] = [
   DES('iris', 'Iris open', 1.6, 'bottom', 'black', 'A ringed iris opens from the centre onto the background, the title fading in.', true),
   // ---- vibey v1's symbol intros ---------------------------------------------------------------------------
   ...VIBEY_INTRO_ANIMS.map(
-    (a): LyricIntroDef => ({ id: `symbol-${a.id}`, label: `Symbol: ${a.label}`, group: 'symbol', natural: 2.4, symbol: 'bottom', start: 'black', hint: 'One of the vibey v1 symbol intros: the symbol plays in, then grows until it covers the frame.' })
+    (a): LyricIntroDef => ({ id: `symbol-${a.id}`, label: `Symbol: ${a.label}`, group: 'symbol', natural: 2.4, symbol: 'bottom', start: 'black', hold: 2.4 * 0.88, hint: 'One of the vibey v1 symbol intros: the symbol plays in, then grows until it covers the frame.' })
   ),
 ];
 
@@ -226,6 +235,8 @@ export interface LyricIntroPlan {
   dur: number;
   /** Natural length (s) of its clock. */
   natural: number;
+  /** Speed (1 = as designed). */
+  speed: number;
   seed: number;
   /** Video time of the first lyric. */
   firstLyricSec: number;
@@ -249,7 +260,7 @@ export function lyricIntroPlan(s: LyricIntroSettings, song: LyricIntroSong): Lyr
   want = Math.min(Math.max(want, s.minSec), s.maxSec);
   const dur = Math.min(want, gap);
   if (!(dur > 0.2)) return null;
-  return { def, dur, natural: def.natural, seed: lyricIntroSeed(song, s), firstLyricSec: first };
+  return { def, dur, natural: def.natural, speed, seed: lyricIntroSeed(song, s), firstLyricSec: first };
 }
 
 // ---- frame model -----------------------------------------------------------------------------------------
@@ -460,6 +471,53 @@ function coverScale(c: Ctx, px = c.cx, py = c.cy): number {
   return (far / Math.max(0.05, c.geo.inR)) * 1.04;
 }
 
+const polyCache = new Map<string, Array<Array<[number, number]>>>();
+function introPolys(id: string) {
+  let p = polyCache.get(id);
+  if (!p) {
+    p = vibeySymbolPolys(introSymbolDef(id), 6) as Array<Array<[number, number]>>;
+    polyCache.set(id, p);
+  }
+  return p;
+}
+
+/** Is the frame's whole border inside the symbol (unit shape at (px, py), `scale` px/unit, turned `rot`)? */
+export function introBorderInside(id: string, W: number, H: number, px: number, py: number, scale: number, rot: number): boolean {
+  const polys = introPolys(id);
+  const rule = introSymbolDef(id).rule;
+  const co = Math.cos(-rot);
+  const si = Math.sin(-rot);
+  const n = 16;
+  for (let side = 0; side < 4; side++) {
+    for (let i = 0; i <= n; i++) {
+      const u = i / n;
+      const x = side === 0 ? u * W : side === 1 ? W : side === 2 ? (1 - u) * W : 0;
+      const y = side === 0 ? 0 : side === 1 ? u * H : side === 2 ? H : (1 - u) * H;
+      const dx = (x - px) / scale;
+      const dy = (y - py) / scale;
+      if (!vibeyInside(polys, rule, dx * co - dy * si, dx * si + dy * co)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The scale at which the symbol (centred on the frame, turned `rot`) first covers the whole frame
+ * visually: its edges pass every corner. The references' "frame is full" moments are this, so a
+ * growth curve aimed at it lands the cover on the measured frame.
+ */
+function visualCoverScale(c: Ctx, rot: number): number {
+  let lo = c.S * 0.05;
+  let hi = coverScale(c);
+  if (introBorderInside(c.sym, c.W, c.H, c.cx, c.cy, lo, rot)) return lo;
+  for (let i = 0; i < 22; i++) {
+    const mid = (lo + hi) / 2;
+    if (introBorderInside(c.sym, c.W, c.H, c.cx, c.cy, mid, rot)) hi = mid;
+    else lo = mid;
+  }
+  return hi * 1.01;
+}
+
 /**
  * A symbol centred on (px, py): small, its visual middle sits there; as it grows past the frame its
  * covering point slides onto that spot (vibey's rule), so even a thin shape covers cleanly.
@@ -536,8 +594,8 @@ const BUILDERS: Record<string, Builder> = {
       const r = lerp(0.0167, 0.0623, clamp01((T - 0.367) / (1.4 - 0.367))) * c.S;
       return frame('base', [symAt(c, c.cx, y, r, rot)]);
     }
-    if (T >= Tc) return frame('base', [full()], bottomIn(T, 2.63, 0.47));
-    const r = introGrow(T, 1.42, 0.0623 * c.S, 1.4 * c.S, Tc, coverScale(c));
+    if (T >= Tc) return frame('base', [full()], bottomIn(T, 2.6, 0.45));
+    const r = introGrow(T, 1.42, 0.0623 * c.S, 1.4 * c.S, Tc, visualCoverScale(c, (Tc - 0.35) * 142 * DEG));
     return frame('base', [symAt(c, c.cx, c.cy, r, rot)]);
   },
 
@@ -549,7 +607,7 @@ const BUILDERS: Record<string, Builder> = {
     const { T } = c;
     const Tc = 3.0;
     if (T >= Tc) return frame('base', [full()], bottomIn(T, 3.05, 0.25));
-    const r = introGrow(T, 0, 0.004 * c.S, 0.577 * c.S, Tc, coverScale(c));
+    const r = introGrow(T, 0, 0.004 * c.S, 0.577 * c.S, Tc, visualCoverScale(c, 0));
     return frame('base', [symAt(c, c.cx, c.cy, r, 0)]);
   },
 
@@ -570,21 +628,37 @@ const BUILDERS: Record<string, Builder> = {
     const items: IntroItem[] = [];
     if (T >= Tc) items.push(full());
     else if (T >= 0.07) {
-      const tau = T - 0.07;
-      const base = 0.554 * Math.pow(tau, 2.1) * c.S;
-      const lin = 0.554 * Math.pow(Tc - 0.07, 2.1) * c.S;
-      const boost = Math.max(0, coverScale(c) - lin) * Math.pow(tau / (Tc - 0.07), 3);
+      // measured: a power curve until ~1.1 s (tip radius 0.60 short sides), then about steady growth
+      // to the visual cover at 2.2 s (cubic Hermite, velocity kept at both ends)
+      const pw = (x: number) => 0.554 * Math.pow(Math.max(0, x - 0.07), 2.1) * c.S;
+      const Tk = 1.1;
       const rot = (-10 * smooth(T / 0.35) + 35 * smooth((T - 1.15) / 1.05)) * DEG;
-      items.push(symAt(c, c.cx, c.cy, base + boost, rot));
+      let r: number;
+      if (T <= Tk) r = pw(T);
+      else {
+        const r0 = pw(Tk);
+        const v0 = 2.1 * 0.554 * Math.pow(Tk - 0.07, 1.1) * c.S;
+        const r1 = visualCoverScale(c, 25 * DEG);
+        const h = Tc - Tk;
+        const v1 = Math.min(v0, (r1 - r0) / h) * 0.55;
+        const u = (T - Tk) / h;
+        const h00 = 2 * u * u * u - 3 * u * u + 1;
+        const h10 = u * u * u - 2 * u * u + u;
+        const h01 = -2 * u * u * u + 3 * u * u;
+        const h11 = u * u * u - u * u;
+        r = h00 * r0 + h10 * h * v0 + h01 * r1 + h11 * h * v1;
+      }
+      items.push(symAt(c, c.cx, c.cy, r, rot));
     }
     // dark blots: a soft ellipse every ~0.4 s at a seeded spot (most visible on the filled frame)
-    if (T > 1.1 && c.k > 0) {
-      const slot = Math.floor(T / 0.4);
+    // (ref: a tall soft oval, ~17 % x 37 % of the short side, near the middle, most of the time)
+    if (T > 0.9 && c.k > 0) {
+      const slot = Math.floor(t / 0.4);
       const h = vibeyHash(c.seed, 311, slot);
-      if (h < 0.7) {
-        const u = (T / 0.4) % 1;
-        const a = Math.sin(Math.PI * u) * 0.11 * Math.min(1.5, c.k) * fadeOut;
-        items.push({ k: 'blot', cx: c.W * (0.38 + 0.24 * vibeyHash(c.seed, 313, slot)), cy: c.H * (0.42 + 0.16 * vibeyHash(c.seed, 317, slot)), rx: c.S * 0.11, ry: c.S * 0.16, alpha: a });
+      if (h < 0.8) {
+        const u = (t / 0.4) % 1;
+        const a = Math.min(1, Math.sin(Math.PI * u) * 1.6) * 0.14 * Math.min(1.5, c.k) * fadeOut;
+        items.push({ k: 'blot', cx: c.W * (0.44 + 0.1 * vibeyHash(c.seed, 313, slot)), cy: c.H * (0.42 + 0.08 * vibeyHash(c.seed, 317, slot)), rx: c.S * 0.085, ry: c.S * 0.185, alpha: a });
       }
     }
     return frame('base', items, bottomIn(T, 2.55, 0.45), exposure);
@@ -603,16 +677,16 @@ const BUILDERS: Record<string, Builder> = {
     const small = (w.title || '').split(/\s+/).filter(Boolean).slice(0, 6);
     const punch = (w.artist || '').split(/\s+/).filter(Boolean).slice(0, 3);
     if (!punch.length && small.length > 1) punch.push(small.pop() as string);
-    const flips = [0.233, 0.433, 0.617, 0.867, 1.083, 1.3, 1.517, 1.733, 1.933, 2.183];
     const words2 = [...small.map((x) => ({ x, big: false })), ...punch.map((x) => ({ x, big: true }))];
-    const n = Math.max(1, Math.min(flips.length - 1, words2.length));
-    // the natural 2.5 s holds the measured rhythm; flips spread so the last lands at 2.3 s
-    const spacing = words2.length ? Math.min(0.24, 2.1 / (n + 1)) : 0.24;
+    const nW = words2.length || 4;
+    // measured rhythm: first flip at 0.233 s, then a flip about every 0.2-0.24 s; one word per flip,
+    // and one last flip onto the background before 2.4 s
+    const spacing = Math.min(0.24, (2.3 - 0.233) / nW);
     const flipAt = (i: number) => 0.233 + i * spacing;
     let idx = -1;
-    for (let i = 0; i <= n; i++) if (T >= flipAt(i)) idx = i;
-    const lastFlip = flipAt(n) + spacing;
-    // background flips: even = fg (light), odd = bg; first flip goes light, the end lands on bg
+    for (let i = 0; i < nW; i++) if (T >= flipAt(i)) idx = i;
+    const lastFlip = flipAt(nW);
+    // background flips: even = the text colour (light), odd = the background; the end lands on bg
     const items: IntroItem[] = [];
     let baseRole: IntroRole = 'bg';
     if (T >= lastFlip) {
@@ -625,12 +699,14 @@ const BUILDERS: Record<string, Builder> = {
       // no title / artist: the symbol flashes at the centre on each flip, a step bigger each time
       if (idx >= 0) items.push(symAt(c, c.cx, c.cy, c.S * (0.08 + 0.035 * idx), idx * 0.4, { role: textRole }));
     } else if (idx >= 0) {
-      const cur = words2[Math.min(idx, words2.length - 1)];
-      if (!cur.big || idx < small.length) {
-        const shown = small.slice(0, Math.min(idx + 1, small.length)).join(' ');
-        items.push({ k: 'text', text: shown, x: c.cx, y: c.cy, size: fitSize(c, small.join(' '), 0.62, c.S * 0.075), alpha: 1, role: textRole });
+      const cur = words2[idx];
+      if (!cur.big) {
+        // the small line types on word by word (ref: ~75 % of the width, x-height ~4 % of the frame)
+        const shown = small.slice(0, idx + 1).join(' ');
+        items.push({ k: 'text', text: shown, x: c.cx, y: c.cy, size: fitSize(c, small.join(' '), 0.8, c.S * 0.085, 0.47), alpha: 1, role: textRole });
       } else {
-        items.push({ k: 'text', text: cur.x, x: c.cx, y: c.cy, size: fitSize(c, cur.x, 0.86, c.S * 0.2, 0.62), alpha: 1, role: textRole, caps: true, weightBoost: true });
+        // a punch word: capitals ~60-70 % of the width, cap height ~25 % of the short side
+        items.push({ k: 'text', text: cur.x, x: c.cx, y: c.cy, size: fitSize(c, cur.x, 0.72, c.S * 0.34, 0.5), alpha: 1, role: textRole, caps: true, weightBoost: true });
       }
     }
     // 8 Hz exposure dip, two frames of every eight at 60 fps (real clock), and streak grain
@@ -653,18 +729,18 @@ const BUILDERS: Record<string, Builder> = {
     if (T >= 3.77) return frame('base', [full()], bottomIn(T, 4.2, 0.4));
     let y = c.cy;
     let r: number;
-    if (T < 1.93) {
-      const u = clamp01((T - 0.2) / (1.93 - 0.2));
-      y = lerp(1.0, 0.5, u) * c.H;
-      r = lerp(0.031, 0.148, clamp01((T - 0.267) / (1.93 - 0.267))) * c.S;
+    // rise: y = 102 % - 29.8 % per s (centre at 1.945 s), r = 3.35 % + 6.73 % per s of the short side
+    const Tm = 1.945;
+    if (T < Tm) {
+      y = (1.02 - 0.298 * (T - 0.2)) * c.H;
+      r = (0.0335 + 0.0673 * (T - 0.2)) * c.S;
     } else if (T < 2.9) {
-      const u = (T - 1.93) / (2.9 - 1.93);
-      r = lerp(0.148, 0.771, u) * c.S;
+      r = (0.151 + 0.68 * (T - Tm)) * c.S;
     } else if (T < 3.43) {
       const u = (T - 2.9) / (3.43 - 2.9);
-      r = lerp(0.771, 0.143, easeInOutCubic(u) * 0.35 + u * 0.65) * c.S;
+      r = lerp(0.151 + 0.68 * (2.9 - Tm), 0.143, u) * c.S;
     } else {
-      r = introGrow(T, 3.43, 0.143 * c.S, 4.3 * c.S, 3.77, coverScale(c));
+      r = introGrow(T, 3.43, 0.143 * c.S, 3.0 * c.S, 3.77, visualCoverScale(c, (3.77 - 0.2) * 180 * DEG));
     }
     return frame('base', [symAt(c, c.cx, y, r, rot)]);
   },
@@ -1075,6 +1151,23 @@ function vibeyBuilder(anim: string): Builder {
 for (const a of VIBEY_INTRO_ANIMS) BUILDERS[`symbol-${a.id}`] = vibeyBuilder(a.id);
 
 /**
+ * Natural clock T for real time t: squeezed evenly when the intro has less room than it needs; with
+ * more room it plays at its speed up to its hold point, holds, and plays the rest just before the end.
+ */
+export function lyricIntroClock(plan: Pick<LyricIntroPlan, 'dur' | 'natural' | 'speed' | 'def'>, t: number): number {
+  const N = plan.natural;
+  const sf = Math.max(0.05, plan.speed);
+  const A = N / sf;
+  if (plan.dur <= A + 1e-6) return (t * N) / plan.dur;
+  const h = Math.min(N, Math.max(0, plan.def.hold ?? N));
+  const a = h / sf;
+  const tail = (N - h) / sf;
+  if (t < a) return t * sf;
+  if (t > plan.dur - tail) return Math.min(N, h + (t - (plan.dur - tail)) * sf);
+  return h;
+}
+
+/**
  * The intro frame at video time `t` (null when no intro is on screen: before / after it, or none).
  * `bottomSymbol` is the style's bottom symbol id (for 'Same as bottom symbol').
  */
@@ -1098,7 +1191,7 @@ export function lyricIntroFrame(
     cx: W / 2,
     cy: H / 2,
     halfDiag: Math.hypot(W, H) / 2,
-    T: (t * plan.natural) / plan.dur,
+    T: lyricIntroClock(plan, t),
     t,
     N: plan.natural,
     D: plan.dur,
