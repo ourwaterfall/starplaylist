@@ -900,8 +900,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     return;
   }
   if (style.animationStyle === 'sir-erok-v2') {
-    // sir.erok v2: self-contained (spinning CD in a jewel case, handle, audio bars, Arial Narrow text
-    // building word by word with a camera loop and the ring / iris intro); a pure function of the clock.
+    // sir.erok v2: self-contained (the CD image spinning in a 3D jewel case, handle, audio bars, text
+    // building word / syllable by syllable, red lines over white, a camera loop and the ring / iris
+    // intro); a pure function of the clock.
     drawWithDeepGlow((target) =>
       renderSirErokV2Frame({
         ctx: target,
@@ -915,6 +916,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         waveformPeaks,
         beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
         fps: opts.fps,
+        backdropPhotos: opts.backdropPhotos ?? null,
       })
     );
     ctx.restore();

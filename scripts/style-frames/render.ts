@@ -15,6 +15,7 @@ const napi = req(process.env.CANVAS_MOD || '@napi-rs/canvas');
 const { createCanvas, GlobalFonts } = napi;
 const F = new URL('../../public/fonts/', import.meta.url).pathname;
 GlobalFonts.registerFromPath(F + 'LiberationSansNarrow-Regular.ttf', 'Arial Narrow');
+GlobalFonts.registerFromPath(F + 'LiberationSansNarrow-Bold.ttf', 'Arial Narrow');
 GlobalFonts.registerFromPath(F + 'LiberationSansNarrow-Bold.ttf', 'Liberation Sans Narrow');
 GlobalFonts.registerFromPath(F + 'LiberationSans-Regular.woff2', 'Cadence Arial');
 GlobalFonts.registerFromPath(F + 'LiberationSans-Bold.woff2', 'Cadence Arial');
@@ -61,6 +62,9 @@ GlobalFonts.registerFromPath(F + 'Fraunces-SemiBoldItalic.woff2', 'Ezret Fraunce
 GlobalFonts.registerFromPath(F + 'Cardo-Italic.woff2', 'Ezret Cardo');
 GlobalFonts.registerFromPath(F + 'PlayfairDisplay-MediumItalic.woff2', 'Op2 Playfair Italic');
 GlobalFonts.registerFromPath(F + 'CormorantGaramond-MediumItalic.woff2', 'Op2 Cormorant Italic');
+// sir.erok v2 (lyrics: Roboto; handle: Zilla Slab SemiBold)
+GlobalFonts.registerFromPath(F + 'Roboto-Typo-VF.woff2', 'TypoEdit Roboto');
+GlobalFonts.registerFromPath(F + 'ZillaSlab-600.woff2', 'Erok2 Slab');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
   const [path, family] = pair.split('=');
@@ -97,7 +101,9 @@ const media = {
 };
 // BEATS_JSON=/path/beats.json: the song's beats (s), for styles that cut on the beat (rincvz v1 holds)
 const beatsOpt = process.env.BEATS_JSON ? { beats: JSON.parse((await import('node:fs')).readFileSync(process.env.BEATS_JSON, 'utf8')) as number[] } : {};
-const renderLyricFrame = (o: Record<string, unknown>) => renderRaw({ ...media, ...beatsOpt, ...o } as never);
+// PEAKS_JSON=/path/peaks.json: normalised audio peaks (0..1) spread over DUR, for audio-reactive bars
+const peaksOpt = process.env.PEAKS_JSON ? { waveformPeaks: JSON.parse((await import('node:fs')).readFileSync(process.env.PEAKS_JSON, 'utf8')) as number[] } : {};
+const renderLyricFrame = (o: Record<string, unknown>) => renderRaw({ ...media, ...beatsOpt, ...peaksOpt, ...o } as never);
 if (process.env.RAW_OUT) {
   // raw RGBA frames at 1280x720 for ffmpeg (RAW_OUT=/tmp/x.rgba ... then ffmpeg -f rawvideo -pix_fmt rgba -s 1280x720)
   const { openSync, writeSync, closeSync } = await import('node:fs');

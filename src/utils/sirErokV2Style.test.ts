@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { LyricLine } from '../types/studio';
 import {
   EROK2_CAM_PERIOD,
+  EROK2_CASE,
   EROK2_FONTS,
   EROK2_LAND,
   EROK2_PORT,
@@ -10,7 +11,18 @@ import {
   SIR_EROK_V2_SPEC,
   erok2BarHeights,
   erok2BlockCenter,
+  erok2Box,
   erok2Cam,
+  erok2Curly,
+  erok2Geo,
+  erok2IsRedLine,
+  erok2LastStep,
+  erok2Project,
+  erok2Syllables,
+  erok2Tilt,
+  erok2UnderAlpha,
+  erok2Visible,
+  erok2WordSteps,
   erok2IsLight,
   erok2Layout,
   erok2LineFx,
@@ -87,7 +99,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(s.fontWeight, 500); // rounded to the 100 steps the font has
   assert.equal(s.bg, SIR_EROK_V2_DEFAULTS.bg);
   assert.equal(s.bgFlip, 'off');
-  assert.equal(s.accentMode, 'off');
+  assert.equal(s.accentMode, SIR_EROK_V2_DEFAULTS.accentMode);
   assert.equal(s.textCase, 'asis');
   assert.equal(s.font, 'custom:My Narrow');
   assert.equal(s.handleText.length, 64);
@@ -96,6 +108,19 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.deepEqual(sirErokV2Settings({ sirErokV2: s }), s);
   assert.equal(sirErokV2Settings({ sirErokV2: { font: 'nope' } as never }).font, SIR_EROK_V2_DEFAULTS.font);
   assert.equal(sirErokV2Settings({ sirErokV2: { font: other.id } as never }).font, other.id);
+  // a save from settings v1 (tuned to the first clip) takes the v2 look but keeps the person's choices
+  const old = sirErokV2Settings({ sirErokV2: { v: 1, font: 'narrow', spin: 83, maxEm1: 39, handleText: '@me', camAmount: 50, accentMode: 'random', dust: 40 } as never });
+  assert.equal(old.font, SIR_EROK_V2_DEFAULTS.font);
+  assert.equal(old.spin, SIR_EROK_V2_DEFAULTS.spin);
+  assert.equal(old.maxEm1, SIR_EROK_V2_DEFAULTS.maxEm1);
+  assert.equal(old.handleText, '@me');
+  assert.equal(old.camAmount, 50);
+  assert.equal(old.accentMode, 'random');
+  assert.equal(old.dust, 40);
+  assert.equal(old.v, 2);
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 1, accentMode: 'off' } as never }).accentMode, SIR_EROK_V2_DEFAULTS.accentMode);
+  // the CD image id survives a round trip (the panel saves the whole settings object)
+  assert.equal(sirErokV2Settings({ sirErokV2: { cdImageId: 'photo_9' } as never }).cdImageId, 'photo_9');
 });
 
 test('reset to reference keeps the typed handle, the seed and an uploaded face', () => {
@@ -105,8 +130,13 @@ test('reset to reference keeps the typed handle, the seed and an uploaded face',
   assert.equal(r.seed, 42);
   assert.equal(r.font, 'custom:X');
   assert.equal(r.camAmount, SIR_EROK_V2_DEFAULTS.camAmount);
-  assert.equal(r.accentMode, 'off');
+  assert.equal(r.accentMode, 'line');
   assert.equal(erok2ResetToReference(S({ font: other.id })).font, SIR_EROK_V2_DEFAULTS.font);
+  // the CD image and the disc picture choice are the person's, not part of the look
+  const c = erok2ResetToReference(S({ cdImageId: 'photo_1', discSource: 'print', caseYaw: -30 }));
+  assert.equal(c.cdImageId, 'photo_1');
+  assert.equal(c.discSource, 'print');
+  assert.equal(c.caseYaw, SIR_EROK_V2_DEFAULTS.caseYaw);
   assert.equal(mixHex('#000000', '#FFFFFF', 0.5), '#808080');
   assert.equal(mixHex('#EE1B2E', '#000000', 0), '#EE1B2E');
 });
@@ -124,62 +154,142 @@ test('the style is in the library, the preset opens on the reference look and sa
   assert.equal(p.aspectRatio, '4:3');
 });
 
-test('stage: 16:9 stage cropped to the centre 4:3, portrait gets its own stage', () => {
-  const a = erok2View(1920, 1080);
+test('stage: the 4:3 reference stage, wider frames centre it, portrait gets its own stage', () => {
+  const a = erok2View(1440, 1080); // the reference clip
   assert.equal(a.k, 1);
   assert.equal(a.ox, 0);
   assert.equal(a.stage, EROK2_LAND);
-  const b = erok2View(1440, 1080); // the reference clip: the centre 1440 of the 1920 stage
+  const b = erok2View(1920, 1080); // 16:9: the 4:3 stage in the middle
   assert.equal(b.k, 1);
-  assert.equal(b.ox, -240);
+  assert.equal(b.ox, 240);
   const c = erok2View(1080, 1920);
   assert.equal(c.stage, EROK2_PORT);
   assert.ok(c.stage.portrait);
-  // the disc and the case stay inside the frame
+  // measured on the reference: disc centre (1146.5, 541.4), R = 0.2207 H
+  assert.ok(Math.abs(EROK2_LAND.R / EROK2_LAND.sh - 0.2207) < 0.001);
   // the text block: the settings' percentages in landscape, the stage's own centre in portrait
   const land = erok2BlockCenter(S(), EROK2_LAND);
-  assert.ok(Math.abs(land.x - 0.357 * 1920) < 1e-9 && Math.abs(land.y - 540) < 1e-9);
+  assert.ok(Math.abs(land.x - (SIR_EROK_V2_DEFAULTS.boxCenterX / 100) * 1440) < 1e-9 && Math.abs(land.y - (SIR_EROK_V2_DEFAULTS.boxCenterY / 100) * 1080) < 1e-9);
   const port = erok2BlockCenter(S(), EROK2_PORT);
   assert.equal(port.x, 540);
   assert.equal(port.y, EROK2_PORT.boxCY);
-  assert.ok(port.y - EROK2_PORT.boxH / 2 >= EROK2_PORT.caseY + EROK2_PORT.caseH - 0.1 * EROK2_PORT.sh || EROK2_PORT.boxCY > EROK2_PORT.discY + EROK2_PORT.R, 'text below the case');
-  const moved = erok2BlockCenter(S({ boxCenterY: 60, boxCenterX: 45.7 }), EROK2_LAND);
-  assert.ok(Math.abs(moved.y - land.y - 0.1 * 1080) < 1e-9 && Math.abs(moved.x - land.x - 0.1 * 1920) < 1e-9);
-  const movedP = erok2BlockCenter(S({ boxCenterY: 60 }), EROK2_PORT);
-  assert.ok(Math.abs(movedP.y - port.y - 0.1 * 1920) < 1e-9);
+  const moved = erok2BlockCenter(S({ boxCenterY: SIR_EROK_V2_DEFAULTS.boxCenterY + 10, boxCenterX: SIR_EROK_V2_DEFAULTS.boxCenterX + 10 }), EROK2_LAND);
+  assert.ok(Math.abs(moved.y - land.y - 0.1 * 1080) < 1e-9 && Math.abs(moved.x - land.x - 0.1 * 1440) < 1e-9);
   for (const st of [EROK2_LAND, EROK2_PORT]) {
-    assert.ok(st.R > 100 && st.discX - st.R > 0 && st.discX + st.R < st.sw, 'disc in stage');
-    assert.ok(st.caseH > 0 && st.caseW > 0, 'case');
-    assert.ok(st.caseX >= 0 && st.caseX + st.caseW <= st.sw && st.caseY >= 0 && st.caseY + st.caseH <= st.sh, 'case in stage');
-    assert.ok(st.boxX0 >= 0 && st.boxX1 <= st.sw && st.boxX0 < st.boxX1, 'text box');
+    const g = erok2Geo(st);
+    // the whole case (in 3D) and the bars stay inside the stage
+    for (const [x, y] of [
+      [EROK2_CASE.left, EROK2_CASE.top],
+      [EROK2_CASE.right, -EROK2_CASE.spineH],
+      [EROK2_CASE.right, EROK2_CASE.spineH],
+      [EROK2_CASE.left, EROK2_CASE.bottom],
+    ] as const) {
+      const q = erok2Project(x, y, SIR_EROK_V2_DEFAULTS.caseYaw, 0);
+      const X = g.discX + q.x * g.R;
+      const Y = g.discY + q.y * g.R;
+      assert.ok(X > 0 && X < st.sw && Y > 0 && Y < st.sh, `case corner in stage ${st.sw}: ${X},${Y}`);
+    }
+    assert.ok(g.waveX0 > 0 && g.waveX1 < st.sw && g.waveY < st.sh, 'bars in stage');
+    assert.ok(g.handleY > 0 && g.handleX > 0, 'handle in stage');
+    const box = erok2Box(S(), st);
+    const bc = erok2BlockCenter(S(), st);
+    assert.ok(bc.x - box.w / 2 >= 0 && bc.x + box.w / 2 <= st.sw, 'text box in stage');
   }
+  // the text box ends left of the case (landscape)
+  const box = erok2Box(S(), EROK2_LAND);
+  const left = erok2Project(EROK2_CASE.left, 0, SIR_EROK_V2_DEFAULTS.caseYaw, 0);
+  assert.ok(land.x + box.w / 2 < EROK2_LAND.discX + left.x * EROK2_LAND.R + 40);
+  // portrait: the text sits below the case
+  const gp = erok2Geo(EROK2_PORT);
+  assert.ok(port.y - erok2Box(S(), EROK2_PORT).h / 2 > gp.discY + 1.05 * gp.R, 'text below the case');
 });
 
-test('camera: a closed 2.9 s loop, scaled by strength and speed, flat at 0', () => {
+test('3D case: yaw 15 deg makes the right side 1.19x taller, the disc an ellipse of ~0.97 (measured)', () => {
+  const y = SIR_EROK_V2_DEFAULTS.caseYaw;
+  assert.equal(y, 15);
+  const hL = erok2Project(EROK2_CASE.left, EROK2_CASE.bottom, y, 0).y - erok2Project(EROK2_CASE.left, EROK2_CASE.top, y, 0).y;
+  const hR = erok2Project(EROK2_CASE.right, EROK2_CASE.bottom, y, 0).y - erok2Project(EROK2_CASE.right, EROK2_CASE.top, y, 0).y;
+  assert.ok(Math.abs(hR / hL - 1.19) < 0.03, `ratio ${hR / hL}`);
+  const w = erok2Project(1, 0, y, 0).x - erok2Project(-1, 0, y, 0).x;
+  const h = erok2Project(0, 1, y, 0).y - erok2Project(0, -1, y, 0).y;
+  assert.ok(Math.abs(w / h - 0.97) < 0.02, `ellipse ${w / h}`);
+  // flat case at 0 / 0; the sway is off by default and moves the pose when on
+  const flat = erok2Project(0.5, -0.5, 0, 0);
+  assert.ok(Math.abs(flat.x - 0.5) < 1e-12 && Math.abs(flat.y + 0.5) < 1e-12 && Math.abs(flat.k - 1) < 1e-12);
+  assert.deepEqual(erok2Tilt(3.3, S()), { yaw: 15, pitch: 0 });
+  const sw = erok2Tilt(1.5, S({ tiltSway: 10 }));
+  assert.ok(Math.abs(sw.yaw - 15) > 1, 'sway moves the tilt');
+});
+
+test('camera: a closed 2.99 s loop, scaled by strength and speed, flat at 0', () => {
+  assert.equal(EROK2_CAM_PERIOD, 2.99);
   const a = erok2Cam(0);
   const b = erok2Cam(EROK2_CAM_PERIOD);
   assert.ok(Math.abs(a.s - b.s) < 1e-9 && Math.abs(a.rot - b.rot) < 1e-9 && Math.abs(a.dx - b.dx) < 1e-6 && Math.abs(a.dy - b.dy) < 1e-6);
   let lo = Infinity;
   let hi = -Infinity;
   let rot = 0;
+  let dx = 0;
   for (let t = 0; t < EROK2_CAM_PERIOD; t += 0.05) {
     const c = erok2Cam(t);
     lo = Math.min(lo, c.s);
     hi = Math.max(hi, c.s);
     rot = Math.max(rot, Math.abs(c.rot));
+    dx = Math.max(dx, Math.abs(c.dx));
   }
-  // measured on the clip: zoom 0.99 .. 1.12, tilt a little over 2 degrees
-  assert.ok(lo > 0.98 && lo < 1.0, `zoom lo ${lo}`);
-  assert.ok(hi > 1.1 && hi < 1.14, `zoom hi ${hi}`);
-  assert.ok(rot > 1.8 && rot < 2.6, `rot ${rot}`);
+  // measured on the clip (fold x1.2): zoom ~0.965 .. 1.02, drift up to ~32 px, no rotation
+  assert.ok(lo > 0.955 && lo < 0.975, `zoom lo ${lo}`);
+  assert.ok(hi > 1.01 && hi < 1.03, `zoom hi ${hi}`);
+  assert.ok(rot < 1e-9, `rot ${rot}`);
+  assert.ok(dx > 25 && dx < 40, `dx ${dx}`);
   const off = erok2Cam(1.3, 0);
   assert.equal(off.s, 1);
   assert.ok(Math.abs(off.rot) < 1e-12 && Math.abs(off.dx) < 1e-12 && Math.abs(off.dy) < 1e-12);
   // twice the speed is the same loop at twice the time
   const fast = erok2Cam(1.0, 100, 2);
   const slow = erok2Cam(0.5, 100, 1);
-  assert.ok(Math.abs(fast.s - slow.s) < 1e-9 && Math.abs(fast.rot - slow.rot) < 1e-9);
-  assert.ok(Math.abs(erok2Spin(1, 83) - (83 * Math.PI) / 180) < 1e-12);
+  assert.ok(Math.abs(fast.s - slow.s) < 1e-9 && Math.abs(fast.dx - slow.dx) < 1e-9);
+  // the disc spins clockwise at the measured 130 deg/s
+  assert.equal(SIR_EROK_V2_DEFAULTS.spin, 130);
+  assert.ok(Math.abs(erok2Spin(1, 130) - (130 * Math.PI) / 180) < 1e-12);
+});
+
+test('syllables: long words reveal syllable by syllable ("te", "tele", "telephone")', () => {
+  assert.deepEqual(erok2Syllables('telephone'), ['te', 'le', 'phone']);
+  assert.deepEqual(erok2Syllables('bubbly'), ['bub', 'bly']);
+  assert.deepEqual(erok2Syllables('gonna'), ['gon', 'na']);
+  assert.deepEqual(erok2Syllables('home'), ['home']);
+  assert.deepEqual(erok2Syllables("you're"), ["you're"]);
+  assert.deepEqual(erok2Syllables("sippin'"), ['sip', "pin'"]);
+  assert.deepEqual(erok2Syllables('the'), ['the']);
+  // reference: "telephone" 4.933 -> te, 5.133 tele, 5.467 telephone; steps at most 0.22 s apart
+  const st = erok2WordSteps('telephone', 4.933, 6.033, 'long');
+  assert.deepEqual(st.map((x) => x.text), ['te', 'tele', 'telephone']);
+  assert.ok(Math.abs(st[1].start - 5.153) < 1e-9 && Math.abs(st[2].start - 5.373) < 1e-9);
+  // 'long' leaves two-syllable words whole, 'all' splits them, 'off' never
+  assert.equal(erok2WordSteps('gonna', 1, 1.4, 'long').length, 1);
+  assert.equal(erok2WordSteps('gonna', 1, 1.4, 'all').length, 2);
+  assert.equal(erok2WordSteps('telephone', 1, 2, 'off').length, 1);
+  const seg = planErok2([L([['My', 4.733], ['telephone', 4.933]], 6.033)], 8, 0.4, 'long')[0];
+  assert.deepEqual(erok2Visible(seg, 4.8), ['My']);
+  assert.deepEqual(erok2Visible(seg, 4.95), ['My', 'te']);
+  assert.deepEqual(erok2Visible(seg, 5.2), ['My', 'tele']);
+  assert.deepEqual(erok2Visible(seg, 5.9), ['My', 'telephone']);
+  assert.ok(Math.abs(erok2LastStep(seg, 5.2) - 5.153) < 1e-9);
+  assert.equal(erok2Curly("you're"), 'you\u2019re');
+});
+
+test('red line: every 4th line is red over the previous white line, which holds then fades', () => {
+  const segs = planErok2(REF.concat([L([['My', 6.0], ['telephone', 6.2]], 7)]), 8);
+  assert.deepEqual(segs.map((sg) => erok2IsRedLine(sg, S())), [false, false, false, true, false, false]);
+  assert.deepEqual(segs.map((sg) => erok2IsRedLine(sg, S({ accentEvery: 2 }))), [false, true, false, true, false, true]);
+  assert.ok(segs.every((sg) => !erok2IsRedLine(sg, S({ accentMode: 'off' }))));
+  // reference: bright until 0.4 s after the red line lands, gone 0.2 s later
+  assert.equal(erok2UnderAlpha(0.1, 0.2, 0.4), 1);
+  assert.equal(erok2UnderAlpha(0.39, 0.2, 0.4), 1);
+  assert.ok(erok2UnderAlpha(0.5, 0.2, 0.4) > 0.2 && erok2UnderAlpha(0.5, 0.2, 0.4) < 0.8);
+  assert.equal(erok2UnderAlpha(0.61, 0.2, 0.4), 0);
+  assert.equal(erok2UnderAlpha(0.41, 0, 0.4), 0);
 });
 
 test('plan: every line stays until the next one starts, no gaps, lookup by time', () => {
@@ -206,25 +316,31 @@ test('layout: one word may be giant, a sentence wraps and fits the box, rows fan
   const one = erok2Layout(['Too'], S(), EROK2_LAND, measure, 0.3, 1);
   assert.equal(one.rows.length, 1);
   assert.ok(Math.abs(one.em - (SIR_EROK_V2_DEFAULTS.maxEm1 / 100) * EROK2_LAND.sh) < 1e-6, `em ${one.em}`);
+  const boxW = (SIR_EROK_V2_DEFAULTS.boxWidth / 100) * EROK2_LAND.sw;
+  const boxH = (SIR_EROK_V2_DEFAULTS.boxHeight / 100) * EROK2_LAND.sh;
   assert.equal(one.text, 'Too');
 
   const two = erok2Layout(['Do', 'you'], S(), EROK2_LAND, measure, 0.3, 2);
   assert.equal(two.rows.length, 1);
   assert.ok(two.em <= (SIR_EROK_V2_DEFAULTS.maxEm / 100) * EROK2_LAND.sh + 1e-6);
-  assert.ok(two.w <= 0.38 * EROK2_LAND.sw + 1e-6, 'fits the box width');
+  assert.ok(two.w <= boxW + 1e-6, 'fits the box width');
 
-  const three = erok2Layout(["Can't", 'come', 'down'], S(), EROK2_LAND, measure, 0.3, 3);
+  const three = erok2Layout(['Losing', 'head', 'spinnin'], S(), EROK2_LAND, measure, 0.3, 3);
   assert.equal(three.rows.length, 3);
-  assert.ok(three.h <= 0.62 * EROK2_LAND.sh + 1e-6, 'fits the box height');
+  assert.ok(three.h <= boxH + 1e-6, 'fits the box height');
   const em = three.em;
-  assert.ok(em > 150 && em < 300, `em ${em}`);
+  assert.ok(em > 120 && em < 300, `em ${em}`);
+  // rows are left-aligned (one left edge for every row)
+  assert.ok(three.rows.every((r) => Math.abs(r.x0 - three.rows[0].x0) < 1e-9 && Math.abs(r.x0 + three.w / 2) < 1e-9));
+  const centred = erok2Layout(['Losing', 'head', 'spinnin'], S({ align: 'center' }), EROK2_LAND, measure, 0.3, 3);
+  assert.ok(centred.rows.every((r) => Math.abs(r.x0 + r.w / 2) < 1e-9));
   // rows are pitch * em apart, and the rows fan: the top row tilts one way, the bottom the other
   assert.ok(Math.abs(three.rows[1].y - three.rows[0].y - SIR_EROK_V2_DEFAULTS.pitch * em) < 1e-6);
   const tilt0 = three.rows[0].tilt;
   const tilt2 = three.rows[2].tilt;
   assert.ok(tilt0 * tilt2 < 0, `fan ${tilt0} ${tilt2}`);
-  assert.equal(three.rows[0].letters.map((l) => l.ch).join(''), "Can't");
-  assert.equal(three.rows[2].letters.map((l) => l.ch).join(''), 'down');
+  assert.equal(three.rows[0].letters.map((l) => l.ch).join(''), 'Losing');
+  assert.equal(three.rows[2].letters.map((l) => l.ch).join(''), 'spinnin');
 
   // the left-to-right shrink: with gradient 22 % the first letter is the biggest, the last the smallest
   const g = S({ gradient: 22 });
@@ -238,7 +354,7 @@ test('layout: one word may be giant, a sentence wraps and fits the box, rows fan
   assert.deepEqual(erok2Layout(['Do', 'you'], g, EROK2_LAND, measure, 0.3, 2), lay);
   // a single word that cannot fit the box shrinks instead of overflowing
   const long = erok2Layout(['spinnin'], S({ maxEm1: 60 }), EROK2_LAND, measure, 0.3, 4);
-  assert.ok(long.w <= 0.38 * EROK2_LAND.sw + 1e-6, `w ${long.w}`);
+  assert.ok(long.w <= boxW + 1e-6, `w ${long.w}`);
 });
 
 test('overlay: ring dot, iris with the band, sweep line, then nothing (intro)', () => {
@@ -376,12 +492,12 @@ test('stretched syllables: the last vowel stretches as the line holds', () => {
   assert.equal(erok2StretchWord('', 0.5), null);
 });
 
-test('font loads: the narrow lyric face and the slab handle for this style only', () => {
-  const f = sirErokV2FontLoads({ animationStyle: 'sir-erok-v2', sirErokV2: { v: 1 } });
+test('font loads: the Roboto lyric face, the narrow bold red line and the slab handle for this style only', () => {
+  const f = sirErokV2FontLoads({ animationStyle: 'sir-erok-v2', sirErokV2: { v: 2 } });
   assert.ok(f.includes('600 64px "Erok2 Slab"'));
+  assert.ok(f.includes('400 64px "TypoEdit Roboto"'));
+  assert.ok(f.includes('700 64px "Liberation Sans Narrow"'));
   assert.ok(f.includes('400 48px "Liberation Sans Narrow"'));
-  assert.ok(f.includes('700 48px "Liberation Sans Narrow"'));
-  assert.ok(f.includes('400 64px "Liberation Sans Narrow"'));
   assert.deepEqual(sirErokV2FontLoads({ animationStyle: 'sir-erok-v1' }), []);
   assert.deepEqual(sirErokV2FontLoads(null), []);
   const custom = sirErokV2FontLoads({ animationStyle: 'sir-erok-v2', sirErokV2: { v: 1, font: 'custom:My Face', fontWeight: 600 } });

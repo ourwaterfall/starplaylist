@@ -583,7 +583,8 @@ export default function App() {
   // a separate cache key so the night-graded copy of another style is never reused.
   // primo v1 (CD case) puts its first photo on a disc the same way
   // thunderclouds v1 puts its first photo on its CD the same way
-  const discMode = activeProject?.style.animationStyle === 'riri-v1' || activeProject?.style.animationStyle === 'primo-v1' || activeProject?.style.animationStyle === 'thunderclouds-v1';
+  // sir.erok v2 puts its CD image / first photo on its disc the same way
+  const discMode = isCdImageStyle(activeProject?.style.animationStyle);
   const discStyleRef = useRef<{ riri: boolean; ids: string[] }>({ riri: false, ids: [] });
   discStyleRef.current = { riri: discMode, ids: activeProject?.style.backgroundPhotoIds ?? [] };
   // the disc picture: the style's own CD image, else its first background photo (cdImage.ts)

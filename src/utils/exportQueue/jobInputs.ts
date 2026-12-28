@@ -7,7 +7,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricProject, LyricStyleConfig } from '../../types/studio';
 import { ANIMATION_STYLES } from '../../data/presets';
 import { loadAsset } from '../assetStore';
-import { discPhotoIds } from '../cdImage';
+import { discPhotoIds, isCdImageStyle } from '../cdImage';
 import { isIlhamFxStyle, ilhamFxSettings } from '../ilhamFx';
 import { styleUsesVideoBackdrop } from '../ilhamStyle';
 import { ensureGifFrames } from '../movingBackdrop';
@@ -27,7 +27,7 @@ export function styleLabelOf(id: LyricAnimationStyle | string | undefined): stri
 
 /** Styles drawn with their first photo on a disc (prepared ungraded at 1200 px, like the editor). */
 function isDiscStyle(style: Pick<LyricStyleConfig, 'animationStyle'>): boolean {
-  return style.animationStyle === 'riri-v1' || style.animationStyle === 'primo-v1' || style.animationStyle === 'thunderclouds-v1';
+  return isCdImageStyle(style.animationStyle);
 }
 
 export function photoPlanFor(style: LyricStyleConfig): { disc: boolean; ids: string[] } {

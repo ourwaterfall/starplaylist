@@ -187,8 +187,8 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         id: 'sir-erok-v2',
         version: 'v2',
         description:
-          'A red-swirl CD spinning clockwise in a clear jewel case with white symbols on its rim, the "@sir.erok" slab-serif handle above the case and a dotted baseline whose rounded bars pulse with the audio. Arial Narrow white text on the left builds word by word: every word re-wraps and re-fits the line, letters shrink from left to right, rows fan out and wobble, each word landing with a short smear. A 2.9 s camera loop zooms, tilts and drifts over the scene; a glowing dot opens into an iris with a bright band and a light line sweeps the frame at the start and end. Optional extras: red accent words, hollow outline words, a white background flip, echo of the line behind, block-tear glitch, red dust, star burst and stretched syllables.',
-        tags: ['cd', 'jewel case', 'arial narrow', 'word by word', 'camera', 'audio bars', 'accent', 'outline', 'glitch', 'black'],
+          'Your CD image spinning clockwise in a clear jewel case seen in 3D (turned 15°, the right side toward you), the "@sir.erok" slab-serif handle above the case and a dashed baseline whose bar clusters pulse with the audio. White text on the left builds word by word, long words syllable by syllable ("te", "tele", "telephone"): every reveal re-wraps and re-fits the block, rows left-aligned, letters shrinking from left to right. Every 4th line lands in bold narrow red over the white line, which holds and fades. A 3 s camera loop gently zooms and drifts; a glowing dot opens into an iris with a bright band and a light line sweeps the frame at the start and end, black until the first lyric. Optional extras: red accent words, hollow outline words, a white background flip, echo of the line behind, block-tear glitch, red dust, star burst, stretched syllables and a CD sway.',
+        tags: ['cd', 'jewel case', '3d', 'cd image', 'syllables', 'red line', 'camera', 'audio bars', 'accent', 'black'],
       },
     ],
   },

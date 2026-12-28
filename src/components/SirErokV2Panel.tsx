@@ -21,19 +21,27 @@ import { StyleFxSection } from './StyleFxSection';
 import { SIR_EROK_V2_FX } from '../utils/styleFx/sirErokV2';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { FacePicker } from './FacePicker';
+import { CdImagePicker } from './CdImagePicker';
 
 interface Props {
   style: LyricStyleConfig;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
   userFonts?: UserFont[];
   onUploadFont?: (file: File) => void;
+  /** The disc picture (cdImage.ts): the first background photo id, its thumbnail, and the CD image actions. */
+  photoId?: string;
+  thumb?: React.ReactNode;
+  photosPreparing?: number;
+  onRemovePhoto?: (id: string) => void;
+  onSetCdImage?: (file: File) => void;
+  onClearCdImage?: () => void;
 }
 
 type NumKey = keyof typeof SIR_EROK_V2_SPEC;
 
 const Grid: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="grid grid-cols-2 gap-3">{children}</div>;
 
-export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [], onUploadFont }) => {
+export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = [], onUploadFont, photoId, thumb, photosPreparing = 0, onRemovePhoto, onSetCdImage, onClearCdImage }) => {
   const s = sirErokV2Settings(style);
   const set = (patch: Partial<SirErokV2Settings>) => onUpdateStyle({ sirErokV2: { ...s, ...patch } });
   const sl = (k: NumKey, label: string, unit = '', digits?: number) => {
@@ -55,8 +63,25 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
         </div>
       </StyleFxSection>
 
+      {/* ---------------- CD image ---------------- */}
+      {onSetCdImage && onClearCdImage && (
+        <PSection group="background" title="CD image" testId="sirerokv2-cd-image" keywords="cd disc picture cover album photo spin">
+          <CdImagePicker
+            testId="sirerokv2-disc-picture"
+            source={s.cdImageId ? 'own' : photoId ? 'photo' : 'default'}
+            thumb={thumb}
+            preparing={photosPreparing > 0}
+            onPick={onSetCdImage}
+            onClear={onClearCdImage}
+            onRemoveFallback={!s.cdImageId && photoId && onRemovePhoto ? () => onRemovePhoto(photoId) : undefined}
+          />
+          <p className={panelHint}>The reference prints the album cover on the disc. Without a picture the disc shows the built-in red print.</p>
+          <PToggle label="Black and white picture" checked={s.discMono} onChange={(v) => set({ discMono: v })} />
+        </PSection>
+      )}
+
       {/* ---------------- text ---------------- */}
-      <PSection group="text" testId="sirerokv2-text" keywords="font arial narrow liberation sans narrow condensed case tracking weight">
+      <PSection group="text" testId="sirerokv2-text" keywords="font roboto arial narrow liberation sans narrow condensed case tracking weight width apostrophe">
         <FacePicker
           id="sirerokv2-font"
           label="Font"
@@ -65,12 +90,14 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           userFonts={userFonts}
           onChange={(v) => set({ font: v })}
           onUploadFont={onUploadFont}
-          hint="The reference is set in Arial Narrow. Liberation Sans Narrow (bundled) has the same widths and draws until Arial Narrow is installed; you can also upload your licensed Arial Narrow."
+          hint="The reference white text is a regular neo-grotesque (Roboto, bundled, at 92 % letter width); the red lines use Arial Narrow Bold (Liberation Sans Narrow until Arial Narrow is installed)."
         />
         <Grid>
           {sl('fontWeight', 'Weight')}
           {sl('tracking', 'Letter spacing', '%')}
+          {sl('squeeze', 'Letter width', '%')}
         </Grid>
+        {tg('curly', 'Curly apostrophes (you’re)')}
         <PSeg<Erok2Case>
           label="Letter case"
           value={s.textCase}
@@ -85,7 +112,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
 
       {/* ---------------- text block ---------------- */}
       <PSection group="layout" title="Text block" testId="sirerokv2-layout" keywords="box size width height centre fit gradient shrink tilt fan wobble jitter letters">
-        <p className={panelHint}>Every word that lands re-wraps and re-fits the whole line inside this box: one word alone may be giant, two or more cap at the multi-word size; letters shrink from the left of each row to its right, rows fan out and wobble slowly.</p>
+        <p className={panelHint}>Every word (and syllable of a long word) that lands re-wraps and re-fits the whole line inside this box: one word alone may be giant, two or more cap at the multi-word size; rows are left-aligned, letters shrink from the left of each row to its right, rows fan out and wobble slowly.</p>
         <Grid>
           {sl('boxWidth', 'Box width', '%')}
           {sl('boxHeight', 'Box height', '%')}
@@ -102,8 +129,8 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       </PSection>
 
       {/* ---------------- camera / CD / transitions ---------------- */}
-      <PSection group="motion" title="Camera, CD & transitions" testId="sirerokv2-motion" keywords="camera zoom rotate drift loop spin disc cd morph smear blur intro outro ring iris">
-        <PToggle label="Camera loop (zoom, rotate, drift)" checked={s.camOn} onChange={(v) => set({ camOn: v })}>
+      <PSection group="motion" title="Camera, CD & transitions" testId="sirerokv2-motion" keywords="camera zoom drift loop spin disc cd tilt 3d turn lean sway size morph smear blur intro outro ring iris black wait">
+        <PToggle label="Camera loop (zoom, drift)" checked={s.camOn} onChange={(v) => set({ camOn: v })}>
           <Grid>
             {sl('camAmount', 'Strength', '%')}
             {sl('camSpeed', 'Speed', 'x', 2)}
@@ -111,10 +138,15 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
         </PToggle>
         <Grid>
           {sl('spin', 'CD spin', '°/s')}
+          {sl('cdSize', 'CD size', '%')}
+          {sl('caseYaw', 'CD turn', '°', 1)}
+          {sl('casePitch', 'CD lean', '°', 1)}
+          {sl('tiltSway', 'CD sway', '°', 1)}
           {sl('introSec', 'Intro / outro', ' s', 2)}
           {sl('morphSec', 'Word morph', ' s', 2)}
           {sl('blur', 'Morph smear', '%')}
         </Grid>
+        {tg('waitFirst', 'Black until the first lyric')}
       </PSection>
 
       {/* ---------------- colours ---------------- */}
@@ -124,7 +156,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           <PColor label="Flipped background" value={s.bgAlt} onChange={(v) => set({ bgAlt: v })} />
           <PColor label="Text" value={s.ink} onChange={(v) => set({ ink: v })} />
           <PColor label="Text on flipped" value={s.inkAlt} onChange={(v) => set({ inkAlt: v })} />
-          <PColor label="Red accent" value={s.accent} onChange={(v) => set({ accent: v })} />
+          <PColor label="Red lines / accent" value={s.accent} onChange={(v) => set({ accent: v })} />
         </Grid>
         <PSeg<Erok2BgFlip>
           label="Background flips to white"
