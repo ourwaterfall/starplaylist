@@ -117,7 +117,13 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(old.camAmount, 50);
   assert.equal(old.accentMode, 'random');
   assert.equal(old.dust, 40);
-  assert.equal(old.v, 2);
+  assert.equal(old.v, 3);
+  // a v2 save that holds the old defaults takes the v3 motion (still text, stronger / faster CD);
+  // values the person changed are kept
+  const v2 = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 } as never });
+  assert.deepEqual([v2.tilt, v2.wobble, v2.jitter, v2.camAmount, v2.camSpeed, v2.spin, v2.tiltSway], [0, 0, 0, 180, 1.3, 170, 2.5]);
+  const v2own = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 5, camAmount: 60, spin: 200 } as never });
+  assert.deepEqual([v2own.tilt, v2own.camAmount, v2own.spin], [5, 60, 200]);
   assert.equal(sirErokV2Settings({ sirErokV2: { v: 1, accentMode: 'off' } as never }).accentMode, SIR_EROK_V2_DEFAULTS.accentMode);
   // the CD image id survives a round trip (the panel saves the whole settings object)
   assert.equal(sirErokV2Settings({ sirErokV2: { cdImageId: 'photo_9' } as never }).cdImageId, 'photo_9');
@@ -213,10 +219,12 @@ test('3D case: yaw 15 deg makes the right side 1.19x taller, the disc an ellipse
   const w = erok2Project(1, 0, y, 0).x - erok2Project(-1, 0, y, 0).x;
   const h = erok2Project(0, 1, y, 0).y - erok2Project(0, -1, y, 0).y;
   assert.ok(Math.abs(w / h - 0.97) < 0.02, `ellipse ${w / h}`);
-  // flat case at 0 / 0; the sway is off by default and moves the pose when on
+  // flat case at 0 / 0; a small sway (2.5 deg, at the camera speed) moves the pose by default
   const flat = erok2Project(0.5, -0.5, 0, 0);
   assert.ok(Math.abs(flat.x - 0.5) < 1e-12 && Math.abs(flat.y + 0.5) < 1e-12 && Math.abs(flat.k - 1) < 1e-12);
-  assert.deepEqual(erok2Tilt(3.3, S()), { yaw: 15, pitch: 0 });
+  assert.deepEqual(erok2Tilt(3.3, S({ tiltSway: 0 })), { yaw: 15, pitch: 0 });
+  const def = erok2Tilt(1.5, S());
+  assert.ok(Math.abs(def.yaw - 15) <= 2.5 + 1e-9 && Math.abs(def.yaw - 15) > 0.1, `default sway ${def.yaw}`);
   const sw = erok2Tilt(1.5, S({ tiltSway: 10 }));
   assert.ok(Math.abs(sw.yaw - 15) > 1, 'sway moves the tilt');
 });
@@ -249,8 +257,10 @@ test('camera: a closed 2.99 s loop, scaled by strength and speed, flat at 0', ()
   const fast = erok2Cam(1.0, 100, 2);
   const slow = erok2Cam(0.5, 100, 1);
   assert.ok(Math.abs(fast.s - slow.s) < 1e-9 && Math.abs(fast.dx - slow.dx) < 1e-9);
-  // the disc spins clockwise at the measured 130 deg/s
-  assert.equal(SIR_EROK_V2_DEFAULTS.spin, 130);
+  // the disc spins clockwise, a bit faster than the measured 130 deg/s; the camera runs 1.8x / 1.3x
+  assert.equal(SIR_EROK_V2_DEFAULTS.spin, 170);
+  assert.equal(SIR_EROK_V2_DEFAULTS.camAmount, 180);
+  assert.equal(SIR_EROK_V2_DEFAULTS.camSpeed, 1.3);
   assert.ok(Math.abs(erok2Spin(1, 130) - (130 * Math.PI) / 180) < 1e-12);
 });
 
@@ -334,10 +344,16 @@ test('layout: one word may be giant, a sentence wraps and fits the box, rows fan
   assert.ok(three.rows.every((r) => Math.abs(r.x0 - three.rows[0].x0) < 1e-9 && Math.abs(r.x0 + three.w / 2) < 1e-9));
   const centred = erok2Layout(['Losing', 'head', 'spinnin'], S({ align: 'center' }), EROK2_LAND, measure, 0.3, 3);
   assert.ok(centred.rows.every((r) => Math.abs(r.x0 + r.w / 2) < 1e-9));
-  // rows are pitch * em apart, and the rows fan: the top row tilts one way, the bottom the other
+  // rows are pitch * em apart; by default the text is completely still: no row tilt, no letter tilt,
+  // and the layout does not change over time
   assert.ok(Math.abs(three.rows[1].y - three.rows[0].y - SIR_EROK_V2_DEFAULTS.pitch * em) < 1e-6);
-  const tilt0 = three.rows[0].tilt;
-  const tilt2 = three.rows[2].tilt;
+  assert.ok(three.rows.every((r) => r.tilt === 0 && r.dx === 0 && r.letters.every((l) => l.rot === 0)));
+  const later = erok2Layout(['Losing', 'head', 'spinnin'], S(), EROK2_LAND, measure, 2.7, 3);
+  assert.equal(JSON.stringify(later.rows), JSON.stringify(three.rows));
+  // with a row fan set, the top row tilts one way, the bottom the other
+  const fanned = erok2Layout(['Losing', 'head', 'spinnin'], S({ tilt: 3 }), EROK2_LAND, measure, 0.3, 3);
+  const tilt0 = fanned.rows[0].tilt;
+  const tilt2 = fanned.rows[2].tilt;
   assert.ok(tilt0 * tilt2 < 0, `fan ${tilt0} ${tilt2}`);
   assert.equal(three.rows[0].letters.map((l) => l.ch).join(''), 'Losing');
   assert.equal(three.rows[2].letters.map((l) => l.ch).join(''), 'spinnin');
