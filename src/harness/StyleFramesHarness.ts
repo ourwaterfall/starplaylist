@@ -9,7 +9,7 @@
  */
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { presetDefaults } from '../utils/styleSettings';
-import { lyricSet } from '../../scripts/style-frames/lyrics';
+import { line, lyricSet } from '../../scripts/style-frames/lyrics';
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 
@@ -33,6 +33,11 @@ interface FrameRequest {
   photo?: boolean;
   /** Export frame rate (export mode; motion blur spreads its sub-frames over one frame of it). Default 30. */
   fps?: number;
+  /** Song title / artist handed to the renderer (lyric intros write them). */
+  title?: string;
+  artist?: string;
+  /** Explicit lyric lines (overrides `lyrics`). */
+  lines?: Array<{ text: string; start: number; per?: number }>;
 }
 
 const bgImages = new Map<string, HTMLImageElement>();
@@ -67,7 +72,7 @@ async function render(req: FrameRequest): Promise<string> {
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const lyrics = lyricSet(req.lyrics);
+  const lyrics = req.lines ? req.lines.map((l) => line(l.text, l.start, l.per ?? 0.32)) : lyricSet(req.lyrics);
   const img = await bgImage(req.bg);
   const photos = req.photo ? photoFrom(img) : null;
   const frame = (t: number) =>
@@ -79,8 +84,8 @@ async function render(req: FrameRequest): Promise<string> {
       height: req.h,
       currentTimeSec: t,
       durationSec: req.duration ?? 24,
-      title: '',
-      artist: '',
+      title: req.title ?? '',
+      artist: req.artist ?? '',
       lyrics,
       style,
       timingOffsetMs: 0,
