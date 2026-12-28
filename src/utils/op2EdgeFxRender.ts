@@ -13,16 +13,17 @@
  * time jumps (a seek), so an export rendered from the start draws the same frames every time.
  */
 import { boxOutline, findPieces, maskHash, shapeOutlines, traceEdgePiece, EDGE_CELL, type EdgePiece, type EdgeShape, type Outline } from './edgeShape';
-import { edgeFxIsLight, edgeFxPx, edgeFxTriggers, parseColor, type EdgeFxPlanLike, type EdgeFxTarget, type ElectricSettings, type StarBorderSettings } from './op2EdgeFx';
+import { edgeFxIsLight, edgeFxPx, electricFit, edgeFxTriggers, parseColor, type EdgeFxPlanLike, type EdgeFxTarget, type ElectricSettings, type StarBorderSettings } from './op2EdgeFx';
 import { drawStarBorder, starColors, starState } from './starBorderFx';
 import { drawElectric2d, electricPieceState } from './electricFx';
 import { renderElectricGl, type ElectricPass } from './electricGl';
-import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 
 type Ctx = CanvasRenderingContext2D;
 
-/** Coverage grid budget (px) the elements are traced at. */
+/** Coverage grid budget (px) the elements are traced at: export, editor preview. */
 const MASK_BUDGET = 240_000;
+const MASK_BUDGET_PREVIEW = 150_000;
 /** Electric render budget (canvas px): export, and the editor preview per quality. */
 const EXPORT_BUDGET = 4e6;
 const PREVIEW_BUDGET = { low: 0.35e6, medium: 0.9e6, high: 2.2e6 } as const;
@@ -79,37 +80,55 @@ function smallCanvas(w: number, h: number): ScratchCtx | null {
   return small.ctx;
 }
 
-/** Paints one element white into a full-size mask, then reads it back as a small coverage grid. */
-function readMask(W: number, H: number, paint: (c: Ctx) => void): { alpha: Uint8Array; w: number; h: number; ms: number } | null {
-  const full = scratchCanvas(`op2-edge-mask-${W}x${H}`, W, H);
-  if (!full) return null;
-  const fc = full.ctx as Ctx;
-  fc.save();
-  fc.setTransform(1, 0, 0, 1, 0, 0);
-  fc.globalAlpha = 1;
-  fc.globalCompositeOperation = 'source-over';
-  fc.filter = 'none';
-  fc.clearRect(0, 0, W, H);
-  try {
-    paint(fc);
-  } finally {
-    fc.restore();
-  }
-  const ms = Math.min(1, Math.sqrt(MASK_BUDGET / (W * H)));
-  const w = Math.max(2, Math.round(W * ms));
-  const h = Math.max(2, Math.round(H * ms));
+/**
+ * A view of a small context that draws as if it were the full-size frame: every transform the style's
+ * drawing code sets (absolute setTransform calls included) is scaled by `k` first. So an element is
+ * painted straight into the small coverage grid, without a full-size canvas or a downscale.
+ */
+export function scaledContext<T extends object>(ctx: T, k: number): T {
+  return new Proxy(ctx, {
+    get(target, prop) {
+      if (prop === 'setTransform')
+        return (a: number | DOMMatrix2DInit, b?: number, c?: number, d?: number, e?: number, f?: number) => {
+          const m = typeof a === 'object' ? a : { a, b: b!, c: c!, d: d!, e: e!, f: f! };
+          (target as unknown as Ctx).setTransform((m.a ?? 1) * k, (m.b ?? 0) * k, (m.c ?? 0) * k, (m.d ?? 1) * k, (m.e ?? 0) * k, (m.f ?? 0) * k);
+        };
+      if (prop === 'resetTransform') return () => (target as unknown as Ctx).setTransform(k, 0, 0, k, 0, 0);
+      const v = Reflect.get(target, prop, target);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+    set(target, prop, value) {
+      return Reflect.set(target, prop, value, target);
+    },
+  });
+}
+
+/** Paints one element white into a small coverage grid (at most `budget` px) and reads it back. */
+function readMask(W: number, H: number, paint: (c: Ctx) => void, budget: number): { alpha: Uint8Array; w: number; h: number; ms: number } | null {
+  const ms0 = Math.min(1, Math.sqrt(budget / (W * H)));
+  const w = Math.max(2, Math.round(W * ms0));
+  const h = Math.max(2, Math.round(H * ms0));
+  const ms = w / W;
   const sc = smallCanvas(w, h);
   if (!sc) return null;
+  sc.save();
   sc.setTransform(1, 0, 0, 1, 0, 0);
   sc.globalCompositeOperation = 'source-over';
   sc.globalAlpha = 1;
+  sc.filter = 'none';
   sc.clearRect(0, 0, w, h);
-  sc.imageSmoothingEnabled = true;
-  sc.drawImage(full.canvas as CanvasImageSource, 0, 0, W, H, 0, 0, w, h);
+  sc.setTransform(ms, 0, 0, ms, 0, 0);
+  try {
+    paint(scaledContext(sc as Ctx, ms));
+  } catch {
+    sc.restore();
+    return null;
+  }
+  sc.restore();
   const data = sc.getImageData(0, 0, w, h).data;
   const alpha = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) alpha[i] = data[i * 4 + 3];
-  return { alpha, w, h, ms: w / W };
+  return { alpha, w, h, ms };
 }
 
 // ---- traced-shape cache ------------------------------------------------------------------------------
@@ -117,18 +136,18 @@ function readMask(W: number, H: number, paint: (c: Ctx) => void): { alpha: Uint8
 const shapeCache = new Map<number, EdgeShape>();
 const SHAPE_CACHE_MAX = 64;
 
-function traceAll(mask: { alpha: Uint8Array; w: number; h: number; ms: number }, minPadMask: number): Traced[] {
+function traceAll(mask: { alpha: Uint8Array; w: number; h: number; ms: number }, minPadMask: number, detail: boolean): Traced[] {
   const { alpha, w, h, ms } = mask;
   const P = findPieces(alpha, w, h, EDGE_CELL, 3, 12);
   const out: Traced[] = [];
   for (const piece of P.pieces) {
-    const key = maskHash(alpha, w, piece.x0, piece.y0, piece.x1, piece.y1, Math.round(minPadMask * 4) * 7919 + piece.id);
+    const key = maskHash(alpha, w, piece.x0, piece.y0, piece.x1, piece.y1, Math.round(minPadMask * 4) * 7919 + piece.id * 2 + (detail ? 1 : 0));
     let shape = shapeCache.get(key);
     if (shape) {
       shapeCache.delete(key);
       shapeCache.set(key, shape);
     } else {
-      shape = traceEdgePiece(alpha, w, h, P, piece, minPadMask) ?? undefined;
+      shape = traceEdgePiece(alpha, w, h, P, piece, minPadMask, detail) ?? undefined;
       if (!shape) continue;
       shapeCache.set(key, shape);
       while (shapeCache.size > SHAPE_CACHE_MAX) shapeCache.delete(shapeCache.keys().next().value as number);
@@ -189,10 +208,10 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
   for (const target of wanted) {
     const paint = o.painters[target];
     if (!paint) continue;
-    const mask = readMask(W, H, paint);
+    const mask = readMask(W, H, paint, o.exporting ? MASK_BUDGET : MASK_BUDGET_PREVIEW);
     if (!mask) continue;
     const gapMask = sb.on && sb.targets.includes(target) && sb.outline === 'shape' ? sb.gap * px * mask.ms : 0;
-    traced.set(target, traceAll(mask, gapMask + 1));
+    traced.set(target, traceAll(mask, gapMask + 1, el.on && el.targets.includes(target)));
   }
   // memory: appearance (grow-in) and morph sources
   const presence = new Map<EdgeFxTarget, number>();
@@ -286,6 +305,8 @@ function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, prese
       const ox = shape.ox * k;
       const oy = shape.oy * k;
       const unit = ((shape.size * k) / 100) * (el.arcScale / 100);
+      const fit = electricFit(el.fitSmall, shape.size * k);
+      const elp = fit === 1 ? el : { ...el, thickness: el.thickness * fit, crackle: el.crackle * fit };
       const salt = TARGET_SALT[target] * 97 + i;
       const st = electricPieceState(el, shape, t, triggers, salt, pres, k);
       // morph source: the old piece overlapping this one most
@@ -303,7 +324,7 @@ function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, prese
         }
         mk = Math.min(1, (t - morph.start) / el.morphSec);
       }
-      const reach = (unit * el.bend * 16 + el.crackle * 3) * 2.8 + el.thickness * 20 + 8 + 150 * unit * 0.2;
+      const reach = (unit * el.bend * 16 + elp.crackle * 3) * 2.8 + elp.thickness * 20 + 8 + 150 * unit * 0.2;
       const gx0 = (shape.ox + shape.glowOffset) * k;
       const gy0 = (shape.oy + shape.glowOffset) * k;
       const region = {
@@ -329,6 +350,8 @@ function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, prese
         fromMap: from ? [from.shape.ox * fk, from.shape.oy * fk, fk] : undefined,
         morph: mk,
         unit,
+        thickness: elp.thickness,
+        crackle: elp.crackle,
         time: tau,
         presence: pres,
         hover: [st.hover.x * k + ox, st.hover.y * k + oy, st.hover.power * Math.max(0, el.cursorIntensity)],
@@ -340,7 +363,7 @@ function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, prese
         arcShape,
         region,
       });
-      fallback.push(() => drawElectric2d({ ctx, shape, k, dx: ox, dy: oy, s: el, st, t, unit, presence: pres, light, color: coreHex, glowColor: el.glowColor }));
+      fallback.push(() => drawElectric2d({ ctx, shape, k, dx: ox, dy: oy, s: elp, st, t, unit, presence: pres, light, color: coreHex, glowColor: el.glowColor }));
     });
   }
   if (!passes.length) return;
@@ -355,10 +378,8 @@ function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, prese
     glowColor: unitRgb(el.glowColor, [0.68, 0.43, 1]),
     intensity: el.intensity,
     glow: el.glow,
-    thickness: el.thickness,
     strands: el.strands,
     bend: el.bend,
-    crackle: el.crackle,
     flicker: el.flicker,
     fill: el.fill,
     ink: light ? 1 : 0,

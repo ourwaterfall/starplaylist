@@ -429,6 +429,9 @@ export interface ElectricPass {
   fromMap?: [number, number, number];
   morph: number;
   unit: number;
+  /** Strand thickness / crackle for this piece (px). */
+  thickness: number;
+  crackle: number;
   time: number;
   presence: number;
   hover: [number, number, number];
@@ -455,10 +458,8 @@ export interface ElectricFrame {
   glowColor: [number, number, number];
   intensity: number;
   glow: number;
-  thickness: number;
   strands: number;
   bend: number;
-  crackle: number;
   flicker: number;
   fill: number;
   ink: number;
@@ -514,10 +515,8 @@ export function renderElectricGl(dst: Dst, f: ElectricFrame): boolean {
     gl.uniform3f(u.uGlowColor, f.glowColor[0], f.glowColor[1], f.glowColor[2]);
     gl.uniform1f(u.uIntensity, f.intensity);
     gl.uniform1f(u.uGlow, f.glow);
-    gl.uniform1f(u.uThickness, f.thickness);
     gl.uniform1f(u.uStrands, Math.max(1, Math.min(6, Math.round(f.strands))));
     gl.uniform1f(u.uBend, f.bend);
-    gl.uniform1f(u.uCrackle, f.crackle);
     gl.uniform1f(u.uFlicker, f.flicker);
     gl.uniform1f(u.uFill, f.fill);
     gl.uniform1f(u.uInk, f.ink);
@@ -547,6 +546,8 @@ export function renderElectricGl(dst: Dst, f: ElectricFrame): boolean {
       gl.uniform4f(u.uSizeFrom, fromShape.width, fromShape.height, fromShape.glowWidth, fromShape.glowHeight);
       gl.uniform1f(u.uMorph, p.from && p.morph < 1 ? p.morph : 1);
       gl.uniform1f(u.uUnit, p.unit);
+      gl.uniform1f(u.uThickness, p.thickness);
+      gl.uniform1f(u.uCrackle, p.crackle);
       gl.uniform1f(u.uTime, p.time);
       gl.uniform1f(u.uPresence, p.presence);
       gl.uniform3f(u.uHover, p.hover[0], p.hover[1], p.hover[2]);

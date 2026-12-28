@@ -233,6 +233,7 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
             <PToggle label="Ripple ring on each trigger" checked={v.pulses} onChange={(pulses) => set({ pulses })} />
           </>
         )}
+        <PToggle label="Thinner strands on small elements" checked={v.fitSmall} onChange={(fitSmall) => set({ fitSmall })} hint="Off = the same px sizes on a small watermark or symbol as on big text." />
         <span className={capCls}>Preview quality</span>
         <PSeg<ElectricQuality>
           label="Electric preview quality"

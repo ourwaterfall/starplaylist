@@ -261,7 +261,7 @@ export function drawElectric2d(o: Electric2dInput): void {
       ctx.strokeStyle = o.glowColor;
       ctx.lineWidth = s.thickness * 5;
       ctx.stroke();
-      ctx.globalAlpha = Math.min(1, vis * gain * (lead ? 1 : 0.7));
+      ctx.globalAlpha = Math.min(1, vis * gain * (lead ? 0.9 : 0.45));
       ctx.strokeStyle = o.color;
       ctx.lineWidth = s.thickness * (lead ? 0.9 : 0.55);
       ctx.stroke();
@@ -295,11 +295,13 @@ export function drawElectric2d(o: Electric2dInput): void {
     ctx.lineWidth = s.thickness * 0.9;
     ctx.stroke();
   }
+  // the ripple: the shader bends the strands with it; here a faint expanding ring
   for (const pu of st.pulses) {
+    if (pu.age > 0.9) continue;
     const r = pu.age * unit * 150;
-    ctx.globalAlpha = Math.exp(-pu.age * 1.7) * 0.5;
+    ctx.globalAlpha = Math.exp(-pu.age * 3) * 0.22 * presence;
     ctx.strokeStyle = o.glowColor;
-    ctx.lineWidth = unit * 4;
+    ctx.lineWidth = Math.max(1, unit * 2);
     ctx.beginPath();
     ctx.arc(pu.x * k + dx, pu.y * k + dy, r, 0, Math.PI * 2);
     ctx.stroke();

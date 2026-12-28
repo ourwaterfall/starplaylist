@@ -158,12 +158,17 @@ export interface ElectricSettings {
   cursorIntensity: number;
   cursorRadius: number;
   theme: EdgeFxTheme;
-  /** When the text changes (a new word), the old shape melts into the new one over this long (0 = snap). */
+  /** When the text changes (a new word), the old shape melts into the new one over this long (source morph; 0 = snap, the default here: lyric words change every ~0.3 s, so a morph would never settle). */
   morphSec: number;
   /** The strands grow in when an element appears, seconds (source 1.4). */
   growSec: number;
   /** Render resolution in the editor preview (the export always renders sharp). */
   quality: ElectricQuality;
+  /**
+   * Thin the strands and the crackle on small elements (the source sizes them for a logo ~ 120 px and
+   * bigger; a watermark or a small symbol would drown in them). Off = the source's px sizes everywhere.
+   */
+  fitSmall: boolean;
 }
 
 export const ELECTRIC_DEFAULTS: ElectricSettings = {
@@ -190,9 +195,10 @@ export const ELECTRIC_DEFAULTS: ElectricSettings = {
   cursorIntensity: 0.75,
   cursorRadius: 100,
   theme: 'auto',
-  morphSec: 0.3,
+  morphSec: 0,
   growSec: 1.4,
   quality: 'medium',
+  fitSmall: true,
 };
 
 export const ELECTRIC_RANGES = {
@@ -291,6 +297,7 @@ export function sanitizeElectric(raw: unknown): ElectricSettings {
     morphSec: num(r.morphSec, R.morphSec, D.morphSec),
     growSec: num(r.growSec, R.growSec, D.growSec),
     quality: pick(r.quality, ['low', 'medium', 'high'] as const, D.quality),
+    fitSmall: bool(r.fitSmall, D.fitSmall),
   };
 }
 
@@ -389,6 +396,9 @@ export function rng(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+/** Electric size factor for an element of `sizeCss` (its working size, CSS px): 1 from 120 px up. */
+export const electricFit = (fitSmall: boolean, sizeCss: number) => (fitSmall ? Math.min(1, Math.max(0.3, sizeCss / 120)) : 1);
 
 /** The frame's "CSS px": the source components are sized in CSS px; a 360 px wide frame is 1:1. */
 export const edgeFxPx = (W: number, H: number) => Math.max(0.25, Math.min(W, H) / 360);

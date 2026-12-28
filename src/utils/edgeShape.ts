@@ -108,10 +108,12 @@ export function findPieces(alpha: ArrayLike<number>, w: number, h: number, cell 
   const gw = Math.ceil(w / cell);
   const gh = Math.ceil(h / cell);
   const occ = new Uint8Array(gw * gh);
+  const cx = new Int32Array(w);
+  for (let x = 0; x < w; x++) cx[x] = (x / cell) | 0;
   for (let y = 0; y < h; y++) {
     const row = y * w;
     const gy = ((y / cell) | 0) * gw;
-    for (let x = 0; x < w; x++) if (alpha[row + x] > 8) occ[gy + ((x / cell) | 0)] = 1;
+    for (let x = 0; x < w; x++) if (alpha[row + x] > 8) occ[gy + cx[x]] = 1;
   }
   // dilate (square, separable) so nearby bits join
   const tmp = new Uint8Array(gw * gh);
@@ -209,7 +211,7 @@ export const edgeSize = (w: number, h: number) => Math.max(2, Math.min(Math.max(
  * Traces piece `p` of a mask (`alpha` 0-255, w x h): the source's traceShape on the piece's own
  * cells. `minPad` keeps at least that much room round it (a star border's gap). Null when empty.
  */
-export function traceEdgePiece(alpha: ArrayLike<number>, w: number, h: number, P: EdgePieces, p: EdgePiece, minPad = 0): EdgeShape | null {
+export function traceEdgePiece(alpha: ArrayLike<number>, w: number, h: number, P: EdgePieces, p: EdgePiece, minPad = 0, detail = true): EdgeShape | null {
   const { labels, gw, cell } = P;
   const cov = (x: number, y: number) => {
     if (x < 0 || y < 0 || x >= w || y >= h) return 0;
@@ -262,8 +264,9 @@ export function traceEdgePiece(alpha: ArrayLike<number>, w: number, h: number, P
   const field = new Float32Array(width * height);
   for (let i = 0; i < width * height; i++) field[i] = Math.sqrt(outer[i]) - Math.sqrt(inner[i]);
 
+  // the outline only (Star border): no edge points / glow grid
   const points: number[] = [];
-  for (let y = 1; y < height - 1; y++) {
+  for (let y = 1; detail && y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
       const i = y * width + x;
       const d = field[i];
@@ -279,10 +282,10 @@ export function traceEdgePiece(alpha: ArrayLike<number>, w: number, h: number, P
   const ed: number[] = [];
   for (let i = 0; i + 1 < points.length; i += stride) ed.push(points[i], points[i + 1]);
 
-  const glowWidth = Math.ceil(logoWidth / EDGE_CELL) + gpad * 2;
-  const glowHeight = Math.ceil(logoHeight / EDGE_CELL) + gpad * 2;
+  const glowWidth = detail ? Math.ceil(logoWidth / EDGE_CELL) + gpad * 2 : 1;
+  const glowHeight = detail ? Math.ceil(logoHeight / EDGE_CELL) + gpad * 2 : 1;
   const tight = new Float32Array(glowWidth * glowHeight);
-  for (let y = 0; y < height; y++) {
+  for (let y = 0; detail && y < height; y++) {
     const gy = Math.floor((y - pad) / EDGE_CELL) + gpad;
     if (gy < 0 || gy >= glowHeight) continue;
     for (let x = 0; x < width; x++) {
@@ -294,8 +297,10 @@ export function traceEdgePiece(alpha: ArrayLike<number>, w: number, h: number, P
   const wide = tight.slice();
   const tightRadius = Math.max(1, Math.round((size * 0.035) / EDGE_CELL));
   const wideRadius = Math.max(2, Math.round((size * 0.13) / EDGE_CELL));
-  blurGrid(tight, glowWidth, glowHeight, tightRadius);
-  blurGrid(wide, glowWidth, glowHeight, wideRadius);
+  if (detail) {
+    blurGrid(tight, glowWidth, glowHeight, tightRadius);
+    blurGrid(wide, glowWidth, glowHeight, wideRadius);
+  }
   const tightNorm = (Math.sqrt(2 * Math.PI * (tightRadius * tightRadius + tightRadius)) * EDGE_CELL) / 3;
   const wideNorm = (Math.sqrt(2 * Math.PI * (wideRadius * wideRadius + wideRadius)) * EDGE_CELL) / 3;
   const glow = new Float32Array(glowWidth * glowHeight * 2);
