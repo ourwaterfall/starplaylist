@@ -49,6 +49,8 @@ import {
 } from '../utils/op2EdgeFx';
 import {
   ML_ENTRIES,
+  ML_ENTRY_LABELS,
+  ML_EXIT_LABELS,
   ML_EXITS,
   ML_MATERIALS,
   ML_MATERIAL_LABELS,
@@ -646,13 +648,11 @@ function ChipPick<T extends string>(p: { label: string; value: T; options: Array
   );
 }
 
-const ML_ENTRY_LABELS: Record<MovingLineEntry, string> = { random: 'Random', slide: 'Slide in', draw: 'Draw on', fade: 'Fade in' };
-const ML_EXIT_LABELS: Record<MovingLineExit, string> = { random: 'Random', slide: 'Slide off', fade: 'Fade', dissolve: 'Dissolve', shrink: 'Shrink', retract: 'Retract' };
 const ML_MATERIAL_HINT: Record<MovingLineMaterial, string> = {
   plain: 'A clean solid line, no glow.',
-  glow: 'A neon line with a hot core and a soft bloom.',
-  forcefield: 'Shimmering energy: bright edges with rippling light inside.',
-  fluid: 'A smooth liquid / metallic ribbon with highlights flowing along it.',
+  glow: 'A neon line: white-hot core, inner bloom and a wide soft halo.',
+  forcefield: 'Shimmering energy: a bright flickering rim with flowing light bands inside.',
+  fluid: 'Liquid metal / glass: a shaded tube with reflections and a glint flowing along it.',
 };
 
 /**
@@ -711,8 +711,8 @@ export function MovingLineControls(p: { value: MovingLineSettings; onChange: (v:
           label="Line layer"
           value={v.layer}
           options={[
+            ['over', 'Over everything'],
             ['behind', 'Behind lyrics'],
-            ['over', 'Over lyrics'],
           ]}
           onChange={(layer) => set({ layer })}
         />
@@ -737,7 +737,7 @@ export function MovingLineControls(p: { value: MovingLineSettings; onChange: (v:
           Reset Moving line settings
         </button>
         <p className={panelHint}>
-          Only one line is on screen at a time. Random pattern uses every shape once per 8 passes; the direction turns every pass. Length is × the frame's short side; thickness is px at 360 px frame width (×3 on a 1080 px export). Drawn on the GPU (a simpler version without it); the export always renders sharp.
+          Only one line is on screen at a time. Random pattern uses every shape once per 8 passes, mirrored or reversed differently each pass. Length is × the frame's short side; thickness is px at 360 px frame width (×3 on a 1080 px export). Drawn on the GPU (a simpler version without it); the export always renders sharp.
         </p>
       </Advanced>
     </>

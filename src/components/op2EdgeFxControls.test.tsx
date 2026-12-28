@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { OP2_EFFECT_ORDER, Ourplaylist2Panel } from './Ourplaylist2Panel';
+import { ML_PATTERNS } from '../utils/movingLineFx';
 import { SettingsHost } from './styleControls';
 import { presetDefaults } from '../utils/styleSettings';
 import { ELECTRIC_BORDER_DEFAULTS, ELECTRIC_DEFAULTS, FIRE_DEFAULTS, FLUID_GLASS_DEFAULTS, LIGHTNING_DEFAULTS, METALLIC_DEFAULTS, STAR_BORDER_DEFAULTS } from '../utils/op2EdgeFx';
@@ -174,10 +175,14 @@ test('Moving line: an effect row after Metallic paint (preview, switch, gear), o
   assert.match(rowOf(on, 'movingLine'), /data-on="1"/);
   for (const m of ['plain', 'glow', 'forcefield', 'fluid']) assert.ok(on.includes(`data-testid="op2-ml-material-${m}"`), m);
   assert.match(on, /aria-checked="true"[^>]*data-testid="op2-ml-material-fluid"/);
-  for (const p of ['random', 'sweep', 'diagonal', 'scurve', 'wave', 'arc', 'zigzag', 'spiral', 'loop']) assert.ok(on.includes(`data-testid="op2-ml-pattern-${p}"`), p);
+  // the picker lists every pattern (28+)
+  assert.ok(ML_PATTERNS.length >= 28);
+  for (const p of ['random', ...ML_PATTERNS]) assert.ok(on.includes(`data-testid="op2-ml-pattern-${p}"`), p);
   assert.match(on, /aria-checked="true"[^>]*data-testid="op2-ml-pattern-spiral"/);
   assert.ok(on.includes('data-testid="op2-ml-shuffle"'));
   assert.ok(on.includes('data-testid="op2-ml-advanced"'));
   for (const l of ['Line thickness', 'Line length', 'Line speed', 'Line glow', 'Smoothness', 'Line opacity']) assert.ok(on.includes(l), l);
   for (const l of ['Line layer', 'Comes on by', 'Leaves by', 'Line colour', 'A new line']) assert.ok(on.includes(`aria-label="${l}"`), l);
+  // Over everything is the default layer
+  assert.ok(on.includes('Over everything'));
 });

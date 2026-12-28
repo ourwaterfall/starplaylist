@@ -74,7 +74,7 @@ import {
   type Ourplaylist2Settings,
 } from './ourplaylist2Style';
 import { withResolvedWatermark } from './watermarkCreator';
-import { noteTikTokAnchor } from './tiktokWatermark';
+import { drawTikTokWatermark, noteTikTokAnchor } from './tiktokWatermark';
 import { wordChunks } from './wordChunks';
 import { syllableTimingKey } from './syllableTiming';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
@@ -108,6 +108,8 @@ import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2Previ
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
+  /** Draw the TikTok stamp before an Over-everything Moving line (the frame is not warped afterwards). */
+  stampBeforeLine?: boolean;
   width: number;
   height: number;
   timeSec: number;
@@ -470,7 +472,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   // inverted = an odd number of colour swaps so far (strobe flash included): the same flag the script
   // overlay's 'Follow invert' and the edge effects' "Custom, inverted with screen" colours use
   const inverted = (op2FlipCount(plan.flips, t) % 2 === 1) !== swapped;
-  // 2026-12-28 Moving line (movingLineFx.ts): one line crossing the video, behind the lyrics (default) or over them
+  // 2026-12-28 Moving line (movingLineFx.ts): one line crossing the video, over everything (default: after the lyrics,
+  // watermarks, every symbol and the edge effects) or behind the lyrics
   const mlSeed = s.movingLine.on ? mlVideoSeed(input.videoKey || mlVideoKey(undefined, undefined, input.lyrics), s.movingLine.seed) : 0;
   const movingLine = () =>
     drawMovingLine({ ctx, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
@@ -526,7 +529,17 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
       },
     });
   }
-  if (s.movingLine.on && s.movingLine.layer === 'over') movingLine();
+  if (s.movingLine.on && s.movingLine.layer === 'over') {
+    // the TikTok stamp (watermark v3) is normally drawn by canvasRenderer after this frame: draw it now
+    // so the line goes over it too (it draws once per frame, so the later call does nothing)
+    if (input.stampBeforeLine) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      drawTikTokWatermark(ctx, W, H, input.timeSec, style);
+      ctx.restore();
+    }
+    movingLine();
+  }
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
   // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything
