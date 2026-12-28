@@ -411,9 +411,11 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
   ],
   // the main switches of its effect picker (styleFx/sirErokV2.ts), so it also gets the shared ones (Raindrops)
   'sir-erok-v2': [
-    toggle('redLine', 'Red line over the white one', 'Every Nth line lands in red over the white line, which fades.', 'sirErokV2.accentMode', 'line', 'off'),
-    toggle('syllables', 'Long words syllable by syllable', '"te", "tele", "telephone": the block re-fits each time.', 'sirErokV2.syllables', 'long', 'off'),
-    toggle('camera', 'Camera loop', 'A gentle 3 s zoom and drift over the whole frame.', 'sirErokV2.camOn'),
+    amount('swing', 'Text rotate-swing', 'The text block swings around its centre like your clip.', 'sirErokV2.swing', 100),
+    amount('sway', 'Text sideways sway', 'The text drifts left and right.', 'sirErokV2.sway', 100),
+    amount('persp', 'Text tilted in 3D', 'The text plane is turned toward you on the left.', 'sirErokV2.persp', 100),
+    toggle('frameCam', 'Camera movement (riri v1)', 'riri v1’s measured camera moves the whole frame for the entire video.', 'sirErokV2.frameCam'),
+    toggle('camera', 'CD movement (your motion clip)', 'The CD glides along the loop measured on your motion clip.', 'sirErokV2.camOn'),
     amount('spin', 'CD spin', 'Your CD image spins clockwise on the disc.', 'sirErokV2.spin', 130),
     toggle('handle', 'Handle above the case', 'The slab-serif "@sir.erok" handle above the jewel case.', 'sirErokV2.handleShow'),
     toggle('wave', 'Audio bars under the case', 'A dashed baseline whose bars pulse with the audio.', 'sirErokV2.waveShow'),

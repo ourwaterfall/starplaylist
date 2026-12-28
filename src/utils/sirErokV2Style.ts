@@ -25,14 +25,23 @@
  *    slack (spring lag + overshoot), XY shake, Z shake, lean, zoom pulse, beat kick, camera strength.
  *  - Intro: glowing ring dot -> iris with a bright band -> light line sweep (0..0.8 s), then black until
  *    the first lyric; outro: the same backwards over the last 0.8 s.
- *  - Extra effects kept from the first v2 (other clip, off by default): background flip, accent words,
- *    hollow outline words, echo line, block-tear glitch, red dust, star burst, stretched syllables, and
- *    an optional slow CD tilt sway.
+ *  - Text (settings v5, 2026-12-28): the user's clip files/uploads/1000039641 (960x720 4:3, 30 fps, 15 s)
+ *    tracked frame by frame (work/sir-erok-text/analysis): ONE lyric animation, words typing on as they
+ *    are sung, in 1-3 short balanced rows (never more than 3 in the clip: 65 / 57 / 16 frames with 1 / 2 / 3
+ *    rows). The block is a plane turned in 3D with its LEFT side toward the viewer (letters 0.78x as tall
+ *    across a 0.38 W row; tops slope down +2.5 deg, bottoms up -2.4 deg, so the row centre line is level)
+ *    and it rotate-swings -2.74 cos(2 pi t / 1.305 s) deg (fit leaves 0.27 of 0.93 deg rms) while it sways
+ *    sideways 1.9 % of the width every 1.42 s. The red line, syllables, accent / outline / echo / glitch /
+ *    dust / star / stretch extras and the landing morph are gone (v5 saves drop them).
+ *  - Whole-frame camera (v5): riri v1's measured camera (data/ririCamera.ts: zoom, roll, drift, 5.65 s
+ *    loop) moves the whole frame (text, CD, handle, bars) about the disc centre, strength + speed sliders.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
+import { computeRiriCamera } from './ririStyle';
+import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 
-export const SIR_EROK_V2_VERSION = 4;
+export const SIR_EROK_V2_VERSION = 5;
 
 // ---- fonts -------------------------------------------------------------------------------------------------
 
@@ -71,14 +80,12 @@ export const EROK2_COLORS = {
   bgAlt: '#F2F2F2',
   ink: '#FFFFFF',
   inkAlt: '#0A0A0A',
-  accent: '#EE0201',
 } as const;
 
 // ---- settings ----------------------------------------------------------------------------------------------
 
 export type Erok2BgFlip = 'off' | 'line' | 'beat';
-/** 'line' = every Nth line is drawn red over the previous one (the reference); 'last' / 'random' = single words. */
-export type Erok2AccentMode = 'off' | 'line' | 'last' | 'random';
+/** Words revealed whole ('off', the only animation since v5) or syllable by syllable (kept for the pure helpers). */
 export type Erok2Syllables = 'off' | 'long' | 'all';
 export type Erok2Align = 'left' | 'center';
 export type Erok2Case = 'asis' | 'upper';
@@ -91,8 +98,6 @@ export interface SirErokV2Settings {
   /** Text colour on the dark / light background. */
   ink: string;
   inkAlt: string;
-  /** Red accent (accent words, dust). */
-  accent: string;
 
   /** Face: an EROK2_FONTS id or 'custom:<family>'. */
   font: string;
@@ -107,23 +112,28 @@ export interface SirErokV2Settings {
   curly: boolean;
   /** Rows left-aligned in the block (reference) or each row centred. */
   align: Erok2Align;
-  /** Long words appear syllable by syllable ("te", "tele", "telephone"): off / words of 3+ syllables (reference) / every word. */
-  syllables: Erok2Syllables;
 
   /** Largest letter size for a single word, % of the frame height (reference 37). */
   maxEm1: number;
   /** Largest letter size for two or more words, % H (reference 19.6). */
   maxEm: number;
-  /** How much smaller the letters get from the left of a row to its right, % (reference 22). */
-  gradient: number;
-  /** Row pitch, em (reference 1.2). */
+  /** Row pitch, em (reference 1.17). */
   pitch: number;
-  /** Rows fan out: top row +tilt, bottom row -tilt, degrees (reference 2.6). */
-  tilt: number;
-  /** Slow row wobble (sideways + tilt), % (reference 100). */
-  wobble: number;
-  /** Random tilt of each letter, degrees (reference 5). */
-  jitter: number;
+  /** Most rows a line may take (reference 3); the line is split into balanced rows. */
+  maxRows: number;
+  /** The text plane turned in 3D, left side toward you, % (100 = the reference: letters 0.78x as tall across a 0.38 W row). */
+  persp: number;
+  /** Base roll of the text block, degrees clockwise (reference 0). */
+  textRoll: number;
+  /** Rotate-swing of the text, % (100 = the reference +-2.74 deg) and its speed (1 = one swing every 1.305 s). */
+  swing: number;
+  swingSpeed: number;
+  /** Sideways sway of the text, % (100 = the reference +-1.9 % of the width every 1.42 s). */
+  sway: number;
+  /** riri v1's measured camera on the whole frame: on / off, strength % and speed %. */
+  frameCam: boolean;
+  frameCamStrength: number;
+  frameCamSpeed: number;
   /** Text box width, % of the stage width (reference 38). */
   boxWidth: number;
   /** Text box centre across, % of the stage width (reference 35.7). */
@@ -132,11 +142,6 @@ export interface SirErokV2Settings {
   boxCenterY: number;
   /** Text box height, % of the stage height (reference 70). */
   boxHeight: number;
-  /** Word landing morph, s (reference 0.06). */
-  morphSec: number;
-  /** Horizontal smear of the morph, % (reference 100). */
-  blur: number;
-
   /** CD movement on / off, loop amplitude % (100 = the reference path) and speed (1 = the reference 1.25 s loop). */
   camOn: boolean;
   camAmount: number;
@@ -183,34 +188,8 @@ export interface SirErokV2Settings {
   waveShow: boolean;
   waveAmp: number;
 
-  /** Extra: background flips to white (per line / on the beat). */
+  /** Background flips to white (per line / on the beat); off by default. */
   bgFlip: Erok2BgFlip;
-  /** Extra: red accent words. */
-  accentMode: Erok2AccentMode;
-  accentPct: number;
-  accentGlow: number;
-  /** 'line' mode: every Nth line is red (reference 4: lines 4, 8, 12 ...). */
-  accentEvery: number;
-  /** Face and weight of the red line: an EROK2_FONTS id or 'custom:<family>' (reference: narrow bold). */
-  accentFont: string;
-  accentWeight: number;
-  /** Size of the red line against the white text, % (reference 112: "My" alone is ~0.24 H). */
-  accentSize: number;
-  /** The white line under a red line stays for dimHold s, then fades out over dimSec s (reference 0.4 / 0.2). */
-  dimHold: number;
-  dimSec: number;
-  /** Extra: share of words drawn hollow (outline only), % (reference 0). */
-  outlinePct: number;
-  /** Extra: share of lines with the previous line faint behind, % (reference 0). */
-  echoPct: number;
-  /** Extra: block-tear glitch as words land, % (reference 0). */
-  glitch: number;
-  /** Extra: drifting red dust, % (reference 0). */
-  dust: number;
-  /** Extra: white star burst on line changes, % (reference 0). */
-  star: number;
-  /** Extra: share of lines whose last word stretches its last vowel ("Sta-a-ar"), % (reference 0). */
-  stretchPct: number;
   /** Intro + outro length, s (reference 0.8; 0 = none). */
   introSec: number;
   seed: number;
@@ -224,7 +203,6 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   bgAlt: EROK2_COLORS.bgAlt,
   ink: EROK2_COLORS.ink,
   inkAlt: EROK2_COLORS.inkAlt,
-  accent: EROK2_COLORS.accent,
   font: 'roboto',
   fontWeight: 400,
   textCase: 'asis',
@@ -232,20 +210,22 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   squeeze: 92,
   curly: true,
   align: 'left',
-  syllables: 'long',
   maxEm1: 27,
-  maxEm: 20.5,
-  gradient: 22,
-  pitch: 1.17,
-  tilt: 0,
-  wobble: 0,
-  jitter: 0,
+  maxEm: 27,
+  pitch: 1.12,
+  maxRows: 3,
+  persp: 100,
+  textRoll: 0,
+  swing: 100,
+  swingSpeed: 1,
+  sway: 100,
+  frameCam: true,
+  frameCamStrength: 100,
+  frameCamSpeed: 100,
   boxWidth: 50,
-  boxCenterX: 32.5,
-  boxCenterY: 50.5,
-  boxHeight: 66,
-  morphSec: 0,
-  blur: 60,
+  boxCenterX: 37,
+  boxCenterY: 51,
+  boxHeight: 60,
   camOn: true,
   camAmount: 100,
   camSpeed: 1,
@@ -273,21 +253,6 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   waveShow: true,
   waveAmp: 100,
   bgFlip: 'off',
-  accentMode: 'line',
-  accentPct: 35,
-  accentGlow: 0,
-  accentEvery: 4,
-  accentFont: 'narrow',
-  accentWeight: 700,
-  accentSize: 112,
-  dimHold: 0.4,
-  dimSec: 0.2,
-  outlinePct: 0,
-  echoPct: 0,
-  glitch: 0,
-  dust: 0,
-  star: 0,
-  stretchPct: 0,
   introSec: 0.8,
   seed: 1,
   cdImageId: '',
@@ -300,17 +265,19 @@ export const SIR_EROK_V2_SPEC = {
   squeeze: { min: 60, max: 130, step: 1 },
   maxEm1: { min: 20, max: 60, step: 0.5 },
   maxEm: { min: 8, max: 40, step: 0.2 },
-  gradient: { min: 0, max: 50, step: 1 },
   pitch: { min: 0.9, max: 1.8, step: 0.01 },
-  tilt: { min: 0, max: 12, step: 0.2 },
-  wobble: { min: 0, max: 200, step: 5 },
-  jitter: { min: 0, max: 15, step: 0.5 },
+  maxRows: { min: 1, max: 4, step: 1 },
+  persp: { min: 0, max: 250, step: 5 },
+  textRoll: { min: -15, max: 15, step: 0.5 },
+  swing: { min: 0, max: 300, step: 5 },
+  swingSpeed: { min: 0.25, max: 3, step: 0.05 },
+  sway: { min: 0, max: 300, step: 5 },
+  frameCamStrength: { min: 0, max: 200, step: 5 },
+  frameCamSpeed: { min: 25, max: 200, step: 5 },
   boxWidth: { min: 20, max: 70, step: 0.5 },
   boxCenterX: { min: 15, max: 60, step: 0.1 },
   boxCenterY: { min: 20, max: 80, step: 0.5 },
   boxHeight: { min: 30, max: 90, step: 1 },
-  morphSec: { min: 0, max: 0.3, step: 0.01 },
-  blur: { min: 0, max: 300, step: 5 },
   camAmount: { min: 0, max: 300, step: 5 },
   camSpeed: { min: 0.25, max: 3, step: 0.05 },
   camStrength: { min: 0, max: 200, step: 5 },
@@ -329,19 +296,6 @@ export const SIR_EROK_V2_SPEC = {
   cdSize: { min: 50, max: 150, step: 1 },
   handleSize: { min: 40, max: 220, step: 1 },
   waveAmp: { min: 0, max: 250, step: 5 },
-  accentPct: { min: 0, max: 100, step: 1 },
-  accentGlow: { min: 0, max: 200, step: 5 },
-  accentEvery: { min: 2, max: 8, step: 1 },
-  dimHold: { min: 0, max: 1.5, step: 0.05 },
-  dimSec: { min: 0, max: 1.5, step: 0.05 },
-  accentWeight: { min: 400, max: 700, step: 100 },
-  accentSize: { min: 50, max: 200, step: 1 },
-  outlinePct: { min: 0, max: 100, step: 1 },
-  echoPct: { min: 0, max: 100, step: 1 },
-  glitch: { min: 0, max: 100, step: 1 },
-  dust: { min: 0, max: 100, step: 1 },
-  star: { min: 0, max: 100, step: 1 },
-  stretchPct: { min: 0, max: 100, step: 1 },
   introSec: { min: 0, max: 2, step: 0.05 },
   seed: { min: 0, max: 99999, step: 1 },
 } as const;
@@ -361,11 +315,10 @@ const oneOf = <T extends string>(v: unknown, list: readonly T[], d: T): T => (ty
  * v2 re-measured everything on the "Telephone" clip. A v1 save keeps what the person chose that still
  * means the same (colours they changed, handle, toggles, extras, seed) and takes the v2 look.
  */
-const V1_RETUNED = ['morphSec', 'fontWeight', 'font', 'maxEm1', 'maxEm', 'pitch', 'tilt', 'wobble', 'jitter', 'boxWidth', 'boxCenterX', 'boxCenterY', 'boxHeight', 'blur', 'spin', 'accent', 'accentMode', 'accentGlow'];
+const V1_RETUNED = ['fontWeight', 'font', 'spin'];
 function migrateV1(r: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(r)) if (!V1_RETUNED.includes(k)) out[k] = v;
-  if (r.accentMode === 'last' || r.accentMode === 'random') out.accentMode = r.accentMode;
   // an uploaded face is the person's own choice: keep it (and its weight)
   if (typeof r.font === 'string' && r.font.startsWith('custom:')) {
     out.font = r.font;
@@ -380,7 +333,7 @@ function migrateV1(r: Record<string, unknown>): Record<string, unknown> {
  * sway 2.5 deg, spin 170 deg/s). A v1 / v2 save that still holds the old default for one of these takes
  * the new default; a value the person changed is kept.
  */
-const V2_OLD_DEFAULTS: Record<string, number> = { tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 };
+const V2_OLD_DEFAULTS: Record<string, number> = { camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 };
 function migrateV2(r: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...r };
   for (const [k, d] of Object.entries(V2_OLD_DEFAULTS)) if (out[k] === d) delete out[k];
@@ -399,29 +352,41 @@ function migrateV3(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * v5 (2026-12-28): one lyric animation (words typing on as sung) in short balanced rows on a tilted,
+ * swinging text plane, plus riri v1's camera on the whole frame. The red line, syllables, accent words,
+ * outline, echo, glitch, dust, star burst, stretch, landing morph, row fan / wobble / letter tilt and the
+ * left-to-right gradient are gone: their keys are dropped. The text block size / place / row spacing of
+ * v1-v4 saves were tuned to the old greedy wrap (which could give 5 tall rows), so they take the v5 values.
+ */
+export const EROK2_V5_DROPPED = ['accent', 'accentMode', 'accentPct', 'accentGlow', 'accentEvery', 'accentFont', 'accentWeight', 'accentSize', 'dimHold', 'dimSec', 'outlinePct', 'echoPct', 'glitch', 'dust', 'star', 'stretchPct', 'syllables', 'morphSec', 'blur', 'gradient', 'tilt', 'wobble', 'jitter'] as const;
+const V4_RETUNED = ['maxEm1', 'maxEm', 'pitch', 'boxWidth', 'boxHeight', 'boxCenterX', 'boxCenterY'];
+function migrateV4(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  for (const k of [...EROK2_V5_DROPPED, ...V4_RETUNED]) delete out[k];
+  return out;
+}
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
   const raw = (style?.sirErokV2 && typeof style.sirErokV2 === 'object' ? style.sirErokV2 : {}) as Record<string, unknown>;
   const r1 = raw.v === 1 ? migrateV1(raw) : raw;
   const r2 = raw.v === 1 || raw.v === 2 ? migrateV2(r1) : r1;
-  const r = typeof raw.v === 'number' && raw.v < 4 ? migrateV3(r2) : r2;
+  const r3 = typeof raw.v === 'number' && raw.v < 4 ? migrateV3(r2) : r2;
+  const r = typeof raw.v === 'number' && raw.v < 5 ? migrateV4(r3) : r3;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
   for (const k of Object.keys(SIR_EROK_V2_SPEC) as Erok2NumKey[]) o[k] = num(r[k], k, D[k] as number);
-  for (const k of ['bg', 'bgAlt', 'ink', 'inkAlt', 'accent'] as const) out[k] = hex(r[k], D[k]);
-  for (const k of ['camOn', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'waitFirst', 'curly'] as const) out[k] = bool(r[k], D[k]);
+  for (const k of ['bg', 'bgAlt', 'ink', 'inkAlt'] as const) out[k] = hex(r[k], D[k]);
+  for (const k of ['camOn', 'frameCam', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'waitFirst', 'curly'] as const) out[k] = bool(r[k], D[k]);
   out.fontWeight = Math.round(out.fontWeight / 100) * 100;
-  out.accentWeight = Math.round(out.accentWeight / 100) * 100;
+  out.maxRows = Math.round(out.maxRows);
   out.font = typeof r.font === 'string' && (EROK2_FONT_IDS.includes(r.font) || /^custom:.{1,80}$/.test(r.font)) ? r.font : D.font;
   out.textCase = oneOf(r.textCase, ['asis', 'upper'] as const, D.textCase);
   out.bgFlip = oneOf(r.bgFlip, ['off', 'line', 'beat'] as const, D.bgFlip);
-  out.accentMode = oneOf(r.accentMode, ['off', 'line', 'last', 'random'] as const, D.accentMode);
   out.align = oneOf(r.align, ['left', 'center'] as const, D.align);
-  out.syllables = oneOf(r.syllables, ['off', 'long', 'all'] as const, D.syllables);
   out.discSource = oneOf(r.discSource, ['cover', 'print'] as const, D.discSource);
-  out.accentFont = typeof r.accentFont === 'string' && (EROK2_FONT_IDS.includes(r.accentFont) || /^custom:.{1,80}$/.test(r.accentFont)) ? r.accentFont : D.accentFont;
-  out.accentEvery = Math.round(out.accentEvery);
   out.handleText = typeof r.handleText === 'string' ? r.handleText.slice(0, 64) : D.handleText;
   out.cdImageId = typeof r.cdImageId === 'string' ? r.cdImageId.slice(0, 120) : D.cdImageId;
   out.seed = typeof r.seed === 'number' && Number.isFinite(r.seed) ? Math.round(Math.min(99999, Math.max(0, r.seed))) : D.seed;
@@ -437,7 +402,6 @@ export function erok2ResetToReference(s: SirErokV2Settings): SirErokV2Settings {
     handleText: s.handleText,
     seed: s.seed,
     font: s.font.startsWith('custom:') ? s.font : SIR_EROK_V2_DEFAULTS.font,
-    accentFont: s.accentFont.startsWith('custom:') ? s.accentFont : SIR_EROK_V2_DEFAULTS.accentFont,
     discSource: s.discSource,
     cdImageId: s.cdImageId,
   };
@@ -979,20 +943,6 @@ export function erok2LastStep(seg: Erok2Seg, t: number): number {
   return last;
 }
 
-/** Is this line drawn red over the previous one ('line' accent mode: every Nth line)? */
-export function erok2IsRedLine(seg: Pick<Erok2Seg, 'index'>, s: Pick<SirErokV2Settings, 'accentMode' | 'accentEvery'>): boolean {
-  return s.accentMode === 'line' && s.accentEvery >= 2 && (seg.index + 1) % Math.round(s.accentEvery) === 0;
-}
-
-/** Opacity of the white line under a red one: holds `hold` s, then fades over dimSec (reference: bright to
- *  5.13 s, grey at 5.2, gone at 5.33 for a red line starting at 4.73 s). */
-export function erok2UnderAlpha(sinceRedStart: number, dimSec: number, hold = 0.4): number {
-  if (sinceRedStart < hold) return 1;
-  if (dimSec <= 0.001) return 0;
-  const u = Math.min(1, Math.max(0, (sinceRedStart - hold) / dimSec));
-  return 1 - u * u * (3 - 2 * u);
-}
-
 /** Words of a segment that have landed by a time. */
 export function erok2Landed(seg: Erok2Seg, t: number): number {
   let n = 0;
@@ -1006,40 +956,34 @@ export type Erok2Measure = (text: string, px: number) => number;
 
 export interface Erok2Letter {
   ch: string;
-  /** Centre of the advance, from the row's left end (stage px, before the row is centred). */
+  /** Centre of the letter's advance, from the block centre (stage px, the 3D turn applied). */
   x: number;
+  /** Centre of the cap band, from the block centre (stage px, the 3D turn applied). */
+  y: number;
   /** Font size of this letter (stage px). */
   em: number;
-  /** Extra rotation, degrees. */
-  rot: number;
-  /** Vertical offset, stage px. */
-  dy: number;
+  /** Extra horizontal squeeze of the glyph from the 3D turn (1 = none). */
+  sx: number;
   word: number;
-  /** Index within the row. */
+  /** Index within the line. */
   i: number;
 }
 
 export interface Erok2Row {
   letters: Erok2Letter[];
-  /** Row width (stage px). */
+  /** Flat row width (stage px, before the 3D turn). */
   w: number;
-  /** Row vertical centre from the block centre (stage px, before wobble). */
+  /** Flat row centre from the block centre (stage px). */
   y: number;
-  /** Row tilt, degrees (positive = clockwise). */
-  tilt: number;
-  /** Row sideways offset from the wobble (stage px). */
-  dx: number;
-  /** Left end of the row from the block centre (stage px): -w/2 of the block (left-aligned) or of the row. */
-  x0: number;
   wordFrom: number;
   wordTo: number;
 }
 
 export interface Erok2Layout {
-  /** Fitted font size of the row's first letter (stage px). */
+  /** Fitted font size (stage px, before the 3D turn). */
   em: number;
   rows: Erok2Row[];
-  /** Block width and height. */
+  /** Block width and height (stage px, after the 3D turn). */
   w: number;
   h: number;
   /** Visible text (for debugging and tests). */
@@ -1047,110 +991,218 @@ export interface Erok2Layout {
 }
 
 const CAP_EM = 0.688;
+/** A row costs this much size: a line takes one more row only when that makes the letters 1 / 0.62 = 1.6x bigger. */
+export const EROK2_ROW_COST = 0.62;
+/** No row wider than this (em of the squeezed face) while another row is allowed: lines stay short (the reference's widest row ~5.5 em). */
+export const EROK2_ROW_MAX_EM = 5.5;
+/** Perspective of the text plane at 100 %: 1 / (1 + q x), q = this / stage width; tuned so our rendered rows measure the reference's 0.78x letter height across 400 px of 960 (same tracker, work/sir-erok-text/analysis*). */
+export const EROK2_PERSP_Q = 0.56;
 
-/** Greedy wrap of the words at a font size: rows of word indexes. */
-function wrapWords(words: string[], em: number, boxW: number, measure: Erok2Measure): number[][] {
-  const rows: number[][] = [];
-  let cur: number[] = [];
-  for (let i = 0; i < words.length; i++) {
-    const trial = cur.concat(i).map((k) => words[k]).join(' ');
-    if (cur.length && measure(trial, em) > boxW) {
-      rows.push(cur);
-      cur = [i];
-    } else cur.push(i);
+/** Rows may be up to this much wider than the narrowest split when that keeps the first rows fuller (top-heavy: "You really / got", not "You / really got"). */
+export const EROK2_TOP_HEAVY = 0.03;
+
+/**
+ * Balanced rows (pure): the words split into exactly `n` rows (in order). Among the splits whose widest
+ * row is within EROK2_TOP_HEAVY of the narrowest possible, the one with the fullest first row wins (then
+ * second row, ...), so the reference's "You really / got my / soul untold", "Off their / pants".
+ * `rowW(i, j)` is the width of words i..j (inclusive) on one row.
+ */
+export function erok2BalancedRows(count: number, n: number, rowW: (i: number, j: number) => number): number[][] {
+  if (count <= 0) return [];
+  n = Math.max(1, Math.min(count, n));
+  const all: { cuts: number[]; max: number; ws: number[] }[] = [];
+  const cuts: number[] = [];
+  const consider = () => {
+    const ws: number[] = [];
+    let a = 0;
+    for (const c of [...cuts, count]) {
+      ws.push(rowW(a, c - 1));
+      a = c;
+    }
+    all.push({ cuts: cuts.slice(), max: Math.max(...ws), ws });
+  };
+  const rec = (from: number, left: number) => {
+    if (left === 0) {
+      consider();
+      return;
+    }
+    for (let c = from; c <= count - left; c++) {
+      cuts.push(c);
+      rec(c + 1, left - 1);
+      cuts.pop();
+    }
+  };
+  rec(1, n - 1);
+  const minMax = Math.min(...all.map((x) => x.max));
+  const ok = all.filter((x) => x.max <= minMax * (1 + EROK2_TOP_HEAVY) + 1e-9);
+  ok.sort((p, q) => {
+    for (let i = 0; i < p.cuts.length; i++) if (p.cuts[i] !== q.cuts[i]) return q.cuts[i] - p.cuts[i];
+    return 0;
+  });
+  const b = ok[0];
+  const out: number[][] = [];
+  let a = 0;
+  for (const c of [...b.cuts, count]) {
+    const r: number[] = [];
+    for (let k = a; k < c; k++) r.push(k);
+    out.push(r);
+    a = c;
   }
-  if (cur.length) rows.push(cur);
-  return rows;
+  return out;
 }
 
 /**
- * Lays the visible words out in the box: wrap, fit (one word may be giant, two or more cap at maxEm,
- * never wider than the box, never taller than the box), then per-letter positions with the left-to-right
- * shrink and the random letter tilt. `t` drives the slow row wobble.
+ * How many rows a line takes and its font size (pure): for 1..maxRows rows the balanced split, the font
+ * size that fits the box (capped at maxEm1 for one word, maxEm for more), and each extra row costs
+ * EROK2_ROW_COST of size. Long lines that cannot fit legibly in maxRows rows still use maxRows (smaller).
  */
-export function erok2Layout(words: string[], s: SirErokV2Settings, stage: Erok2Stage, measure: Erok2Measure, t: number, rowSeed: number, wrapEm = 4.4, sizeK = 1): Erok2Layout {
+export function erok2ChooseRows(words: string[], s: Pick<SirErokV2Settings, 'maxRows' | 'maxEm' | 'maxEm1' | 'pitch'>, box: { w: number; h: number }, cap1: number, capN: number, measure: Erok2Measure): { rows: number[][]; em: number } {
+  const n = words.length;
+  if (!n) return { rows: [], em: capN };
+  const memo = new Map<number, number>();
+  const rowW = (i: number, j: number) => {
+    const key = i * 1000 + j;
+    let w = memo.get(key);
+    if (w === undefined) {
+      w = measure(words.slice(i, j + 1).join(' '), 100) / 100;
+      memo.set(key, w);
+    }
+    return w;
+  };
+  const cap = n === 1 ? cap1 : capN;
+  let best: { rows: number[][]; em: number; score: number } | null = null;
+  const maxRows = Math.max(1, Math.min(n, Math.round(s.maxRows)));
+  for (let k = 1; k <= maxRows; k++) {
+    const rows = erok2BalancedRows(n, k, rowW);
+    const wMax = Math.max(1e-6, ...rows.map((r) => rowW(r[0], r[r.length - 1])));
+    const hUnits = (rows.length - 1) * s.pitch + CAP_EM;
+    const em = Math.max(4, Math.min(cap, (box.w * 0.94) / wMax, box.h / hUnits));
+    // a row longer than EROK2_ROW_MAX_EM is only taken when no more rows are allowed
+    const tooLong = wMax > EROK2_ROW_MAX_EM && k < maxRows && rows.length === k;
+    const score = em * Math.pow(EROK2_ROW_COST, k - 1) * (tooLong ? 0.01 : 1);
+    if (!best || score > best.score + 1e-9) best = { rows, em, score };
+  }
+  const b = best as { rows: number[][]; em: number };
+  return { rows: b.rows, em: b.em };
+}
+
+/**
+ * Lays the visible words out in the box: balanced rows (erok2ChooseRows), left-aligned, then the 3D turn
+ * of the text plane (left side toward the viewer): a point x px right of the block centre is scaled by
+ * 1 / (1 + q x) about the centre line, so tops slope down and bottoms up across a row, as measured
+ * (+2.5 / -2.4 deg). The block is shrunk if the turned text would leave the box.
+ */
+export function erok2Layout(words: string[], s: SirErokV2Settings, stage: Erok2Stage, measure: Erok2Measure, sizeK = 1): Erok2Layout {
   const box = erok2Box(s, stage);
-  const boxW = box.w;
-  const boxH = box.h;
-  const g = s.gradient / 100;
+  const k1 = (stage.portrait ? 1.15 : stage.sh / EROK2_LAND.sh) * EROK2_LAND.sh * sizeK;
+  const { rows: rowIdx, em: em0 } = erok2ChooseRows(words, s, box, (s.maxEm1 / 100) * k1, (s.maxEm / 100) * k1, measure);
   const pitch = s.pitch;
-  const one = words.length === 1;
-  // Wrap at the reference's nominal size (a row holds ~4.75 em: "But there's" stays, "no one home"
-  // wraps), then scale the rows to fit the box: the widest row may use 93% of the box width and the
-  // block the full box height. One word may grow up to maxEm1 (the giant single word), several words up
-  // to maxEm.
-  const nomEm = (boxW * 0.96) / wrapEm;
-  const rows: number[][] = wrapWords(words, nomEm, boxW * 0.96, measure);
-  const wNom = Math.max(...rows.map((r) => measure(r.map((k) => words[k]).join(' '), nomEm)));
-  const hNom = ((rows.length - 1) * pitch + CAP_EM) * nomEm;
-  const cap = ((one ? s.maxEm1 : s.maxEm) / 100) * EROK2_LAND.sh * (stage.portrait ? 1.15 : stage.sh / EROK2_LAND.sh) * sizeK;
-  const em = Math.max(4, Math.min(cap, (boxW * 0.93 * nomEm) / Math.max(1e-6, wNom), (boxH * nomEm) / Math.max(1e-6, hNom)));
-  const blockH = (rows.length - 1) * pitch * em + CAP_EM * em;
-  const out: Erok2Row[] = [];
-  let maxW = 0;
-  const wobPx = 16 * (s.wobble / 100);
-  const tick = Math.floor(t / 0.22);
-  const fr = t / 0.22 - tick;
-  const sf = 0.5 - 0.5 * Math.cos(Math.PI * fr);
-  const nRows = rows.length;
-  rows.forEach((r, ri) => {
-    const text = r.map((k) => words[k]).join(' ');
-    const rowW0 = measure(text, em);
-    // letters
-    const letters: Erok2Letter[] = [];
-    let pen = 0;
-    let prefix = '';
+  const q = (EROK2_PERSP_Q / stage.sw) * (s.persp / 100);
+  const build = (em: number) => {
+    const blockH = (rowIdx.length - 1) * pitch * em + CAP_EM * em;
+    const flat = rowIdx.map((r) => measure(r.map((k) => words[k]).join(' '), em));
+    const maxW = flat.length ? Math.max(...flat) : 0;
     let li = 0;
-    r.forEach((wi, wj) => {
-      const word = words[wi];
-      if (wj > 0) {
-        pen += measure(prefix + ' ', em) - measure(prefix, em);
-        prefix += ' ';
-      }
-      const chars = Array.from(word);
-      for (let ci = 0; ci < chars.length; ci++) {
-        const ch = chars[ci];
-        const before = measure(prefix, em);
-        const after = measure(prefix + ch, em);
-        const adv = Math.max(0, after - before);
-        const u = rowW0 > 0 ? (pen + adv / 2) / rowW0 : 0.5;
-        const scale = 1 + g * (0.5 - u);
-        const lem = em * scale;
-        letters.push({
-          ch,
-          x: pen + adv / 2,
-          em: lem,
-          rot: (hash3(s.seed, rowSeed * 31 + ri, li * 3 + 1) - 0.5) * 2 * s.jitter,
-          dy: (hash3(s.seed, rowSeed * 31 + ri, li * 3 + 2) - 0.5) * 0.035 * lem,
-          word: wi,
-          i: li,
-        });
-        pen += adv;
-        prefix += ch;
-        li++;
-      }
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    const rows: Erok2Row[] = rowIdx.map((r, ri) => {
+      const y = -blockH / 2 + (CAP_EM * em) / 2 + ri * pitch * em;
+      const x0 = s.align === 'left' ? -maxW / 2 : -flat[ri] / 2;
+      const letters: Erok2Letter[] = [];
+      let prefix = '';
+      r.forEach((wi, wj) => {
+        if (wj > 0) prefix += ' ';
+        for (const ch of Array.from(words[wi])) {
+          const before = measure(prefix, em);
+          const after = measure(prefix + ch, em);
+          const xc = x0 + (before + after) / 2;
+          const kk = 1 / Math.max(0.35, 1 + q * xc);
+          const L: Erok2Letter = { ch, x: xc * kk, y: y * kk, em: em * kk, sx: kk, word: wi, i: li++ };
+          letters.push(L);
+          const half = ((after - before) / 2) * kk * kk;
+          minX = Math.min(minX, L.x - half);
+          maxX = Math.max(maxX, L.x + half);
+          minY = Math.min(minY, L.y - (CAP_EM / 2) * L.em);
+          maxY = Math.max(maxY, L.y + (CAP_EM / 2) * L.em);
+          prefix += ch;
+        }
+      });
+      return { letters, w: flat[ri], y, wordFrom: r[0], wordTo: r[r.length - 1] };
     });
-    const w = pen;
-    maxW = Math.max(maxW, w);
-    // wobble: sideways drift and extra tilt, changing every 0.22 s (smooth)
-    const hx = (k: number) => hash3(s.seed, rowSeed * 53 + ri * 7 + 1, tick + k) - 0.5;
-    const ht = (k: number) => hash3(s.seed, rowSeed * 53 + ri * 7 + 2, tick + k) - 0.5;
-    const dx = (hx(0) + (hx(1) - hx(0)) * sf) * 2 * wobPx;
-    const dt = (ht(0) + (ht(1) - ht(0)) * sf) * 2 * s.tilt * 0.9 * (s.wobble / 100);
-    const fan = s.tilt * ((nRows - 1) / 2 - ri);
-    out.push({
-      letters,
-      w,
-      y: -blockH / 2 + (CAP_EM * em) / 2 + ri * pitch * em,
-      tilt: fan + dt,
-      dx,
-      x0: -w / 2,
-      wordFrom: r[0],
-      wordTo: r[r.length - 1],
-    });
-  });
-  if (s.align === 'left') for (const row of out) row.x0 = -maxW / 2;
-  return { em, rows: out, w: maxW, h: blockH, text: words.join(' ') };
+    return { rows, w: Number.isFinite(maxX) ? maxX - minX : 0, h: Number.isFinite(maxY) ? maxY - minY : 0 };
+  };
+  let em = em0;
+  let lay = build(em);
+  const over = Math.max(lay.w / Math.max(1, box.w), lay.h / Math.max(1, box.h));
+  if (over > 1.0001) {
+    em = em / over;
+    lay = build(em);
+  }
+  return { em, rows: lay.rows, w: lay.w, h: lay.h, text: words.join(' ') };
+}
+
+// ---- text motion: the reference's rotate-swing and sideways sway ------------------------------------------
+
+/** Measured on files/uploads/1000039641 (work/sir-erok-text/analysis/fit2.py): roll deg = A cos(wt) + B sin(wt). */
+export const EROK2_SWING = { period: 1.305, a: -2.739, b: 0.091 } as const;
+/** Sideways sway, fraction of the frame width: a cos(wt) + b sin(wt) (measured -3.06 / +18.60 px of 960). */
+export const EROK2_SWAY = { period: 1.42, a: -3.06 / 960, b: 18.6 / 960 } as const;
+
+export interface Erok2TextMove {
+  /** Roll of the text block about its centre, degrees clockwise. */
+  rot: number;
+  /** Sideways offset, stage px. */
+  dx: number;
+}
+
+/** The text block's motion at a video time (pure; the same frame in preview and export). */
+export function erok2TextMove(tSec: number, s: Pick<SirErokV2Settings, 'swing' | 'swingSpeed' | 'sway' | 'textRoll'>, stageW: number): Erok2TextMove {
+  const t = Math.max(0, tSec);
+  const sp = Math.max(0.05, s.swingSpeed);
+  const w1 = ((Math.PI * 2) / EROK2_SWING.period) * sp;
+  const w2 = ((Math.PI * 2) / EROK2_SWAY.period) * sp;
+  const rot = s.textRoll + (s.swing / 100) * (EROK2_SWING.a * Math.cos(w1 * t) + EROK2_SWING.b * Math.sin(w1 * t));
+  const dx = (s.sway / 100) * stageW * (EROK2_SWAY.a * Math.cos(w2 * t) + EROK2_SWAY.b * Math.sin(w2 * t));
+  return { rot: rot + 0, dx: dx + 0 };
+}
+
+// ---- whole-frame camera: riri v1's measured curve ------------------------------------------------------------
+
+/** riri v1's curve zooms between ~0.93 and ~1.0 around its own layout; sir.erok v2 uses it about 1. */
+const mean = (a: readonly number[]) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+const RIRI_SCALE_MEAN = mean(RIRI_CAM_SCALE);
+/** ... and drifts about (-x, +y) of its pivot; sir.erok v2 drifts about the rest position. */
+const RIRI_DX_MEAN = mean(RIRI_CAM_DX);
+const RIRI_DY_MEAN = mean(RIRI_CAM_DY);
+
+export interface Erok2FrameCam {
+  s: number;
+  /** Roll, degrees clockwise. */
+  rot: number;
+  /** Offset, stage px. */
+  dx: number;
+  dy: number;
+}
+export const EROK2_FRAMECAM_REST: Erok2FrameCam = { s: 1, rot: 0, dx: 0, dy: 0 };
+
+/**
+ * riri v1's measured camera (zoom, roll and drift per reference frame, 5.65 s loop; data/ririCamera.ts)
+ * for the whole sir.erok v2 frame at a video time (pure). Strength scales every term toward rest, speed
+ * plays the curve faster or slower; drift is in riri's 1080-tall design px, mapped to this stage.
+ */
+export function erok2FrameCam(tSec: number, s: Pick<SirErokV2Settings, 'frameCam' | 'frameCamStrength' | 'frameCamSpeed'>, stage: Erok2Stage): Erok2FrameCam {
+  if (!s.frameCam || s.frameCamStrength <= 0) return EROK2_FRAMECAM_REST;
+  const k = s.frameCamStrength / 100;
+  const c = computeRiriCamera(Math.max(0, tSec), { intensity: 1, speed: s.frameCamSpeed / 100 });
+  const px = Math.min(stage.sw, stage.sh) / 1080;
+  return {
+    s: 1 + (c.scale / RIRI_SCALE_MEAN - 1) * k,
+    rot: ((c.rot * 180) / Math.PI) * k,
+    dx: (c.dx - RIRI_DX_MEAN) * px * k,
+    dy: (c.dy - RIRI_DY_MEAN) * px * k,
+  };
 }
 
 // ---- intro / outro -----------------------------------------------------------------------------------------
@@ -1345,51 +1397,6 @@ export function erok2BarHeights(t: number, energy: number, beat: number): number
   });
 }
 
-// ---- extras: which word / line gets what -------------------------------------------------------------------
-
-export interface Erok2LineFx {
-  /** Background is the light one. */
-  light: boolean;
-  /** The previous line stays faint behind. */
-  echo: boolean;
-  /** White star burst on this line's start. */
-  star: boolean;
-  /** The last word stretches its last vowel. */
-  stretch: boolean;
-  /** Words drawn in the accent colour. */
-  accentWords: Set<number>;
-  /** Words drawn hollow. */
-  outlineWords: Set<number>;
-}
-
-/** Deterministic choices for a line (from its key, the weights and the seed). */
-export function erok2LineFx(seg: Erok2Seg, s: SirErokV2Settings, light: boolean, hasPrev: boolean): Erok2LineFx {
-  const h = (k: number) => hash3(s.seed, seg.key % 100003, k);
-  const accentWords = new Set<number>();
-  if (s.accentMode === 'last') {
-    if (h(1) * 100 < s.accentPct) accentWords.add(seg.words.length - 1);
-  } else if (s.accentMode === 'random') {
-    seg.words.forEach((w, i) => {
-      if (h(10 + i) * 100 < s.accentPct) accentWords.add(i);
-    });
-  }
-  const outlineWords = new Set<number>();
-  if (s.outlinePct > 0) {
-    seg.words.forEach((w, i) => {
-      // the last word of a line is the one the reference clips outline
-      if (h(40 + i) * 100 < s.outlinePct * (w.last ? 1.6 : 0.6)) outlineWords.add(i);
-    });
-  }
-  return {
-    light,
-    echo: hasPrev && s.echoPct > 0 && h(3) * 100 < s.echoPct,
-    star: s.star > 0 && h(4) * 100 < Math.min(100, s.star * 0.7),
-    stretch: s.stretchPct > 0 && seg.words[seg.words.length - 1].last && h(5) * 100 < s.stretchPct,
-    accentWords,
-    outlineWords,
-  };
-}
-
 /** Background lightness over time: flips per line or on the beat (off = always dark). */
 export function erok2IsLight(segIndex: number, beatIndex: number, mode: Erok2BgFlip, startLight = false): boolean {
   if (mode === 'line') return (segIndex + (startLight ? 1 : 0)) % 2 === 1;
@@ -1397,37 +1404,12 @@ export function erok2IsLight(segIndex: number, beatIndex: number, mode: Erok2BgF
   return false;
 }
 
-const VOWELS = 'aeiouAEIOU';
-
-/** "Star" -> "Sta-a-a-a-ar" as the line holds (u = 0..1 of the line). Returns null when there is nothing to stretch. */
-export function erok2StretchWord(word: string, u: number): string | null {
-  const chars = Array.from(word);
-  let vi = -1;
-  for (let i = chars.length - 1; i >= 0; i--) {
-    if (VOWELS.includes(chars[i])) {
-      vi = i;
-      break;
-    }
-  }
-  if (vi < 0) return null;
-  // stretch the vowel run that ends at vi
-  let a = vi;
-  while (a > 0 && VOWELS.includes(chars[a - 1])) a--;
-  const run = chars.slice(a, vi + 1).join('');
-  const n = Math.max(0, Math.min(6, Math.floor(u * 6.5)));
-  if (n === 0) return null;
-  return chars.slice(0, a).join('') + run + Array(n).fill('-' + run[run.length - 1]).join('') + chars.slice(vi + 1).join('');
-}
-
 /** Font faces the style needs (the lyric face and the slab-serif handle), for styleFontLoads.ts. */
 export function sirErokV2FontLoads(style: Pick<LyricStyleConfig, 'animationStyle' | 'sirErokV2'> | null | undefined): string[] {
   if (style?.animationStyle !== 'sir-erok-v2') return [];
   const s = sirErokV2Settings(style);
   const out = new Set<string>(EROK2_FONT_LOADS);
-  for (const [id, w] of [
-    [s.font, s.fontWeight],
-    [s.accentMode === 'line' ? s.accentFont : '', s.accentWeight],
-  ] as const) {
+  for (const [id, w] of [[s.font, s.fontWeight]] as const) {
     if (!id) continue;
     const f = EROK2_FONTS.find((x) => x.id === id);
     if (f && f.load) out.add(`${w} 64px ${f.load}`);

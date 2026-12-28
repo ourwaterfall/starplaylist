@@ -18,22 +18,25 @@ import {
   erok2IsReferenceMove,
   erok2Curly,
   erok2Geo,
-  erok2IsRedLine,
   erok2LastStep,
   erok2Project,
   erok2Syllables,
   erok2Tilt,
-  erok2UnderAlpha,
   erok2Visible,
   erok2WordSteps,
   erok2IsLight,
   erok2Layout,
-  erok2LineFx,
+  erok2BalancedRows,
+  erok2ChooseRows,
+  erok2TextMove,
+  erok2FrameCam,
+  EROK2_SWING,
+  EROK2_PERSP_Q,
+  EROK2_V5_DROPPED,
   erok2Overlay,
   erok2ResetToReference,
   erok2SegAt,
   erok2Spin,
-  erok2StretchWord,
   erok2View,
   mixHex,
   planErok2,
@@ -76,12 +79,10 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
       camAmount: 999,
       camSpeed: 0,
       spin: -20,
-      gradient: 80,
       tracking: 50,
       fontWeight: 450,
       bg: 'red',
       bgFlip: 'nope',
-      accentMode: 'sometimes',
       textCase: 'UPPER',
       font: 'custom:My Narrow',
       handleText: 'x'.repeat(200),
@@ -102,7 +103,6 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(s.fontWeight, 500); // rounded to the 100 steps the font has
   assert.equal(s.bg, SIR_EROK_V2_DEFAULTS.bg);
   assert.equal(s.bgFlip, 'off');
-  assert.equal(s.accentMode, SIR_EROK_V2_DEFAULTS.accentMode);
   assert.equal(s.textCase, 'asis');
   assert.equal(s.font, 'custom:My Narrow');
   assert.equal(s.handleText.length, 64);
@@ -111,42 +111,48 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.deepEqual(sirErokV2Settings({ sirErokV2: s }), s);
   assert.equal(sirErokV2Settings({ sirErokV2: { font: 'nope' } as never }).font, SIR_EROK_V2_DEFAULTS.font);
   assert.equal(sirErokV2Settings({ sirErokV2: { font: other.id } as never }).font, other.id);
-  // a save from settings v1 (tuned to the first clip) takes the v2 look but keeps the person's choices
+  // a save from settings v1 (tuned to the first clip) takes the reference look but keeps the person's choices
   const old = sirErokV2Settings({ sirErokV2: { v: 1, font: 'narrow', spin: 83, maxEm1: 39, handleText: '@me', camAmount: 50, accentMode: 'random', dust: 40 } as never });
   assert.equal(old.font, SIR_EROK_V2_DEFAULTS.font);
   assert.equal(old.spin, SIR_EROK_V2_DEFAULTS.spin);
   assert.equal(old.maxEm1, SIR_EROK_V2_DEFAULTS.maxEm1);
   assert.equal(old.handleText, '@me');
   assert.equal(old.camAmount, 100); // v4: every old save takes the measured movement
-  assert.equal(old.accentMode, 'random');
-  assert.equal(old.dust, 40);
-  assert.equal(old.v, 4);
-  // a v2 save that holds the old defaults takes the v3 text (still) and the v4 movement; text values
-  // the person changed are kept
+  assert.equal(old.v, 5);
+  // v5: the extra lyric effects are gone from every old save (it lands on the one type-on animation)
+  for (const k of EROK2_V5_DROPPED) assert.ok(!(k in old), k);
   const v2 = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 } as never });
-  assert.deepEqual([v2.tilt, v2.wobble, v2.jitter, v2.camAmount, v2.camSpeed, v2.spin, v2.tiltSway], [0, 0, 0, 100, 1, 170, 0]);
+  assert.deepEqual([v2.camAmount, v2.camSpeed, v2.spin, v2.tiltSway], [100, 1, 170, 0]);
   const v2own = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 5, camAmount: 60, spin: 200 } as never });
-  assert.deepEqual([v2own.tilt, v2own.camAmount, v2own.spin], [5, 100, 200]);
+  assert.deepEqual([v2own.camAmount, v2own.spin], [100, 200]);
   // v3 (the old 2.99 s camera at 180 % / 1.3x, sway 2.5): the movement becomes the measured one, the rest stays
   const v3 = sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 180, camSpeed: 1.3, tiltSway: 2.5, spin: 222, camOn: false, dust: 12 } as never });
-  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.dust, v3.v], [100, 1, 0, 222, false, 12, 4]);
+  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 5]);
   assert.ok(erok2IsReferenceMove(sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 140, camSpeed: 2 } as never })));
-  // a v4 save keeps every movement setting
-  const v4 = sirErokV2Settings({ sirErokV2: { v: 4, camAmount: 140, camSpeed: 2, moveSlack: 30, shakeZ: 20, moveSeed: 7 } as never });
+  // a v4 save keeps every movement setting, drops the red line / syllables / extras and takes the v5
+  // text block (the old greedy wrap's box could give five tall rows)
+  const v4 = sirErokV2Settings({
+    sirErokV2: { v: 4, camAmount: 140, camSpeed: 2, moveSlack: 30, shakeZ: 20, moveSeed: 7, accentMode: 'line', syllables: 'long', glitch: 50, morphSec: 0.1, boxWidth: 30, maxEm: 30, handleText: '@k', bgFlip: 'line' } as never,
+  });
   assert.deepEqual([v4.camAmount, v4.camSpeed, v4.moveSlack, v4.shakeZ, v4.moveSeed], [140, 2, 30, 20, 7]);
-  assert.equal(sirErokV2Settings({ sirErokV2: { v: 1, accentMode: 'off' } as never }).accentMode, SIR_EROK_V2_DEFAULTS.accentMode);
+  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 5]);
+  for (const k of EROK2_V5_DROPPED) assert.ok(!(k in v4), k);
+  // a v5 save keeps its text block and motion settings
+  const v5 = sirErokV2Settings({ sirErokV2: { v: 5, boxWidth: 30, swing: 40, frameCam: false, frameCamStrength: 150, maxRows: 2 } as never });
+  assert.deepEqual([v5.boxWidth, v5.swing, v5.frameCam, v5.frameCamStrength, v5.maxRows], [30, 40, false, 150, 2]);
   // the CD image id survives a round trip (the panel saves the whole settings object)
   assert.equal(sirErokV2Settings({ sirErokV2: { cdImageId: 'photo_9' } as never }).cdImageId, 'photo_9');
 });
 
 test('reset to reference keeps the typed handle, the seed and an uploaded face', () => {
-  const s = S({ handleText: '@me', seed: 42, camAmount: 10, font: 'custom:X', accentMode: 'random' });
+  const s = S({ handleText: '@me', seed: 42, camAmount: 10, font: 'custom:X', swing: 0, frameCam: false });
   const r = erok2ResetToReference(s);
   assert.equal(r.handleText, '@me');
   assert.equal(r.seed, 42);
   assert.equal(r.font, 'custom:X');
   assert.equal(r.camAmount, SIR_EROK_V2_DEFAULTS.camAmount);
-  assert.equal(r.accentMode, 'line');
+  assert.equal(r.swing, 100);
+  assert.equal(r.frameCam, true);
   assert.equal(erok2ResetToReference(S({ font: other.id })).font, SIR_EROK_V2_DEFAULTS.font);
   // the CD image and the disc picture choice are the person's, not part of the look
   const c = erok2ResetToReference(S({ cdImageId: 'photo_1', discSource: 'print', caseYaw: -30 }));
@@ -326,11 +332,11 @@ test('CD movement settings: amplitude, speed, angle, strength, slack, shakes, le
   assert.ok(kick.s > 1.05 && kick.dy > base.dy);
   assert.equal(at(0.4, {}, 1).s, 1);
   // Match reference movement puts back only the movement
-  const changed = { ...D, camAmount: 40, shakeZ: 30, tiltSway: 4, spin: 99, dust: 20 };
+  const changed = { ...D, camAmount: 40, shakeZ: 30, tiltSway: 4, spin: 99, swing: 20 };
   const m = erok2MatchReferenceMove(changed);
   assert.ok(erok2IsReferenceMove(m));
   assert.equal(m.spin, 99);
-  assert.equal(m.dust, 20);
+  assert.equal(m.swing, 20);
   for (const k of EROK2_MOVE_KEYS) assert.equal(m[k], D[k]);
 });
 
@@ -359,19 +365,6 @@ test('syllables: long words reveal syllable by syllable ("te", "tele", "telephon
   assert.equal(erok2Curly("you're"), 'you\u2019re');
 });
 
-test('red line: every 4th line is red over the previous white line, which holds then fades', () => {
-  const segs = planErok2(REF.concat([L([['My', 6.0], ['telephone', 6.2]], 7)]), 8);
-  assert.deepEqual(segs.map((sg) => erok2IsRedLine(sg, S())), [false, false, false, true, false, false]);
-  assert.deepEqual(segs.map((sg) => erok2IsRedLine(sg, S({ accentEvery: 2 }))), [false, true, false, true, false, true]);
-  assert.ok(segs.every((sg) => !erok2IsRedLine(sg, S({ accentMode: 'off' }))));
-  // reference: bright until 0.4 s after the red line lands, gone 0.2 s later
-  assert.equal(erok2UnderAlpha(0.1, 0.2, 0.4), 1);
-  assert.equal(erok2UnderAlpha(0.39, 0.2, 0.4), 1);
-  assert.ok(erok2UnderAlpha(0.5, 0.2, 0.4) > 0.2 && erok2UnderAlpha(0.5, 0.2, 0.4) < 0.8);
-  assert.equal(erok2UnderAlpha(0.61, 0.2, 0.4), 0);
-  assert.equal(erok2UnderAlpha(0.41, 0, 0.4), 0);
-});
-
 test('plan: every line stays until the next one starts, no gaps, lookup by time', () => {
   const segs = planErok2(REF, 6.4);
   assert.equal(segs.length, REF.length);
@@ -392,55 +385,137 @@ test('plan: every line stays until the next one starts, no gaps, lookup by time'
   assert.ok(Math.abs(flat[0].words[1].start - 1.4) < 1e-9);
 });
 
-test('layout: one word may be giant, a sentence wraps and fits the box, rows fan out', () => {
-  const one = erok2Layout(['Too'], S(), EROK2_LAND, measure, 0.3, 1);
-  assert.equal(one.rows.length, 1);
-  assert.ok(Math.abs(one.em - (SIR_EROK_V2_DEFAULTS.maxEm1 / 100) * EROK2_LAND.sh) < 1e-6, `em ${one.em}`);
-  const boxW = (SIR_EROK_V2_DEFAULTS.boxWidth / 100) * EROK2_LAND.sw;
-  const boxH = (SIR_EROK_V2_DEFAULTS.boxHeight / 100) * EROK2_LAND.sh;
-  assert.equal(one.text, 'Too');
+/** Roboto's advances (em, measured from the bundled face) at the style's 92 % letter width: a faithful stand-in for the canvas measurer. */
+const RW: Record<string, number> = { ' ': 0.248, a: 0.544, b: 0.562, c: 0.523, d: 0.564, e: 0.53, f: 0.348, g: 0.562, h: 0.551, i: 0.243, j: 0.239, k: 0.507, l: 0.243, m: 0.877, n: 0.552, o: 0.57, p: 0.562, q: 0.568, r: 0.339, s: 0.516, t: 0.327, u: 0.551, v: 0.484, w: 0.751, x: 0.496, y: 0.473, z: 0.496 };
+const RWU: Record<string, number> = { A: 0.652, C: 0.651, I: 0.272, L: 0.539, O: 0.688, S: 0.594, T: 0.597, Y: 0.601, "'": 0.175, ',': 0.197, '.': 0.264, '!': 0.258, '\u2019': 0.2 };
+const roboto: Erok2Measure = (text, px) => Array.from(text).reduce((a, ch) => a + (RW[ch] ?? RWU[ch] ?? 0.6), 0) * px * 0.92;
+const rowsOf = (lay: { rows: { letters: { ch: string; word: number }[] }[] }) =>
+  lay.rows.map((r) => r.letters.map((l, i) => (i > 0 && r.letters[i - 1].word !== l.word ? ' ' : '') + l.ch).join(''));
 
-  const two = erok2Layout(['Do', 'you'], S(), EROK2_LAND, measure, 0.3, 2);
-  assert.equal(two.rows.length, 1);
-  assert.ok(two.em <= (SIR_EROK_V2_DEFAULTS.maxEm / 100) * EROK2_LAND.sh + 1e-6);
-  assert.ok(two.w <= boxW + 1e-6, 'fits the box width');
+test('balanced rows: the widest row as narrow as possible, ties to even rows and a longer first row', () => {
+  const words = ["Ain't", 'nobody', 'taking', 'you', 'away', 'from', 'me,'];
+  const w = (i: number, j: number) => roboto(words.slice(i, j + 1).join(' '), 1);
+  const r3 = erok2BalancedRows(words.length, 3, w).map((r) => r.map((k) => words[k]).join(' '));
+  assert.deepEqual(r3, ["Ain't nobody", 'taking you', 'away from me,']);
+  const r2 = erok2BalancedRows(words.length, 2, w).map((r) => r.map((k) => words[k]).join(' '));
+  assert.equal(r2.length, 2);
+  assert.ok(Math.abs(roboto(r2[0], 1) - roboto(r2[1], 1)) < 2.5, `uneven ${r2}`);
+  // more rows than words: one word a row
+  assert.deepEqual(erok2BalancedRows(2, 5, w), [[0], [1]]);
+  assert.deepEqual(erok2BalancedRows(0, 3, w), []);
+});
 
-  const three = erok2Layout(['Losing', 'head', 'spinnin'], S(), EROK2_LAND, measure, 0.3, 3);
-  assert.equal(three.rows.length, 3);
-  assert.ok(three.h <= boxH + 1e-6, 'fits the box height');
-  const em = three.em;
-  assert.ok(em > 120 && em < 300, `em ${em}`);
-  // rows are left-aligned (one left edge for every row)
-  assert.ok(three.rows.every((r) => Math.abs(r.x0 - three.rows[0].x0) < 1e-9 && Math.abs(r.x0 + three.w / 2) < 1e-9));
-  const centred = erok2Layout(['Losing', 'head', 'spinnin'], S({ align: 'center' }), EROK2_LAND, measure, 0.3, 3);
-  assert.ok(centred.rows.every((r) => Math.abs(r.x0 + r.w / 2) < 1e-9));
-  // rows are pitch * em apart; by default the text is completely still: no row tilt, no letter tilt,
-  // and the layout does not change over time
-  assert.ok(Math.abs(three.rows[1].y - three.rows[0].y - SIR_EROK_V2_DEFAULTS.pitch * em) < 1e-6);
-  assert.ok(three.rows.every((r) => r.tilt === 0 && r.dx === 0 && r.letters.every((l) => l.rot === 0)));
-  const later = erok2Layout(['Losing', 'head', 'spinnin'], S(), EROK2_LAND, measure, 2.7, 3);
-  assert.equal(JSON.stringify(later.rows), JSON.stringify(three.rows));
-  // with a row fan set, the top row tilts one way, the bottom the other
-  const fanned = erok2Layout(['Losing', 'head', 'spinnin'], S({ tilt: 3 }), EROK2_LAND, measure, 0.3, 3);
-  const tilt0 = fanned.rows[0].tilt;
-  const tilt2 = fanned.rows[2].tilt;
-  assert.ok(tilt0 * tilt2 < 0, `fan ${tilt0} ${tilt2}`);
-  assert.equal(three.rows[0].letters.map((l) => l.ch).join(''), 'Losing');
-  assert.equal(three.rows[2].letters.map((l) => l.ch).join(''), 'spinnin');
+test('layout: short balanced rows like the reference, never more than maxRows (the 5-row bug)', () => {
+  const D = SIR_EROK_V2_DEFAULTS;
+  const box = erok2Box(D, EROK2_LAND);
+  // the screenshot's line: 3 short balanced rows, not 5
+  const bug = erok2Layout(["Ain't", 'nobody', 'taking', 'you', 'away', 'from', 'me,'], S(), EROK2_LAND, roboto);
+  assert.deepEqual(rowsOf(bug), ["Ain't nobody", 'taking you', 'away from me,']);
+  assert.ok(bug.w <= box.w + 1e-6 && bug.h <= box.h + 1e-6, `${bug.w} x ${bug.h}`);
+  // the reference clip's lines (files/uploads/1000039641) split as it splits them
+  const ref: Array<[string, string[]]> = [
+    ['Crazy fans', ['Crazy', 'fans']],
+    ['Screaming', ['Screaming']],
+    ['Off their pants', ['Off their', 'pants']],
+    ['They singin\u2019 my song', ['They singin\u2019', 'my song']], // the reference breaks 'They / singin\u2019 / my song'
+    ['Like, ooh', ['Like, ooh']],
+    ['I can\u2019t let go', ['I can\u2019t', 'let go']],
+    ['You really got my soul untold', ['You really', 'got my', 'soul untold']],
+  ];
+  for (const [line, want] of ref) assert.deepEqual(rowsOf(erok2Layout(line.split(' '), S(), EROK2_LAND, roboto)), want, line);
+  // a long line never takes more than maxRows rows: it gets smaller instead
+  const long = 'I keep on running back to you every single night until the morning comes'.split(' ');
+  for (const maxRows of [1, 2, 3, 4]) {
+    const lay = erok2Layout(long, S({ maxRows }), EROK2_LAND, roboto);
+    assert.equal(lay.rows.length, maxRows);
+    assert.ok(lay.w <= box.w + 1e-6 && lay.h <= box.h + 1e-6);
+  }
+  // one word may be giant (maxEm1), several cap at maxEm
+  const one = erok2Layout(['Ooh'], S(), EROK2_LAND, roboto);
+  assert.ok(Math.abs(one.em - (D.maxEm1 / 100) * EROK2_LAND.sh) < 1e-6, `em ${one.em}`);
+  const two = erok2Layout(['Crazy', 'fans'], S(), EROK2_LAND, roboto);
+  assert.ok(two.em <= (D.maxEm / 100) * EROK2_LAND.sh + 1e-6);
+  // rows are left-aligned and pitch * em apart (flat), and the layout is deterministic (preview == export)
+  assert.ok(Math.abs(bug.rows[1].y - bug.rows[0].y - D.pitch * bug.em) < 1e-6);
+  assert.deepEqual(erok2Layout(["Ain't", 'nobody', 'taking', 'you', 'away', 'from', 'me,'], S(), EROK2_LAND, roboto), bug);
+  const r0 = bug.rows.map((r) => r.letters[0]);
+  // the first letters of the rows sit on one slanted left edge (left-aligned; the 3D turn scales about the centre)
+  assert.ok(r0.every((l) => l.x < 0));
+  // the portrait stage keeps the same rows
+  assert.deepEqual(rowsOf(erok2Layout(["Ain't", 'nobody', 'taking', 'you', 'away', 'from', 'me,'], S(), EROK2_PORT, roboto)).length, 3);
+  assert.deepEqual(
+    erok2ChooseRows(['a'], S(), box, 100, 50, roboto).rows,
+    [[0]],
+  );
+});
 
-  // the left-to-right shrink: with gradient 22 % the first letter is the biggest, the last the smallest
-  const g = S({ gradient: 22 });
-  const lay = erok2Layout(['Do', 'you'], g, EROK2_LAND, measure, 0.3, 2);
-  const ls = lay.rows[0].letters;
-  assert.ok(ls[0].em > ls[ls.length - 1].em * 1.05, 'shrink');
-  for (let i = 1; i < ls.length; i++) assert.ok(ls[i].em <= ls[i - 1].em + 1e-9, 'monotone');
-  const flat = erok2Layout(['Do', 'you'], S({ gradient: 0 }), EROK2_LAND, measure, 0.3, 2);
-  for (const l of flat.rows[0].letters) assert.ok(Math.abs(l.em - flat.em) < 1e-9);
-  // deterministic: same inputs, same layout (preview == export)
-  assert.deepEqual(erok2Layout(['Do', 'you'], g, EROK2_LAND, measure, 0.3, 2), lay);
-  // a single word that cannot fit the box shrinks instead of overflowing
-  const long = erok2Layout(['spinnin'], S({ maxEm1: 60 }), EROK2_LAND, measure, 0.3, 4);
-  assert.ok(long.w <= boxW + 1e-6, `w ${long.w}`);
+test('layout: the text plane is turned in 3D, left side toward you, as measured (letters ~0.8x across 0.38 W)', () => {
+  const lay = erok2Layout(['Crazy', 'fans'], S(), EROK2_LAND, measure);
+  const row = lay.rows[0].letters;
+  // letters shrink left to right, tops slope down and bottoms up (the centre line stays level)
+  for (let i = 1; i < row.length; i++) assert.ok(row[i].em < row[i - 1].em);
+  // the measured ratio: a letter 0.38 W right of another is 0.78x as tall
+  const q = (EROK2_PERSP_Q / EROK2_LAND.sw);
+  const k = (x: number) => 1 / (1 + q * x);
+  const ratio = k(0.19 * EROK2_LAND.sw) / k(-0.19 * EROK2_LAND.sw);
+  assert.ok(ratio > 0.76 && ratio < 0.86, `ratio ${ratio}`);
+  // rows above the centre come down toward it on the right (perspective), rows below go up
+  const top = lay.rows[0].letters;
+  const bot = lay.rows[1].letters;
+  assert.ok(top[top.length - 1].y > top[0].y && bot[bot.length - 1].y < bot[0].y);
+  // 0 % = flat
+  const flat = erok2Layout(['Crazy', 'fans'], S({ persp: 0 }), EROK2_LAND, measure);
+  for (const r of flat.rows) for (const l of r.letters) assert.ok(Math.abs(l.em - flat.em) < 1e-9 && l.sx === 1);
+});
+
+test('text motion: the measured rotate-swing (±2.74° every 1.305 s) and sway, pure and scalable', () => {
+  const D = SIR_EROK_V2_DEFAULTS;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let t = 0; t < EROK2_SWING.period; t += 0.005) {
+    const m = erok2TextMove(t, D, EROK2_LAND.sw);
+    lo = Math.min(lo, m.rot);
+    hi = Math.max(hi, m.rot);
+  }
+  assert.ok(Math.abs(hi - 2.7405) < 0.01 && Math.abs(lo + 2.7405) < 0.01, `${lo} ${hi}`);
+  // the swing repeats every period, the sway every 1.42 s; 0 % = still; speed 2 = twice as fast
+  assert.ok(Math.abs(erok2TextMove(0.3, D, 1440).rot - erok2TextMove(0.3 + EROK2_SWING.period, D, 1440).rot) < 1e-9);
+  assert.deepEqual(erok2TextMove(0.77, { ...D, swing: 0, sway: 0 }, 1440), { rot: 0, dx: 0 });
+  assert.ok(Math.abs(erok2TextMove(0.3, { ...D, swingSpeed: 2 }, 1440).rot - erok2TextMove(0.6, D, 1440).rot) < 1e-9);
+  assert.ok(Math.abs(erok2TextMove(0.3, { ...D, swing: 200 }, 1440).rot - 2 * erok2TextMove(0.3, D, 1440).rot) < 1e-9);
+  assert.equal(erok2TextMove(0.5, { ...D, swing: 0, sway: 0, textRoll: 3 }, 1440).rot, 3);
+  let maxDx = 0;
+  for (let t = 0; t < 1.42; t += 0.005) maxDx = Math.max(maxDx, Math.abs(erok2TextMove(t, D, 1440).dx));
+  assert.ok(Math.abs(maxDx / 1440 - Math.hypot(3.06, 18.6) / 960) < 0.0005, `${maxDx}`);
+});
+
+test('whole-frame camera: riri v1 measured curve about rest, strength / speed / off', () => {
+  const D = SIR_EROK_V2_DEFAULTS;
+  assert.deepEqual(erok2FrameCam(3, { ...D, frameCam: false }, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
+  assert.deepEqual(erok2FrameCam(3, { ...D, frameCamStrength: 0 }, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
+  let sMin = Infinity;
+  let sMax = -Infinity;
+  let rMax = 0;
+  let sumS = 0;
+  let n = 0;
+  for (let t = 0.6; t < 12; t += 0.02) {
+    const c = erok2FrameCam(t, D, EROK2_LAND);
+    sMin = Math.min(sMin, c.s);
+    sMax = Math.max(sMax, c.s);
+    rMax = Math.max(rMax, Math.abs(c.rot));
+    sumS += c.s;
+    n++;
+  }
+  // it really moves (zoom a few %, roll ~2°) and zooms about 1 on average
+  assert.ok(sMax - sMin > 0.03 && sMax - sMin < 0.2, `${sMin}..${sMax}`);
+  assert.ok(rMax > 1 && rMax < 4, `rot ${rMax}`);
+  assert.ok(Math.abs(sumS / n - 1) < 0.01);
+  // strength scales every term toward rest; it is a pure function of time
+  const a = erok2FrameCam(4.2, D, EROK2_LAND);
+  const h = erok2FrameCam(4.2, { ...D, frameCamStrength: 50 }, EROK2_LAND);
+  assert.ok(Math.abs(h.rot - a.rot / 2) < 1e-9 && Math.abs(h.dx - a.dx / 2) < 1e-9 && Math.abs(h.s - 1 - (a.s - 1) / 2) < 1e-9);
+  assert.deepEqual(erok2FrameCam(4.2, D, EROK2_LAND), a);
+  assert.ok(D.frameCam && D.frameCamStrength === 100);
 });
 
 test('overlay: ring dot, iris with the band, sweep line, then nothing (intro)', () => {
@@ -534,32 +609,7 @@ test('waveform bars pulse with the audio energy and stay in range', () => {
   assert.ok(loud > quiet * 1.5, `${loud} vs ${quiet}`);
 });
 
-test('extras: accent / outline / echo / star / stretch are deterministic and switch off at 0', () => {
-  const segs = planErok2(REF, 6.4);
-  const off = S();
-  for (const seg of segs) {
-    const fx = erok2LineFx(seg, off, false, true);
-    assert.equal(fx.accentWords.size, 0);
-    assert.equal(fx.outlineWords.size, 0);
-    assert.equal(fx.echo, false);
-    assert.equal(fx.star, false);
-    assert.equal(fx.stretch, false);
-  }
-  const all = S({ accentMode: 'random', accentPct: 100, outlinePct: 100, echoPct: 100, star: 100, stretchPct: 100 });
-  for (const seg of segs) {
-    const fx = erok2LineFx(seg, all, false, true);
-    assert.equal(fx.accentWords.size, seg.words.length);
-    assert.ok(fx.outlineWords.size >= 1);
-    assert.equal(fx.echo, true);
-    assert.equal(fx.stretch, true);
-    assert.deepEqual(erok2LineFx(seg, all, false, true), fx);
-    assert.equal(erok2LineFx(seg, all, false, false).echo, false);
-  }
-  const last = S({ accentMode: 'last', accentPct: 100 });
-  for (const seg of segs) {
-    const fx = erok2LineFx(seg, last, false, false);
-    assert.deepEqual([...fx.accentWords], [seg.words.length - 1]);
-  }
+test('background flip: off, per line or on the beat', () => {
   assert.equal(erok2IsLight(0, 0, 'off'), false);
   assert.equal(erok2IsLight(1, 0, 'off'), false);
   assert.equal(erok2IsLight(0, 0, 'line'), false);
@@ -569,20 +619,10 @@ test('extras: accent / outline / echo / star / stretch are deterministic and swi
   assert.equal(erok2IsLight(0, 2, 'beat'), false);
 });
 
-test('stretched syllables: the last vowel stretches as the line holds', () => {
-  assert.equal(erok2StretchWord('Star', 0), null);
-  assert.equal(erok2StretchWord('Star', 0.5), 'Sta-a-a-ar');
-  assert.ok((erok2StretchWord('Star', 0.99) ?? '').length > 'Star'.length + 4);
-  assert.equal(erok2StretchWord('Rhythm', 0.8), null); // nothing to stretch
-  assert.equal(erok2StretchWord('me', 0.3)?.startsWith('me-e'), true);
-  assert.equal(erok2StretchWord('', 0.5), null);
-});
-
-test('font loads: the Roboto lyric face, the narrow bold red line and the slab handle for this style only', () => {
+test('font loads: the Roboto lyric face and the slab handle for this style only', () => {
   const f = sirErokV2FontLoads({ animationStyle: 'sir-erok-v2', sirErokV2: { v: 2 } });
   assert.ok(f.includes('600 64px "Erok2 Slab"'));
   assert.ok(f.includes('400 64px "TypoEdit Roboto"'));
-  assert.ok(f.includes('700 64px "Liberation Sans Narrow"'));
   assert.ok(f.includes('400 48px "Liberation Sans Narrow"'));
   assert.deepEqual(sirErokV2FontLoads({ animationStyle: 'sir-erok-v1' }), []);
   assert.deepEqual(sirErokV2FontLoads(null), []);

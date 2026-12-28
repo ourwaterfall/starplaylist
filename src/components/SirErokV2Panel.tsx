@@ -92,7 +92,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           userFonts={userFonts}
           onChange={(v) => set({ font: v })}
           onUploadFont={onUploadFont}
-          hint="The reference white text is a regular neo-grotesque (Roboto, bundled, at 92 % letter width); the red lines use Arial Narrow Bold (Liberation Sans Narrow until Arial Narrow is installed)."
+          hint="The reference text is a regular neo-grotesque (Roboto, bundled, at 92 % letter width)."
         />
         <Grid>
           {sl('fontWeight', 'Weight')}
@@ -113,29 +113,38 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       </PSection>
 
       {/* ---------------- text block ---------------- */}
-      <PSection group="layout" title="Text block" testId="sirerokv2-layout" keywords="box size width height centre fit gradient shrink tilt fan wobble jitter letters">
-        <p className={panelHint}>Every word (and syllable of a long word) that lands re-wraps and re-fits the whole line inside this box: one word alone may be giant, two or more cap at the multi-word size; rows are left-aligned and letters shrink from the left of each row to its right. The text stays still (the movement carries only the CD); row fan, wobble and letter tilt are off by default.</p>
+      <PSection group="layout" title="Text block & motion" testId="sirerokv2-layout" keywords="box size width height centre fit rows balanced short lines tilt 3d perspective roll swing rotate sway">
+        <p className={panelHint}>One lyric animation: the words type on as they are sung. Each line is split into at most this many short, balanced rows (the reference: 1-3) and sized to fill the box; the text sits on a plane turned toward you on the left and swings and sways like your clip.</p>
         <Grid>
+          {sl('maxRows', 'Most rows per line')}
+          {sl('pitch', 'Row spacing', ' em', 2)}
           {sl('boxWidth', 'Box width', '%')}
           {sl('boxHeight', 'Box height', '%')}
           {sl('boxCenterX', 'Centre across', '%')}
           {sl('boxCenterY', 'Centre down', '%')}
           {sl('maxEm1', 'Single word size', '%')}
           {sl('maxEm', 'Multi-word size', '%')}
-          {sl('gradient', 'Left-to-right shrink', '%')}
-          {sl('pitch', 'Row spacing', ' em', 2)}
-          {sl('tilt', 'Row fan', '°')}
-          {sl('wobble', 'Row wobble', '%')}
-          {sl('jitter', 'Letter tilt', '°')}
+          {sl('persp', '3D turn', '%')}
+          {sl('textRoll', 'Roll', '°', 1)}
+          {sl('swing', 'Rotate-swing', '%')}
+          {sl('swingSpeed', 'Swing speed', 'x', 2)}
+          {sl('sway', 'Sideways sway', '%')}
         </Grid>
       </PSection>
 
       {/* ---------------- camera / CD / transitions ---------------- */}
-      <PSection group="motion" title="CD movement, camera & transitions" testId="sirerokv2-motion" keywords="camera movement motion loop amplitude speed angle slack lag overshoot shake z shake depth lean zoom pulse beat kick seed spin disc cd tilt 3d turn sway size morph smear blur intro outro ring iris black wait reference">
+      <PSection group="motion" title="CD movement, camera & transitions" testId="sirerokv2-motion" keywords="riri whole frame camera movement motion loop amplitude speed angle slack lag overshoot shake z shake depth lean zoom pulse beat kick seed spin disc cd tilt 3d turn sway size morph smear blur intro outro ring iris black wait reference">
+        <PToggle label="Camera movement (riri v1, whole video)" checked={s.frameCam} onChange={(v) => set({ frameCam: v })}>
+          <p className={panelHint} data-testid="sirerokv2-framecam">riri v1’s measured camera (zoom, roll and drift on a 5.65 s loop) moves the whole frame: text, CD, handle and bars.</p>
+          <Grid>
+            {sl('frameCamStrength', 'Strength', '%')}
+            {sl('frameCamSpeed', 'Speed', '%')}
+          </Grid>
+        </PToggle>
         <PToggle label="CD movement (your motion clip)" checked={s.camOn} onChange={(v) => set({ camOn: v })}>
           <p className={panelHint} data-testid="sirerokv2-move-state">
             {erok2IsReferenceMove(s) ? 'Matches the reference movement exactly: ' : 'Changed from the reference movement. The reference: '}
-            the case glides along one loop every 1.25 s (measured frame by frame on your clip), no zoom, no turn; the text stays still.
+            the case glides along one loop every 1.25 s (measured frame by frame on your clip), no zoom, no turn.
           </p>
           <div className="flex gap-1.5 flex-wrap">
             <button type="button" data-testid="sirerokv2-move-match" className={panelBtn} onClick={() => set(erok2MatchReferenceMove(s))}>
@@ -166,8 +175,6 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           {sl('caseYaw', 'CD turn', '°', 1)}
           {sl('casePitch', 'CD lean', '°', 1)}
           {sl('introSec', 'Intro / outro', ' s', 2)}
-          {sl('morphSec', 'Word morph', ' s', 2)}
-          {sl('blur', 'Morph smear', '%')}
         </Grid>
         {tg('waitFirst', 'Black until the first lyric')}
       </PSection>
@@ -179,7 +186,6 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           <PColor label="Flipped background" value={s.bgAlt} onChange={(v) => set({ bgAlt: v })} />
           <PColor label="Text" value={s.ink} onChange={(v) => set({ ink: v })} />
           <PColor label="Text on flipped" value={s.inkAlt} onChange={(v) => set({ inkAlt: v })} />
-          <PColor label="Red lines / accent" value={s.accent} onChange={(v) => set({ accent: v })} />
         </Grid>
         <PSeg<Erok2BgFlip>
           label="Background flips to white"
@@ -211,7 +217,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       {/* ---------------- advanced ---------------- */}
       <PSection group="advanced" testId="sirerokv2-advanced" keywords="seed random mix variation" defaultOpen={false}>
         <Grid>{sl('seed', 'Variation seed')}</Grid>
-        <p className={panelHint}>The seed picks the letter tilts, row wobble and which words get the extra effects. New mix picks another seed.</p>
+        <p className={panelHint}>The variation seed (kept for older saves).</p>
       </PSection>
     </div>
   );
