@@ -112,7 +112,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
 
       {/* ---------------- text block ---------------- */}
       <PSection group="layout" title="Text block" testId="sirerokv2-layout" keywords="box size width height centre fit gradient shrink tilt fan wobble jitter letters">
-        <p className={panelHint}>Every word (and syllable of a long word) that lands re-wraps and re-fits the whole line inside this box: one word alone may be giant, two or more cap at the multi-word size; rows are left-aligned, letters shrink from the left of each row to its right, rows fan out and wobble slowly.</p>
+        <p className={panelHint}>Every word (and syllable of a long word) that lands re-wraps and re-fits the whole line inside this box: one word alone may be giant, two or more cap at the multi-word size; rows are left-aligned and letters shrink from the left of each row to its right. The text stays still (the camera moves only the CD); row fan, wobble and letter tilt are off by default.</p>
         <Grid>
           {sl('boxWidth', 'Box width', '%')}
           {sl('boxHeight', 'Box height', '%')}

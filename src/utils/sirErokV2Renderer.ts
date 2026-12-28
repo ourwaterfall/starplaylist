@@ -1,12 +1,13 @@
 /**
  * sir.erok v2 renderer: a clear jewel case seen in 3D (yaw 15 deg, drawn as perspective line art) with
- * the project's CD image spinning clockwise inside (130 deg/s), the "@sir.erok" slab-serif handle above
+ * the project's CD image spinning clockwise inside (170 deg/s), the "@sir.erok" slab-serif handle above
  * it, a dashed waveform with audio bars under it, and white text on the left that builds word by word
  * and long words syllable by syllable (re-wrap + re-fit per reveal, rows left-aligned, letters shrinking
  * left to right); every 4th line lands in red over the previous white line, which fades. A 2.99 s camera
- * loop (zoom / drift) moves the whole frame; ring -> iris -> light-line intro, black until the first
- * lyric, and the outro backwards. The optional extra effects (background flip, accent words, outline
- * words, echo line, glitch, dust, star burst, stretched syllable, tilt sway) are off by default.
+ * loop (zoom / drift, 1.8x stronger and 1.3x faster by default) plus a slow CD sway moves the CD, case,
+ * handle and waveform while the text stays completely still; ring -> iris -> light-line intro, black
+ * until the first lyric, and the outro backwards. The optional extra effects (background flip, accent
+ * words, outline words, echo line, glitch, dust, star burst, stretched syllable) are off by default.
  *
  * Everything is a pure function of the lyric clock, so preview and export draw the same frame. Text is
  * drawn from cached per-letter sprites (textSpriteCache.ts); the disc print, the case line art (static
@@ -837,12 +838,17 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   // stage space + camera
   const cam = s.camOn ? erok2Cam(t, s.camAmount, s.camSpeed) : { s: 1, rot: 0, dx: 0, dy: 0 };
   const drift = stage.R / EROK2_LAND_R;
-  c.translate(ox, oy);
-  c.scale(k, k);
-  c.translate(stage.camX + cam.dx * drift, stage.camY + cam.dy * drift);
-  c.rotate((cam.rot * Math.PI) / 180);
-  c.scale(cam.s, cam.s);
-  c.translate(-stage.camX, -stage.camY);
+  // the camera moves the CD / case / handle / waveform only; the text is drawn in plain stage space so
+  // it stays completely still (v3)
+  const toStage = () => c.setTransform(k, 0, 0, k, ox, oy);
+  const toCam = () => {
+    toStage();
+    c.translate(stage.camX + cam.dx * drift, stage.camY + cam.dy * drift);
+    c.rotate((cam.rot * Math.PI) / 180);
+    c.scale(cam.s, cam.s);
+    c.translate(-stage.camX, -stage.camY);
+  };
+  toCam();
 
   if (!waiting) {
     // ---- text plan for this frame ----
@@ -900,7 +906,9 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
       const pRed = erok2IsRedLine(prevSeg, s);
       const pf = pRed ? redFace : white;
       const pl = cachedLayout(pw, s, stage, pf, t, rowSeedOf(prevSeg));
+      toStage();
       drawLayout(c, pl, blockCx, blockCy, plainOpts(0.085, pRed ? s.accent : ink, pf));
+      toCam();
     }
 
     // ---- scene ----
@@ -956,14 +964,15 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
     // waveform
     if (s.waveShow) drawWaveform(c, s, geo, ink, t, energy, beat.pulse, o.waveformPeaks && o.waveformPeaks.length ? (tt: number) => sampleWaveformEnergy(o.waveformPeaks, Math.max(0, tt), duration) : undefined);
 
+    if (s.dust > 0) drawDust(c, s, stage, t);
+
+    // ---- text: static, outside the camera ----
+    toStage();
     // star burst on the line start
     if (seg && fx && fx.star) {
       const u = (t - seg.start) / 0.32;
       if (u >= 0 && u < 1) drawStarBurst(c, blockCx, blockCy, u, 0.6 + 0.4 * (s.star / 100), stage.sh);
     }
-    if (s.dust > 0) drawDust(c, s, stage, t);
-
-    // ---- text ----
     if (seg && fx && words.length) {
       const rowSeed = rowSeedOf(seg);
       const color = red ? s.accent : ink;

@@ -84,7 +84,7 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
       label: 'CD, case, handle and camera',
       mode: 'multi',
       rows: [
-        bool('camera', 'Camera loop (zoom, drift)', 'camOn', { hint: 'The reference 2.99 s camera loop over the whole frame: a gentle zoom in and out and a drift about the centre.', main: [sl('camAmount', 'Strength', '%'), sl('camSpeed', 'Speed', 'x', 2)] }),
+        bool('camera', 'Camera loop (zoom, drift)', 'camOn', { hint: 'The 2.99 s camera loop on the CD, case and waveform (the text stays still): a zoom in and out and a drift about the centre.', main: [sl('camAmount', 'Strength', '%'), sl('camSpeed', 'Speed', 'x', 2)] }),
         amount('spin', 'CD spin', 'spin', D.spin, { hint: 'Your CD image (or the first background photo) spins clockwise on the disc.', preview: () => ({ spin: 360 }), main: [sl('spin', 'Speed', '°/s')], more: [{ t: 'seg', key: 'discSource', label: 'Disc picture', options: [['cover', 'CD image / photo'], ['print', 'Built-in print']] }, { t: 'toggle', key: 'discMono', label: 'Black and white picture' }] }),
         {
           id: 'tilt',

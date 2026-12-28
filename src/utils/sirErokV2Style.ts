@@ -16,7 +16,8 @@
  *    reveal re-wraps (~4.7 em a row) and re-fits the block; letters shrink left to right.
  *  - Every 4th line is RED (#EE0201, a narrow face) and lands OVER the previous white line, which holds
  *    ~0.13 s and then fades out over ~0.4 s.
- *  - Camera: a 2.99 s loop over the whole frame (zoom ~0.965..1.02, drift about +-25 px, no rotation).
+ *  - Camera: a 2.99 s loop (zoom ~0.965..1.02, drift about +-25 px, no rotation), since v3 run 1.8x
+ *    stronger and 1.3x faster by default and applied to the CD / case / waveform only: the text is static.
  *  - Intro: glowing ring dot -> iris with a bright band -> light line sweep (0..0.8 s), then black until
  *    the first lyric; outro: the same backwards over the last 0.8 s.
  *  - Extra effects kept from the first v2 (other clip, off by default): background flip, accent words,
@@ -26,7 +27,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
 
-export const SIR_EROK_V2_VERSION = 2;
+export const SIR_EROK_V2_VERSION = 3;
 
 // ---- fonts -------------------------------------------------------------------------------------------------
 
@@ -214,9 +215,9 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   maxEm: 20.5,
   gradient: 22,
   pitch: 1.17,
-  tilt: 3,
-  wobble: 80,
-  jitter: 1.5,
+  tilt: 0,
+  wobble: 0,
+  jitter: 0,
   boxWidth: 50,
   boxCenterX: 32.5,
   boxCenterY: 50.5,
@@ -224,14 +225,14 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   morphSec: 0,
   blur: 60,
   camOn: true,
-  camAmount: 100,
-  camSpeed: 1,
-  spin: 130,
+  camAmount: 180,
+  camSpeed: 1.3,
+  spin: 170,
   discSource: 'cover',
   discMono: false,
   caseYaw: 15,
   casePitch: 0,
-  tiltSway: 0,
+  tiltSway: 2.5,
   cdSize: 100,
   waitFirst: true,
   handleShow: true,
@@ -333,10 +334,24 @@ function migrateV1(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * v3 (2026-12-27): the text is completely still (no row fan, row wobble or letter tilt; it is drawn
+ * outside the camera) and the CD / case moves more and faster (camera strength 180 %, speed 1.3x, CD
+ * sway 2.5 deg, spin 170 deg/s). A v1 / v2 save that still holds the old default for one of these takes
+ * the new default; a value the person changed is kept.
+ */
+const V2_OLD_DEFAULTS: Record<string, number> = { tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 };
+function migrateV2(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  for (const [k, d] of Object.entries(V2_OLD_DEFAULTS)) if (out[k] === d) delete out[k];
+  return out;
+}
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
   const raw = (style?.sirErokV2 && typeof style.sirErokV2 === 'object' ? style.sirErokV2 : {}) as Record<string, unknown>;
-  const r = raw.v === 1 ? migrateV1(raw) : raw;
+  const r1 = raw.v === 1 ? migrateV1(raw) : raw;
+  const r = raw.v === 1 || raw.v === 2 ? migrateV2(r1) : r1;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
@@ -500,8 +515,10 @@ export function erok2Project(x: number, y: number, yawDeg: number, pitchDeg: num
 }
 
 /** The CD tilt at a time: the base yaw / pitch plus the optional slow sway (pure). */
-export function erok2Tilt(t: number, s: Pick<SirErokV2Settings, 'caseYaw' | 'casePitch' | 'tiltSway'>): { yaw: number; pitch: number } {
+export function erok2Tilt(t: number, s: Pick<SirErokV2Settings, 'caseYaw' | 'casePitch' | 'tiltSway'> & { camSpeed?: number }): { yaw: number; pitch: number } {
   if (s.tiltSway <= 0) return { yaw: s.caseYaw, pitch: s.casePitch };
+  // the sway runs with the camera loop speed (defaults 1.3x)
+  t = t * Math.max(0.25, s.camSpeed ?? 1);
   return {
     yaw: s.caseYaw + s.tiltSway * Math.sin((t * 2 * Math.PI) / 5.98),
     pitch: s.casePitch + s.tiltSway * 0.6 * Math.sin((t * 2 * Math.PI) / 4.1 + 1.1),
