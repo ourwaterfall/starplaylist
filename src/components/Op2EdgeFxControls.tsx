@@ -1,0 +1,257 @@
+/**
+ * ourplaylist v2 Star border / Electric settings (the gear of each effect row): the elements it goes
+ * round (multi-select), the essentials, then a closed Advanced group with every other setting of the
+ * source components. Values are saved in `style.ourplaylist2.starBorder` / `.electric`.
+ */
+import React, { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { PColor, PSeg, PSlider, PToggle, PickItem, panelHint } from './styleControls';
+import {
+  EDGE_FX_TARGETS,
+  EDGE_FX_TARGET_LABELS,
+  ELECTRIC_DEFAULTS,
+  ELECTRIC_RANGES as ER,
+  STAR_BORDER_DEFAULTS,
+  STAR_BORDER_RANGES as SR,
+  type EdgeFxTarget,
+  type EdgeFxTheme,
+  type EdgeFxTrigger,
+  type ElectricQuality,
+  type ElectricReact,
+  type ElectricSettings,
+  type StarBorderAnim,
+  type StarBorderColorMode,
+  type StarBorderOutline,
+  type StarBorderSettings,
+} from '../utils/op2EdgeFx';
+
+const capCls = 'text-[11px] text-[var(--text-muted)]';
+
+function Advanced(p: { children: React.ReactNode; testId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-testid={p.testId} className="rounded-md border border-[var(--border-subtle)]/70">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="w-full min-h-9 px-2.5 flex items-center justify-between gap-2 text-left text-[11.5px] text-[var(--text-secondary)]">
+        <span>Advanced</span>
+        <ChevronDown className={`w-3.5 h-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${open ? '' : '-rotate-90'}`} aria-hidden="true" />
+      </button>
+      <div hidden={!open} className="px-2.5 pb-2.5 space-y-3">
+        {p.children}
+      </div>
+    </div>
+  );
+}
+
+/** Apply to: text / watermark / bottom symbol / corner symbols, any mix (thumb-sized chips). */
+export function EdgeTargetPicker(p: { label: string; value: EdgeFxTarget[]; onChange: (v: EdgeFxTarget[]) => void; testId: string }) {
+  const toggle = (t: EdgeFxTarget) => p.onChange(EDGE_FX_TARGETS.filter((x) => (x === t ? !p.value.includes(t) : p.value.includes(x))));
+  return (
+    <PickItem label={p.label}>
+      <div className="space-y-1">
+        <span className={capCls}>{p.label}</span>
+        <div role="group" aria-label={p.label} data-testid={p.testId} className="grid grid-cols-2 gap-1.5">
+          {EDGE_FX_TARGETS.map((t) => {
+            const on = p.value.includes(t);
+            return (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={on}
+                data-testid={`${p.testId}-${t}`}
+                onClick={() => toggle(t)}
+                className={`min-h-9 px-2 rounded-md border text-[11.5px] text-left truncate ${on ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'}`}
+              >
+                {on ? '✓ ' : ''}
+                {EDGE_FX_TARGET_LABELS[t]}
+              </button>
+            );
+          })}
+        </div>
+        {!p.value.length && <p className={panelHint}>Pick at least one element, or the effect has nothing to go round.</p>}
+      </div>
+    </PickItem>
+  );
+}
+
+const TRIGGERS: Array<[EdgeFxTrigger, string]> = [
+  ['line', 'New line'],
+  ['step', 'Every word'],
+  ['interval', 'Timer'],
+];
+const THEMES: Array<[EdgeFxTheme, string]> = [
+  ['auto', 'Auto'],
+  ['dark', 'Dark'],
+  ['light', 'Light'],
+];
+
+export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v: StarBorderSettings) => void }) {
+  const v = p.value;
+  const set = (patch: Partial<StarBorderSettings>) => p.onChange({ ...v, ...patch });
+  return (
+    <>
+      <EdgeTargetPicker label="Star border on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-sb-targets" />
+      <span className={capCls}>Border follows</span>
+      <PSeg<StarBorderOutline>
+        label="Star border follows"
+        value={v.outline}
+        options={[
+          ['shape', 'Its own shape'],
+          ['box', 'A box'],
+        ]}
+        onChange={(outline) => set({ outline })}
+      />
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Lap time" value={v.duration} min={SR.duration[0]} max={SR.duration[1]} step={0.1} digits={1} unit=" s" onChange={(duration) => set({ duration })} />
+        <PSlider label="Trail length" value={Math.round(v.trailLength * 100)} min={0} max={100} unit="%" onChange={(x) => set({ trailLength: x / 100 })} />
+        <PSlider label="Stars" value={v.stars} min={SR.stars[0]} max={SR.stars[1]} onChange={(stars) => set({ stars })} />
+        <PSlider label="Star glow" value={Math.round(v.glow * 100)} min={0} max={100} unit="%" onChange={(x) => set({ glow: x / 100 })} />
+      </div>
+      <span className={capCls}>Star colour</span>
+      <PSeg<StarBorderColorMode>
+        label="Star colour"
+        value={v.colorMode}
+        options={[
+          ['theme', 'Theme light'],
+          ['ink', 'Text colour'],
+          ['custom', 'Own colour'],
+        ]}
+        onChange={(colorMode) => set({ colorMode })}
+      />
+      {v.colorMode === 'custom' && <PColor label="Own star colour" value={v.color} onChange={(color) => set({ color })} />}
+      <PToggle label="Sparkle (star point + dust)" checked={v.sparkle} onChange={(sparkle) => set({ sparkle })} />
+      <Advanced testId="op2-sb-advanced">
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Star line width" value={v.thickness} min={SR.thickness[0]} max={SR.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
+          <PSlider label="Gap" value={v.gap} min={SR.gap[0]} max={SR.gap[1]} unit=" px" onChange={(gap) => set({ gap })} />
+          {v.outline === 'box' && <PSlider label="Corner radius" value={v.radius} min={SR.radius[0]} max={SR.radius[1]} unit=" px" onChange={(radius) => set({ radius })} />}
+        </div>
+        <span className={capCls}>Theme</span>
+        <PSeg<EdgeFxTheme> label="Star border theme" value={v.theme} options={THEMES} onChange={(theme) => set({ theme })} />
+        <PSeg<'clockwise' | 'counterclockwise'>
+          label="Direction"
+          value={v.direction}
+          options={[
+            ['clockwise', 'Clockwise'],
+            ['counterclockwise', 'Anticlockwise'],
+          ]}
+          onChange={(direction) => set({ direction })}
+        />
+        <PToggle label="Own trail colour" checked={v.trailOwn} onChange={(trailOwn) => set({ trailOwn })} />
+        {v.trailOwn && <PColor label="Trail colour" value={v.trailColor} onChange={(trailColor) => set({ trailColor })} />}
+        <span className={capCls}>On each trigger</span>
+        <PSeg<StarBorderAnim>
+          label="Star border animation"
+          value={v.anim}
+          options={[
+            ['lap', 'Fast lap'],
+            ['brighten', 'Brighten'],
+            ['reveal', 'Reveal'],
+            ['none', 'Nothing'],
+          ]}
+          onChange={(anim) => set({ anim })}
+        />
+        <span className={capCls}>Trigger</span>
+        <PSeg<EdgeFxTrigger> label="Star border trigger" value={v.trigger} options={TRIGGERS} onChange={(trigger) => set({ trigger })} />
+        <div className="grid grid-cols-2 gap-3">
+          {v.trigger === 'interval' && <PSlider label="Timer every" value={v.every} min={SR.every[0]} max={SR.every[1]} step={0.5} digits={1} unit=" s" onChange={(every) => set({ every })} />}
+          {(v.anim === 'brighten' || v.anim === 'reveal') && <PSlider label="Trigger lasts" value={v.engageSec} min={SR.engageSec[0]} max={SR.engageSec[1]} step={0.1} digits={1} unit=" s" onChange={(engageSec) => set({ engageSec })} />}
+        </div>
+        <PToggle label="Pulse on each trigger (sparks both ways + ring flash)" checked={v.pulse} onChange={(pulse) => set({ pulse })} />
+        <PToggle label="Faint border track" checked={v.track} onChange={(track) => set({ track })} />
+        {v.track && <PSlider label="Track opacity" value={v.trackOpacity} min={SR.trackOpacity[0]} max={SR.trackOpacity[1]} unit="%" onChange={(trackOpacity) => set({ trackOpacity })} />}
+        <PToggle label="Still star (no lap, glows both ways)" checked={v.still} onChange={(still) => set({ still })} />
+        <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={() => p.onChange({ ...STAR_BORDER_DEFAULTS, on: v.on, targets: v.targets })}>
+          Reset Star border settings
+        </button>
+        <p className={panelHint}>
+          Fast lap = the star races once round when it triggers; Brighten = the glow swells; Reveal = the light only shows after a trigger. Triggers: each new line (or big screen), every word step, or a timer. Auto theme = light added on the dark screens, dark ink on the light ones. Sizes are px at 360 px frame width.
+        </p>
+      </Advanced>
+    </>
+  );
+}
+
+export function ElectricControls(p: { value: ElectricSettings; onChange: (v: ElectricSettings) => void }) {
+  const v = p.value;
+  const set = (patch: Partial<ElectricSettings>) => p.onChange({ ...v, ...patch });
+  return (
+    <>
+      <EdgeTargetPicker label="Electric on" value={v.targets} onChange={(targets) => set({ targets })} testId="op2-el-targets" />
+      <div className="grid grid-cols-2 gap-3">
+        <PSlider label="Electric intensity" value={v.intensity} min={ER.intensity[0]} max={ER.intensity[1]} step={0.05} digits={2} onChange={(intensity) => set({ intensity })} />
+        <PSlider label="Electric glow" value={v.glow} min={ER.glow[0]} max={ER.glow[1]} step={0.05} digits={2} onChange={(glow) => set({ glow })} />
+        <PSlider label="Electric speed" value={v.speed} min={ER.speed[0]} max={ER.speed[1]} step={0.1} digits={1} onChange={(speed) => set({ speed })} />
+        <PSlider label="Strands" value={v.strands} min={ER.strands[0]} max={ER.strands[1]} onChange={(strands) => set({ strands })} />
+      </div>
+      <span className={capCls}>Core colour</span>
+      <PSeg<'custom' | 'ink'>
+        label="Electric core colour"
+        value={v.colorMode}
+        options={[
+          ['custom', 'Own colour'],
+          ['ink', 'Text colour'],
+        ]}
+        onChange={(colorMode) => set({ colorMode })}
+      />
+      <div className="grid grid-cols-2 gap-3">
+        {v.colorMode === 'custom' && <PColor label="Core colour" value={v.color} onChange={(color) => set({ color })} />}
+        <PColor label="Glow colour" value={v.glowColor} onChange={(glowColor) => set({ glowColor })} />
+      </div>
+      <Advanced testId="op2-el-advanced">
+        <div className="grid grid-cols-2 gap-3">
+          <PSlider label="Strand width" value={v.thickness} min={ER.thickness[0]} max={ER.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
+          <PSlider label="Bend" value={v.bend} min={ER.bend[0]} max={ER.bend[1]} step={0.05} digits={2} onChange={(bend) => set({ bend })} />
+          <PSlider label="Crackle" value={v.crackle} min={ER.crackle[0]} max={ER.crackle[1]} step={0.1} digits={1} onChange={(crackle) => set({ crackle })} />
+          <PSlider label="Arcs" value={v.arcs} min={ER.arcs[0]} max={ER.arcs[1]} step={0.1} digits={1} onChange={(arcs) => set({ arcs })} />
+          <PSlider label="Flicker" value={v.flicker} min={ER.flicker[0]} max={ER.flicker[1]} step={0.05} digits={2} onChange={(flicker) => set({ flicker })} />
+          <PSlider label="Inside fill" value={v.fill} min={ER.fill[0]} max={ER.fill[1]} step={0.05} digits={2} onChange={(fill) => set({ fill })} />
+          <PSlider label="Arc scale" value={v.arcScale} min={ER.arcScale[0]} max={ER.arcScale[1]} step={5} unit="%" onChange={(arcScale) => set({ arcScale })} />
+          <PSlider label="Grow in" value={v.growSec} min={ER.growSec[0]} max={ER.growSec[1]} step={0.1} digits={1} unit=" s" onChange={(growSec) => set({ growSec })} />
+          <PSlider label="Morph" value={v.morphSec} min={ER.morphSec[0]} max={ER.morphSec[1]} step={0.05} digits={2} unit=" s" onChange={(morphSec) => set({ morphSec })} />
+        </div>
+        <span className={capCls}>Theme</span>
+        <PSeg<EdgeFxTheme> label="Electric theme" value={v.theme} options={THEMES} onChange={(theme) => set({ theme })} />
+        <span className={capCls}>Reacts (hot spot + burst of arcs)</span>
+        <PSeg<ElectricReact>
+          label="Electric reacts"
+          value={v.react}
+          options={[
+            ['change', 'On trigger'],
+            ['roam', 'Roaming'],
+            ['off', 'Off'],
+          ]}
+          onChange={(react) => set({ react })}
+        />
+        {v.react !== 'off' && (
+          <>
+            <PSeg<EdgeFxTrigger> label="Electric trigger" value={v.reactOn} options={TRIGGERS} onChange={(reactOn) => set({ reactOn })} />
+            <div className="grid grid-cols-2 gap-3">
+              {v.reactOn === 'interval' && <PSlider label="Electric timer" value={v.every} min={ER.every[0]} max={ER.every[1]} step={0.5} digits={1} unit=" s" onChange={(every) => set({ every })} />}
+              <PSlider label="Hot spot" value={v.cursorIntensity} min={ER.cursorIntensity[0]} max={ER.cursorIntensity[1]} step={0.05} digits={2} onChange={(cursorIntensity) => set({ cursorIntensity })} />
+              <PSlider label="Spot radius" value={v.cursorRadius} min={ER.cursorRadius[0]} max={ER.cursorRadius[1]} step={5} unit=" px" onChange={(cursorRadius) => set({ cursorRadius })} />
+            </div>
+            <PToggle label="Ripple ring on each trigger" checked={v.pulses} onChange={(pulses) => set({ pulses })} />
+          </>
+        )}
+        <PToggle label="Thinner strands on small elements" checked={v.fitSmall} onChange={(fitSmall) => set({ fitSmall })} hint="Off = the same px sizes on a small watermark or symbol as on big text." />
+        <span className={capCls}>Preview quality</span>
+        <PSeg<ElectricQuality>
+          label="Electric preview quality"
+          value={v.quality}
+          options={[
+            ['low', 'Low (fast)'],
+            ['medium', 'Medium'],
+            ['high', 'High'],
+          ]}
+          onChange={(quality) => set({ quality })}
+        />
+        <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={() => p.onChange({ ...ELECTRIC_DEFAULTS, on: v.on, targets: v.targets })}>
+          Reset Electric settings
+        </button>
+        <p className={panelHint}>
+          Electric strands follow the outline of each picked element (the letters themselves for text), with arcs jumping between edges. On trigger = each new line, word step or timer heats a spot on the outline, sends a ripple and a burst of arcs there; Roaming = a hot spot keeps travelling round. Drawn on the GPU (a simpler version without GPU support). The export always renders at full quality.
+        </p>
+      </Advanced>
+    </>
+  );
+}
