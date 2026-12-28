@@ -102,6 +102,7 @@ import {
   op2SweepX,
 } from './op2TextFx';
 import { livePreviewFor } from './livePreview';
+import { drawOp2MetalGlass } from './op2MetalGlassRender';
 import { drawOp2EdgeFx } from './op2EdgeFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 
@@ -483,6 +484,31 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const flipTimes = op2SymbolFlipTimes(plan, s.mirrorOnSteps);
   if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink, flipTimes);
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid, flipTimes);
+  // 2026-12-27 Metallic paint / Fluid glass (op2MetalGlassRender.ts): the picked elements are painted again,
+  // white, into masks by the same code (as the edge effects below); metal goes on before them, glass after
+  const mgOn = s.metal.on || s.glass.on;
+  const mgShows = line !== null && op2Visible(line, t).text;
+  const mgM: Ourplaylist2Settings = { ...s, textShadow: { ...s.textShadow, lyrics: false, watermark: false }, sweepOn: false, liq2On: false, grunge: 0, symbolOpacity: 100, symbolGlow: 0, decoOpacity: 100, decoGlow: 0 };
+  const mgInput = () => ({
+    ctx,
+    W,
+    H,
+    t,
+    plan,
+    ink,
+    bg,
+    inverted,
+    exporting: input.exporting,
+    stateless: Boolean(input.settingsPatch),
+    painters: {
+      text: mgShows && line ? (c: CanvasRenderingContext2D) => drawLine(c, W, H, u, k, t, line, mgM, style, '#ffffff', '#ffffff') : undefined,
+      watermark: line && s.wmShow ? (c: CanvasRenderingContext2D) => drawWatermarks(c, W, H, u, t, plan, line, mgM, style, '#ffffff', 'rgba(0,0,0,0)') : undefined,
+      symbol: s.symbol ? (c: CanvasRenderingContext2D) => drawStar(c, W, H, u, t, mgM, '#ffffff', flipTimes) : undefined,
+      corners: s.decoOn ? (c: CanvasRenderingContext2D) => drawCornerDecos(c, W, H, u, t, mgM, '#ffffff', decoIdx, 1, undefined, avoid, flipTimes) : undefined,
+    },
+  });
+  if (mgOn && s.metal.on) drawOp2MetalGlass({ ...mgInput(), metal: s.metal });
+
   // 2026-12-27 Star border / Electric / Fire round the picked elements (op2EdgeFxRender.ts): each element is
   // painted again, white, into a mask by the same code as above (no shadow / sweep / liquid / grunge)
   if (s.starBorder.on || s.electric.on || s.fire.on) {
@@ -511,6 +537,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
       },
     });
   }
+  if (mgOn && s.glass.on) drawOp2MetalGlass({ ...mgInput(), glass: s.glass });
   if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
 
   // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything

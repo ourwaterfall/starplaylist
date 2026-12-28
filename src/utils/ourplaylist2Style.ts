@@ -81,6 +81,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
 import { TEXT_SHADOW_DEFAULTS, sanitizeTextShadow, type TextShadowSettings } from './textShadow';
+import { GLASS_DEFAULTS, METAL_DEFAULTS, sanitizeGlass, sanitizeMetal, type GlassSettings, type MetalSettings } from './op2MetalGlass';
 import { ELECTRIC_DEFAULTS, FIRE_DEFAULTS, STAR_BORDER_DEFAULTS, sanitizeElectric, sanitizeFire, sanitizeStarBorder, type ElectricSettings, type FireSettings, type StarBorderSettings } from './op2EdgeFx';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { hexDeltaE } from './colorDedupe';
@@ -492,6 +493,10 @@ export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings,
   wmSeed: number;
   /** Text shadow for the lyrics and the watermark (shared setting, textShadow.ts; None by default). */
   textShadow: TextShadowSettings;
+  /** 2026-12-27 Metallic paint (op2MetalGlass.ts, MetallicPaint port): liquid metal fills the text / watermark / symbols. Off by default. */
+  metal: MetalSettings;
+  /** 2026-12-27 Fluid glass (op2MetalGlass.ts, FluidGlass port): refractive glass over / as the text / watermark / symbols. Off by default. */
+  glass: GlassSettings;
   /** 2026-12-27 Star border (op2EdgeFx.ts): a comet of light round the text / watermark / symbols. Off by default. */
   starBorder: StarBorderSettings;
   /** 2026-12-27 Electric (op2EdgeFx.ts): electric strands and arcs round the text / watermark / symbols. Off by default. */
@@ -639,6 +644,8 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wm2AnimMs: 300,
   wmSeed: 1,
   textShadow: { ...TEXT_SHADOW_DEFAULTS },
+  metal: { ...METAL_DEFAULTS, targets: [...METAL_DEFAULTS.targets] },
+  glass: { ...GLASS_DEFAULTS, targets: [...GLASS_DEFAULTS.targets], cycle: [...GLASS_DEFAULTS.cycle] },
   starBorder: { ...STAR_BORDER_DEFAULTS, targets: [...STAR_BORDER_DEFAULTS.targets] },
   electric: { ...ELECTRIC_DEFAULTS, targets: [...ELECTRIC_DEFAULTS.targets] },
   fire: { ...FIRE_DEFAULTS, targets: [...FIRE_DEFAULTS.targets] },
@@ -1063,6 +1070,8 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     wm2AnimMs: Math.round(num(r.wm2AnimMs, 80, 1000, D.wm2AnimMs)),
     wmSeed: Math.round(num(r.wmSeed, 0, 99999, D.wmSeed)),
     textShadow: sanitizeTextShadow(r.textShadow),
+    metal: sanitizeMetal(r.metal),
+    glass: sanitizeGlass(r.glass),
     starBorder: sanitizeStarBorder(r.starBorder),
     electric: sanitizeElectric(r.electric),
     fire: sanitizeFire(r.fire),

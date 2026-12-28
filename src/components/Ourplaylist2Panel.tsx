@@ -27,6 +27,7 @@ import { thumbSize } from '../utils/effectPicker';
 import { applyTextShadowPreset } from '../utils/textShadow';
 import { EffectPicker, type PickerRow } from './EffectPicker';
 import { Op2FontPicker } from './Op2FontPicker';
+import { FluidGlassControls, MetallicPaintControls } from './Op2MetalGlassControls';
 import { ElectricControls, FireControls, StarBorderControls } from './Op2EdgeFxControls';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
@@ -44,7 +45,7 @@ const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
 ];
 
 /** The effect rows, top to bottom (the four v20 type effects first). */
-export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'deco', 'symbol'];
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'metal', 'glass', 'starBorder', 'electric', 'fire', 'deco', 'symbol'];
 
 /** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
 function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
@@ -560,6 +561,20 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       on: s.textShadow.preset !== 'none',
       toggle: () => set({ textShadow: applyTextShadowPreset(s.textShadow, s.textShadow.preset === 'none' ? 'soft' : 'none') }),
       settings: () => <TextShadowControls value={s.textShadow} onChange={(v) => set({ textShadow: v })} testId="op2-shadow" />,
+    },
+    metal: {
+      label: 'Metallic paint',
+      hint: 'Liquid chrome fills the text, the watermark, the bottom symbol and / or the corner symbols: bands of light run over each shape, bending round its edges, and pour in on each new line.',
+      on: s.metal.on,
+      toggle: () => set({ metal: { ...s.metal, on: !s.metal.on } }),
+      settings: () => <MetallicPaintControls value={s.metal} onChange={(v) => set({ metal: v })} />,
+    },
+    glass: {
+      label: 'Fluid glass',
+      hint: 'A glass torus, lens, blob, cube, pill, prism or diamond floats over the text, the watermark and / or the symbols, refracting the video with a shadow and caustics - or the element itself turns to glass.',
+      on: s.glass.on,
+      toggle: () => set({ glass: { ...s.glass, on: !s.glass.on } }),
+      settings: () => <FluidGlassControls value={s.glass} onChange={(v) => set({ glass: v })} />,
     },
     starBorder: {
       label: 'Star border',
