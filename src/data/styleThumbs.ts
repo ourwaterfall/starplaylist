@@ -12,8 +12,8 @@
  */
 import type { LyricAnimationStyle, LyricLine } from '../types/studio';
 
-/** Bump when thumbnails are regenerated or added, so phones do not keep showing cached old ones (3: the ourplaylist v2 two-colour card replaced its v1 purple / navy one; 5: typography edit v1-v5 cards added). */
-export const STYLE_THUMB_VERSION = 5;
+/** Bump when thumbnails are regenerated or added, so phones do not keep showing cached old ones (3: the ourplaylist v2 two-colour card replaced its v1 purple / navy one; 5: typography edit v1-v5 cards added; 6: sir.erok v2 re-made for the Telephone reference). */
+export const STYLE_THUMB_VERSION = 6;
 
 /** Public URL of a style's thumbnail (served as a static file, never bundled). */
 export function styleThumbUrl(id: LyricAnimationStyle | string): string {
