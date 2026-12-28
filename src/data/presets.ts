@@ -838,9 +838,9 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'sir-erok-v2',
     label: 'sir.erok v2',
-    summary: 'A red-swirl CD spinning in a clear jewel case with white rim symbols, the "@sir.erok" slab-serif handle above it and a dotted baseline whose bars pulse with the audio; Arial Narrow white text on the left builds word by word (every word re-wraps and re-fits, letters shrinking left to right, tilted rows fanning and wobbling), with a zooming, rotating, drifting camera, a ring-iris-light-line intro and outro, and optional accent words, outline words, background flips, echo line, glitch, dust, star burst and stretched syllables, 4:3',
+    summary: 'Your CD image spinning in a clear jewel case turned in 3D, the "@sir.erok" slab-serif handle above it and a dashed baseline whose bars pulse with the audio; white text on the left builds word by word and long words syllable by syllable (every reveal re-wraps and re-fits, rows left-aligned, letters shrinking left to right), every 4th line lands in red over the white one, which fades; a slow zooming, drifting camera loop, a ring-iris-light-line intro and outro, plus optional accent words, outline words, background flips, echo line, glitch, dust, star burst, stretched syllables and CD sway, 4:3',
     swatchBg: '#000000',
-    swatchFg: '#EE1B2E',
+    swatchFg: '#EE0201',
     patch: {
       animationStyle: 'sir-erok-v2',
       fontFamily: 'Arial Narrow',
@@ -867,10 +867,10 @@ export const ANIMATION_STYLES: StylePreset[] = [
       solidColor: '#000000',
       gradientFrom: '#000000',
       gradientTo: '#000000',
-      activeColor: '#EE1B2E',
-      accentColor: '#EE1B2E',
+      activeColor: '#EE0201',
+      accentColor: '#EE0201',
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
-      sirErokV2: { v: 1 },
+      sirErokV2: { v: 2 },
     },
   },
   {

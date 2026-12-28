@@ -163,7 +163,7 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'rincvzV1', ui: ['src/components/RincvzV1Panel.tsx', 'src/utils/styleFx/rincvz.ts'], internal: { v: VERSION } },
   { field: 'ezretV1', ui: ['src/components/EzretV1Panel.tsx', 'src/utils/styleFx/ezret.ts'], internal: { v: VERSION } },
   { field: 'sirErokV1', ui: ['src/components/SirErokV1Panel.tsx', 'src/utils/styleFx/sirErok.ts'], internal: { v: VERSION } },
-  { field: 'sirErokV2', ui: ['src/components/SirErokV2Panel.tsx', 'src/utils/styleFx/sirErokV2.ts'], internal: { v: VERSION } },
+  { field: 'sirErokV2', ui: ['src/components/SirErokV2Panel.tsx', 'src/utils/styleFx/sirErokV2.ts'], internal: { v: VERSION, cdImageId: CD_IMAGE } },
   { field: 'rainLyricsV1', ui: ['src/components/RainLyricsV1Panel.tsx'], internal: { v: VERSION } },
   { field: 'typographyEditV1', ui: ['src/components/TypographyEditV1Panel.tsx'], internal: { v: VERSION } },
   { field: 'typographyEditV2', ui: ['src/components/TypographyEditV2Panel.tsx'], internal: { v: VERSION } },

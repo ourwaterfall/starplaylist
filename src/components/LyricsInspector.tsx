@@ -2065,7 +2065,20 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isRincvzV1 && <RincvzV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isEzretV1 && <EzretV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isSirErokV1 && <SirErokV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
-            {isSirErokV2 && <SirErokV2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {isSirErokV2 && (
+              <SirErokV2Panel
+                style={style}
+                onUpdateStyle={onUpdateStyle}
+                userFonts={userFonts}
+                onUploadFont={onUploadFont}
+                photoId={photoIds[0]}
+                thumb={discThumb}
+                photosPreparing={photosPreparing}
+                onRemovePhoto={onRemovePhoto}
+                onSetCdImage={onSetCdImage}
+                onClearCdImage={onClearCdImage}
+              />
+            )}
             {isRainLyricsV1 && <RainLyricsV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} aspectRatio={project.aspectRatio} />}
             {isIlhamV5 && <IlhamV5Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {style.animationStyle === 'typography-edit-v1' && <TypographyEditV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}

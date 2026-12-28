@@ -812,6 +812,21 @@ const EVX: Record<string, EffectSetting[]> = {
   ],
 };
 
+const SIREROK2: Record<string, EffectSetting[]> = {
+  redLine: [sl('sirErokV2.accentEvery', 'Every Nth line', 2, 8, '', 1, 0), pct('sirErokV2.accentSize', 'Size', 50, 200)],
+  syllables: [
+    seg('sirErokV2.syllables', 'Which words', [
+      ['long', 'Words of 3+ syllables'],
+      ['all', 'Every word'],
+    ]),
+  ],
+  camera: [pct('sirErokV2.camAmount', 'Strength', 0, 250), sl('sirErokV2.camSpeed', 'Speed', 0.25, 2.5, 'x', 0.05, 2)],
+  spin: [sl('sirErokV2.spin', 'Speed', 0, 400, '°/s', 1, 0)],
+  handle: [pct('sirErokV2.handleSize', 'Size', 40, 220), tg('sirErokV2.handleHideAt', 'Without the "@"')],
+  wave: [pct('sirErokV2.waveAmp', 'Height', 0, 250)],
+  intro: [sl('sirErokV2.introSec', 'Length', 0, 2, ' s', 0.05, 2)],
+};
+
 const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSetting[]>>> = {
   'kinetic-flip': CLASSIC,
   editorial: CLASSIC,
@@ -829,6 +844,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'rincvz-v1': RINCVZ1,
   'ezret-v1': EZRET1,
   'sir-erok-v1': SIREROK1,
+  'sir-erok-v2': SIREROK2,
   'rain-lyrics-v1': RAINLYRICS1,
   'ilham-v5': ILHAM5,
   'typography-edit-v1': TYPO1,
@@ -848,6 +864,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
  * tests can tell a deliberate gap from a forgotten one).
  */
 export const NO_SETTINGS = new Set<string>([
+  'sir-erok-v2:wait',
   'typography-edit-v5:tunnel',
   'typography-edit-v5:bigStar',
   'kinetic-flip:sheen',
