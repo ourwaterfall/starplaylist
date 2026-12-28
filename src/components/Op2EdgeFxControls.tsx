@@ -32,7 +32,7 @@ import {
 
 const capCls = 'text-[11px] text-[var(--text-muted)]';
 
-function Advanced(p: { children: React.ReactNode; testId: string }) {
+export function Advanced(p: { children: React.ReactNode; testId: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div data-testid={p.testId} className="rounded-md border border-[var(--border-subtle)]/70">
@@ -78,7 +78,7 @@ export function EdgeTargetPicker(p: { label: string; value: EdgeFxTarget[]; onCh
   );
 }
 
-const TRIGGERS: Array<[EdgeFxTrigger, string]> = [
+export const TRIGGERS: Array<[EdgeFxTrigger, string]> = [
   ['line', 'New line'],
   ['step', 'Every word'],
   ['interval', 'Timer'],
@@ -91,7 +91,7 @@ const COLOR_HINT: Record<EdgeFxColors, string> = {
 };
 
 /** Colour: Match invert colours (default) / Custom colours / Custom, inverted with screen. */
-function ColorModePick(p: { label: string; value: EdgeFxColors; onChange: (v: EdgeFxColors) => void }) {
+export function ColorModePick(p: { label: string; value: EdgeFxColors; onChange: (v: EdgeFxColors) => void }) {
   return (
     <>
       <span className={capCls}>Colour</span>
@@ -137,6 +137,18 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
       <ColorModePick label="Star colour" value={v.colors} onChange={(colors) => set({ colors })} />
       {v.colors !== 'match' && <PColor label="Own star colour" value={v.color} onChange={(color) => set({ color })} />}
       <PToggle label="Sparkle (star point + dust)" checked={v.sparkle} onChange={(sparkle) => set({ sparkle })} />
+      <PToggle label="Speed bursts" checked={v.bursts} onChange={(bursts) => set({ bursts })} />
+      <PToggle label="Pulse sparks" checked={v.pulse} onChange={(pulse) => set({ pulse })} />
+      <p className={panelHint}>
+        {v.bursts ? 'Speed bursts: the star races one extra lap on each trigger, easing up and back down.' : 'Speed bursts off: the star runs round at one steady speed.'} Pulse sparks: two sparks shoot both ways round the border with a ring flash on each trigger.
+      </p>
+      {(v.bursts || v.pulse || v.anim !== 'none') && (
+        <>
+          <span className={capCls}>Trigger</span>
+          <PSeg<EdgeFxTrigger> label="Star border trigger" value={v.trigger} options={TRIGGERS} onChange={(trigger) => set({ trigger })} />
+          {v.trigger === 'interval' && <PSlider label="Timer every" value={v.every} min={SR.every[0]} max={SR.every[1]} step={0.5} digits={1} unit=" s" onChange={(every) => set({ every })} />}
+        </>
+      )}
       <Advanced testId="op2-sb-advanced">
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Star line width" value={v.thickness} min={SR.thickness[0]} max={SR.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
@@ -153,25 +165,18 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
         />
         {v.colors !== 'match' && <PToggle label="Own trail colour" checked={v.trailOwn} onChange={(trailOwn) => set({ trailOwn })} />}
         {v.colors !== 'match' && v.trailOwn && <PColor label="Trail colour" value={v.trailColor} onChange={(trailColor) => set({ trailColor })} />}
-        <span className={capCls}>On each trigger</span>
+        <span className={capCls}>Glow on each trigger</span>
         <PSeg<StarBorderAnim>
-          label="Star border animation"
-          value={v.anim}
+          label="Star border glow on trigger"
+          value={v.anim === 'lap' ? 'none' : v.anim}
           options={[
-            ['lap', 'Fast lap'],
+            ['none', 'Nothing'],
             ['brighten', 'Brighten'],
             ['reveal', 'Reveal'],
-            ['none', 'Nothing'],
           ]}
           onChange={(anim) => set({ anim })}
         />
-        <span className={capCls}>Trigger</span>
-        <PSeg<EdgeFxTrigger> label="Star border trigger" value={v.trigger} options={TRIGGERS} onChange={(trigger) => set({ trigger })} />
-        <div className="grid grid-cols-2 gap-3">
-          {v.trigger === 'interval' && <PSlider label="Timer every" value={v.every} min={SR.every[0]} max={SR.every[1]} step={0.5} digits={1} unit=" s" onChange={(every) => set({ every })} />}
-          {(v.anim === 'brighten' || v.anim === 'reveal') && <PSlider label="Trigger lasts" value={v.engageSec} min={SR.engageSec[0]} max={SR.engageSec[1]} step={0.1} digits={1} unit=" s" onChange={(engageSec) => set({ engageSec })} />}
-        </div>
-        <PToggle label="Pulse on each trigger (sparks both ways + ring flash)" checked={v.pulse} onChange={(pulse) => set({ pulse })} />
+        {(v.anim === 'brighten' || v.anim === 'reveal') && <PSlider label="Trigger lasts" value={v.engageSec} min={SR.engageSec[0]} max={SR.engageSec[1]} step={0.1} digits={1} unit=" s" onChange={(engageSec) => set({ engageSec })} />}
         <PToggle label="Faint border track" checked={v.track} onChange={(track) => set({ track })} />
         {v.track && <PSlider label="Track opacity" value={v.trackOpacity} min={SR.trackOpacity[0]} max={SR.trackOpacity[1]} unit="%" onChange={(trackOpacity) => set({ trackOpacity })} />}
         <PToggle label="Still star (no lap, glows both ways)" checked={v.still} onChange={(still) => set({ still })} />
@@ -179,7 +184,7 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
           Reset Star border settings
         </button>
         <p className={panelHint}>
-          Fast lap = the star races once round when it triggers; Brighten = the glow swells; Reveal = the light only shows after a trigger. Triggers: each new line (or big screen), every word step, or a timer. A colour lighter than the screen adds light; a darker one paints over it as ink. Sizes are px at 360 px frame width.
+          Speed bursts = the star races once round when it triggers; Brighten = the glow swells; Reveal = the light only shows after a trigger. With all of them off the star never changes speed. Triggers: each new line (or big screen), every word step, or a timer. A colour lighter than the screen adds light; a darker one paints over it as ink. Sizes are px at 360 px frame width.
         </p>
       </Advanced>
     </>
@@ -206,6 +211,9 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
           <PColor label="Glow colour" value={v.glowColor} onChange={(glowColor) => set({ glowColor })} />
         </div>
       )}
+      <PToggle label="Hot spot surges" checked={v.react !== 'off'} onChange={(on) => set({ react: on ? 'change' : 'off' })} />
+      {v.react !== 'off' && <PToggle label="Ripple ring with it" checked={v.pulses} onChange={(pulses) => set({ pulses })} />}
+      <p className={panelHint}>{v.react !== 'off' ? 'A spot of the outline heats up with a burst of arcs on each trigger (Advanced: new line, word or timer).' : 'Surges off: the strands keep one steady look.'}</p>
       <Advanced testId="op2-el-advanced">
         <div className="grid grid-cols-2 gap-3">
           <PSlider label="Strand width" value={v.thickness} min={ER.thickness[0]} max={ER.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
@@ -218,7 +226,7 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
           <PSlider label="Grow in" value={v.growSec} min={ER.growSec[0]} max={ER.growSec[1]} step={0.1} digits={1} unit=" s" onChange={(growSec) => set({ growSec })} />
           <PSlider label="Morph" value={v.morphSec} min={ER.morphSec[0]} max={ER.morphSec[1]} step={0.05} digits={2} unit=" s" onChange={(morphSec) => set({ morphSec })} />
         </div>
-        <span className={capCls}>Reacts (hot spot + burst of arcs)</span>
+        <span className={capCls}>Hot spot</span>
         <PSeg<ElectricReact>
           label="Electric reacts"
           value={v.react}

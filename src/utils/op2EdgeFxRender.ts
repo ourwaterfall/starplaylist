@@ -22,6 +22,11 @@ import { drawStarBorder, starColors, starState } from './starBorderFx';
 import { drawElectric2d, electricPieceState } from './electricFx';
 import { renderElectricGl, type ElectricPass } from './electricGl';
 import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { electricBorderHug, lightningGeom, type ElectricBorderSettings, type LightningSettings } from './op2BoltFx';
+import { arcMapOf } from './edgeArcMap';
+import { renderElectricBorderGl, renderLightningGl, type EbPass, type LtPass, type Region } from './boltGl';
+import { boxPath, drawElectricBorder2d, ebArcStrength, ebBox, ebColors, electricBorderState, shapePath, type EbPath } from './electricBorderFx';
+import { drawLightning2d, lightningPhase as lightningStatePhase, lightningState } from './lightningFx';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -53,6 +58,10 @@ export interface EdgeFxInput {
   el: ElectricSettings;
   /** Fire (Wensity SVG Fire, rebuilt): off when missing. */
   fire?: FireSettings;
+  /** Electric border (ElectricBorder port, op2BoltFx.ts): off when missing. */
+  eb?: ElectricBorderSettings;
+  /** Lightning (Lightning port, op2BoltFx.ts): off when missing. */
+  lt?: LightningSettings;
   /** The screen's text and background colours now. */
   ink: string;
   bg: string;
@@ -285,7 +294,9 @@ const TARGET_SALT: Record<EdgeFxTarget, number> = { text: 1, watermark: 2, symbo
 export function drawOp2EdgeFx(o: EdgeFxInput): void {
   const { ctx, W, H, t, sb, el } = o;
   const fire = o.fire ?? FIRE_DEFAULTS;
-  const wanted = new Set<EdgeFxTarget>([...(sb.on ? sb.targets : []), ...(el.on ? el.targets : []), ...(fire.on ? fire.targets : [])]);
+  const eb = o.eb?.on ? o.eb : null;
+  const lt = o.lt?.on ? o.lt : null;
+  const wanted = new Set<EdgeFxTarget>([...(sb.on ? sb.targets : []), ...(el.on ? el.targets : []), ...(fire.on ? fire.targets : []), ...(eb ? eb.targets : []), ...(lt ? lt.targets : [])]);
   if (!wanted.size || W < 4 || H < 4) return;
   const px = edgeFxPx(W, H);
   const mem = memoryFor(`${W}x${H}${o.exporting ? 'e' : ''}`, t, o.stateless === true);
@@ -296,7 +307,10 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
     if (!paint) continue;
     const list: Traced[] = [];
     for (const mask of readMasks(W, H, paint, FINE_BUDGET)) {
-      const gapMask = sb.on && sb.targets.includes(target) && sb.outline === 'shape' ? sb.distance * px * mask.ms : 0;
+      let gapMask = sb.on && sb.targets.includes(target) && sb.outline === 'shape' ? sb.distance * px * mask.ms : 0;
+      // Electric border / Lightning: room round the shape for their arc-length map (close to the outline)
+      if (eb && eb.targets.includes(target)) gapMask = Math.max(gapMask, (eb.distance + 10) * px * mask.ms);
+      if (lt && lt.targets.includes(target)) gapMask = Math.max(gapMask, (lt.distance + 10) * px * mask.ms);
       const detail = (el.on && el.targets.includes(target)) || (fire.on && fire.targets.includes(target));
       list.push(...traceAll(mask, gapMask + 1, detail, msRef));
     }
@@ -304,6 +318,8 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
   }
   // memory: appearance (grow-in) and morph sources
   const presence = new Map<EdgeFxTarget, number>();
+  /** When each target last appeared (the intros); -Infinity = from the first frame / a seek on. */
+  const appear = new Map<EdgeFxTarget, number>();
   const morphs = new Map<EdgeFxTarget, TargetMemory['morph']>();
   for (const target of wanted) {
     const list = traced.get(target) ?? [];
@@ -318,6 +334,7 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
       mem.targets[target] = tm;
     } else if (present && !tm.present) tm.appearT = t;
     tm.present = present;
+    appear.set(target, tm.appearT);
     const now = list.map((x) => ({ shape: x.shape, box: boxOf(x), inv: x.inv }));
     // text / watermark: a new shape melts from the old one (symbols turn every frame: never)
     if ((target === 'text' || target === 'watermark') && el.on && el.morphSec > 0 && tm.shapes.length && now.length) {
@@ -334,6 +351,8 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
 
   if (fire.on) drawFire(o, fire, traced, px);
   if (el.on) drawElectric(o, traced, presence, morphs, px);
+  if (lt) drawLightning(o, lt, traced, appear, px);
+  if (eb) drawElectricBorder(o, eb, traced, appear, px);
   if (sb.on) drawStar(o, traced, px);
 }
 
@@ -579,4 +598,175 @@ function drawFire(o: EdgeFxInput, fire: FireSettings, traced: Map<EdgeFxTarget, 
   }
   drawEmbers(ctx, embers, cols, fire.glow);
   ctx.restore();
+}
+
+// ---- Electric border + Lightning (2026-12-27) -------------------------------------------------------------
+
+/** Render budgets (canvas px) in the editor preview per quality; the export uses EXPORT_BUDGET. */
+const BOLT_PREVIEW_BUDGET = { low: 0.35e6, medium: 0.9e6, high: 2.2e6 } as const;
+const LT_OCTAVES = { low: 5, medium: 6, high: 7 } as const;
+
+const grow = (r: Region, m: number): Region => ({ x0: r.x0 - m, y0: r.y0 - m, x1: r.x1 + m, y1: r.y1 + m });
+const logoBox = (tr: Traced, px: number): Region => {
+  const b = boxOf(tr);
+  return { x0: b[0] / px, y0: b[1] / px, x1: b[2] / px, y1: b[3] / px };
+};
+const introOf = (on: boolean, appearT: number | undefined, t: number, sec: number) => (on && appearT !== undefined && Number.isFinite(appearT) ? Math.min(1, Math.max(0, (t - appearT) / sec)) : 1);
+
+function drawElectricBorder(o: EdgeFxInput, eb: ElectricBorderSettings, traced: Map<EdgeFxTarget, Traced[]>, appear: Map<EdgeFxTarget, number>, px: number): void {
+  const { ctx, t, W, H } = o;
+  const scr = { ink: o.ink, bg: o.bg, inverted: o.inverted === true };
+  const baseHex = edgeFxColor(eb.colors, eb.color, scr);
+  const glowHex = eb.glowOwn && eb.colors !== 'match' ? edgeFxColor(eb.colors, eb.glowColor, scr) : baseHex;
+  const light = edgeFxIsLight(baseHex, scr.bg);
+  const cols = ebColors(unitRgb(baseHex, [0.49, 0.98, 1]), unitRgb(glowHex, [0.49, 0.98, 1]));
+  const hex = (c: [number, number, number]) => '#' + c.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('');
+  const triggers = eb.hotSpot || eb.surges ? edgeFxTriggers(o.plan, eb.trigger, eb.every, t, 2.5, 6) : [];
+  const { hug, level } = electricBorderHug(eb.distance, eb.spread, eb.chaos);
+  const wander = (eb.spread * 22 + eb.chaos * 4.5) * 1.35 * hug;
+  const passes: EbPass[] = [];
+  const fallback: Array<() => void> = [];
+  for (const target of eb.targets) {
+    const list = traced.get(target);
+    if (!list || !list.length) continue;
+    const reveal = introOf(eb.intro, appear.get(target), t, 0.9);
+    const add = (path: EbPath, pass: Omit<EbPass, 'time' | 'arcs' | 'arcEnds' | 'arcShape' | 'hover' | 'pulses' | 'region' | 'power' | 'reveal' | 'hug' | 'hoverRadius'>, area: Region, salt: number, lvl: number) => {
+      const st = electricBorderState(eb, path, t, triggers, salt, hug, reveal);
+      const arcEnds: number[] = [];
+      const arcShape: number[] = [];
+      let region = grow(area, wander * 1.3 + eb.thickness * 14 + 8 + lvl + 24);
+      for (const a of st.arcs) {
+        arcEnds.push(a.ax, a.ay, a.bx, a.by);
+        arcShape.push(a.bow, ebArcStrength(a, st.time, 1), a.seed, 0);
+        const m = Math.abs(a.bow) + (0.6 + eb.chaos) * 8 * Math.max(0.3, hug) + eb.thickness * 12 + 10;
+        region = { x0: Math.min(region.x0, Math.min(a.ax, a.bx) - m), y0: Math.min(region.y0, Math.min(a.ay, a.by) - m), x1: Math.max(region.x1, Math.max(a.ax, a.bx) + m), y1: Math.max(region.y1, Math.max(a.ay, a.by) + m) };
+      }
+      passes.push({ ...pass, hug, time: st.time, power: 1, reveal, hover: [st.hover.x, st.hover.y, st.hover.power], hoverRadius: eb.cursorRadius, pulses: st.pulses, arcEnds, arcShape, region });
+      fallback.push(() => drawElectricBorder2d({ ctx, outlines: path.outlines, s: eb, st, hug, reveal, light, core: hex(cols.core), glow: hex(cols.glow) }));
+    };
+    if (eb.outline === 'box') {
+      const tb = target === 'text' ? o.painters.textBox?.() : null;
+      const boxes: Region[] = tb ? [{ x0: tb.x0 / px, y0: tb.y0 / px, x1: tb.x1 / px, y1: tb.y1 / px }] : list.map((tr) => logoBox(tr, px));
+      boxes.forEach((r, i) => {
+        const b = ebBox((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, r.x1 - r.x0, r.y1 - r.y0, eb.radius, eb.distance);
+        add(boxPath(b), { shape: null, box: b, map: [0, 0, 1], level: 0 }, { x0: b.cx - b.hx, y0: b.cy - b.hy, x1: b.cx + b.hx, y1: b.cy + b.hy }, TARGET_SALT[target] * 97 + i, 0);
+      });
+    } else {
+      list.forEach((tr, i) => {
+        const k = tr.inv / px;
+        const shape = tr.shape;
+        const ox = shape.ox * k;
+        const oy = shape.oy * k;
+        const outlines = shapeOutlines(shape, level / k, k, ox, oy);
+        if (!outlines.length) return;
+        const path = shapePath(outlines, arcMapOf(shape), k, ox, oy);
+        add(path, { shape, map: [ox, oy, k], level }, logoBox(tr, px), TARGET_SALT[target] * 97 + i, level);
+      });
+    }
+  }
+  if (!passes.length) return;
+  const budget = o.exporting ? EXPORT_BUDGET : BOLT_PREVIEW_BUDGET[eb.quality];
+  const ok = renderElectricBorderGl(ctx, {
+    W,
+    H,
+    px,
+    q: Math.min(1, Math.sqrt(budget / (W * H))),
+    core: cols.core,
+    glowColor: cols.glow,
+    intensity: eb.intensity,
+    glow: eb.glow,
+    thickness: eb.thickness,
+    strands: eb.strands,
+    chaos: eb.chaos,
+    spread: eb.spread,
+    flicker: eb.flicker,
+    ink: light ? 1 : 0,
+    passes,
+  });
+  if (!ok) {
+    ctx.save();
+    ctx.setTransform(px, 0, 0, px, 0, 0);
+    for (const f of fallback) f();
+    ctx.restore();
+  }
+}
+
+function drawLightning(o: EdgeFxInput, lt: LightningSettings, traced: Map<EdgeFxTarget, Traced[]>, appear: Map<EdgeFxTarget, number>, px: number): void {
+  const { ctx, t, W, H } = o;
+  if (lt.opacity <= 0) return;
+  const scr = { ink: o.ink, bg: o.bg, inverted: o.inverted === true };
+  const colorHex = edgeFxColor(lt.colors, lt.color, scr);
+  const light = edgeFxIsLight(colorHex, scr.bg);
+  const triggers = lt.hotSpot || lt.strikes ? edgeFxTriggers(o.plan, lt.trigger, lt.every, t, 2, 6) : [];
+  const passes: LtPass[] = [];
+  const fallback: Array<() => void> = [];
+  for (const target of lt.targets) {
+    const list = traced.get(target);
+    if (!list || !list.length) continue;
+    const intro = introOf(lt.intro, appear.get(target), t, 0.42);
+    list.forEach((tr, i) => {
+      const k = tr.inv / px;
+      const shape = tr.shape;
+      const ox = shape.ox * k;
+      const oy = shape.oy * k;
+      const { unit, hug, level } = lightningGeom(lt.distance, shape.size * k, lt.scale);
+      const widthUnit = Math.min(320, Math.max(90, shape.size * k * 1.5));
+      const outlines = shapeOutlines(shape, level / k, k, ox, oy);
+      if (!outlines.length) return;
+      const map = arcMapOf(shape);
+      const salt = TARGET_SALT[target] * 97 + i;
+      const st = lightningState(lt, outlines, map, k, ox, oy, t, triggers, salt);
+      const laneK = (lt.distance + 2) / unit;
+      const bolts = Math.max(1, Math.min(4, Math.round(lt.bolts)));
+      const across = (Math.abs(lt.xOffset) + lt.spread * laneK * (bolts - 1) * 0.5 + hug * 1.3 + 0.35 + (lt.branches > 0 ? 0.95 : 0)) * unit;
+      const glowPx = 0.07 * lt.glow * widthUnit * 6 * (lt.hotSpot ? 1.6 : 1);
+      let region = grow(logoBox(tr, px), across + glowPx + level + 4);
+      const strikes: number[] = [];
+      const info: number[] = [];
+      const dir: number[] = [];
+      for (const s of st.strikes) {
+        strikes.push(s.x, s.y, s.front, s.env);
+        info.push(s.seed, s.reach, s.hit ? 1 : 0, 0);
+        dir.push(s.nx, s.ny, 0, 0);
+        const m = unit * 0.9 + glowPx;
+        const ex = s.x + s.nx * s.reach * unit;
+        const ey = s.y + s.ny * s.reach * unit;
+        region = { x0: Math.min(region.x0, Math.min(s.x, ex) - m), y0: Math.min(region.y0, Math.min(s.y, ey) - m), x1: Math.max(region.x1, Math.max(s.x, ex) + m), y1: Math.max(region.y1, Math.max(s.y, ey) + m) };
+      }
+      passes.push({ shape, map: [ox, oy, k], unit, widthUnit, hug, level, laneK, pointer: st.pointer, pointerLoop: st.pointerLoop, strikes, strikeInfo: info, strikeDir: dir, flash: st.flash, intro, region });
+      fallback.push(() => drawLightning2d({ ctx, outlines, s: lt, st, unit, hug, intro, light, color: colorHex, salt }));
+    });
+  }
+  if (!passes.length) return;
+  const budget = o.exporting ? EXPORT_BUDGET : BOLT_PREVIEW_BUDGET[lt.quality];
+  const phase = passes.length ? lightningStatePhase(lt, t) : 0;
+  const ok = renderLightningGl(ctx, {
+    W,
+    H,
+    px,
+    q: Math.min(1, Math.sqrt(budget / (W * H))),
+    phase,
+    color: unitRgb(colorHex, [0.3, 0.42, 1]),
+    intensity: lt.intensity,
+    size: lt.size,
+    thickness: lt.thickness,
+    glow: lt.glow,
+    flicker: lt.flicker,
+    branches: lt.branches,
+    xOffset: lt.xOffset,
+    turn: lt.angle / 360,
+    spread: lt.spread,
+    bolts: lt.bolts,
+    light: light ? 1 : 0,
+    fade: lt.fade,
+    opacity: lt.opacity,
+    octaves: o.exporting ? 7 : LT_OCTAVES[lt.quality],
+    passes,
+  });
+  if (!ok) {
+    ctx.save();
+    ctx.setTransform(px, 0, 0, px, 0, 0);
+    for (const f of fallback) f();
+    ctx.restore();
+  }
 }

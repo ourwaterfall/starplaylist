@@ -46,7 +46,16 @@ export const EDGE_FX_COLOR_LABELS: Record<EdgeFxColors, string> = {
 // ---- Star border ---------------------------------------------------------------------------------
 
 export type StarBorderOutline = 'shape' | 'box';
+/** What a trigger does to the glow ('lap' is kept only for settings saved before the Speed bursts toggle; it now means none). */
 export type StarBorderAnim = 'lap' | 'brighten' | 'reveal' | 'none';
+
+/**
+ * Settings revision of the trigger switches (2026-12-27, the user: "make sure I can turn off the random
+ * speed up things"). Settings saved before it (no `rev`) had the bursts on by default (Fast lap on every
+ * new line, pulse sparks, Electric's hot spot + ripple): they load with every burst OFF, so the star
+ * travels at one steady speed until the user turns a burst back on.
+ */
+export const EDGE_FX_REV = 2;
 
 export interface StarBorderSettings {
   on: boolean;
@@ -81,7 +90,12 @@ export interface StarBorderSettings {
   /** Sparkle head (cross + core) and dust (source false). */
   sparkle: boolean;
   direction: 'clockwise' | 'counterclockwise';
-  /** Source `hover`: what happens on each trigger (lap = an extra fast lap). */
+  /**
+   * Speed bursts (the source's hover lap): on each trigger the star races one extra lap, its speed
+   * easing up and back down smoothly. Off by default: the star runs round at one steady speed.
+   */
+  bursts: boolean;
+  /** Glow on each trigger (source `hover` brighten / reveal); 'none' by default. */
   anim: StarBorderAnim;
   /** When it triggers (source: pointer enter / focus). */
   trigger: EdgeFxTrigger;
@@ -89,7 +103,7 @@ export interface StarBorderSettings {
   every: number;
   /** How long a trigger counts as "hovered" (brighten / reveal), seconds. */
   engageSec: number;
-  /** Source `clickPulse`: two sparks shoot both ways round the border, with a ring flash. */
+  /** Pulse sparks (source `clickPulse`): two sparks shoot both ways round the border, with a ring flash. Off by default. */
   pulse: boolean;
   /** The faint static border under the light (the button's border, source track colour). */
   track: boolean;
@@ -97,6 +111,8 @@ export interface StarBorderSettings {
   trackOpacity: number;
   /** Source reduced motion: the star stays still and glows both ways. */
   still: boolean;
+  /** Settings revision (EDGE_FX_REV). */
+  rev: number;
 }
 
 export const STAR_BORDER_DEFAULTS: StarBorderSettings = {
@@ -116,14 +132,16 @@ export const STAR_BORDER_DEFAULTS: StarBorderSettings = {
   glow: 0.6,
   sparkle: false,
   direction: 'clockwise',
-  anim: 'lap',
+  bursts: false,
+  anim: 'none',
   trigger: 'line',
   every: 4,
   engageSec: 1,
-  pulse: true,
+  pulse: false,
   track: true,
   trackOpacity: 10,
   still: false,
+  rev: EDGE_FX_REV,
 };
 
 export const STAR_BORDER_RANGES = {
@@ -166,7 +184,10 @@ export interface ElectricSettings {
   speed: number;
   /** Size of the wander / bend (the source's unit is 1 % of the logo; here 1 % of the element), %. */
   arcScale: number;
-  /** Source `interactive`: hot spot + ripple on each trigger, a hot spot roaming round the outline, or nothing. */
+  /**
+   * Source `interactive`: hot spot + burst of arcs on each trigger, a hot spot roaming round the
+   * outline, or nothing ('off', the default since 2026-12-27: the surges are switched on by the user).
+   */
   react: ElectricReact;
   reactOn: EdgeFxTrigger;
   every: number;
@@ -193,6 +214,8 @@ export interface ElectricSettings {
    * `electricHug`). Default 0.5.
    */
   distance: number;
+  /** Settings revision (EDGE_FX_REV). */
+  rev: number;
 }
 
 export const ELECTRIC_DEFAULTS: ElectricSettings = {
@@ -212,10 +235,10 @@ export const ELECTRIC_DEFAULTS: ElectricSettings = {
   fill: 0,
   speed: 2.5,
   arcScale: 100,
-  react: 'change',
+  react: 'off',
   reactOn: 'line',
   every: 4,
-  pulses: true,
+  pulses: false,
   cursorIntensity: 0.75,
   cursorRadius: 100,
   morphSec: 0,
@@ -223,6 +246,7 @@ export const ELECTRIC_DEFAULTS: ElectricSettings = {
   quality: 'medium',
   fitSmall: true,
   distance: 0.5,
+  rev: EDGE_FX_REV,
 };
 
 export const ELECTRIC_RANGES = {
@@ -341,6 +365,9 @@ export function sanitizeStarBorder(raw: unknown): StarBorderSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const D = STAR_BORDER_DEFAULTS;
   const R = STAR_BORDER_RANGES;
+  // saved before the burst switches: every burst off (the old default Fast lap + pulse raced the star)
+  const old = r.rev !== EDGE_FX_REV;
+  const anim = pick(r.anim, ['lap', 'brighten', 'reveal', 'none'] as const, D.anim);
   return {
     on: bool(r.on, D.on),
     targets: targets(r.targets, D.targets),
@@ -359,14 +386,16 @@ export function sanitizeStarBorder(raw: unknown): StarBorderSettings {
     glow: num(r.glow, R.glow, D.glow),
     sparkle: bool(r.sparkle, D.sparkle),
     direction: pick(r.direction, ['clockwise', 'counterclockwise'] as const, D.direction),
-    anim: pick(r.anim, ['lap', 'brighten', 'reveal', 'none'] as const, D.anim),
+    bursts: old ? false : bool(r.bursts, D.bursts),
+    anim: anim === 'lap' ? 'none' : anim,
     trigger: pick(r.trigger, TRIGGERS, D.trigger),
     every: num(r.every, R.every, D.every),
     engageSec: num(r.engageSec, R.engageSec, D.engageSec),
-    pulse: bool(r.pulse, D.pulse),
+    pulse: old ? false : bool(r.pulse, D.pulse),
     track: bool(r.track, D.track),
     trackOpacity: num(r.trackOpacity, R.trackOpacity, D.trackOpacity),
     still: bool(r.still, D.still),
+    rev: EDGE_FX_REV,
   };
 }
 
@@ -374,6 +403,8 @@ export function sanitizeElectric(raw: unknown): ElectricSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const D = ELECTRIC_DEFAULTS;
   const R = ELECTRIC_RANGES;
+  // saved before the surge switch: the hot spot / ripple surges off
+  const old = r.rev !== EDGE_FX_REV;
   return {
     on: bool(r.on, D.on),
     targets: targets(r.targets, D.targets),
@@ -391,10 +422,10 @@ export function sanitizeElectric(raw: unknown): ElectricSettings {
     fill: num(r.fill, R.fill, D.fill),
     speed: num(r.speed, R.speed, D.speed),
     arcScale: num(r.arcScale, R.arcScale, D.arcScale),
-    react: pick(r.react, ['change', 'roam', 'off'] as const, D.react),
+    react: old ? 'off' : pick(r.react, ['change', 'roam', 'off'] as const, D.react),
     reactOn: pick(r.reactOn, TRIGGERS, D.reactOn),
     every: num(r.every, R.every, D.every),
-    pulses: bool(r.pulses, D.pulses),
+    pulses: old ? false : bool(r.pulses, D.pulses),
     cursorIntensity: num(r.cursorIntensity, R.cursorIntensity, D.cursorIntensity),
     cursorRadius: num(r.cursorRadius, R.cursorRadius, D.cursorRadius),
     morphSec: num(r.morphSec, R.morphSec, D.morphSec),
@@ -402,6 +433,7 @@ export function sanitizeElectric(raw: unknown): ElectricSettings {
     quality: pick(r.quality, ['low', 'medium', 'high'] as const, D.quality),
     fitSmall: bool(r.fitSmall, D.fitSmall),
     distance: num(r.distance, R.distance, D.distance),
+    rev: EDGE_FX_REV,
   };
 }
 

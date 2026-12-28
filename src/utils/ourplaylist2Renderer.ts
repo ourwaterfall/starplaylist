@@ -485,7 +485,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid, flipTimes);
   // 2026-12-27 Star border / Electric / Fire round the picked elements (op2EdgeFxRender.ts): each element is
   // painted again, white, into a mask by the same code as above (no shadow / sweep / liquid / grunge)
-  if (s.starBorder.on || s.electric.on || s.fire.on) {
+  if (s.starBorder.on || s.electric.on || s.fire.on || s.electricBorder.on || s.lightning.on) {
     const m: Ourplaylist2Settings = { ...s, textShadow: { ...s.textShadow, lyrics: false, watermark: false }, sweepOn: false, liq2On: false, grunge: 0, symbolOpacity: 100, symbolGlow: 0, decoOpacity: 100, decoGlow: 0 };
     const shows = line !== null && op2Visible(line, t).text;
     drawOp2EdgeFx({
@@ -497,6 +497,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
       sb: s.starBorder,
       el: s.electric,
       fire: s.fire,
+      eb: s.electricBorder,
+      lt: s.lightning,
       ink,
       bg,
       inverted,

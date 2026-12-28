@@ -67,17 +67,28 @@ function approach(triggers: readonly number[], t: number, len: number, up: numbe
   return v;
 }
 
+/**
+ * Speed bursts (2026-12-27 rework; off by default). Each trigger in the last LAP seconds adds one
+ * extra lap on top of the steady cruise, its speed easing up from 0 and back to 0 (`easeD` is 0 at
+ * both ends), so the position is the integral of a continuous speed: no jump when a burst starts,
+ * ends or overlaps another. Every burst adds a whole lap, so a finished one can be dropped (and the
+ * trigger window can slide) without moving the star. The old rule ("a trigger starts a lap only when
+ * none is running") depended on which earlier triggers were still in the look-back window, so the star
+ * could jump when one fell out of it.
+ */
 function lapState(s: StarBorderSettings, triggers: readonly number[], t: number): { extra: number; speed: number } {
-  if (s.anim !== 'lap' || s.still) return { extra: 0, speed: 0 };
-  let last = -Infinity;
+  if (!s.bursts || s.still) return { extra: 0, speed: 0 };
+  const dir = s.direction === 'counterclockwise' ? -1 : 1;
+  let extra = 0;
+  let speed = 0;
   for (const tr of triggers) {
     if (tr > t) break;
-    if (tr >= last + LAP) last = tr;
+    const x = (t - tr) / LAP;
+    if (!(x >= 0 && x < 1)) continue;
+    extra += ease(x);
+    speed += easeD(x) / LAP;
   }
-  const dir = s.direction === 'counterclockwise' ? -1 : 1;
-  const x = (t - last) / LAP;
-  if (!(x >= 0 && x < 1)) return { extra: 0, speed: 0 };
-  return { extra: dir * ease(x), speed: (dir * easeD(x)) / LAP };
+  return { extra: dir * extra, speed: dir * speed };
 }
 
 export function starState(s: StarBorderSettings, triggers: readonly number[], t: number): StarState {

@@ -28,6 +28,7 @@ import { applyTextShadowPreset } from '../utils/textShadow';
 import { EffectPicker, type PickerRow } from './EffectPicker';
 import { Op2FontPicker } from './Op2FontPicker';
 import { ElectricControls, FireControls, StarBorderControls } from './Op2EdgeFxControls';
+import { ElectricBorderControls, LightningControls } from './Op2BoltFxControls';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -44,7 +45,7 @@ const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
 ];
 
 /** The effect rows, top to bottom (the four v20 type effects first). */
-export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'deco', 'symbol'];
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'lightning', 'deco', 'symbol'];
 
 /** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
 function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
@@ -581,6 +582,20 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       on: s.fire.on,
       toggle: () => set({ fire: { ...s.fire, on: !s.fire.on } }),
       settings: () => <FireControls value={s.fire} onChange={(v) => set({ fire: v })} />,
+    },
+    electricBorder: {
+      label: 'Electric border',
+      hint: 'Electric strands run along the outline of the text, the watermark, the bottom symbol and / or the corner symbols (or a rounded box), with arcs jumping off it.',
+      on: s.electricBorder.on,
+      toggle: () => set({ electricBorder: { ...s.electricBorder, on: !s.electricBorder.on } }),
+      settings: () => <ElectricBorderControls value={s.electricBorder} onChange={(v) => set({ electricBorder: v })} />,
+    },
+    lightning: {
+      label: 'Lightning',
+      hint: 'Flickering lightning bolts with branches crawl along the outline of the text, the watermark, the bottom symbol and / or the corner symbols.',
+      on: s.lightning.on,
+      toggle: () => set({ lightning: { ...s.lightning, on: !s.lightning.on } }),
+      settings: () => <LightningControls value={s.lightning} onChange={(v) => set({ lightning: v })} />,
     },
     deco: {
       label: 'Side & corner symbols',

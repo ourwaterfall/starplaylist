@@ -553,9 +553,10 @@ export function boxOutline(x: number, y: number, width: number, height: number, 
  * Closed outlines of a field at `level` (field px; 0 = the shape's edge, > 0 = that far outside it),
  * by marching squares on the cell centres. Outer outlines only (no holes, e.g. the inside of an O),
  * clockwise on screen, starting at the top (so the star's start point stays put as a symbol turns),
- * at least `minLen` long. Points are in field px.
+ * at least `minLen` long. Points are in field px. `holes` keeps the inner loops too (the Electric border's
+ * arc-length map: the strands round the inside of an O need their own loop).
  */
-export function fieldContours(shape: Pick<EdgeShape, 'field' | 'width' | 'height'>, level: number, minLen = 6): number[][] {
+export function fieldContours(shape: Pick<EdgeShape, 'field' | 'width' | 'height'>, level: number, minLen = 6, holes = false): number[][] {
   const { field, width: W, height: H } = shape;
   // vertex (x, y) = cell centre (x + 0.5, y + 0.5); inside = field < level
   const ex = (x: number, y: number) => 2 * (y * W + x); // edge (x, y)-(x + 1, y)
@@ -670,9 +671,11 @@ export function fieldContours(shape: Pick<EdgeShape, 'field' | 'width' | 'height
   const out: number[][] = [];
   for (const l of loops) {
     if (len(l) < minLen) continue;
-    let depth = 0;
-    for (const o of loops) if (o !== l && inside(o, l[0], l[1])) depth++;
-    if (depth % 2 === 1) continue;
+    if (!holes) {
+      let depth = 0;
+      for (const o of loops) if (o !== l && inside(o, l[0], l[1])) depth++;
+      if (depth % 2 === 1) continue;
+    }
     let pts = l;
     if (area(pts) < 0) {
       const r: number[] = [];
@@ -703,13 +706,28 @@ export function fieldContours(shape: Pick<EdgeShape, 'field' | 'width' | 'height
   return out;
 }
 
+/** At most this many outlines per traced piece. */
+const MAX_LOOPS = 32;
+
 /** Outlines of a traced piece at `level` field px from it, mapped by (x, y) -> (x * k + dx, y * k + dy), cached per level. */
 export function shapeOutlines(shape: EdgeShape, level: number, k: number, dx: number, dy: number): Outline[] {
   const key = Math.round(level * 4) / 4;
   let list = shape.outlines.get(key);
   if (!list) {
     list = [];
-    for (const loop of fieldContours(shape, key, Math.max(6, shape.size * 0.15)).slice(0, 8)) {
+    // 2026-12-27: up to 32 loops, longest first (was the first 8 found: at the close Distance every
+    // letter of a long line is its own loop, so letters past the 8th lost their border)
+    const loops = fieldContours(shape, key, Math.max(6, shape.size * 0.15));
+    const len = (l: number[]) => {
+      let sum = 0;
+      for (let i = 0; i < l.length; i += 2) {
+        const j = (i + 2) % l.length;
+        sum += Math.hypot(l[j] - l[i], l[j + 1] - l[i + 1]);
+      }
+      return sum;
+    };
+    const ranked = loops.length > MAX_LOOPS ? loops.map((l) => ({ l, n: len(l) })).sort((x, y) => y.n - x.n).slice(0, MAX_LOOPS).map((x) => x.l) : loops;
+    for (const loop of ranked) {
       const o = polylineOutline(smoothLoop(loop));
       if (o) list.push(o);
     }
