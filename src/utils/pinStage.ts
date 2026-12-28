@@ -14,6 +14,7 @@ import { heardCoverage } from './lyricsSources';
 import { lrcTimingAgreement, sameVersionTitle } from './lrcAgreement';
 import { formatSection, heardWordsWithLineStarts, rankSections } from './sectionPlacement';
 import { heardExtraLines } from './heardExtras';
+import { dropTranslationLines, songLanguage } from './lyricLanguage';
 
 /** Heard words with the model's confidence when it gave one. */
 function wordsWithConfidence(lines: unknown): Array<TimedWordIn & { confidence?: number }> {
@@ -58,6 +59,8 @@ export interface PinStageInput {
   wordsAreOfficial?: boolean;
   /** The official lyrics the pipeline verified (for the review), when any. */
   officialText?: string | null;
+  /** The language the user typed for the song (import window / batch), when any. */
+  languageHint?: string;
   analysis?: VocalAnalysis | null;
   parseFileName?: (name: string) => { title: string; artist: string };
   newId: () => string;
@@ -182,7 +185,7 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
       song = { title: found.title, artist: found.artist, confidence: found.confidence, signals: found.signals, alternatives: found.alternatives };
       {
         p.onStage?.(`Getting the official lyrics of "${found.title}"…`);
-        const refs = await fetchReferenceLyrics({ fetchFn: p.fetchFn, title: found.title, artist: found.artist, durationSec: p.durationSec, heardText, signal: p.signal });
+        const refs = await fetchReferenceLyrics({ fetchFn: p.fetchFn, title: found.title, artist: found.artist, durationSec: p.durationSec, heardText, languageHint: p.languageHint, signal: p.signal });
         tried.push(...refs.tried);
         reference = refs.best;
         if (!reference) why = `no lyrics found for "${found.title}" (tried ${refs.tried.join(', ')})`;
@@ -357,6 +360,17 @@ export async function runPinStage(p: PinStageInput): Promise<PinStageResult> {
   if (song?.pinned) {
     const changed = before.map((l) => l.text.toLowerCase()).join('\n') !== rv.lines.map((l) => l.text.toLowerCase()).join('\n');
     if (changed) fixes.unshift({ kind: 'words', at: 0, detail: `official lyrics pinned from ${song.lyricsSource}` });
+  }
+  // only the song's own language (2026-12-28): lines that are translations of other lines (a speech
+  // model's translated words, a bilingual source's translation rows) go; genuine mixed-language lines stay
+  {
+    const officialForLang = song?.pinned && reference ? [...(reference.entries || []).map((e) => e.text), ...(reference.plain || [])].join('\n') : p.wordsAreOfficial && p.officialText ? p.officialText : '';
+    const lang = songLanguage({ hint: p.languageHint, heard: officialForLang || heardText, title: song?.title || p.titleHint, artist: song?.artist || p.artistHint });
+    const kept = dropTranslationLines(rv.lines as LyricLine[], { expected: lang, official: officialForLang || null });
+    if (kept.dropped && kept.lines.length) {
+      rv.lines = kept.lines;
+      fixes.push({ kind: 'words', at: 0, detail: `${kept.dropped} line${kept.dropped === 1 ? '' : 's'} in another language than the song removed (translations)` });
+    }
   }
   if (song && !song.pinned) song = { ...song, note: why || 'the official lyrics could not be pinned' };
   if (song?.pinned && Number.isFinite(songSecAt as number)) {

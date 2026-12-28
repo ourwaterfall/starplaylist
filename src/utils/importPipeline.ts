@@ -8,6 +8,7 @@
  *
  * Returns null when `signal` was aborted; throws on a failure.
  */
+import { dropTranslationLines, songLanguage } from './lyricLanguage';
 import { describePrecision, runPrecisionOnBuffer } from './precisionSync';
 import { encodeAudioSliceToWav, extractAudioAndWaveform } from './audioExtract';
 import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, snapLinesToAudioOnsets } from './lyrics';
@@ -162,6 +163,19 @@ export interface ImportPipelineResult {
 }
 
 /** True for a title worth searching LRCLIB with (not a download-site file id like "SnapTik-dot-Tech-9c63c6…"). */
+/**
+ * A new project's style from the user's default style, minus "Translate lyrics" (2026-12-28): the
+ * default style is a snapshot of the last edited project's style, so one song's Translate setting used
+ * to switch translation on for every new upload. Translation is per song and only when the user turns
+ * it on (the batch "Translate new songs" default is applied separately, browserBatch.ts).
+ */
+export function styleWithoutTranslate<S extends { lyricsTranslate?: unknown }>(style: S): S {
+  if (!style || !('lyricsTranslate' in style)) return style;
+  const { lyricsTranslate: _drop, ...rest } = style;
+  void _drop;
+  return rest as S;
+}
+
 export function searchableTitle(title: string | null | undefined): string {
   const t = String(title ?? '').replace(/snap ?tik|dot tech|ssstik|tiktok|download(ed)?|\b[0-9a-f]{12,}\b/gi, ' ').replace(/\s+/g, ' ').trim();
   const letters = t.replace(/[^\p{L}]/gu, '');
@@ -960,7 +974,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       lyrics: lines,
       waveformPeaks: extracted.waveformPeaks,
       style: {
-        ...defaultStyle,
+        ...styleWithoutTranslate(defaultStyle),
         animationStyle: defaultStyle.animationStyle || 'kinetic-flip',
         backdropMode: defaultStyle.backdropMode || 'solid',
       },
@@ -1593,6 +1607,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           pipelineSong: pipelineName ? { title: pipelineName, artist: pipelineArtist, confidence: whisperDiscoveredOfficial && !agentTitle ? 0.6 : confNum } : null,
           wordsAreOfficial,
           officialText: verifiedText || null,
+          languageHint: languageHint.trim() || undefined,
           analysis: importAnalysis,
           parseFileName: parseSongHintFromFileName,
           newId: () => createSafeId('line'),
@@ -1618,6 +1633,20 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       if (controller.signal.aborted) throw err;
       pinStatus = `Song check did not run: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200);
       console.warn('Song pin / auto-review skipped:', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // Only the song's own language (2026-12-28, the user: "it should be english if english lyrics is
+  // Spanish then Spanish lyrics if Chinese then Chinese lyrics"): a line that is a translation of
+  // another line (a speech model that mis-detected a window and translated it, kept as heard words) is
+  // removed, also when the song check above could not run or pin. Single and batch imports both end here.
+  {
+    const heardForLang = cleanedLines.map((l) => l.text).join('\n');
+    const lang = songLanguage({ hint: languageHint, heard: verifiedText || heardForLang, title: agentTitle || effectiveTitleHint, artist: agentArtist || effectiveArtistHint });
+    const kept = dropTranslationLines(cleanedLines, { expected: lang, official: wordsAreOfficial && verifiedText ? verifiedText : null });
+    if (kept.dropped && kept.lines.length) {
+      console.info(`Removed ${kept.dropped} line(s) in another language than the song (translations).`);
+      cleanedLines = kept.lines;
     }
   }
 

@@ -20,6 +20,7 @@
  * Network goes through an injected fetch (the app passes the rate-guarded one); everything else is
  * pure so it can be tested with recorded answers.
  */
+import { languageFromHint, lyricsMatchSong, songLanguage, stripAlternatingTranslation, stripTranslationRows } from './lyricLanguage';
 import { heardCoverage } from './lyricsSources';
 import { parseSyncedLrc, type LrcEntry } from './syncCore';
 
@@ -321,12 +322,16 @@ export function referenceTrust(r: Pick<ReferenceLyrics, 'source' | 'plain'>): nu
  * lyrics.ovh, Genius when the server can reach it), the version containing the most of what is
  * sung first; synced lyrics are preferred when they match as well.
  */
-export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: string; artist: string; durationSec?: number; heardText?: string; signal?: AbortSignal }): Promise<{ best: ReferenceLyrics | null; all: ReferenceLyrics[]; tried: string[] }> {
+export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: string; artist: string; durationSec?: number; heardText?: string; languageHint?: string; signal?: AbortSignal }): Promise<{ best: ReferenceLyrics | null; all: ReferenceLyrics[]; tried: string[] }> {
   const f = p.fetchFn;
   const all: ReferenceLyrics[] = [];
   const tried: string[] = ['LRCLIB', 'NetEase / Kugou / QQ / lyrics.ovh', 'Genius'];
   const heard = String(p.heardText || '');
-  const add = (source: string, title: string, artist: string, synced: string | null | undefined, plain: string | null | undefined, wordLevel = false) => {
+  const add = (source: string, title: string, artist: string, syncedIn: string | null | undefined, plainIn: string | null | undefined, wordLevel = false) => {
+    // bilingual answers (the original row + its translation on the same timestamp, or alternating
+    // lines): the original only (2026-12-28, lyricLanguage.ts)
+    const synced = syncedIn ? stripTranslationRows(syncedIn, languageFromHint(p.languageHint)) : syncedIn;
+    const plain = plainIn ? stripAlternatingTranslation(plainIn, languageFromHint(p.languageHint)) : plainIn;
     const parsed = synced ? parseSyncedLrc(synced).filter((e) => Number.isFinite(e.time)).map((e) => ({ ...e, text: withoutBackingVocals(e.text) })) : null;
     let entries = parsed;
     // "synced" lyrics whose lines all share a few timestamps are plain text in LRC dress (Megalobiz
@@ -407,5 +412,11 @@ export async function fetchReferenceLyrics(p: { fetchFn: FetchLike; title: strin
   // with a "*Speed up!*" note); censored words ("a**") cost 0.05
   const score = (r: ReferenceLyrics) => (r.coverage ?? 0.5) + (r.entries ? 0.08 : 0) + (r.wordLevel ? 0.015 : 0) + referenceTrust(r);
   all.sort((a, b) => score(b) - score(a));
-  return { best: all[0] || null, all, tried };
+  // only lyrics in the song's own language (2026-12-28): a translated version (Chinese lyrics for an
+  // English song) never wins, however well its timing fits. The song's language: a typed one, what was
+  // heard, else the candidates' clear majority.
+  const lang = songLanguage({ hint: p.languageHint, heard, candidates: all.map((r) => ({ text: r.plain.join('\n'), weight: r.source === 'LRCLIB' ? 1.5 : 1 })), title: p.title, artist: p.artist });
+  const fit = all.filter((r) => lyricsMatchSong(r.plain.join('\n'), lang));
+  if (fit.length < all.length) tried.push(`${all.length - fit.length} version(s) in another language than the song skipped`);
+  return { best: fit[0] || null, all: fit, tried };
 }

@@ -17,6 +17,7 @@
 import { lineTokens, syllableWeight, type TimedWordIn } from './excerptAlign';
 import { tokenMatch } from './lyricReconcile';
 import type { VocalAnalysis } from './audioRefine';
+import { allowedScripts, textFitsScripts } from './lyricLanguage';
 
 export interface ExtraLine {
   text: string;
@@ -66,7 +67,9 @@ export function heardExtraLines(p: {
     if (cur.length) runs.push(cur);
     cur = [];
   };
-  const A = p.heardA.filter((w) => key(w.text) && Number.isFinite(w.start) && w.start >= 0 && w.start < p.durationSec - 0.15).sort((a, b) => a.start - b.start);
+  // (2026-12-28) words in another script than the official lyrics are a mis-detected model's translation
+  const allowed = allowedScripts(p.officialText);
+  const A = p.heardA.filter((w) => key(w.text) && textFitsScripts(w.text, allowed) && Number.isFinite(w.start) && w.start >= 0 && w.start < p.durationSec - 0.15).sort((a, b) => a.start - b.start);
   for (const w of A) {
     const e = Math.max(w.end, w.start + 0.1);
     if (!clear(w.start, e)) {

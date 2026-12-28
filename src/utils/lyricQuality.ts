@@ -14,6 +14,7 @@
  * words shown are exactly the published ones and the AI only decides WHEN they are sung.
  * Pure: no DOM, no network (shared by the browser and server.ts).
  */
+import { allowedScripts, textFitsScripts } from './lyricLanguage.ts';
 import { findSungSection, lyricLines } from './instantSync.ts';
 import { isNonLyricTag, tagWordIndexes } from './lyricTags.ts';
 import { alignTokenSequences } from './lyricReconcile.ts';
@@ -290,7 +291,10 @@ export function enforceOfficialWords(
   const timedIdx = starts.map((s, i) => (s === null ? -1 : i)).filter((i) => i >= 0);
   const matched = timedIdx.length / refTok.length;
   if (matched < 0.35) return null;
-  const heardExtras = opts.keepExtras === false ? [] : keptHeardExtras(heard, ops, refTok, starts, ends);
+  // (2026-12-28) a heard word in another script than the official lyrics (English song, Chinese words) is
+  // a speech model's translation of a sung line, not an ad-lib the sheet left out: never kept
+  const allowed = allowedScripts(official.join('\n'));
+  const heardExtras = opts.keepExtras === false ? [] : keptHeardExtras(heard, ops, refTok, starts, ends).filter((run) => run.words.every((w) => textFitsScripts(w.text, allowed)));
   // words nobody timed: spread between their timed neighbours (edges: ~0.3 s a word, inside the audio)
   const WORD = 0.3;
   for (let i = 0; i < refTok.length; ) {

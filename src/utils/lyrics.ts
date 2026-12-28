@@ -1,6 +1,7 @@
 import { normalizeThemeId } from '../theme/accentThemes';
 import { lineLayoutText } from './wordFinisher';
 import { cleanLyricLinesBrackets } from './lyricClean';
+import { dropTranslationLines } from './lyricLanguage';
 import { knownStyleId, packStyleSettingsForCloud, presetDefaults, resolveStyleId } from './styleSettings';
 import type {
   AspectRatio,
@@ -399,7 +400,11 @@ export function sanitizeLoadedLyricLines(rawLyrics: unknown, durationSecHint?: n
     : 0;
   const effectiveDuration = Math.max(hint, maxRawEnd, 1);
   // saved projects from before clean lyrics: no brackets / tags once loaded (lyricClean.ts)
-  return cleanLyricLinesBrackets(normalizeLyricLines(entries, effectiveDuration));
+  const cleaned = cleanLyricLinesBrackets(normalizeLyricLines(entries, effectiveDuration));
+  // projects imported before 2026-12-28 can hold translation lines of other lines (an English song with
+  // squeezed / echoed Chinese lines): removed on load; genuine mixed-language lines stay (lyricLanguage.ts)
+  const kept = dropTranslationLines(cleaned);
+  return kept.dropped && kept.lines.length ? kept.lines : cleaned;
 }
 
 /** Effective track duration that never truncates valid lyric lines. */
@@ -1827,7 +1832,9 @@ export function sanitizePreferencesForCloud(prefs: UserPreferences, ownerId: str
       k !== 'customBackdropDataUrl' &&
       k !== 'filmGrain' &&
       k !== 'styleSettings' &&
-      k !== 'backgroundPhotoIds'
+      k !== 'backgroundPhotoIds' &&
+      // one song's "Translate lyrics" is not a default for new uploads (2026-12-28)
+      k !== 'lyricsTranslate'
     ) {
       safeStyle[k] = v;
     }
