@@ -158,3 +158,26 @@ test('the new effects: Apply to (4 elements), essentials, colour mode, a closed 
   ].filter((k) => !writes(k.split('.')[1]));
   assert.deepEqual(missing, []);
 });
+
+// ---- 2026-12-28: Moving line ----
+
+test('Moving line: an effect row after Metallic paint (preview, switch, gear), off for a new project; settings with material, pattern, Shuffle, colour mode and Advanced', () => {
+  const at = OP2_EFFECT_ORDER.indexOf('metallic');
+  assert.equal(OP2_EFFECT_ORDER[at + 1], 'movingLine');
+  const html = render(presetDefaults('ourplaylist-v2').ourplaylist2 as Record<string, unknown>);
+  const row = rowOf(html, 'movingLine');
+  assert.ok(row.includes('data-testid="op2-fx-toggle-movingLine"') && /role="switch"/.test(row));
+  assert.ok(row.includes('data-testid="op2-fx-gear-movingLine"'));
+  assert.ok(row.includes('data-testid="op2-fx-preview-movingLine"'));
+  assert.match(row, /data-on="0"/);
+  const on = render({ v: 21, movingLine: { on: true, material: 'fluid', pattern: 'spiral' } });
+  assert.match(rowOf(on, 'movingLine'), /data-on="1"/);
+  for (const m of ['plain', 'glow', 'forcefield', 'fluid']) assert.ok(on.includes(`data-testid="op2-ml-material-${m}"`), m);
+  assert.match(on, /aria-checked="true"[^>]*data-testid="op2-ml-material-fluid"/);
+  for (const p of ['random', 'sweep', 'diagonal', 'scurve', 'wave', 'arc', 'zigzag', 'spiral', 'loop']) assert.ok(on.includes(`data-testid="op2-ml-pattern-${p}"`), p);
+  assert.match(on, /aria-checked="true"[^>]*data-testid="op2-ml-pattern-spiral"/);
+  assert.ok(on.includes('data-testid="op2-ml-shuffle"'));
+  assert.ok(on.includes('data-testid="op2-ml-advanced"'));
+  for (const l of ['Line thickness', 'Line length', 'Line speed', 'Line glow', 'Smoothness', 'Line opacity']) assert.ok(on.includes(l), l);
+  for (const l of ['Line layer', 'Comes on by', 'Leaves by', 'Line colour', 'A new line']) assert.ok(on.includes(`aria-label="${l}"`), l);
+});
