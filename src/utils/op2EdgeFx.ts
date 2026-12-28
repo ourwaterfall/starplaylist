@@ -24,13 +24,28 @@ export const EDGE_FX_TARGET_LABELS: Record<EdgeFxTarget, string> = {
 
 /** What makes the effect "react" (the source's hover / click): each new line, each word step, or a timer. */
 export type EdgeFxTrigger = 'line' | 'step' | 'interval';
-export type EdgeFxTheme = 'auto' | 'dark' | 'light';
+
+/**
+ * Effect colours (2026-12-27, replaces the old Theme Auto / Dark / Light and the colour-source pickers):
+ *  - match: the style's own two colours, the screen's text colour now, so the effect flips exactly when
+ *    the screen inverts (same frame; light glow on the dark screens, the dark colour on the light ones);
+ *  - custom: the own colour pickers, as they are, never inverted;
+ *  - customInvert: the own colours, swapped to their RGB inverse on the inverted screens.
+ * Whether light is added on top or dark ink painted over follows from the colour itself: an effect
+ * colour darker than the screen paints over, a lighter one adds light (the source's light / dark theme).
+ */
+export type EdgeFxColors = 'match' | 'custom' | 'customInvert';
+export const EDGE_FX_COLORS: readonly EdgeFxColors[] = ['match', 'custom', 'customInvert'];
+export const EDGE_FX_COLOR_LABELS: Record<EdgeFxColors, string> = {
+  match: 'Match invert colours',
+  custom: 'Custom colours',
+  customInvert: 'Custom, inverted with screen',
+};
 
 // ---- Star border ---------------------------------------------------------------------------------
 
 export type StarBorderOutline = 'shape' | 'box';
 export type StarBorderAnim = 'lap' | 'brighten' | 'reveal' | 'none';
-export type StarBorderColorMode = 'theme' | 'ink' | 'custom';
 
 export interface StarBorderSettings {
   on: boolean;
@@ -42,12 +57,11 @@ export interface StarBorderSettings {
   gap: number;
   /** Box corner radius (source `radius`, 12), px at 360 px. */
   radius: number;
-  /** Source `theme` (dark: light added on top; light: dark ink). Auto follows the screen's colours. */
-  theme: EdgeFxTheme;
-  /** Star colour: the theme's light (source default), the text colour, or an own colour. */
-  colorMode: StarBorderColorMode;
+  /** Colour mode: match the screen's (inverting) colours, own colours, or own colours inverting with the screen. */
+  colors: EdgeFxColors;
+  /** Own star colour (custom modes). */
   color: string;
-  /** Trail colour: the star's colour (source default) or an own one. */
+  /** Trail colour (custom modes): the star's colour (source default) or an own one. */
   trailOwn: boolean;
   trailColor: string;
   /** Seconds per lap (source `duration`, 4). */
@@ -87,8 +101,7 @@ export const STAR_BORDER_DEFAULTS: StarBorderSettings = {
   outline: 'shape',
   gap: 6,
   radius: 12,
-  theme: 'auto',
-  colorMode: 'theme',
+  colors: 'match',
   color: '#ffffff',
   trailOwn: false,
   trailColor: '#ffffff',
@@ -130,10 +143,11 @@ export type ElectricQuality = 'low' | 'medium' | 'high';
 export interface ElectricSettings {
   on: boolean;
   targets: EdgeFxTarget[];
-  /** Core colour: own (source '#ecc7ff') or the text colour. */
-  colorMode: 'custom' | 'ink';
+  /** Colour mode (as Star border): match the screen's inverting colours (core + glow = the text colour), or own colours. */
+  colors: EdgeFxColors;
+  /** Own core colour (source '#ecc7ff'), custom modes. */
   color: string;
-  /** Glow colour (source '#ad6dff'). */
+  /** Own glow colour (source '#ad6dff'), custom modes. */
   glowColor: string;
   /** Source defaults: intensity 1, glow 1, thickness 1.5, strands 4, bend 0.6, crackle 1.5, arcs 1, flicker 0.6, fill 0, speed 2.5. */
   intensity: number;
@@ -157,7 +171,6 @@ export interface ElectricSettings {
   /** Source cursorIntensity 0.75 / cursorRadius 100 (px at 360). */
   cursorIntensity: number;
   cursorRadius: number;
-  theme: EdgeFxTheme;
   /** When the text changes (a new word), the old shape melts into the new one over this long (source morph; 0 = snap, the default here: lyric words change every ~0.3 s, so a morph would never settle). */
   morphSec: number;
   /** The strands grow in when an element appears, seconds (source 1.4). */
@@ -174,7 +187,7 @@ export interface ElectricSettings {
 export const ELECTRIC_DEFAULTS: ElectricSettings = {
   on: false,
   targets: ['text'],
-  colorMode: 'custom',
+  colors: 'match',
   color: '#ecc7ff',
   glowColor: '#ad6dff',
   intensity: 1,
@@ -194,7 +207,6 @@ export const ELECTRIC_DEFAULTS: ElectricSettings = {
   pulses: true,
   cursorIntensity: 0.75,
   cursorRadius: 100,
-  theme: 'auto',
   morphSec: 0,
   growSec: 1.4,
   quality: 'medium',
@@ -231,7 +243,11 @@ function targets(v: unknown, d: EdgeFxTarget[]): EdgeFxTarget[] {
   return EDGE_FX_TARGETS.filter((t) => v.includes(t));
 }
 const TRIGGERS: readonly EdgeFxTrigger[] = ['line', 'step', 'interval'];
-const THEMES: readonly EdgeFxTheme[] = ['auto', 'dark', 'light'];
+/** The colour mode, or (settings saved before it existed) the old colour source: an own colour stays own. */
+function colorsOf(r: Record<string, unknown>, d: EdgeFxColors): EdgeFxColors {
+  if (r.colors !== undefined) return pick(r.colors, EDGE_FX_COLORS, d);
+  return r.colorMode === 'custom' ? 'custom' : d;
+}
 
 export function sanitizeStarBorder(raw: unknown): StarBorderSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -243,8 +259,7 @@ export function sanitizeStarBorder(raw: unknown): StarBorderSettings {
     outline: pick(r.outline, ['shape', 'box'] as const, D.outline),
     gap: num(r.gap, R.gap, D.gap),
     radius: num(r.radius, R.radius, D.radius),
-    theme: pick(r.theme, THEMES, D.theme),
-    colorMode: pick(r.colorMode, ['theme', 'ink', 'custom'] as const, D.colorMode),
+    colors: colorsOf(r, D.colors),
     color: hex(r.color, D.color),
     trailOwn: bool(r.trailOwn, D.trailOwn),
     trailColor: hex(r.trailColor, D.trailColor),
@@ -273,7 +288,7 @@ export function sanitizeElectric(raw: unknown): ElectricSettings {
   return {
     on: bool(r.on, D.on),
     targets: targets(r.targets, D.targets),
-    colorMode: pick(r.colorMode, ['custom', 'ink'] as const, D.colorMode),
+    colors: colorsOf(r, D.colors),
     color: hex(r.color, D.color),
     glowColor: hex(r.glowColor, D.glowColor),
     intensity: num(r.intensity, R.intensity, D.intensity),
@@ -293,7 +308,6 @@ export function sanitizeElectric(raw: unknown): ElectricSettings {
     pulses: bool(r.pulses, D.pulses),
     cursorIntensity: num(r.cursorIntensity, R.cursorIntensity, D.cursorIntensity),
     cursorRadius: num(r.cursorRadius, R.cursorRadius, D.cursorRadius),
-    theme: pick(r.theme, THEMES, D.theme),
     morphSec: num(r.morphSec, R.morphSec, D.morphSec),
     growSec: num(r.growSec, R.growSec, D.growSec),
     quality: pick(r.quality, ['low', 'medium', 'high'] as const, D.quality),
@@ -363,10 +377,30 @@ export function parseColor(c: string): [number, number, number] | null {
   return null;
 }
 
-/** Light or dark look for a theme setting on a screen with background `bg`. */
-export function edgeFxIsLight(theme: EdgeFxTheme, bg: string): boolean {
-  if (theme === 'auto') return edgeFxLuma(bg) > 0.4;
-  return theme === 'light';
+/** The screen an effect is drawn on: its text and background colours now, and whether it is inverted. */
+export interface EdgeFxScreen {
+  ink: string;
+  bg: string;
+  /** An odd number of colour swaps so far (reveal steps / beats, a swap-mode strobe flash included). */
+  inverted: boolean;
+}
+
+/** #rrggbb -> its RGB inverse (#000000 <-> #ffffff); anything unreadable is returned as it is. */
+export function edgeFxInvertHex(c: string): string {
+  const rgb = parseColor(c);
+  if (!rgb) return c;
+  return '#' + rgb.map((v) => (255 - Math.max(0, Math.min(255, Math.round(v)))).toString(16).padStart(2, '0')).join('');
+}
+
+/** One effect colour on a screen: the text colour (match), the own colour, or its inverse when the screen is inverted. */
+export function edgeFxColor(mode: EdgeFxColors, own: string, scr: EdgeFxScreen): string {
+  if (mode === 'match') return scr.ink;
+  return mode === 'customInvert' && scr.inverted ? edgeFxInvertHex(own) : own;
+}
+
+/** Dark ink painted over (the source's light theme) when the effect colour is darker than the screen; else light added on top. */
+export function edgeFxIsLight(color: string, bg: string): boolean {
+  return edgeFxLuma(color) < edgeFxLuma(bg);
 }
 
 /** A small, stable hash -> [0, 1). */
