@@ -126,14 +126,16 @@ export interface ElPieceState {
  */
 export function electricPieceState(s: ElectricSettings, shape: EdgeShape, t: number, triggers: readonly number[], salt: number, presence: number, fieldPx: number, hug = 1): ElPieceState {
   const speed = Math.max(0, s.speed);
+  // Speed-ups & bursts off: no hot spot, ripples, surges or arc bursts (React counts as Off)
+  const react: ElectricSettings['react'] = s.bursts ? s.react : 'off';
   const tau = t * speed;
   // hot spot
   let hover: ElHover = { x: shape.cx, y: shape.cy, power: 0 };
   const spotAt = (tr: number) => outlinePoint(shape, hash01(tr, salt, 7));
-  if (s.react === 'roam') {
+  if (react === 'roam') {
     const p = outlinePoint(shape, t * 0.08 + hash01(salt, 3));
     hover = { x: p.x, y: p.y, power: 1 };
-  } else if (s.react === 'change' && triggers.length) {
+  } else if (react === 'change' && triggers.length) {
     const last = triggers[triggers.length - 1];
     const p = spotAt(last);
     hover = { x: p.x, y: p.y, power: hoverPower(triggers, t) };
@@ -144,11 +146,11 @@ export function electricPieceState(s: ElectricSettings, shape: EdgeShape, t: num
   let boost = 0;
   let flash = 0;
   const bursts: Array<{ born: number; x: number; y: number }> = [];
-  if (s.react !== 'off') {
+  if (react !== 'off') {
     for (const tr of triggers) {
       const age = t - tr;
       if (age < 0 || age > 2) continue;
-      const p = s.react === 'roam' ? outlinePoint(shape, tr * 0.08 + hash01(salt, 3)) : spotAt(tr);
+      const p = react === 'roam' ? outlinePoint(shape, tr * 0.08 + hash01(salt, 3)) : spotAt(tr);
       if (s.pulses) {
         pulses.push({ x: p.x, y: p.y, age });
         boost = Math.max(boost, Math.exp(-age * 1.7));
@@ -170,12 +172,12 @@ export function electricPieceState(s: ElectricSettings, shape: EdgeShape, t: num
       const life = 0.35 + hash01(k, salt, 4) * 0.45;
       // the source's two chances per frame: near the pointer (6 x power x cursorIntensity), else anywhere (2.2)
       const bt = born / speed;
-      const pw = s.react === 'roam' ? 1 : s.react === 'change' ? hoverPower(triggers, bt) : 0;
+      const pw = react === 'roam' ? 1 : react === 'change' ? hoverPower(triggers, bt) : 0;
       const pNear = Math.min(1, w * s.arcs * 6 * pw * s.cursorIntensity);
       const pAny = Math.min(1, w * s.arcs * 2.2);
       const r1 = hash01(k, salt, 2);
       if (r1 < pNear) {
-        const spot = s.react === 'roam' ? outlinePoint(shape, bt * 0.08 + hash01(salt, 3)) : triggers.length ? spotAt(triggers.filter((x) => x <= bt).pop() ?? triggers[0]) : hover;
+        const spot = react === 'roam' ? outlinePoint(shape, bt * 0.08 + hash01(salt, 3)) : triggers.length ? spotAt(triggers.filter((x) => x <= bt).pop() ?? triggers[0]) : hover;
         cands.push({ born, seed: hash01(k, salt, 5), focus: { x: spot.x, y: spot.y, radius }, life });
       } else if (hash01(k, salt, 3) < pAny) cands.push({ born, seed: hash01(k, salt, 5), focus: null, life });
     }

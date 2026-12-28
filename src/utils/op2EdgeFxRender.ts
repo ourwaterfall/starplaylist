@@ -14,14 +14,32 @@
  * appears, the old text shape melting into the new one) are kept per output size and reset when the
  * time jumps (a seek), so an export rendered from the start draws the same frames every time.
  */
-import { boxOutline, findPieces, maskHash, shapeOutlines, traceEdgePiece, EDGE_CELL, type EdgePiece, type EdgeShape, type Outline } from './edgeShape';
-import { FIRE_DEFAULTS, edgeFxColor, edgeFxIsLight, edgeFxPx, electricFit, electricHug, edgeFxTriggers, parseColor, type EdgeFxPlanLike, type EdgeFxTarget, type ElectricSettings, type FireSettings, type StarBorderSettings } from './op2EdgeFx';
+import { boxOutline, findPieces, maskHash, shapeOutlines, traceEdgePiece, EDGE_CELL, type EdgePiece, type EdgeShape, type Outline, type OutlineStartRule } from './edgeShape';
+import { FIRE_DEFAULTS, edgeFxColor, edgeFxLineStart, edgeFxIsLight, edgeFxPx, electricFit, electricHug, edgeFxTriggers, parseColor, type EdgeFxPlanLike, type EdgeFxTarget, type ElectricSettings, type FireSettings, type StarBorderSettings } from './op2EdgeFx';
 import { drawEmbers, drawFire2d, fireColors, fireEmbers, fireFuel, fireFuelKey, fireRiseLen, fireShimmer, fireTongue } from './fireFx';
 import { renderFireGl, FIRE_STEPS, type FirePass } from './fireGl';
 import { drawStarBorder, starColors, starState } from './starBorderFx';
 import { drawElectric2d, electricPieceState } from './electricFx';
 import { renderElectricGl, type ElectricPass } from './electricGl';
 import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
+import {
+  ELECTRIC_BORDER_DEFAULTS,
+  FLUID_GLASS_DEFAULTS,
+  LIGHTNING_DEFAULTS,
+  METALLIC_DEFAULTS,
+  edgeFxLuma,
+  edgeFxTriggerCount,
+  hash01,
+  type ElectricBorderSettings,
+  type FluidGlassSettings,
+  type LightningSettings,
+  type MetallicSettings,
+} from './op2EdgeFx';
+import { drawElectricBorder, ebState } from './electricBorderFx';
+import { drawBolt, lightningFlicker, lightningPhase, strikeEnvelope, LT_LIFE, type LtBolt } from './lightningFx';
+import { drawMetallic2d, metallicDepth, renderMetallicGl, type MetalPass } from './metallicFx';
+import { drawFluidGlass2d, glassBody, glassMorph, renderFluidGlassGl, type GlassPass } from './fluidGlassFx';
+import { fxGlScale } from './op2FxGl';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -53,6 +71,13 @@ export interface EdgeFxInput {
   el: ElectricSettings;
   /** Fire (Wensity SVG Fire, rebuilt): off when missing. */
   fire?: FireSettings;
+  /** The React Bits effects (2026-12-27): off when missing. */
+  electricBorder?: ElectricBorderSettings;
+  fluidGlass?: FluidGlassSettings;
+  lightning?: LightningSettings;
+  metallic?: MetallicSettings;
+  /** The live player is falling behind (fast sampling, never in an export): the GPU effects render at the 'low' budget (as Galaxy does). */
+  lowBudget?: boolean;
   /** The screen's text and background colours now. */
   ink: string;
   bg: string;
@@ -128,7 +153,7 @@ interface Mask {
  * Paints one element white into a coverage grid over the frame region `r` (frame px; the whole frame
  * when null) at `ms` mask px per frame px (at most `budget` px), and reads it back.
  */
-function readMask(W: number, H: number, paint: (c: Ctx) => void, budget: number, r: { x0: number; y0: number; x1: number; y1: number } | null = null, msMax = 1): Mask | null {
+function readMask(W: number, H: number, paint: (c: Ctx) => void, budget: number, r: { x0: number; y0: number; x1: number; y1: number } | null = null, msMax = 1, poses?: SymbolPose[]): Mask | null {
   const fx = r ? r.x0 : 0;
   const fy = r ? r.y0 : 0;
   const rw = r ? r.x1 - r.x0 : W;
@@ -148,7 +173,8 @@ function readMask(W: number, H: number, paint: (c: Ctx) => void, budget: number,
   sc.clearRect(0, 0, w, h);
   sc.setTransform(ms, 0, 0, ms, -fx * ms, -fy * ms);
   try {
-    paint(scaledContext(sc as Ctx, ms, -fx * ms, -fy * ms));
+    const view = scaledContext(sc as Ctx, ms, -fx * ms, -fy * ms);
+    paint(poses ? poseProbe(view, ms, -fx * ms, -fy * ms, poses) : view);
   } catch {
     sc.restore();
     return null;
@@ -192,9 +218,47 @@ export function elementRegions(alpha: ArrayLike<number>, w: number, h: number, m
   return boxes;
 }
 
+/**
+ * Where a drawn symbol sits and which way its "up" points (frame px / radians), read from the
+ * transform the style's drawing code paints it with (opApplyPose), so the Star border can count its
+ * laps from a spot fixed on the turning symbol instead of from the screen's top.
+ */
+export interface SymbolPose {
+  x: number;
+  y: number;
+  /** Screen angle of the symbol's own up direction (atan2, y down). */
+  up: number;
+}
+
+/** A view of `ctx` that notes the transform of every fill / stroke (one pose per distinct centre). */
+export function poseProbe<T extends object>(ctx: T, k: number, tx: number, ty: number, out: SymbolPose[]): T {
+  const note = () => {
+    const m = (ctx as unknown as Ctx).getTransform?.();
+    if (!m) return;
+    const x = (m.e - tx) / k;
+    const y = (m.f - ty) / k;
+    if (out.some((p) => Math.abs(p.x - x) < 0.5 && Math.abs(p.y - y) < 0.5)) return;
+    out.push({ x, y, up: Math.atan2(-m.d, -m.c) });
+  };
+  return new Proxy(ctx, {
+    get(target, prop) {
+      const v = Reflect.get(target, prop, target);
+      if (prop === 'fill' || prop === 'stroke' || prop === 'fillRect' || prop === 'drawImage')
+        return (...a: unknown[]) => {
+          note();
+          return (v as (...x: unknown[]) => unknown).apply(target, a);
+        };
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+    set(target, prop, value) {
+      return Reflect.set(target, prop, value, target);
+    },
+  });
+}
+
 /** An element's sharp masks: coarse find, then each region painted again (budget shared by area). */
-function readMasks(W: number, H: number, paint: (c: Ctx) => void, fine: number): Mask[] {
-  const coarse = readMask(W, H, paint, COARSE_BUDGET);
+function readMasks(W: number, H: number, paint: (c: Ctx) => void, fine: number, poses?: SymbolPose[]): Mask[] {
+  const coarse = readMask(W, H, paint, COARSE_BUDGET, null, 1, poses);
   if (!coarse) return [];
   const regions = elementRegions(coarse.alpha, coarse.w, coarse.h, coarse.ms, W, H, 2 / coarse.ms + 2);
   const area = regions.reduce((a, r) => a + (r.x1 - r.x0) * (r.y1 - r.y0), 0);
@@ -285,18 +349,39 @@ const TARGET_SALT: Record<EdgeFxTarget, number> = { text: 1, watermark: 2, symbo
 export function drawOp2EdgeFx(o: EdgeFxInput): void {
   const { ctx, W, H, t, sb, el } = o;
   const fire = o.fire ?? FIRE_DEFAULTS;
-  const wanted = new Set<EdgeFxTarget>([...(sb.on ? sb.targets : []), ...(el.on ? el.targets : []), ...(fire.on ? fire.targets : [])]);
+  const eb = o.electricBorder ?? ELECTRIC_BORDER_DEFAULTS;
+  const fg = o.fluidGlass ?? FLUID_GLASS_DEFAULTS;
+  const lt = o.lightning ?? LIGHTNING_DEFAULTS;
+  const mt = o.metallic ?? METALLIC_DEFAULTS;
+  const wanted = new Set<EdgeFxTarget>([
+    ...(sb.on ? sb.targets : []),
+    ...(el.on ? el.targets : []),
+    ...(fire.on ? fire.targets : []),
+    ...(eb.on ? eb.targets : []),
+    ...(fg.on ? fg.targets : []),
+    ...(lt.on ? lt.targets : []),
+    ...(mt.on ? mt.targets : []),
+  ]);
   if (!wanted.size || W < 4 || H < 4) return;
   const px = edgeFxPx(W, H);
   const mem = memoryFor(`${W}x${H}${o.exporting ? 'e' : ''}`, t, o.stateless === true);
   const traced = new Map<EdgeFxTarget, Traced[]>();
+  const poses = new Map<EdgeFxTarget, SymbolPose[]>();
   const msRef = Math.min(1, Math.sqrt(REF_BUDGET / (W * H)));
   for (const target of wanted) {
     const paint = o.painters[target];
     if (!paint) continue;
     const list: Traced[] = [];
-    for (const mask of readMasks(W, H, paint, FINE_BUDGET)) {
-      const gapMask = sb.on && sb.targets.includes(target) && sb.outline === 'shape' ? sb.distance * px * mask.ms : 0;
+    const ps: SymbolPose[] = [];
+    if (target === 'symbol' || target === 'corners') poses.set(target, ps);
+    for (const mask of readMasks(W, H, paint, FINE_BUDGET, target === 'symbol' || target === 'corners' ? ps : undefined)) {
+      // the field must reach out as far as the farthest outline any effect on this target draws at
+      const far = Math.max(
+        sb.on && sb.targets.includes(target) && sb.outline === 'shape' ? sb.distance : 0,
+        eb.on && eb.targets.includes(target) && eb.outline === 'shape' ? eb.distance : 0,
+        lt.on && lt.targets.includes(target) ? lt.distance : 0
+      );
+      const gapMask = far * px * mask.ms;
       const detail = (el.on && el.targets.includes(target)) || (fire.on && fire.targets.includes(target));
       list.push(...traceAll(mask, gapMask + 1, detail, msRef));
     }
@@ -305,8 +390,14 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
   // memory: appearance (grow-in) and morph sources
   const presence = new Map<EdgeFxTarget, number>();
   const morphs = new Map<EdgeFxTarget, TargetMemory['morph']>();
+  // when each element appeared (the React Bits effects' intros): the text with each new line, the rest when first drawn
+  const appear = new Map<EdgeFxTarget, number>();
+  const lineStart = edgeFxLineStart(o.plan, t);
   for (const target of wanted) {
     const list = traced.get(target) ?? [];
+    const prev = mem?.targets[target];
+    const shownSince = prev ? (prev.present || !list.length ? prev.appearT : t) : -Infinity;
+    appear.set(target, target === 'text' ? Math.max(lineStart, shownSince) : shownSince);
     if (!mem) {
       presence.set(target, 1);
       continue;
@@ -332,12 +423,17 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
   }
   if (mem) mem.lastT = t;
 
+  const glShare = (mt.on ? 1 : 0) + (fg.on ? 1 : 0);
+  if (mt.on) drawMetallic(o, mt, traced, appear, px, glShare);
   if (fire.on) drawFire(o, fire, traced, px);
   if (el.on) drawElectric(o, traced, presence, morphs, px);
-  if (sb.on) drawStar(o, traced, px);
+  if (eb.on) drawElectricBorderFx(o, eb, traced, appear, px, poses);
+  if (lt.on) drawLightningFx(o, lt, traced, appear, px);
+  if (sb.on) drawStar(o, traced, px, poses);
+  if (fg.on) drawGlass(o, fg, traced, appear, px, glShare);
 }
 
-function drawStar(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, px: number): void {
+function drawStar(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, px: number, poses: Map<EdgeFxTarget, SymbolPose[]>): void {
   const { ctx, sb, t } = o;
   const colors = starColors(sb, { ink: o.ink, bg: o.bg, inverted: o.inverted === true });
   ctx.save();
@@ -356,18 +452,47 @@ function drawStar(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, px: numbe
           outlines.push(boxOutline(b[0] / px - g, b[1] / px - g, (b[2] - b[0]) / px + 2 * g, (b[3] - b[1]) / px + 2 * g, sb.radius));
         }
     } else {
+      // text / watermark: each outline starts at its top-left (a fixed spot on the letter); a turning
+      // symbol's at the point its own "up" points to, so the start turns with it (no jumps from spike to spike)
+      const ps = poses.get(target) ?? [];
       for (const tr of list) {
         const k = tr.inv / px;
         const level = sb.distance / k;
-        outlines.push(...shapeOutlines(tr.shape, level, k, tr.shape.ox * k, tr.shape.oy * k));
+        let start: OutlineStartRule = target === 'text' || target === 'watermark' ? 'corner' : 'top';
+        if (ps.length) {
+          // the pose whose centre is nearest this piece's box centre (field px of this piece)
+          const b = boxOf(tr);
+          const bx = (b[0] + b[2]) / 2;
+          const by = (b[1] + b[3]) / 2;
+          let best = ps[0];
+          for (const p of ps) if (Math.hypot(p.x - bx, p.y - by) < Math.hypot(best.x - bx, best.y - by)) best = p;
+          start = { x: best.x / tr.inv - tr.shape.ox, y: best.y / tr.inv - tr.shape.oy, angle: best.up };
+        }
+        outlines.push(...shapeOutlines(tr.shape, level, k, tr.shape.ox * k, tr.shape.oy * k, start));
       }
     }
     if (!outlines.length) continue;
     const triggers = edgeFxTriggers(o.plan, sb.trigger, sb.every, t, 4, 12);
     const state = starState(sb, triggers, t);
-    drawStarBorder({ ctx, outlines, s: sb, state, colors, t, triggers, salt: TARGET_SALT[target] });
+    drawStarBorder({ ctx, outlines, s: sb, state, colors, t, triggers, salt: TARGET_SALT[target], pace: starPace(o, target, px) });
   }
   ctx.restore();
+}
+
+/**
+ * The Star border's constant speed on the lyric text (shape outline): `STAR_TEXT_LAPS` letter heights
+ * per Lap time, about one lap of a lyric letter (a letter's outline is ~3.2 x its height), counted
+ * from the line start. The other elements keep a lap per Lap time of their own outline (a symbol or
+ * a watermark keeps its shape, so that is steady already).
+ */
+const STAR_TEXT_LAPS = 3.2;
+function starPace(o: EdgeFxInput, target: EdgeFxTarget, px: number): { v: number; t0: number } | null {
+  const sb = o.sb;
+  if (target !== 'text' || sb.outline !== 'shape') return null;
+  const tb = o.painters.textBox?.();
+  if (!tb) return null;
+  const h = Math.max(4, (tb.y1 - tb.y0) / px);
+  return { v: (STAR_TEXT_LAPS * h) / Math.max(0.3, sb.duration), t0: edgeFxLineStart(o.plan, o.t) };
 }
 
 const unitRgb = (c: string, d: [number, number, number]): [number, number, number] => {
@@ -470,7 +595,7 @@ function drawElectric(o: EdgeFxInput, traced: Map<EdgeFxTarget, Traced[]>, prese
     });
   }
   if (!passes.length) return;
-  const budget = o.exporting ? EXPORT_BUDGET : PREVIEW_BUDGET[el.quality];
+  const budget = o.exporting ? EXPORT_BUDGET : PREVIEW_BUDGET[o.lowBudget ? 'low' : el.quality];
   const q = Math.min(1, Math.sqrt(budget / (W * H)));
   const ok = renderElectricGl(ctx, {
     W,
@@ -554,7 +679,7 @@ function drawFire(o: EdgeFxInput, fire: FireSettings, traced: Map<EdgeFxTarget, 
   }
   if (!passes.length) return;
   for (const sh of shimmers) sh();
-  const budget = o.exporting ? EXPORT_BUDGET : FIRE_PREVIEW_BUDGET[fire.quality];
+  const budget = o.exporting ? EXPORT_BUDGET : FIRE_PREVIEW_BUDGET[o.lowBudget ? 'low' : fire.quality];
   const q = Math.min(1, Math.sqrt(budget / (W * H)));
   const ok = renderFireGl(ctx, {
     W,
@@ -578,5 +703,222 @@ function drawFire(o: EdgeFxInput, fire: FireSettings, traced: Map<EdgeFxTarget, 
     for (const p of passes) drawFire2d(ctx, { fuel: p.fuel, w: p.shape.width, h: p.shape.height, ox: p.map[0], oy: p.map[1], k: p.map[2], rise: p.rise, tongue: p.tongue, time, intensity: fire.intensity, distortion: fire.distortion, seed: p.seed, steps: FIRE_STEPS }, p.region, cols, fire.glow, per);
   }
   drawEmbers(ctx, embers, cols, fire.glow);
+  ctx.restore();
+}
+
+// ---- React Bits effects (2026-12-27) ----------------------------------------------------------------------
+
+const unit01 = (hex: string, d: [number, number, number]) => unitRgb(hex, d);
+const screenOf = (o: EdgeFxInput) => ({ ink: o.ink, bg: o.bg, inverted: o.inverted === true });
+/** Outline sample spacing (CSS px) per preview quality; the export draws finest. */
+const STEP: Record<'low' | 'medium' | 'high', number> = { low: 3, medium: 1.8, high: 1.2 };
+/** The export draws like High (so a High preview is the export, frame for frame). */
+const stepFor = (o: EdgeFxInput, q: 'low' | 'medium' | 'high') => (o.exporting ? STEP.high : STEP[o.lowBudget ? 'low' : q]);
+/** Element box of a traced piece (CSS px). */
+function pieceBox(tr: Traced, px: number) {
+  const b = boxOf(tr);
+  return { x0: b[0] / px, y0: b[1] / px, x1: b[2] / px, y1: b[3] / px, w: (b[2] - b[0]) / px, h: (b[3] - b[1]) / px };
+}
+/** The outlines of a piece at `distance` CSS px (text / watermark from their top-left, symbols from their own top). */
+function pieceOutlines(tr: Traced, px: number, distance: number, target: EdgeFxTarget): Outline[] {
+  const k = tr.inv / px;
+  return shapeOutlines(tr.shape, distance / k, k, tr.shape.ox * k, tr.shape.oy * k, target === 'text' || target === 'watermark' ? 'corner' : 'top');
+}
+
+/** Electric border: the source's strands along each outline (or round the box), Canvas 2D (electricBorderFx.ts). */
+function drawElectricBorderFx(o: EdgeFxInput, eb: ElectricBorderSettings, traced: Map<EdgeFxTarget, Traced[]>, appear: Map<EdgeFxTarget, number>, px: number, _poses: Map<EdgeFxTarget, SymbolPose[]>): void {
+  const { ctx, t } = o;
+  const scr = screenOf(o);
+  const baseHex = edgeFxColor(eb.colors, eb.color, scr);
+  const base = unit01(baseHex, [0.49, 0.98, 1]);
+  // source: the core is the colour lifted 55 % towards white; the glow the colour (or its own)
+  const core: [number, number, number] = [base[0] + (1 - base[0]) * 0.55, base[1] + (1 - base[1]) * 0.55, base[2] + (1 - base[2]) * 0.55];
+  const glow = eb.colors !== 'match' && eb.glowOwn ? unit01(edgeFxColor(eb.colors, eb.glowColor, scr), base) : base;
+  const ink = edgeFxIsLight(baseHex, o.bg);
+  const triggers = eb.bursts ? edgeFxTriggers(o.plan, eb.trigger, eb.every, t, 2.3, 6) : [];
+  ctx.save();
+  ctx.setTransform(px, 0, 0, px, 0, 0);
+  for (const target of eb.targets) {
+    const list = traced.get(target);
+    if (!list || !list.length) continue;
+    const since = t - (appear.get(target) ?? -Infinity);
+    const reveal = eb.intro ? Math.min(1, Math.max(0, since / 0.9)) : 1;
+    list.forEach((tr, i) => {
+      const b = pieceBox(tr, px);
+      const fit = Math.min(1, Math.max(0.3, Math.min(b.w, b.h) / 80));
+      const outlines =
+        eb.outline === 'box'
+          ? [boxOutline(b.x0 - eb.distance, b.y0 - eb.distance, b.w + 2 * eb.distance, b.h + 2 * eb.distance, eb.radius)]
+          : pieceOutlines(tr, px, eb.distance, target);
+      outlines.forEach((outline, j) => {
+        const st = ebState(eb, outline.total, t, triggers, TARGET_SALT[target] * 131 + i * 17 + j, fit);
+        drawElectricBorder({ ctx, outline, s: eb, st, core, glowColor: glow, ink, fit, reveal, step: stepFor(o, eb.quality), hoverRadius: Math.max(1, eb.cursorRadius) * fit });
+      });
+    });
+  }
+  ctx.restore();
+}
+
+/** Lightning: bolts pinned to each picked element's outline (lightningFx.ts). */
+function drawLightningFx(o: EdgeFxInput, lt: LightningSettings, traced: Map<EdgeFxTarget, Traced[]>, appear: Map<EdgeFxTarget, number>, px: number): void {
+  const { ctx, t, W, H } = o;
+  const colorHex = edgeFxColor(lt.colors, lt.color, screenOf(o));
+  const color = unit01(colorHex, [0.3, 0.42, 1]);
+  const ink = edgeFxIsLight(colorHex, o.bg);
+  const phase = lightningPhase(lt, t);
+  const triggers = lt.bursts ? edgeFxTriggers(o.plan, lt.trigger, lt.every, t, LT_LIFE + 0.1, 4) : [];
+  const step = stepFor(o, lt.quality);
+  const octaves = o.exporting || (lt.quality === 'high' && !o.lowBudget) ? 8 : 7;
+  const cssMin = Math.min(W, H) / px;
+  // strikes (Speed-ups & bursts): their flash brightens every bolt (source uFlash)
+  let flash = 0;
+  for (const tr of triggers) flash += strikeEnvelope(t - tr).flash;
+  flash = Math.min(1, flash);
+  ctx.save();
+  ctx.setTransform(px, 0, 0, px, 0, 0);
+  const point = { x: 0, y: 0, nx: 0, ny: -1 };
+  for (const target of lt.targets) {
+    const list = traced.get(target);
+    if (!list || !list.length) continue;
+    const intro = Math.min(1, Math.max(0, (t - (appear.get(target) ?? -Infinity)) / 0.42));
+    list.forEach((tr, i) => {
+      const outlines = pieceOutlines(tr, px, lt.distance, target);
+      const total = outlines.reduce((a, x) => a + x.total, 0);
+      if (!(total > 4)) return;
+      const at = (f: number) => {
+        let d = (((f % 1) + 1) % 1) * total;
+        for (const ol of outlines) {
+          if (d <= ol.total) return ol.pointAt(d, point);
+          d -= ol.total;
+        }
+        return outlines[outlines.length - 1].pointAt(0, point);
+      };
+      const b = pieceBox(tr, px);
+      // bolt length: reach x half the element's long side; the glow keeps a readable width on small elements
+      const length = Math.min(cssMin * 0.5, Math.max(16, lt.reach * Math.max(b.w, b.h) * 0.5));
+      const unit = length / 2;
+      const salt = TARGET_SALT[target] * 97 + i;
+      const turn = (lt.angle * Math.PI) / 180;
+      const dirOf = (nx: number, ny: number) => {
+        const [x, y] = lt.aim === 'up' ? [0, -1] : [nx, ny];
+        return [x * Math.cos(turn) - y * Math.sin(turn), x * Math.sin(turn) + y * Math.cos(turn)];
+      };
+      // the hot spot of the last trigger (source pointer heat, Speed-ups & bursts)
+      let hot: { x: number; y: number; power: number } | null = null;
+      if (triggers.length) {
+        const last = triggers[triggers.length - 1];
+        const p = at(hash01(last, salt, 7));
+        hot = { x: p.x, y: p.y, power: Math.max(0, 1 - (t - last) / 0.9) * Math.min(2, lt.strength) };
+      }
+      const bolts: LtBolt[] = [];
+      const n = Math.max(1, Math.min(4, Math.round(lt.bolts)));
+      for (let j = 0; j < n; j++) {
+        const f = hash01(salt, 1) + (j / n) * (0.25 + 0.75 * lt.spread);
+        const p = at(f);
+        const [dx, dy] = dirOf(p.nx, p.ny);
+        const seed = j * 7.13 + 0.37 + salt * 0.01;
+        const heat = hot ? hot.power * Math.exp(-((p.x - hot.x) ** 2 + (p.y - hot.y) ** 2) / (unit * unit * 0.36)) : 0;
+        bolts.push({ x: p.x, y: p.y, dx, dy, unit, glowUnit: Math.max(unit, cssMin * 0.1), seed, strike: false, strength: lightningFlicker(phase, seed, lt.flicker) * intro * (1 + heat * 1.4) * (1 + flash), front: 0, rangeTop: 1.7, heat });
+      }
+      for (const tg of triggers) {
+        const e = strikeEnvelope(t - tg);
+        if (e.env <= 0.001) continue;
+        const p = at(hash01(tg, salt, 3));
+        const [dx, dy] = dirOf(p.nx, p.ny);
+        bolts.push({ x: p.x, y: p.y, dx, dy, unit, glowUnit: Math.max(unit, cssMin * 0.1), seed: hash01(tg, salt, 5) * 100, strike: true, strength: e.env, front: 2 * (1 - e.progress ** 1.6), rangeTop: 1.8, heat: 0 });
+      }
+      for (const bolt of bolts) drawBolt(ctx, bolt, lt, phase, color, ink, step, octaves);
+    });
+  }
+  ctx.restore();
+}
+
+/** Metallic paint: each picked element's shape as the mask of the source shader (metallicFx.ts). */
+function drawMetallic(o: EdgeFxInput, mt: MetallicSettings, traced: Map<EdgeFxTarget, Traced[]>, appear: Map<EdgeFxTarget, number>, px: number, share: number): void {
+  const { ctx, t, W, H } = o;
+  if (mt.amount <= 0) return;
+  const tint = unit01(edgeFxColor(mt.colors, mt.color, screenOf(o)), [1, 1, 1]);
+  const light = mt.light === 'on' ? 1 : mt.light === 'off' ? 0 : edgeFxLuma(o.bg) > 0.35 ? 1 : 0;
+  // the source's mouse tilt, as a swing towards a hashed direction on each trigger (Speed-ups & bursts)
+  let tx = 0;
+  let ty = 0;
+  if (mt.bursts && mt.tilt > 0) {
+    const omega = Math.sqrt(60);
+    const zeta = 14 / (2 * omega);
+    const wd = omega * Math.sqrt(1 - zeta * zeta);
+    const rise = (tau: number) => (tau <= 0 ? 0 : 1 - Math.exp(-zeta * omega * tau) * (Math.cos(wd * tau) + (zeta / Math.sqrt(1 - zeta * zeta)) * Math.sin(wd * tau)));
+    for (const tr of edgeFxTriggers(o.plan, mt.trigger, mt.every, t, 2.5, 4)) {
+      const amt = (rise(t - tr) - rise(t - tr - 0.6)) * mt.tilt;
+      tx += (hash01(tr, 1) * 2 - 1) * amt;
+      ty += (hash01(tr, 2) * 2 - 1) * amt;
+    }
+  }
+  const passes: MetalPass[] = [];
+  for (const target of mt.targets) {
+    const list = traced.get(target);
+    if (!list) continue;
+    const since = t - (appear.get(target) ?? -Infinity);
+    const prog = mt.intro ? Math.min(1, Math.max(0, since / 1.6)) : 1;
+    const reveal = 1 - (1 - prog) ** 3;
+    for (const tr of list) {
+      const shape = tr.shape;
+      const k = tr.inv / px;
+      // the metal covers the element's anti-aliased edge: its mask grown by ~0.7 frame px
+      const depth = metallicDepth(shape, 0.7 / Math.max(1e-3, tr.inv));
+      passes.push({ shape, depth, map: [shape.ox * k, shape.oy * k, k], reveal, region: { x0: shape.ox * k, y0: shape.oy * k, x1: (shape.ox + shape.width) * k, y1: (shape.oy + shape.height) * k } });
+    }
+  }
+  if (!passes.length) return;
+  const frame = {
+    W,
+    H,
+    px,
+    q: fxGlScale(W, H, mt.quality, o.exporting === true, o.lowBudget === true, share),
+    time: mt.paused ? 0 : t * mt.speed,
+    tint,
+    softness: mt.softness,
+    density: mt.density,
+    dispersion: mt.dispersion,
+    distortion: mt.distortion,
+    edgeBend: mt.edgeBend,
+    angle: mt.angle,
+    tilt: [tx, ty] as [number, number],
+    light,
+    amount: mt.amount,
+    scale: mt.scale,
+    rotation: mt.rotation,
+    passes,
+  };
+  if (renderMetallicGl(ctx, frame)) return;
+  ctx.save();
+  ctx.setTransform(px, 0, 0, px, 0, 0);
+  for (const p of passes) drawMetallic2d(ctx, p, frame, (w, h) => newCanvas(w, h) as HTMLCanvasElement | OffscreenCanvas | null);
+  ctx.restore();
+}
+
+/** Fluid glass: the source's glass body on (or in the shape of) each picked element (fluidGlassFx.ts). */
+function drawGlass(o: EdgeFxInput, fg: FluidGlassSettings, traced: Map<EdgeFxTarget, Traced[]>, appear: Map<EdgeFxTarget, number>, px: number, share: number): void {
+  const { ctx, t, W, H } = o;
+  const tint = unit01(edgeFxColor(fg.colors, fg.color, screenOf(o)), [1, 1, 1]);
+  const count = fg.bursts ? edgeFxTriggerCount(o.plan, fg.trigger, fg.every, t) : 0;
+  const lastList = fg.bursts ? edgeFxTriggers(o.plan, fg.trigger, fg.every, t, 4, 1) : [];
+  const morph = glassMorph(fg, count, lastList.length ? lastList[0] : -Infinity, t);
+  const view = { w: W / px, h: H / px };
+  const passes: GlassPass[] = [];
+  for (const target of fg.targets) {
+    const list = traced.get(target);
+    if (!list) continue;
+    const ap = appear.get(target) ?? -Infinity;
+    for (const tr of list) {
+      const k = tr.inv / px;
+      passes.push(glassBody(fg, tr.shape, [tr.shape.ox * k, tr.shape.oy * k, k], t, ap, morph, view));
+    }
+  }
+  if (!passes.length) return;
+  const ok = renderFluidGlassGl(ctx, { W, H, px, q: fxGlScale(W, H, fg.quality, o.exporting === true, o.lowBudget === true, share), time: t, s: fg, tint, supersample: o.exporting === true, passes });
+  if (ok) return;
+  ctx.save();
+  ctx.setTransform(px, 0, 0, px, 0, 0);
+  for (const p of passes) drawFluidGlass2d(ctx, p, fg, tint, view, px, (w, h) => newCanvas(w, h) as HTMLCanvasElement | OffscreenCanvas | null);
   ctx.restore();
 }

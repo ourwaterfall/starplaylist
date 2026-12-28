@@ -27,7 +27,7 @@ import { thumbSize } from '../utils/effectPicker';
 import { applyTextShadowPreset } from '../utils/textShadow';
 import { EffectPicker, type PickerRow } from './EffectPicker';
 import { Op2FontPicker } from './Op2FontPicker';
-import { ElectricControls, FireControls, StarBorderControls } from './Op2EdgeFxControls';
+import { ElectricBorderControls, ElectricControls, FireControls, FluidGlassControls, LightningControls, MetallicControls, StarBorderControls } from './Op2EdgeFxControls';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -44,7 +44,7 @@ const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
 ];
 
 /** The effect rows, top to bottom (the four v20 type effects first). */
-export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'deco', 'symbol'];
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'deco', 'symbol'];
 
 /** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
 function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
@@ -563,14 +563,14 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     starBorder: {
       label: 'Star border',
-      hint: 'A comet of light with a fading trail runs round the text, the watermark, the bottom symbol and / or the corner symbols (their own shape, or a box), and races a lap or pulses on each new line.',
+      hint: 'A comet of light with a fading trail runs at a steady speed round the text, the watermark, the bottom symbol and / or the corner symbols (their own shape, or a box). Speed-ups & bursts (off by default) adds a fast lap or pulse on each new line.',
       on: s.starBorder.on,
       toggle: () => set({ starBorder: { ...s.starBorder, on: !s.starBorder.on } }),
       settings: () => <StarBorderControls value={s.starBorder} onChange={(v) => set({ starBorder: v })} />,
     },
     electric: {
       label: 'Electric',
-      hint: 'Electric strands crackle round the outline of the text, the watermark, the bottom symbol and / or the corner symbols, with arcs jumping between edges and a hot spot and ripple on each new line.',
+      hint: 'Electric strands crackle round the outline of the text, the watermark, the bottom symbol and / or the corner symbols, with arcs jumping between edges (Speed-ups & bursts, off by default, adds a hot spot and ripple on each new line).',
       on: s.electric.on,
       toggle: () => set({ electric: { ...s.electric, on: !s.electric.on } }),
       settings: () => <ElectricControls value={s.electric} onChange={(v) => set({ electric: v })} />,
@@ -581,6 +581,34 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       on: s.fire.on,
       toggle: () => set({ fire: { ...s.fire, on: !s.fire.on } }),
       settings: () => <FireControls value={s.fire} onChange={(v) => set({ fire: v })} />,
+    },
+    electricBorder: {
+      label: 'Electric border',
+      hint: 'React Bits Electric border: electric strands and arcs run along the border of the text, the watermark, the bottom symbol and / or the corner symbols.',
+      on: s.electricBorder.on,
+      toggle: () => set({ electricBorder: { ...s.electricBorder, on: !s.electricBorder.on } }),
+      settings: () => <ElectricBorderControls value={s.electricBorder} onChange={(v) => set({ electricBorder: v })} />,
+    },
+    fluidGlass: {
+      label: 'Fluid glass',
+      hint: 'React Bits Fluid glass: the text, watermark and / or symbols turn into thick refracting glass (or a glass lens, blob, cube... sits on them).',
+      on: s.fluidGlass.on,
+      toggle: () => set({ fluidGlass: { ...s.fluidGlass, on: !s.fluidGlass.on } }),
+      settings: () => <FluidGlassControls value={s.fluidGlass} onChange={(v) => set({ fluidGlass: v })} />,
+    },
+    lightning: {
+      label: 'Lightning',
+      hint: 'React Bits Lightning: flickering bolts with branches strike out from the text, the watermark, the bottom symbol and / or the corner symbols.',
+      on: s.lightning.on,
+      toggle: () => set({ lightning: { ...s.lightning, on: !s.lightning.on } }),
+      settings: () => <LightningControls value={s.lightning} onChange={(v) => set({ lightning: v })} />,
+    },
+    metallic: {
+      label: 'Metallic paint',
+      hint: 'React Bits Metallic paint: the text, watermark and / or symbols become flowing liquid metal.',
+      on: s.metallic.on,
+      toggle: () => set({ metallic: { ...s.metallic, on: !s.metallic.on } }),
+      settings: () => <MetallicControls value={s.metallic} onChange={(v) => set({ metallic: v })} />,
     },
     deco: {
       label: 'Side & corner symbols',
@@ -776,7 +804,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
-      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="line sweep inside glow shine text spacing tracking random font fonts script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning">
+      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="line sweep inside glow shine text spacing tracking random font fonts script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning electric border fluid glass refraction lens metallic paint liquid metal chrome bolts speed-ups bursts">
         <span className="text-[11px] text-[var(--text-muted)]">Switch = on / off · gear = settings · tap a preview to play it (5 s, not saved)</span>
         <EffectPicker label="ourplaylist v2 effects" testId="op2-fx" mode="multi" thumb={thumb} rows={effectRows} onToggle={(id) => fx[id as Op2EffectId].toggle()} mountClosed={() => true} />
       </PSection>

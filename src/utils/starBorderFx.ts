@@ -39,11 +39,14 @@ export interface StarState {
   frac: number;
   /** Laps per second (signed). */
   motion: number;
+  /** The extra fast lap's share of a lap (signed; 0 outside a lap / with Speed-ups & bursts off) and its laps per second. */
+  lap: number;
+  lapMotion: number;
   reveal: number;
   boost: number;
   flash: number;
-  /** Click pulses: origin (share of a lap) and age (s). */
-  pulses: Array<{ origin: number; age: number }>;
+  /** Click pulses: origin (share of a lap), the trigger time and the lap share then, and age (s). */
+  pulses: Array<{ origin: number; at: number; lap: number; age: number }>;
 }
 
 /** Exponential approach through engaged windows [tr, tr + len] (the source's per-frame smoothing, solved). */
@@ -68,7 +71,7 @@ function approach(triggers: readonly number[], t: number, len: number, up: numbe
 }
 
 function lapState(s: StarBorderSettings, triggers: readonly number[], t: number): { extra: number; speed: number } {
-  if (s.anim !== 'lap' || s.still) return { extra: 0, speed: 0 };
+  if (!s.bursts || s.anim !== 'lap' || s.still) return { extra: 0, speed: 0 };
   let last = -Infinity;
   for (const tr of triggers) {
     if (tr > t) break;
@@ -85,22 +88,23 @@ export function starState(s: StarBorderSettings, triggers: readonly number[], t:
   const cruise = s.still ? 0 : dir / Math.max(0.3, s.duration);
   const lap = lapState(s, triggers, t);
   const from = triggers.length ? triggers[0] : t;
-  const reveal = s.anim === 'reveal' ? approach(triggers, t, s.engageSec, 0.16, 0.45, from) : 1;
-  const boost = s.anim === 'brighten' ? approach(triggers, t, s.engageSec, 0.18, 0.5, from) : 0;
+  // Speed-ups & bursts off: none of the trigger looks (steady cruise only)
+  const reveal = s.bursts && s.anim === 'reveal' ? approach(triggers, t, s.engageSec, 0.16, 0.45, from) : 1;
+  const boost = s.bursts && s.anim === 'brighten' ? approach(triggers, t, s.engageSec, 0.18, 0.5, from) : 0;
   let flash = 0;
   const pulses: StarState['pulses'] = [];
-  if (s.pulse) {
+  if (s.bursts && s.pulse) {
     for (const tr of triggers) {
       if (tr > t) break;
       flash = Math.exp(-(t - tr) / 0.22);
       if (t - tr < 0.65) {
         const lp = lapState(s, triggers, tr);
-        pulses.push({ origin: cruise * tr + lp.extra, age: t - tr });
+        pulses.push({ origin: cruise * tr + lp.extra, at: tr, lap: lp.extra, age: t - tr });
       }
     }
     if (pulses.length > 4) pulses.splice(0, pulses.length - 4);
   }
-  return { frac: cruise * t + lap.extra, motion: cruise + lap.speed, reveal, boost, flash, pulses };
+  return { frac: cruise * t + lap.extra, motion: cruise + lap.speed, lap: lap.extra, lapMotion: lap.speed, reveal, boost, flash, pulses };
 }
 
 export interface StarColors {
@@ -134,6 +138,21 @@ export interface StarDrawInput {
   triggers: readonly number[];
   /** A number that tells this target apart (dust randomness). */
   salt: number;
+  /**
+   * Constant speed (2026-12-27, the Star border fix): the stars run `v` CSS px a second along every
+   * outline (signed by the direction), counted from `t0` (the start of the line on screen), instead
+   * of one lap per Lap time of each outline. Lyric outlines change with every word and every letter
+   * has its own perimeter, so a lap-share position made the stars race on big letters, crawl on small
+   * ones and change speed as words came in. Counting from the line start keeps the position steady
+   * when an outline is re-traced a fraction of a px longer or shorter. Null = laps (one per Lap time).
+   */
+  pace?: { v: number; t0: number } | null;
+}
+
+/** Where a star head is along an outline of `total` px (arc length) and how fast it moves (px / s, signed). */
+export function starHead(state: Pick<StarState, 'frac' | 'motion' | 'lap' | 'lapMotion'>, total: number, t: number, pace: { v: number; t0: number } | null | undefined, cruiseDir: number): { at: number; speed: number } {
+  if (!pace) return { at: state.frac * total, speed: state.motion * total };
+  return { at: cruiseDir * pace.v * Math.max(0, t - pace.t0) + state.lap * total, speed: cruiseDir * pace.v + state.lapMotion * total };
 }
 
 /** Draws the star border on every outline (the source's draw()). */
@@ -227,15 +246,19 @@ export function drawStarBorder(o: StarDrawInput): void {
   const stars = clamp(Math.round(s.stars), 1, 6);
   const dur = Math.max(0.3, s.duration);
   const intensity = state.reveal * (1 + 0.4 * state.boost + 0.6 * state.flash);
-  const sign = state.motion >= 0 ? 1 : -1;
+  const cruiseDir = s.still ? 0 : s.direction === 'counterclockwise' ? -1 : 1;
 
   outlines.forEach((shape, si) => {
     const total = shape.total;
     const spacing = total / stars;
-    const speed = Math.abs(state.motion) * total;
+    const head = starHead(state, total, t, o.pace, cruiseDir);
+    const sign = head.speed > 0 || (head.speed === 0 && cruiseDir >= 0) ? 1 : -1;
+    const speed = Math.abs(head.speed);
     const span = s.trailLength * dur;
     const length = Math.min(speed * span, spacing * 0.92, total * 0.6);
-    const phase = state.frac * total;
+    const phase = head.at;
+    // the speed a still star is measured against: the cruise (constant px / s, or one lap per Lap time)
+    const cruise = o.pace ? o.pace.v : total / dur;
 
     const ring = state.flash * (light ? 0.18 : 0.32) + state.boost * state.reveal * (light ? 0.07 : 0.12);
     if (ring > 0.005) {
@@ -245,7 +268,7 @@ export function drawStarBorder(o: StarDrawInput): void {
       shape.trace(ctx);
       ctx.stroke();
     }
-    const still = clamp(1 - speed / Math.max(1, (total / dur) * 0.6), 0, 1) * Math.min(1, intensity);
+    const still = clamp(1 - speed / Math.max(1, cruise * 0.6), 0, 1) * Math.min(1, intensity);
     const rest = (10 + 14 * s.glow + thickness * 2) * still;
     for (let i = 0; i < stars; i++) {
       const head = phase + i * spacing;
@@ -261,7 +284,7 @@ export function drawStarBorder(o: StarDrawInput): void {
       const travel = (total / 2) * (1 - (1 - Math.min(1, pulse.age / 0.5)) ** 2);
       const tail = Math.min(travel, total * 0.16);
       for (const way of [1, -1]) {
-        const front = pulse.origin * total + way * travel;
+        const front = (o.pace ? cruiseDir * o.pace.v * Math.max(0, pulse.at - o.pace.t0) + pulse.lap * total : pulse.origin * total) + way * travel;
         drawTrail(shape, front, tail, way, fade);
         shape.pointAt(front, point);
         drawHead(point.x, point.y, fade * 0.8, 0.8);
@@ -301,8 +324,9 @@ function drawDust(ctx: Ctx, shape: Outline, s: StarBorderSettings, o: StarDrawIn
     const life = 0.35 + h(3) * 0.5;
     const age = t - tb;
     if (age >= life) continue;
-    shape.pointAt(st.frac * total + Math.floor(h(4) * stars) * spacing, point);
-    const speed = st.motion * total;
+    const hd = starHead(st, total, tb, o.pace, s.still ? 0 : s.direction === 'counterclockwise' ? -1 : 1);
+    shape.pointAt(hd.at + Math.floor(h(4) * stars) * spacing, point);
+    const speed = hd.speed;
     const push = 3 + h(5) * 10;
     const drift = (h(6) - 0.5) * 8;
     const x0 = point.x + point.nx * (h(7) * 3 - 1);

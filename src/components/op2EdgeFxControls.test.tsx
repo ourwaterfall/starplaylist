@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { OP2_EFFECT_ORDER, Ourplaylist2Panel } from './Ourplaylist2Panel';
 import { SettingsHost } from './styleControls';
 import { presetDefaults } from '../utils/styleSettings';
-import { ELECTRIC_DEFAULTS, FIRE_DEFAULTS, STAR_BORDER_DEFAULTS } from '../utils/op2EdgeFx';
+import { ELECTRIC_BORDER_DEFAULTS, ELECTRIC_DEFAULTS, FIRE_DEFAULTS, FLUID_GLASS_DEFAULTS, LIGHTNING_DEFAULTS, METALLIC_DEFAULTS, STAR_BORDER_DEFAULTS } from '../utils/op2EdgeFx';
 import type { LyricStyleConfig } from '../types/studio';
 
 const render = (op2: Record<string, unknown>) =>
@@ -39,7 +39,8 @@ test('Star border and Electric are effect rows (preview, switch, gear), off for 
 });
 
 test('settings: Apply to (4 elements, any mix), essentials, a closed Advanced group', () => {
-  const html = render({ v: 21, starBorder: { on: true, targets: ['text', 'corners'] }, electric: { on: true, targets: ['watermark', 'symbol'] } });
+  // the trigger settings (animation, reacts) show under a Speed-ups & bursts switch that is on
+  const html = render({ v: 21, starBorder: { on: true, bursts: true, targets: ['text', 'corners'] }, electric: { on: true, bursts: true, targets: ['watermark', 'symbol'] } });
   for (const [id, picked] of [['op2-sb-targets', ['text', 'corners']], ['op2-el-targets', ['watermark', 'symbol']]] as const) {
     for (const t of ['text', 'watermark', 'symbol', 'corners']) {
       const chip = new RegExp(`<button[^>]*aria-pressed="(true|false)"[^>]*data-testid="${id}-${t}"`).exec(html);
@@ -89,4 +90,71 @@ test('Distance is a main setting (not hidden in Advanced) on Star border, Electr
     const advAt = html.indexOf(`data-testid="${adv}"`);
     assert.ok(advAt < 0 || i < advAt, `${label} before Advanced`);
   }
+});
+
+// ---- 2026-12-27: Speed-ups & bursts, and the React Bits Electric border / Fluid glass / Lightning / Metallic paint ----
+
+const NEW_ROWS = ['electricBorder', 'fluidGlass', 'lightning', 'metallic'] as const;
+
+test('the four React Bits effects are effect rows after Fire (preview, switch, gear), off for a new project', () => {
+  const at = OP2_EFFECT_ORDER.indexOf('fire');
+  assert.deepEqual(OP2_EFFECT_ORDER.slice(at + 1, at + 5), [...NEW_ROWS]);
+  const html = render(presetDefaults('ourplaylist-v2').ourplaylist2 as Record<string, unknown>);
+  for (const id of NEW_ROWS) {
+    const row = rowOf(html, id);
+    assert.ok(row.includes(`data-testid="op2-fx-toggle-${id}"`) && /role="switch"/.test(row), `${id} switch`);
+    assert.ok(row.includes(`data-testid="op2-fx-gear-${id}"`), `${id} gear`);
+    assert.ok(row.includes(`data-testid="op2-fx-preview-${id}"`), `${id} preview`);
+    assert.match(row, /data-on="0"/);
+  }
+  for (const label of ['Electric border', 'Fluid glass', 'Lightning', 'Metallic paint']) assert.ok(html.includes(label), label);
+  const on = render({ v: 21, electricBorder: { on: true }, fluidGlass: { on: true }, lightning: { on: true }, metallic: { on: true } });
+  for (const id of NEW_ROWS) assert.match(rowOf(on, id), /data-on="1"/);
+});
+
+test('Speed-ups & bursts: a clear switch near the top of each effect, off by default; trigger settings only when it is on', () => {
+  const ids = ['op2-sb-bursts', 'op2-el-bursts', 'op2-eb-bursts', 'op2-fg-bursts', 'op2-lt-bursts', 'op2-mp-bursts'];
+  const html = render({ v: 21, starBorder: { on: true }, electric: { on: true }, electricBorder: { on: true }, fluidGlass: { on: true }, lightning: { on: true }, metallic: { on: true } });
+  for (const id of ids) {
+    const sw = new RegExp(`<button[^>]*role="switch"[^>]*aria-checked="(true|false)"[^>]*data-testid="${id}"`).exec(html);
+    assert.ok(sw, id);
+    assert.equal(sw![1], 'false', `${id} off by default`);
+  }
+  assert.ok(html.includes('Speed-ups &amp; bursts'));
+  assert.ok(html.includes('Off: steady, constant motion only'));
+  // near the top: right after the Apply to picker (before the first slider of the effect)
+  for (const [targets, bursts] of [['op2-sb-targets', 'op2-sb-bursts'], ['op2-eb-targets', 'op2-eb-bursts'], ['op2-lt-targets', 'op2-lt-bursts']]) {
+    const a = html.indexOf(`data-testid="${targets}"`);
+    const b = html.indexOf(`data-testid="${bursts}"`);
+    assert.ok(a > 0 && b > a && b - a < 4000, `${bursts} near the top`);
+  }
+  // the trigger settings hide while it is off, and come back when it is on
+  assert.ok(!html.includes('aria-label="Star border animation"') && !html.includes('aria-label="Electric reacts"') && !html.includes('aria-label="Lightning trigger"'));
+  const on = render({ v: 21, starBorder: { on: true, bursts: true }, electric: { on: true, bursts: true }, lightning: { on: true, bursts: true }, electricBorder: { on: true, bursts: true } });
+  for (const l of ['Star border animation', 'Electric reacts', 'Lightning trigger', 'Electric border trigger']) assert.ok(on.includes(`aria-label="${l}"`), l);
+  assert.match(on, /aria-checked="true"[^>]*data-testid="op2-sb-bursts"/);
+});
+
+test('the new effects: Apply to (4 elements), essentials, colour mode, a closed Advanced group; every setting has a control that writes it', () => {
+  const html = render({ v: 21, electricBorder: { on: true, targets: ['watermark', 'corners'] }, fluidGlass: { on: true }, lightning: { on: true }, metallic: { on: true, targets: ['symbol'] } });
+  for (const t of ['text', 'watermark', 'symbol', 'corners']) {
+    const chip = new RegExp(`<button[^>]*aria-pressed="(true|false)"[^>]*data-testid="op2-eb-targets-${t}"`).exec(html);
+    assert.ok(chip, t);
+    assert.equal(chip![1], t === 'watermark' || t === 'corners' ? 'true' : 'false');
+    assert.ok(new RegExp(`data-testid="op2-mp-targets-${t}"`).test(html));
+  }
+  for (const id of ['op2-eb-advanced', 'op2-fg-advanced', 'op2-lt-advanced', 'op2-mp-advanced']) assert.match(html, new RegExp(`data-testid="${id}"[\\s\\S]*?aria-expanded="false"`));
+  for (const l of ['Electric border colour', 'Glass colour', 'Lightning colour', 'Metal colour', 'Glass shape', 'Refraction', 'Bolts', 'Density', 'Chaos', 'Electric border preview quality', 'Fluid glass preview quality', 'Lightning preview quality', 'Metallic paint preview quality']) assert.ok(html.includes(`aria-label="${l}"`) || html.includes(`>${l}<`), l);
+  for (const shape of ['Its own shape', 'Lens', 'Blob', 'Cube', 'Pill', 'Torus', 'Prism', 'Diamond']) assert.ok(html.includes(`>${shape}<`), shape);
+  const src = readFileSync(new URL('./Op2EdgeFxControls.tsx', import.meta.url), 'utf8') + readFileSync(new URL('./Ourplaylist2Panel.tsx', import.meta.url), 'utf8');
+  const writes = (k: string) => new RegExp(`set\\(\\{ ${k}[ ,}:]|\\b${k}: [^,}]+ \\}\\)|\\.\\.\\.s\\.(electricBorder|fluidGlass|lightning|metallic), ${k}:`).test(src);
+  const missing = [
+    ...Object.keys(ELECTRIC_BORDER_DEFAULTS).map((k) => `electricBorder.${k}`),
+    ...Object.keys(FLUID_GLASS_DEFAULTS).map((k) => `fluidGlass.${k}`),
+    ...Object.keys(LIGHTNING_DEFAULTS).map((k) => `lightning.${k}`),
+    ...Object.keys(METALLIC_DEFAULTS).map((k) => `metallic.${k}`),
+    'starBorder.bursts',
+    'electric.bursts',
+  ].filter((k) => !writes(k.split('.')[1]));
+  assert.deepEqual(missing, []);
 });

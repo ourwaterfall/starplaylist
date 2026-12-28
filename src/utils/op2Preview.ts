@@ -33,6 +33,10 @@ export type Op2EffectId =
   | 'starBorder'
   | 'electric'
   | 'fire'
+  | 'electricBorder'
+  | 'fluidGlass'
+  | 'lightning'
+  | 'metallic'
   | 'deco'
   | 'symbol';
 
@@ -68,6 +72,14 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
       return { patch: { electric: { ...s.electric, on: true, targets: s.electric.targets.length ? s.electric.targets : ['text'] } } };
     case 'fire':
       return { patch: { fire: { ...s.fire, on: true, targets: s.fire.targets.length ? s.fire.targets : ['text'] } } };
+    case 'electricBorder':
+      return { patch: { electricBorder: { ...s.electricBorder, on: true, targets: s.electricBorder.targets.length ? s.electricBorder.targets : ['text'] } } };
+    case 'fluidGlass':
+      return { patch: { fluidGlass: { ...s.fluidGlass, on: true, targets: s.fluidGlass.targets.length ? s.fluidGlass.targets : ['text'] } } };
+    case 'lightning':
+      return { patch: { lightning: { ...s.lightning, on: true, targets: s.lightning.targets.length ? s.lightning.targets : ['text'] } } };
+    case 'metallic':
+      return { patch: { metallic: { ...s.metallic, on: true, targets: s.metallic.targets.length ? s.metallic.targets : ['text'] } } };
     case 'deco':
       return { patch: { decoOn: true } };
     case 'symbol':

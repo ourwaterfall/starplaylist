@@ -184,7 +184,8 @@ test('box outline: the source rounded rect, walked clockwise from the top-left',
 });
 
 test('Star border state: a pure function of time; laps keep their place along a changing outline', () => {
-  const s = { ...STAR_BORDER_DEFAULTS };
+  // the trigger looks below only run with Speed-ups & bursts on (off by default, see the bursts test)
+  const s = { ...STAR_BORDER_DEFAULTS, bursts: true };
   const a = starState(s, [], 2);
   assert.equal(a.frac, 0.5);
   assert.equal(a.reveal, 1);
@@ -213,7 +214,7 @@ test('Electric: arcs and hot spot are pure functions of time, at most 5 arcs, mo
   const a = grid(160, 100, [[20, 20, 140, 40], [20, 60, 140, 80], [20, 20, 40, 80]]);
   const P = findPieces(a, 160, 100);
   const shape = traceEdgePiece(a, 160, 100, P, P.pieces[0], 0)!;
-  const el = { ...ELECTRIC_DEFAULTS, arcs: 4 };
+  const el = { ...ELECTRIC_DEFAULTS, arcs: 4, bursts: true };
   for (const t of [0.5, 1.7, 3.3, 8.2]) {
     const x = electricPieceState(el, shape, t, [1.5], 3, 1, 1);
     const y = electricPieceState(el, shape, t, [1.5], 3, 1, 1);
