@@ -25,6 +25,7 @@ import { riri3Settings } from './riri3Style';
 import { vibeyV1Settings } from './vibeyV1Style';
 import { rincvzV1Settings } from './rincvzV1Style';
 import { sirErokV1Settings } from './sirErokV1Style';
+import { sirErokV2Settings } from './sirErokV2Style';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { ourplaylistSettings } from './ourplaylistStyle';
@@ -56,6 +57,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   vibeyV1: (s) => vibeyV1Settings(s) as unknown as Obj,
   rincvzV1: (s) => rincvzV1Settings(s) as unknown as Obj,
   sirErokV1: (s) => sirErokV1Settings(s) as unknown as Obj,
+  sirErokV2: (s) => sirErokV2Settings(s) as unknown as Obj,
   rainLyricsV1: (s) => rainLyricsV1Settings(s) as unknown as Obj,
   ilhamV5: (s) => ilhamV5Settings(s) as unknown as Obj,
   typographyEditV1: (s) => typographyEditV1Settings(s) as unknown as Obj,
@@ -397,6 +399,17 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('vignette', 'Vignette', 'The white background darkens toward the corners.', 'sirErokV1.vignette', 100),
     toggle('watermark', 'End handle', 'Your handle alone on black after the last line.', 'sirErokV1.wmShow'),
   ],
+  // the main switches of its effect picker (styleFx/sirErokV2.ts), so it also gets the shared ones (Raindrops)
+  'sir-erok-v2': [
+    toggle('redLine', 'Red line over the white one', 'Every Nth line lands in red over the white line, which fades.', 'sirErokV2.accentMode', 'line', 'off'),
+    toggle('syllables', 'Long words syllable by syllable', '"te", "tele", "telephone": the block re-fits each time.', 'sirErokV2.syllables', 'long', 'off'),
+    toggle('camera', 'Camera loop', 'A gentle 3 s zoom and drift over the whole frame.', 'sirErokV2.camOn'),
+    amount('spin', 'CD spin', 'Your CD image spins clockwise on the disc.', 'sirErokV2.spin', 130),
+    toggle('handle', 'Handle above the case', 'The slab-serif "@sir.erok" handle above the jewel case.', 'sirErokV2.handleShow'),
+    toggle('wave', 'Audio bars under the case', 'A dashed baseline whose bars pulse with the audio.', 'sirErokV2.waveShow'),
+    amount('intro', 'Ring / iris intro and outro', 'A glowing ring opens the video and closes it.', 'sirErokV2.introSec', 0.8),
+    toggle('wait', 'Black until the first lyric', 'After the intro the scene cuts in with the first word.', 'sirErokV2.waitFirst'),
+  ],
   'rain-lyrics-v1': [
     toggle('flipWords', 'Colour swap on every word', 'Cloud grey and black swap on every word.', 'rainLyricsV1.flipWords'),
     toggle('cloud', 'Cloud background', 'A soft drifting cloud texture instead of flat grey.', 'rainLyricsV1.cloudOn'),
@@ -623,6 +636,7 @@ const KEEP_NESTED: Record<string, string[]> = {
   rincvzV1: ['wmText', 'seed'],
   ezretV1: ['wmText', 'seed'],
   sirErokV1: ['wmText', 'seed'],
+  sirErokV2: ['handleText'],
   rainLyricsV1: ['wmText', 'seed'],
   ilhamV5: ['wmText', 'seed'],
   typographyEditV1: ['wmText', 'seed'],

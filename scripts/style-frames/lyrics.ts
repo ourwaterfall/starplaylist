@@ -343,7 +343,6 @@ export const EROK2_LYRICS: LyricLine[] = [
   timed("Losing my head spinnin'", [4.1, 4.5, 4.8, 5.2], 6.1),
   timed("'Round and 'round", [5.7, 6.0, 6.3], 8.5),
   timed('Do you feel me now?', [9.1, 9.5, 9.8, 10.4, 10.8], 12.0),
-  timed('...', [13.8], 16.8),
   timed("Don't cha wish your girlfriend", [17.0, 17.2, 17.4, 17.6, 17.9], 18.2),
   timed('Was hot like me?', [18.6, 18.8, 19.0, 19.2], 19.3),
   timed("Don't cha wish your girlfriend", [19.4, 19.6, 19.8, 20.0, 20.3], 21.0),

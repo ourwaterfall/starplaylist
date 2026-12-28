@@ -98,7 +98,7 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
         },
         bool('handle', 'Handle above the case', 'handleShow', { hint: 'The slab-serif "@sir.erok" handle above the jewel case.', main: [{ t: 'text', key: 'handleText', label: 'Handle text', placeholder: '@sir.erok', maxLength: 64 }, sl('handleSize', 'Size', '%')], more: [{ t: 'toggle', key: 'handleHideAt', label: 'Without the "@"' }] }),
         bool('wave', 'Audio bars under the case', 'waveShow', { hint: 'A dashed baseline whose bar clusters pulse with the audio.', main: [sl('waveAmp', 'Height', '%')] }),
-        bool('wait', 'Black until the first lyric', 'waitFirst', { hint: 'After the intro the frame stays black until the first lyric, then the scene cuts in (as in the reference).' }),
+        bool('wait', 'Black until the first lyric', 'waitFirst', { hint: 'After the intro the frame stays black until the first lyric, then the scene cuts in (as in the reference).', main: [{ t: 'note', text: 'The CD, handle and audio bars cut in with the first word.' }] }),
       ],
     },
     {

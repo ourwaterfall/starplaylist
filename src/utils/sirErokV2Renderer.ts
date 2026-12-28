@@ -459,7 +459,8 @@ function drawWaveform(c: Ctx, s: SirErokV2Settings, geo: Erok2Geo, ink: string, 
     const ei = energyAt ? energyAt(t - i * 0.035) : e0;
     const lift = Math.pow(Math.min(1, Math.max(0, (ei - 0.12) / 0.6)), 1.2);
     p = ei > 0 ? p * 0.15 + lift * wgt * (0.75 + 0.25 * w2) * 3.0 + beat * 0.05 : p + beat * 0.08;
-    return (10 + 82 * p) * amp * scl;
+    // 2026-12-27: taller spikes (the reference's loud hits reach ~0.55 R above the baseline)
+    return (10 + 104 * p) * amp * scl;
   });
   c.save();
   c.fillStyle = ink;
@@ -941,7 +942,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         const ref = measureAdvance(EROK2_HANDLE_DEFAULT, EROK2_HANDLE_FAMILY, 600, 100, 0) / 100;
         const hpx = (geo.handleW / Math.max(0.5, ref)) * (s.handleSize / 100);
         // the reference handle is heavier than Zilla Slab SemiBold: a little faux bold
-        const sp = textSprite({ text: htext, family: EROK2_HANDLE_FAMILY, weight: 600, px: hpx, color: ink, bold: 0.022 });
+        const sp = textSprite({ text: htext, family: EROK2_HANDLE_FAMILY, weight: 600, px: hpx, color: ink, bold: 0.03 });
         if (sp) {
           const kk = hpx / sp.px;
           c.save();
