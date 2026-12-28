@@ -41,7 +41,7 @@ import { hash3, strHash } from './textSpriteCache';
 import { computeRiriCamera } from './ririStyle';
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 
-export const SIR_EROK_V2_VERSION = 6;
+export const SIR_EROK_V2_VERSION = 7;
 
 // ---- fonts -------------------------------------------------------------------------------------------------
 
@@ -123,7 +123,11 @@ export interface SirErokV2Settings {
   maxRows: number;
   /** Longest row, em of the face (reference 4.1: one or two short words a row); longer lines take more rows. */
   rowLen: number;
-  /** Each new word kicks the text in: a one-frame motion smear and a quick re-fit (the block shrinks as words arrive), % (100 = the reference; 0 = a hard cut). */
+  /**
+   * Optional word kick, % (0 = the default: each new word pops in with one clean cut, the block already
+   * at its new size). Above 0 a new word gets a soft motion blur for a frame or two (an average of shifted
+   * copies, never brighter or bolder than the text) and the block eases in from at most a few % larger.
+   */
   wordKick: number;
   /** Glow burst on every camera move (riri v1's camera glow): on / off and strength (50 = riri v1's reference). */
   moveGlow: boolean;
@@ -222,7 +226,7 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   pitch: 1.12,
   maxRows: 5,
   rowLen: 4.1,
-  wordKick: 100,
+  wordKick: 0,
   moveGlow: true,
   moveGlowStrength: 50,
   persp: 100,
@@ -387,6 +391,16 @@ function migrateV5(r: Record<string, unknown>): Record<string, unknown> {
   for (const k of EROK2_V5_RETUNED) delete out[k];
   return out;
 }
+/**
+ * v7 (2026-12-28): the v6 word kick (on at 100 %) drew a white, bold smear and an oversized block on the
+ * frame each word appeared (the "white word glitch"). Words now pop in with one clean cut by default, so
+ * v1-v6 saves drop their word kick (it was the default 100 in almost every save).
+ */
+function migrateV6(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  delete out.wordKick;
+  return out;
+}
 
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
@@ -395,7 +409,8 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   const r2 = raw.v === 1 || raw.v === 2 ? migrateV2(r1) : r1;
   const r3 = typeof raw.v === 'number' && raw.v < 4 ? migrateV3(r2) : r2;
   const r4 = typeof raw.v === 'number' && raw.v < 5 ? migrateV4(r3) : r3;
-  const r = typeof raw.v === 'number' && raw.v < 6 ? migrateV5(r4) : r4;
+  const r5 = typeof raw.v === 'number' && raw.v < 6 ? migrateV5(r4) : r4;
+  const r = typeof raw.v === 'number' && raw.v < 7 ? migrateV6(r5) : r5;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
@@ -1183,7 +1198,10 @@ export function erok2Layout(words: string[], s: SirErokV2Settings, stage: Erok2S
   return { em, rows: lay.rows, w: lay.w, h: lay.h, text: rowIdx.flat().map((k) => words[k]).join(' ') };
 }
 
-/** Word kick at a word's arrival (pure): `smear` 1 -> 0 over the first frame or two (motion smear), `fit` 0 -> 1 (old size -> new size). */
+/**
+ * Word kick at a word's arrival (pure): `smear` 1 -> 0 over the first frame or two (motion blur), `fit`
+ * 0 -> 1 (eases the block from a little larger to its new size). amount 0 (the default) = a clean cut.
+ */
 export const EROK2_KICK_SEC = 0.05;
 export const EROK2_FIT_SEC = 0.06;
 export function erok2Kick(dt: number, amount: number): { smear: number; fit: number } {
@@ -1193,6 +1211,14 @@ export function erok2Kick(dt: number, amount: number): { smear: number; fit: num
   const u = Math.min(1, dt / (EROK2_FIT_SEC * Math.min(2, a)));
   const fit = 1 - Math.pow(1 - u, 3);
   return { smear, fit };
+}
+/** The most the kick's ease may start larger than the block's new size (v6 started at the old size, up to ~1.4x, overflowing the box). */
+export const EROK2_KICK_MAX_OVER = 0.06;
+/** Start scale of the kick's ease for a block whose previous size was `prevOverNew` times its new one (pure). */
+export function erok2KickStartScale(prevOverNew: number, amount: number): number {
+  const a = Math.max(0, Math.min(2, amount));
+  if (!(prevOverNew > 1) || a <= 0.001) return 1;
+  return 1 + Math.min(prevOverNew - 1, EROK2_KICK_MAX_OVER * a);
 }
 
 // ---- text motion: the reference's rotate-swing and sideways sway ------------------------------------------

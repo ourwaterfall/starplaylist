@@ -5,6 +5,8 @@ import {
   EROK2_MOVE_PERIOD,
   EROK2_V5_RETUNED,
   erok2Kick,
+  erok2KickStartScale,
+  EROK2_KICK_MAX_OVER,
   EROK2_MOVE_KEYS,
   EROK2_CASE,
   EROK2_FONTS,
@@ -120,7 +122,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(old.maxEm1, SIR_EROK_V2_DEFAULTS.maxEm1);
   assert.equal(old.handleText, '@me');
   assert.equal(old.camAmount, 100); // v4: every old save takes the measured movement
-  assert.equal(old.v, 6);
+  assert.equal(old.v, 7);
   // v5: the extra lyric effects are gone from every old save (it lands on the one type-on animation)
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in old), k);
   const v2 = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 } as never });
@@ -129,7 +131,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.deepEqual([v2own.camAmount, v2own.spin], [100, 200]);
   // v3 (the old 2.99 s camera at 180 % / 1.3x, sway 2.5): the movement becomes the measured one, the rest stays
   const v3 = sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 180, camSpeed: 1.3, tiltSway: 2.5, spin: 222, camOn: false, dust: 12 } as never });
-  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 6]);
+  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 7]);
   assert.ok(erok2IsReferenceMove(sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 140, camSpeed: 2 } as never })));
   // a v4 save keeps every movement setting, drops the red line / syllables / extras and takes the v5
   // text block (the old greedy wrap's box could give five tall rows)
@@ -137,17 +139,20 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
     sirErokV2: { v: 4, camAmount: 140, camSpeed: 2, moveSlack: 30, shakeZ: 20, moveSeed: 7, accentMode: 'line', syllables: 'long', glitch: 50, morphSec: 0.1, boxWidth: 30, maxEm: 30, handleText: '@k', bgFlip: 'line' } as never,
   });
   assert.deepEqual([v4.camAmount, v4.camSpeed, v4.moveSlack, v4.shakeZ, v4.moveSeed], [140, 2, 30, 20, 7]);
-  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 6]);
+  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 7]);
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in v4), k);
   // a v5 save keeps its motion settings but takes the v6 text block (rows from the line, size from the
-  // words on screen, up to 5 short rows); the word kick and the camera glow come on
+  // words on screen, up to 5 short rows); the camera glow comes on, the word kick stays off (v7)
   const v5 = sirErokV2Settings({ sirErokV2: { v: 5, boxWidth: 30, swing: 40, frameCam: false, frameCamStrength: 150, maxRows: 2, maxEm: 27, handleText: '@z' } as never });
-  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 6]);
+  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 7]);
   for (const k of EROK2_V5_RETUNED) assert.equal(v5[k], SIR_EROK_V2_DEFAULTS[k], k);
-  assert.deepEqual([v5.maxRows, v5.wordKick, v5.moveGlow, v5.moveGlowStrength], [5, 100, true, 50]);
-  // a v6 save keeps everything
-  const v6 = sirErokV2Settings({ sirErokV2: { v: 6, boxWidth: 30, maxRows: 2, rowLen: 6, wordKick: 0, moveGlow: false, moveGlowStrength: 80 } as never });
-  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength], [30, 2, 6, 0, false, 80]);
+  assert.deepEqual([v5.maxRows, v5.wordKick, v5.moveGlow, v5.moveGlowStrength], [5, 0, true, 50]);
+  // a v6 save keeps everything except its word kick (the v6 default 100 drew the white word glitch): words pop in clean
+  const v6 = sirErokV2Settings({ sirErokV2: { v: 6, boxWidth: 30, maxRows: 2, rowLen: 6, wordKick: 100, moveGlow: false, moveGlowStrength: 80 } as never });
+  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength, v6.v], [30, 2, 6, 0, false, 80, 7]);
+  // a v7 save keeps a word blur the user turned on
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 7, wordKick: 60 } as never }).wordKick, 60);
+  assert.equal(SIR_EROK_V2_DEFAULTS.wordKick, 0);
   // the CD image id survives a round trip (the panel saves the whole settings object)
   assert.equal(sirErokV2Settings({ sirErokV2: { cdImageId: 'photo_9' } as never }).cdImageId, 'photo_9');
 });
@@ -487,6 +492,14 @@ test('word kick: a hard cut with a one-frame smear and a quick re-fit; 0 = plain
   assert.ok(erok2Kick(0.02, 1).smear > 0 && erok2Kick(0.02, 1).fit > 0.5);
   assert.deepEqual(erok2Kick(0.07, 1), { smear: 0, fit: 1 });
   assert.deepEqual(erok2Kick(0, 0), { smear: 0, fit: 1 });
+  // the default (0) is a clean cut on every frame of a word's arrival
+  for (const dt of [0, 1 / 60, 1 / 30, 0.05]) assert.deepEqual(erok2Kick(dt, SIR_EROK_V2_DEFAULTS.wordKick / 100), { smear: 0, fit: 1 });
+  // the ease starts at most a few % larger than the new block (v6 started at the old size, up to ~1.4x: an oversized frame)
+  assert.equal(erok2KickStartScale(1.4, 0), 1);
+  assert.ok(Math.abs(erok2KickStartScale(1.4, 1) - (1 + EROK2_KICK_MAX_OVER)) < 1e-9);
+  assert.ok(erok2KickStartScale(1.4, 2) <= 1 + 2 * EROK2_KICK_MAX_OVER + 1e-9);
+  assert.ok(Math.abs(erok2KickStartScale(1.02, 1) - 1.02) < 1e-9);
+  assert.equal(erok2KickStartScale(0.9, 1), 1);
 });
 
 test('layout: the text plane is turned in 3D, left side toward you, as measured (letters ~0.8x across 0.38 W)', () => {

@@ -40,6 +40,7 @@ import {
   erok2IsLight,
   erok2Landed,
   erok2Kick,
+  erok2KickStartScale,
   erok2Layout,
   erok2FrameCam,
   EROK2_FRAMECAM_REST,
@@ -737,9 +738,58 @@ function frameGlow(c: Ctx, W: number, H: number, amount: number, light: boolean)
   c.restore();
 }
 
-/** The word kick's smear: this many copies along a seeded direction, spread over this share of the stage height at 100 %. */
-const SMEAR_COPIES = 12;
-const SMEAR_LEN = 0.05;
+/** The word kick's blur: this many copies along a seeded direction, spread over this share of the stage height at 100 %. */
+const SMEAR_COPIES = 9;
+const SMEAR_LEN = 0.025;
+
+/**
+ * A true motion blur of `draw` (in the current transform) along (dx, dy) local units: the text is drawn
+ * once offscreen, the shifted copies are summed at 1/N each ('lighter' on transparent = their average),
+ * and the result goes on with plain source-over. Never brighter, bolder or more opaque than the text
+ * itself (v6 stacked 12 source-over copies at 1/8 plus a 25-100 % sharp copy: a white, fat smear).
+ * False when no offscreen canvas (the caller draws the plain text). `m` is the text's frame transform.
+ */
+type Mat = { a: number; b: number; c: number; d: number; e: number; f: number };
+function currentMatrix(c: Ctx): Mat | null {
+  const getT = (c as unknown as { getTransform?: () => Mat }).getTransform;
+  return typeof getT === 'function' ? getT.call(c) : null;
+}
+function drawSmeared(c: Ctx, W: number, H: number, m: Mat, draw: (cc: Ctx) => void, dx: number, dy: number): boolean {
+  const one = scratchCanvas('erok2-kick-0', W, H);
+  const sum = scratchCanvas('erok2-kick-1', W, H);
+  if (!one || !sum) return false;
+  const oc = one.ctx as unknown as Ctx;
+  oc.setTransform(1, 0, 0, 1, 0, 0);
+  oc.globalAlpha = 1;
+  oc.globalCompositeOperation = 'source-over';
+  oc.clearRect(0, 0, W, H);
+  oc.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
+  draw(oc);
+  oc.setTransform(1, 0, 0, 1, 0, 0);
+  // the blur vector in frame pixels
+  const px = m.a * dx + m.c * dy;
+  const py = m.b * dx + m.d * dy;
+  const sc = sum.ctx as unknown as Ctx;
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.globalAlpha = 1;
+  sc.globalCompositeOperation = 'source-over';
+  sc.clearRect(0, 0, W, H);
+  sc.globalCompositeOperation = 'lighter';
+  sc.globalAlpha = 1 / SMEAR_COPIES;
+  for (let j = 0; j < SMEAR_COPIES; j++) {
+    const u = j / (SMEAR_COPIES - 1) - 0.5;
+    sc.drawImage(one.canvas as unknown as CanvasImageSource, px * u, py * u);
+  }
+  sc.globalAlpha = 1;
+  sc.globalCompositeOperation = 'source-over';
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 1;
+  c.globalCompositeOperation = 'source-over';
+  c.drawImage(sum.canvas as unknown as CanvasImageSource, 0, 0);
+  c.restore();
+  return true;
+}
 
 export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   const c = o.ctx as Ctx;
@@ -797,6 +847,8 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   };
   toCam();
 
+  // the optional word-kick blur, drawn after the camera glow (see below)
+  let lateText: (() => unknown) | null = null;
   if (!waiting) {
     // ---- scene ----
     const tilt = erok2Tilt(t, s);
@@ -872,26 +924,28 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         c.rotate((tm.rot * Math.PI) / 180);
         const lay = cachedLayout(words, s, stage, face, n);
         const wNew = seg.words[n - 1];
+        // default (word kick 0): one clean cut, the block already at its new size. A kick above 0 eases
+        // from at most a few % larger and blurs for a frame or two, composited as an average (no glitch)
         const kick = erok2Kick(t - wNew.start, s.wordKick / 100);
         if (n > 1 && kick.fit < 1) {
           const prev = cachedLayout(words, s, stage, face, n - 1);
-          const sc = prev.em / Math.max(1e-6, lay.em);
-          const k = sc + (1 - sc) * kick.fit;
-          c.scale(k, k);
+          const k0 = erok2KickStartScale(prev.em / Math.max(1e-6, lay.em), s.wordKick / 100);
+          const k = k0 + (1 - k0) * kick.fit;
+          if (k !== 1) c.scale(k, k);
         }
         if (kick.smear > 0.01) {
           // seeded direction per word: mostly vertical / horizontal like the reference's whip frames
           const h = hash3(seg.key, n, 7);
           const ang = [Math.PI / 2, 0, Math.PI / 2, Math.PI / 4, -Math.PI / 4][Math.floor(h * 5) % 5];
           const len = SMEAR_LEN * stage.sh * kick.smear;
-          for (let j = 0; j < SMEAR_COPIES; j++) {
-            const u = j / (SMEAR_COPIES - 1) - 0.5;
-            c.save();
-            c.translate(Math.cos(ang) * len * u, Math.sin(ang) * len * u);
-            drawLayout(c, lay, face, ink, (1 / SMEAR_COPIES) * 1.5);
-            c.restore();
+          // drawn after the camera glow: the glow's lift + bloom would push the blur's soft grey edges up
+          // to near white (it clips on the solid text but not on the blur), i.e. a fat white smear
+          const m = currentMatrix(c);
+          if (m) lateText = () => drawSmeared(c, W, H, m, (cc) => drawLayout(cc, lay, face, ink, 1), Math.cos(ang) * len, Math.sin(ang) * len);
+          if (!m || !scratchCanvas('erok2-kick-0', W, H)) {
+            lateText = null;
+            drawLayout(c, lay, face, ink, 1);
           }
-          drawLayout(c, lay, face, ink, 1 - kick.smear * 0.75);
         } else {
           drawLayout(c, lay, face, ink, 1);
         }
@@ -905,6 +959,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
     const amt = ririGlowAmount(s.moveGlowStrength, env);
     if (amt > 0.003) frameGlow(c, W, H, amt, light);
   }
+  if (lateText) lateText();
 
   // ---- back to frame space: intro / outro overlay ----
   c.restore();

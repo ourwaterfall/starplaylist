@@ -411,7 +411,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
   ],
   // the main switches of its effect picker (styleFx/sirErokV2.ts), so it also gets the shared ones (Raindrops)
   'sir-erok-v2': [
-    amount('wordKick', 'Word kick (shrinks as words come)', 'Words pop in one by one; starts big, shrinks as words arrive.', 'sirErokV2.wordKick', 100),
+    amount('wordKick', 'Word blur on arrival (optional)', 'Off: words pop in with one clean cut. On: a soft blur as each word arrives.', 'sirErokV2.wordKick', 60),
     amount('swing', 'Text rotate-swing', 'The text block swings around its centre like your clip.', 'sirErokV2.swing', 100),
     amount('sway', 'Text sideways sway', 'The text drifts left and right.', 'sirErokV2.sway', 100),
     amount('persp', 'Text tilted in 3D', 'The text plane is turned toward you on the left.', 'sirErokV2.persp', 100),

@@ -114,7 +114,7 @@ if (process.env.RAW_OUT) {
   const ctx = cv.getContext('2d');
   const total = Math.round((t1 - t0) * fps);
   for (let i = 0; i < total; i++) {
-    renderLyricFrame({ ctx, width: VW, height: VH, currentTimeSec: t0 + i / fps, durationSec: Number(process.env.DUR ?? 24), title: '', artist: '', lyrics, style: st, timingOffsetMs: 0, renderQuality: 'export' } as never);
+    renderLyricFrame({ ctx, width: VW, height: VH, currentTimeSec: t0 + i / fps, durationSec: Number(process.env.DUR ?? 24), title: '', artist: '', lyrics, style: st, timingOffsetMs: 0, renderQuality: process.env.RENDER_QUALITY || 'export' } as never);
     writeSync(fd, ctx.getImageData(0, 0, VW, VH).data);
   }
   closeSync(fd);

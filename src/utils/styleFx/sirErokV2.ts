@@ -18,10 +18,18 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
       label: 'Lyrics (one animation: words type on as sung)',
       mode: 'multi',
       rows: [
-        amount('wordKick', 'Word kick (shrinks as words come)', 'wordKick', 100, {
-          hint: 'Words appear one by one as they are sung (no fade). The first word shows big and the block re-fits smaller as each word arrives, with a one-frame motion smear, like your clip. 0 % = a plain cut.',
+        {
+          id: 'rows',
+          label: 'Short balanced rows',
+          hint: 'Words appear one by one exactly as they are sung, each with one clean cut (no fade, no smear). Each line takes short rows of one or two words (up to 5); the first word shows big and the block re-fits smaller as words arrive. Off = every line on one row.',
+          on: (s) => s.maxRows > 1,
+          set: (s, on) => ({ maxRows: on ? (s.maxRows > 1 ? s.maxRows : D.maxRows) : 1 }),
+          main: [sl('rowLen', 'Longest row', ' em', 1), sl('maxRows', 'Most rows per line')],
+        },
+        amount('wordKick', 'Word blur on arrival (optional)', 'wordKick', 60, {
+          hint: 'Off by default: each new word just pops in. On, a new word gets a soft motion blur for a frame or two and the block eases in from a few % larger.',
           preview: () => ({ wordKick: 200 }),
-          main: [sl('wordKick', 'Kick', '%'), sl('rowLen', 'Longest row', ' em', 1), sl('maxRows', 'Most rows per line')],
+          main: [sl('wordKick', 'Blur', '%')],
         }),
         amount('swing', 'Text rotate-swing', 'swing', 100, {
           hint: 'The text block swings around its centre like your clip (±2.7° every 1.3 s at 100 %).',

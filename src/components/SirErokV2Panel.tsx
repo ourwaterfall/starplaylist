@@ -114,9 +114,9 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
 
       {/* ---------------- text block ---------------- */}
       <PSection group="layout" title="Text block & motion" testId="sirerokv2-layout" keywords="box size width height centre fit rows balanced short lines tilt 3d perspective roll swing rotate sway">
-        <p className={panelHint}>One lyric animation: the words appear one by one as they are sung (no fade). Each line is split into short rows of one or two words (1-5 rows); the first word shows big and the block re-fits smaller as each word arrives, with a one-frame kick. The text sits on a plane turned toward you on the left and swings and sways like your clip.</p>
+        <p className={panelHint}>One lyric animation: the words appear one by one as they are sung (no fade). Each line is split into short rows of one or two words (1-5 rows); the first word shows big and the block re-fits smaller as each word arrives, each with one clean cut (Word blur adds an optional soft blur). The text sits on a plane turned toward you on the left and swings and sways like your clip.</p>
         <Grid>
-          {sl('wordKick', 'Word kick', '%')}
+          {sl('wordKick', 'Word blur on arrival', '%')}
           {sl('rowLen', 'Longest row', ' em', 1)}
           {sl('maxRows', 'Most rows per line')}
           {sl('pitch', 'Row spacing', ' em', 2)}
