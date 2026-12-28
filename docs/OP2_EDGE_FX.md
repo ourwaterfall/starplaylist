@@ -54,3 +54,13 @@ editor preview, the per-Quality budget (Fluid glass and Metallic paint split it 
 While the live player is falling behind (fast sampling), they all render at the Low budget, as
 Galaxy does. Electric border and Lightning are Canvas 2D strokes; their Quality sets the sample
 spacing along the outline (the export draws like High).
+
+## Moving line (2026-12-28)
+
+`src/utils/movingLineFx.ts` (settings, passes, paths, motion, Canvas 2D stand-in) + `src/utils/movingLineGl.ts` (WebGL2 ribbon shader on the shared `op2FxGl` context). Saved in `style.ourplaylist2.movingLine`, off by default.
+
+- One smooth line on screen at a time. Timer mode: a pass every N s (pass length 2.6 s / speed, clipped so it ends before the next). Lyric-line mode: a pass on each new line that starts while no pass is running.
+- Each pass: pattern (sweep, diagonal, S-curve, wave, arc, smooth zigzag, spiral, loop; Random = each once per 8 passes), direction (golden-angle walk from a per-video start), entry (slide in from outside / draw on / fade in) and exit (slide off / fade / dissolve into particles / shrink / retract), all from `mlVideoSeed(title|artist or first lyric lines, Shuffle)`. A frame is a pure function of song time, so preview == export and seeking is safe.
+- Paths are dense polylines resampled at an equal arc-length step; ends are extended along their tangent until outside the frame. Head motion = linear blended with sine ease-in-out (Smoothness), continuous velocity.
+- Materials: Plain, Glow (hot core + bloom), Forcefield (rims + shimmering bands + noise), Fluid (shaded tube, flowing highlights, gentle width wobble). Colour mode as the edge effects (Match invert colours default). Layer behind (default) or over the lyrics.
+- GPU: triangle strip, MAX blending, shared pixel budget (`fxGlScale`, Low budget while the player falls behind). 2D fallback: tapered chunked strokes, at most 28 chunks.

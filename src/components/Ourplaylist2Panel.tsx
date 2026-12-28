@@ -27,7 +27,7 @@ import { thumbSize } from '../utils/effectPicker';
 import { applyTextShadowPreset } from '../utils/textShadow';
 import { EffectPicker, type PickerRow } from './EffectPicker';
 import { Op2FontPicker } from './Op2FontPicker';
-import { ElectricBorderControls, ElectricControls, FireControls, FluidGlassControls, LightningControls, MetallicControls, StarBorderControls } from './Op2EdgeFxControls';
+import { ElectricBorderControls, ElectricControls, FireControls, FluidGlassControls, LightningControls, MetallicControls, MovingLineControls, StarBorderControls } from './Op2EdgeFxControls';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
   ['both', 'All words'],
@@ -44,7 +44,7 @@ const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
 ];
 
 /** The effect rows, top to bottom (the four v20 type effects first). */
-export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'deco', 'symbol'];
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'movingLine', 'deco', 'symbol'];
 
 /** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
 function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
@@ -610,6 +610,13 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       toggle: () => set({ metallic: { ...s.metallic, on: !s.metallic.on } }),
       settings: () => <MetallicControls value={s.metallic} onChange={(v) => set({ metallic: v })} />,
     },
+    movingLine: {
+      label: 'Moving line',
+      hint: 'One smooth line (plain, glow, forcefield or fluid) comes on screen, travels across the video in a new pattern and direction each pass, then disappears. Different for every video.',
+      on: s.movingLine.on,
+      toggle: () => set({ movingLine: { ...s.movingLine, on: !s.movingLine.on } }),
+      settings: () => <MovingLineControls value={s.movingLine} onChange={(v) => set({ movingLine: v })} />,
+    },
     deco: {
       label: 'Side & corner symbols',
       hint: 'Spinning symbols in the corners / at the sides, in the text colour.',
@@ -804,7 +811,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
-      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="line sweep inside glow shine text spacing tracking random font fonts script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning electric border fluid glass refraction lens metallic paint liquid metal chrome bolts speed-ups bursts">
+      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="moving line ribbon forcefield fluid neon pattern shuffle line sweep inside glow shine text spacing tracking random font fonts script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning electric border fluid glass refraction lens metallic paint liquid metal chrome bolts speed-ups bursts">
         <span className="text-[11px] text-[var(--text-muted)]">Switch = on / off · gear = settings · tap a preview to play it (5 s, not saved)</span>
         <EffectPicker label="ourplaylist v2 effects" testId="op2-fx" mode="multi" thumb={thumb} rows={effectRows} onToggle={(id) => fx[id as Op2EffectId].toggle()} mountClosed={() => true} />
       </PSection>

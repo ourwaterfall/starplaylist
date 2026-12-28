@@ -587,6 +587,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       livePreview: Boolean(opts.livePreview) && opts.renderQuality !== 'export',
       // the live player is falling behind: the GPU edge effects render at their low budget
       fastSample: Boolean(opts.fastSample) && opts.renderQuality !== 'export',
+      // the Moving line's per-video seed: the same song draws the same passes in the preview and the export
+      videoKey: `${(opts.title ?? '').trim()}|${(opts.artist ?? '').trim()}` === '|' ? undefined : `${(opts.title ?? '').trim()}|${(opts.artist ?? '').trim()}`,
     };
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;

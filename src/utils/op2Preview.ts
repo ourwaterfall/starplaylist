@@ -37,6 +37,7 @@ export type Op2EffectId =
   | 'fluidGlass'
   | 'lightning'
   | 'metallic'
+  | 'movingLine'
   | 'deco'
   | 'symbol';
 
@@ -80,6 +81,9 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
       return { patch: { lightning: { ...s.lightning, on: true, targets: s.lightning.targets.length ? s.lightning.targets : ['text'] } } };
     case 'metallic':
       return { patch: { metallic: { ...s.metallic, on: true, targets: s.metallic.targets.length ? s.metallic.targets : ['text'] } } };
+    case 'movingLine':
+      // a pass every 2 s so the few preview seconds always show one
+      return { patch: { movingLine: { ...s.movingLine, on: true, timing: 'interval', every: Math.min(s.movingLine.every, 2.6), speed: Math.max(s.movingLine.speed, 1.1) } } };
     case 'deco':
       return { patch: { decoOn: true } };
     case 'symbol':
