@@ -119,6 +119,7 @@ import { estimateSyncSeconds, formatApproxDuration, IMPROVE_TARGET_LABELS, IMPRO
 import { SyncEffortPicker } from './SyncEffortPicker';
 import { PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
 import { RaindropsSection } from './RaindropsSection';
+import { GalaxySection } from './GalaxySection';
 import { MotionBlurSection } from './MotionBlurSection';
 import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -3612,6 +3613,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 </div>
               </ToggleSection>
             </PSection>
+
+          {/* Galaxy particles (every style): the React Bits "Galaxy" starfield, behind or over the lyrics */}
+          <GalaxySection style={style} onUpdateStyle={onUpdateStyle} />
 
           {/* Raindrops v1 / v2 / v3 (every style): over the finished frame */}
           <RaindropsSection style={style} onUpdateStyle={onUpdateStyle} />

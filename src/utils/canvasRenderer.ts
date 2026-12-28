@@ -32,6 +32,7 @@ import { drawStyleWatermark } from './watermark';
 import { raindropSettings } from './raindrops';
 import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor, tiktokHidesOldMarks, tiktokWarpsWithFrame } from './tiktokWatermark';
 import { applyRain } from './rain/applyRain';
+import { applyGalaxy, drawGalaxyBehind, galaxyLineStarts, galaxySettings } from './galaxy';
 import { beginTextFrame, watchText } from './rain/textIsolation';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
 import { applyDeepGlowToCanvas, getDeepGlowFromStyle, isDeepGlowActive } from './deepGlow';
@@ -305,7 +306,7 @@ function safeLineWords(
 
 /**
  * Draws one frame of the active style at `currentTimeSec`, then the shared post effects that sit
- * over the finished frame of every style (Raindrops v1 / v2 / v3). A pure function of time.
+ * over the finished frame of every style (Galaxy particles, Raindrops v1 / v2 / v3). A pure function of time.
  */
 export function renderLyricFrame(opts: RenderFrameOptions) {
   // Motion blur (every style, off by default): one cheap check when off
@@ -457,12 +458,25 @@ function renderComposedFrame(opts: RenderFrameOptions) {
   // TikTok watermark (the styles in TIKTOK_WM_STYLES): drawn over the style's frame at the first
   // lyric line the style reported, before the rain so the drops refract it too.
   drawTikTokWatermark(opts.ctx, opts.width, opts.height, Math.max(0, opts.currentTimeSec - (opts.timingOffsetMs || 0) / 1000), opts.style);
+  // Galaxy particles (every style, off by default): the React Bits "Galaxy" starfield, behind the
+  // lyrics (frame drawn again without text, stars over it, lyrics put back) or over everything. A pure
+  // function of the media time, before the rain so the drops bend the stars too.
+  const galaxy = galaxySettings(opts.style);
+  const lineStarts = galaxy.enabled && galaxy.warp === 'lines' ? galaxyLineStarts(opts.lyrics, opts.timingOffsetMs) : null;
+  // the live player falling behind (fast sampling, never an export) renders the stars at the low budget
+  const galaxyLight = Boolean(opts.fastSample) && opts.renderQuality !== 'export';
+  if (galaxy.enabled) applyGalaxy(opts.ctx, opts.width, opts.height, opts.currentTimeSec, galaxy, (ctx) => renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D }), lineStarts, galaxyLight);
   // Raindrops (every style, off by default): v1 over the whole composed frame like rain on a
   // window in front of the video; v2 / v3 (and v1 with "keep lyrics sharp") rain over the frame
   // drawn without its lyrics and put the lyrics back on top. Their time base is the media time,
   // so the preview and the export match frame for frame.
   const rain = raindropSettings(opts.style);
-  if (rain.enabled) applyRain(opts.ctx, opts.width, opts.height, opts.currentTimeSec, rain, (ctx) => renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D }));
+  if (rain.enabled)
+    applyRain(opts.ctx, opts.width, opts.height, opts.currentTimeSec, rain, (ctx) => {
+      renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D });
+      // the rain's lyric-free frame keeps the galaxy that sits behind the lyrics
+      if (galaxy.enabled) drawGalaxyBehind(ctx, opts.width, opts.height, opts.currentTimeSec, galaxy, lineStarts, galaxyLight);
+    });
 }
 
 function renderStyleFrame(opts: RenderFrameOptions) {

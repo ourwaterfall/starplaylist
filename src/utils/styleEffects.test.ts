@@ -152,12 +152,12 @@ test('Reset all effects: reference look back, user content kept', () => {
   }
 });
 
-test('switches add no top-level keys beyond the style defaults + shared deepGlow / finisher / raindrops / ilhamFx (ilham v1 panel already writes it)', () => {
+test('switches add no top-level keys beyond the style defaults + shared deepGlow / finisher / raindrops / galaxy / ilhamFx (ilham v1 panel already writes it)', () => {
   for (const id of ids) {
     const d = presetDefaults(id);
     let s = d;
     for (const e of effectsFor(id)) s = setEffect(s, e, !effectIsOn(s, e), new Map());
     const extra = Object.keys(s).filter((k) => !(k in d));
-    assert.ok(extra.every((k) => k === 'deepGlow' || k === 'finisher' || k === 'raindrops' || k === 'ilhamFx'), `${id}: ${extra.join(',')}`);
+    assert.ok(extra.every((k) => k === 'deepGlow' || k === 'finisher' || k === 'raindrops' || k === 'galaxy' || k === 'ilhamFx'), `${id}: ${extra.join(',')}`);
   }
 });

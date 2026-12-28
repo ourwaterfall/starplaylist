@@ -1431,6 +1431,7 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     'rain',
     'deepGlow',
     'raindrops',
+    'galaxy',
     'tiktokWm',
     'activeColor',
     'solidColor',

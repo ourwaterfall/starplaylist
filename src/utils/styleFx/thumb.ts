@@ -5,7 +5,7 @@
  * clock, drawn by EffectPicker's shared loop (only visible thumbnails, ~15 fps, a per-tick budget).
  *
  * Kept light for a budget phone: the shared post effects that cost the most and do not belong to the
- * effect (motion blur, Deep glow, Fractal warp, Raindrops, the TikTok stamp) are left out of a
+ * effect (motion blur, Deep glow, Fractal warp, Raindrops, Galaxy particles, the TikTok stamp) are left out of a
  * thumbnail, and no media (photos / video) is decoded for it.
  */
 import type { LyricLine, LyricStyleConfig } from '../../types/studio';
@@ -42,6 +42,8 @@ export function fxThumbStyle(style: LyricStyleConfig, patch: Partial<LyricStyleC
   off('motionBlur');
   off('deepGlow');
   off('raindrops');
+  // Galaxy particles: only in its own row's thumbnail (the patch switches it on)
+  if (!('galaxy' in patch)) off('galaxy');
   // the TikTok stamp is on by default for some styles even with no saved object
   s.tiktokWm = { ...((s.tiktokWm as object | undefined) ?? {}), enabled: false };
   s.fractalWarpEnabled = false;

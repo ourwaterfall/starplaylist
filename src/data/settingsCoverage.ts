@@ -47,7 +47,7 @@ const WARP_KEYS = [
   'fractalWarpScreenSpace',
 ];
 /** Shared by every style (Deep glow section, Word finisher where the style has it). */
-const SHARED = ['deepGlow', 'raindrops', 'blurProfanity', 'customFontFamily'];
+const SHARED = ['deepGlow', 'raindrops', 'galaxy', 'blurProfanity', 'customFontFamily'];
 
 export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   classic: {
@@ -148,6 +148,8 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'kenn', ui: ['src/components/KennPanel.tsx', 'src/utils/styleFx/kenn.ts'], internal: { v: VERSION } },
   // Raindrops v1 / v2 / v3: shared by every style (one section in the Style tab)
   { field: 'raindrops', ui: ['src/components/RaindropsSection.tsx'], internal: {} },
+  // Galaxy particles: shared by every style (one section in the Style tab, Effects)
+  { field: 'galaxy', ui: ['src/components/GalaxySection.tsx'], internal: {} },
   // Motion blur: shared by every style (one section in the Style tab, Effects)
   { field: 'motionBlur', ui: ['src/components/MotionBlurSection.tsx'], internal: {} },
   // TikTok watermark: shared by the styles in TIKTOK_WM_STYLES (inside each style's Watermark section)
