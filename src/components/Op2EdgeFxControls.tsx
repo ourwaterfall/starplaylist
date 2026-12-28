@@ -95,8 +95,8 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
         label="Star border follows"
         value={v.outline}
         options={[
-          ['shape', 'The shape (letters, symbol)'],
-          ['box', 'A box round it'],
+          ['shape', 'Its own shape'],
+          ['box', 'A box'],
         ]}
         onChange={(outline) => set({ outline })}
       />
@@ -121,8 +121,8 @@ export function StarBorderControls(p: { value: StarBorderSettings; onChange: (v:
       <PToggle label="Sparkle (star point + dust)" checked={v.sparkle} onChange={(sparkle) => set({ sparkle })} />
       <Advanced testId="op2-sb-advanced">
         <div className="grid grid-cols-2 gap-3">
-          <PSlider label="Line thickness" value={v.thickness} min={SR.thickness[0]} max={SR.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
-          <PSlider label="Gap to the element" value={v.gap} min={SR.gap[0]} max={SR.gap[1]} unit=" px" onChange={(gap) => set({ gap })} />
+          <PSlider label="Star line width" value={v.thickness} min={SR.thickness[0]} max={SR.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
+          <PSlider label="Gap" value={v.gap} min={SR.gap[0]} max={SR.gap[1]} unit=" px" onChange={(gap) => set({ gap })} />
           {v.outline === 'box' && <PSlider label="Corner radius" value={v.radius} min={SR.radius[0]} max={SR.radius[1]} unit=" px" onChange={(radius) => set({ radius })} />}
         </div>
         <span className={capCls}>Theme</span>
@@ -199,7 +199,7 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
       </div>
       <Advanced testId="op2-el-advanced">
         <div className="grid grid-cols-2 gap-3">
-          <PSlider label="Strand thickness" value={v.thickness} min={ER.thickness[0]} max={ER.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
+          <PSlider label="Strand width" value={v.thickness} min={ER.thickness[0]} max={ER.thickness[1]} step={0.1} digits={1} unit=" px" onChange={(thickness) => set({ thickness })} />
           <PSlider label="Bend" value={v.bend} min={ER.bend[0]} max={ER.bend[1]} step={0.05} digits={2} onChange={(bend) => set({ bend })} />
           <PSlider label="Crackle" value={v.crackle} min={ER.crackle[0]} max={ER.crackle[1]} step={0.1} digits={1} onChange={(crackle) => set({ crackle })} />
           <PSlider label="Arcs" value={v.arcs} min={ER.arcs[0]} max={ER.arcs[1]} step={0.1} digits={1} onChange={(arcs) => set({ arcs })} />
@@ -207,7 +207,7 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
           <PSlider label="Inside fill" value={v.fill} min={ER.fill[0]} max={ER.fill[1]} step={0.05} digits={2} onChange={(fill) => set({ fill })} />
           <PSlider label="Arc scale" value={v.arcScale} min={ER.arcScale[0]} max={ER.arcScale[1]} step={5} unit="%" onChange={(arcScale) => set({ arcScale })} />
           <PSlider label="Grow in" value={v.growSec} min={ER.growSec[0]} max={ER.growSec[1]} step={0.1} digits={1} unit=" s" onChange={(growSec) => set({ growSec })} />
-          <PSlider label="Morph to new words" value={v.morphSec} min={ER.morphSec[0]} max={ER.morphSec[1]} step={0.05} digits={2} unit=" s" onChange={(morphSec) => set({ morphSec })} />
+          <PSlider label="Morph" value={v.morphSec} min={ER.morphSec[0]} max={ER.morphSec[1]} step={0.05} digits={2} unit=" s" onChange={(morphSec) => set({ morphSec })} />
         </div>
         <span className={capCls}>Theme</span>
         <PSeg<EdgeFxTheme> label="Electric theme" value={v.theme} options={THEMES} onChange={(theme) => set({ theme })} />
@@ -226,9 +226,9 @@ export function ElectricControls(p: { value: ElectricSettings; onChange: (v: Ele
           <>
             <PSeg<EdgeFxTrigger> label="Electric trigger" value={v.reactOn} options={TRIGGERS} onChange={(reactOn) => set({ reactOn })} />
             <div className="grid grid-cols-2 gap-3">
-              {v.reactOn === 'interval' && <PSlider label="Electric timer every" value={v.every} min={ER.every[0]} max={ER.every[1]} step={0.5} digits={1} unit=" s" onChange={(every) => set({ every })} />}
-              <PSlider label="Hot spot intensity" value={v.cursorIntensity} min={ER.cursorIntensity[0]} max={ER.cursorIntensity[1]} step={0.05} digits={2} onChange={(cursorIntensity) => set({ cursorIntensity })} />
-              <PSlider label="Hot spot radius" value={v.cursorRadius} min={ER.cursorRadius[0]} max={ER.cursorRadius[1]} step={5} unit=" px" onChange={(cursorRadius) => set({ cursorRadius })} />
+              {v.reactOn === 'interval' && <PSlider label="Electric timer" value={v.every} min={ER.every[0]} max={ER.every[1]} step={0.5} digits={1} unit=" s" onChange={(every) => set({ every })} />}
+              <PSlider label="Hot spot" value={v.cursorIntensity} min={ER.cursorIntensity[0]} max={ER.cursorIntensity[1]} step={0.05} digits={2} onChange={(cursorIntensity) => set({ cursorIntensity })} />
+              <PSlider label="Spot radius" value={v.cursorRadius} min={ER.cursorRadius[0]} max={ER.cursorRadius[1]} step={5} unit=" px" onChange={(cursorRadius) => set({ cursorRadius })} />
             </div>
             <PToggle label="Ripple ring on each trigger" checked={v.pulses} onChange={(pulses) => set({ pulses })} />
           </>

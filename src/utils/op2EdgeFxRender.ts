@@ -21,9 +21,8 @@ import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas'
 
 type Ctx = CanvasRenderingContext2D;
 
-/** Coverage grid budget (px) the elements are traced at: export, editor preview. */
-const MASK_BUDGET = 240_000;
-const MASK_BUDGET_PREVIEW = 150_000;
+/** Coverage grid budget (px) the elements are traced at (the same in the preview and the export). */
+const MASK_BUDGET = 200_000;
 /** Electric render budget (canvas px): export, and the editor preview per quality. */
 const EXPORT_BUDGET = 4e6;
 const PREVIEW_BUDGET = { low: 0.35e6, medium: 0.9e6, high: 2.2e6 } as const;
@@ -208,7 +207,7 @@ export function drawOp2EdgeFx(o: EdgeFxInput): void {
   for (const target of wanted) {
     const paint = o.painters[target];
     if (!paint) continue;
-    const mask = readMask(W, H, paint, o.exporting ? MASK_BUDGET : MASK_BUDGET_PREVIEW);
+    const mask = readMask(W, H, paint, MASK_BUDGET);
     if (!mask) continue;
     const gapMask = sb.on && sb.targets.includes(target) && sb.outline === 'shape' ? sb.gap * px * mask.ms : 0;
     traced.set(target, traceAll(mask, gapMask + 1, el.on && el.targets.includes(target)));
