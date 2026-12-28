@@ -14,7 +14,8 @@
  * pose) and the intro barcode are cached bitmaps. Rules and measurements live in sirErokV2Style.ts.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
-import { newCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
+import { ririGlowAmount, ririGlowEnvelope } from './ririStyle';
 import { clamp01, hash3, measureAdvance, textSprite } from './textSpriteCache';
 import { sampleWaveformEnergy } from './playbackClock';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
@@ -27,7 +28,6 @@ import {
 
   erok2Project,
   erok2Tilt,
-  erok2Visible,
   erok2Curly,
   type Erok2Geo,
   EROK2_HANDLE_DEFAULT,
@@ -39,6 +39,7 @@ import {
   erok2FontFamily,
   erok2IsLight,
   erok2Landed,
+  erok2Kick,
   erok2Layout,
   erok2FrameCam,
   EROK2_FRAMECAM_REST,
@@ -375,13 +376,13 @@ interface Face {
   wt: number;
   sq: number;
 }
-function cachedLayout(words: string[], s: SirErokV2Settings, stage: Erok2View['stage'], face: Face): Erok2Layout {
-  const key = `${stage.sw}x${stage.sh}|${face.fam}|${face.wt}|${face.sq}|${s.tracking}|${s.pitch}|${s.maxRows}|${s.persp}|${s.boxWidth}|${s.boxHeight}|${s.maxEm1}|${s.maxEm}|${s.align}|${words.join(' ')}`;
+function cachedLayout(words: string[], s: SirErokV2Settings, stage: Erok2View['stage'], face: Face, visible: number): Erok2Layout {
+  const key = `${stage.sw}x${stage.sh}|${face.fam}|${face.wt}|${face.sq}|${s.tracking}|${s.pitch}|${s.maxRows}|${s.rowLen}|${s.persp}|${s.boxWidth}|${s.boxHeight}|${s.maxEm1}|${s.maxEm}|${s.align}|${visible}|${words.join(' ')}`;
   const hit = layoutCache.get(key);
   if (hit) return hit;
   const measure = (text: string, px: number) => measureAdvance(text, face.fam, face.wt, px, s.tracking / 100) * face.sq;
-  const lay = erok2Layout(words, s, stage, measure);
-  if (layoutCache.size > 120) layoutCache.clear();
+  const lay = erok2Layout(words, s, stage, measure, 1, visible);
+  if (layoutCache.size > 240) layoutCache.clear();
   layoutCache.set(key, lay);
   return lay;
 }
@@ -495,13 +496,12 @@ function drawWaveform(c: Ctx, s: SirErokV2Settings, geo: Erok2Geo, ink: string, 
 
 /**
  * Draws a layout at the block centre: every letter from its cached sprite at its 3D-turned place and size
- * (plus the turn's horizontal squeeze); `wordAlpha` fades the newest word in.
+ * (plus the turn's horizontal squeeze), at opacity `a` (the layout holds only the words on screen).
  */
-function drawLayout(c: Ctx, lay: Erok2Layout, face: Face, color: string, wordAlpha: (word: number) => number) {
+function drawLayout(c: Ctx, lay: Erok2Layout, face: Face, color: string, a = 1) {
+  if (a <= 0.004) return;
   for (const row of lay.rows) {
     for (const L of row.letters) {
-      const a = wordAlpha(L.word);
-      if (a <= 0.004) continue;
       const sp = textSprite({ text: L.ch, family: face.fam, weight: face.wt, px: L.em, color, tight: true });
       if (!sp) continue;
       const kk = L.em / sp.px;
@@ -680,8 +680,66 @@ function discSource(s: SirErokV2Settings, photos: PreparedPhoto[] | null | undef
   return { src: art ? { id: 'erok2-print', img: art as unknown as Drawable } : null, print: true };
 }
 
-/** The newest word fades in over this long (s): the one lyric animation is a plain type-on. */
-const WORD_FADE = 0.06;
+/** riri v1's camera glow calibration (ririRenderer RIRI_GLOW_LIFT / RIRI_GLOW_BLOOM): sharp lift and soft bloom per unit amount. */
+const GLOW_LIFT = 0.37;
+const GLOW_BLOOM = 0.23;
+
+/**
+ * riri v1's camera glow on the whole sir.erok v2 frame (amount 0..2, 1 = riri's reference): the frame is
+ * added back over itself ('lighter') for the lift, then small downsampled copies (a cheap blur, no
+ * per-frame filters) for the bloom. On a light background only the bloom (the lift would wash it out).
+ */
+function frameGlow(c: Ctx, W: number, H: number, amount: number, light: boolean) {
+  if (amount <= 0.003) return;
+  const src = (c as unknown as { canvas?: ScratchCanvas }).canvas;
+  if (!src || !(src.width > 0)) return;
+  const full = scratchCanvas('erok2-glow-0', W, H);
+  if (!full) return;
+  full.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  full.ctx.globalCompositeOperation = 'copy';
+  full.ctx.drawImage(src as unknown as CanvasImageSource, 0, 0, W, H, 0, 0, W, H);
+  full.ctx.globalCompositeOperation = 'source-over';
+  // halve five times (bilinear halving blurs evenly): 1/2 .. 1/32
+  const levels: { canvas: ScratchCanvas; w: number; h: number }[] = [];
+  let prev: ScratchCanvas = full.canvas;
+  let pw = W;
+  let ph = H;
+  for (let i = 1; i <= 5; i++) {
+    const w = Math.max(2, Math.round(pw / 2));
+    const h = Math.max(2, Math.round(ph / 2));
+    const lv = scratchCanvas(`erok2-glow-${i}`, w, h);
+    if (!lv) return;
+    lv.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    lv.ctx.globalCompositeOperation = 'copy';
+    lv.ctx.imageSmoothingEnabled = true;
+    lv.ctx.drawImage(prev as unknown as CanvasImageSource, 0, 0, pw, ph, 0, 0, w, h);
+    lv.ctx.globalCompositeOperation = 'source-over';
+    levels.push({ canvas: lv.canvas, w, h });
+    prev = lv.canvas;
+    pw = w;
+    ph = h;
+  }
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalCompositeOperation = 'lighter';
+  c.imageSmoothingEnabled = true;
+  if (!light) {
+    c.globalAlpha = Math.min(1, amount * GLOW_LIFT);
+    c.drawImage(full.canvas as unknown as CanvasImageSource, 0, 0, W, H, 0, 0, W, H);
+  }
+  // tight -> wide halo (riri's bloom share on each, the widest a little stronger so it reads on white text)
+  const weights = [0, 1, 0.9, 0.9, 1.1];
+  levels.forEach((lv, i) => {
+    if (!weights[i]) return;
+    c.globalAlpha = Math.min(1, amount * GLOW_BLOOM * weights[i]);
+    c.drawImage(lv.canvas as unknown as CanvasImageSource, 0, 0, lv.w, lv.h, 0, 0, W, H);
+  });
+  c.restore();
+}
+
+/** The word kick's smear: this many copies along a seeded direction, spread over this share of the stage height at 100 %. */
+const SMEAR_COPIES = 12;
+const SMEAR_LEN = 0.05;
 
 export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   const c = o.ctx as Ctx;
@@ -801,22 +859,51 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         if (blurP && shouldBlurLyricWord(text, true)) text = maskCurseWord(text);
         return s.curly ? erok2Curly(text) : text;
       };
-      // the whole line is laid out once (rows and size never jump); its words appear in place as sung
+      // words appear one by one exactly when sung (a hard cut, no fade). The rows are the whole line's,
+      // but the size fits the words on screen: the first word shows big and the block re-fits smaller
+      // as each word arrives, with a one-frame motion smear and a quick ease (the word kick)
       const words = seg.words.map((w) => shown(w.text));
-      if (erok2Visible(seg, t).length) {
+      const n = erok2Landed(seg, t);
+      if (n > 0) {
         const bc = erok2BlockCenter(s, stage);
         const tm = erok2TextMove(t, s, stage.sw);
         toFrame();
         c.translate(bc.x + tm.dx, bc.y);
         c.rotate((tm.rot * Math.PI) / 180);
-        const lay = cachedLayout(words, s, stage, face);
-        drawLayout(c, lay, face, ink, (wi) => {
-          const w = seg.words[wi];
-          if (!w || w.start > t + 1e-6) return 0;
-          return w.start <= seg.start + 1e-6 ? 1 : clamp01((t - w.start) / WORD_FADE);
-        });
+        const lay = cachedLayout(words, s, stage, face, n);
+        const wNew = seg.words[n - 1];
+        const kick = erok2Kick(t - wNew.start, s.wordKick / 100);
+        if (n > 1 && kick.fit < 1) {
+          const prev = cachedLayout(words, s, stage, face, n - 1);
+          const sc = prev.em / Math.max(1e-6, lay.em);
+          const k = sc + (1 - sc) * kick.fit;
+          c.scale(k, k);
+        }
+        if (kick.smear > 0.01) {
+          // seeded direction per word: mostly vertical / horizontal like the reference's whip frames
+          const h = hash3(seg.key, n, 7);
+          const ang = [Math.PI / 2, 0, Math.PI / 2, Math.PI / 4, -Math.PI / 4][Math.floor(h * 5) % 5];
+          const len = SMEAR_LEN * stage.sh * kick.smear;
+          for (let j = 0; j < SMEAR_COPIES; j++) {
+            const u = j / (SMEAR_COPIES - 1) - 0.5;
+            c.save();
+            c.translate(Math.cos(ang) * len * u, Math.sin(ang) * len * u);
+            drawLayout(c, lay, face, ink, (1 / SMEAR_COPIES) * 1.5);
+            c.restore();
+          }
+          drawLayout(c, lay, face, ink, 1 - kick.smear * 0.75);
+        } else {
+          drawLayout(c, lay, face, ink, 1);
+        }
       }
     }
+  }
+
+  // ---- riri v1's camera glow: a burst on every camera move, back to nothing on each hold ----
+  if (!waiting && s.moveGlow && s.frameCam && s.frameCamStrength > 0 && s.moveGlowStrength > 0) {
+    const env = ririGlowEnvelope(t, { intensity: Math.min(2, s.frameCamStrength / 100), speed: s.frameCamSpeed / 100 });
+    const amt = ririGlowAmount(s.moveGlowStrength, env);
+    if (amt > 0.003) frameGlow(c, W, H, amt, light);
   }
 
   // ---- back to frame space: intro / outro overlay ----
