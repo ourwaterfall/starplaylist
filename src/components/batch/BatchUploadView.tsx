@@ -23,6 +23,7 @@ import {
 import { ProviderBadge, QualityBadge, SttTriedList } from '../QualityBadge';
 import type { LyricAnimationStyle, LyricProject } from '../../types/studio';
 import { ANIMATION_STYLES } from '../../data/presets';
+import { isHiddenStyle } from '../../data/styleLibrary';
 import { styleThumbUrl } from '../../data/styleThumbs';
 import { batchQueue, addFilesToBatch, describeSkippedFiles } from '../../utils/batchImport/browserBatch';
 import {
@@ -69,8 +70,10 @@ export interface BatchUploadViewProps {
   onPickSection?: (projectId: string, itemId: string, choice: { songSecAtClipStart: number; speed: number }) => Promise<void>;
 }
 
-const STYLE_OPTIONS = ANIMATION_STYLES.map((s) => ({ id: s.id, label: s.label, bg: s.swatchBg, fg: s.swatchFg }));
-const styleLabel = (id: string | null | undefined) => STYLE_OPTIONS.find((s) => s.id === id)?.label ?? 'Default style';
+const ALL_STYLE_OPTIONS = ANIMATION_STYLES.map((s) => ({ id: s.id, label: s.label, bg: s.swatchBg, fg: s.swatchFg }));
+/** The styles offered for a batch (hidden styles left out; a batch saved with one still shows its name). */
+const STYLE_OPTIONS = ALL_STYLE_OPTIONS.filter((o) => !isHiddenStyle(o.id));
+const styleLabel = (id: string | null | undefined) => ALL_STYLE_OPTIONS.find((s) => s.id === id)?.label ?? 'Default style';
 
 const STATUS_TONE: Record<BatchStatus, string> = {
   queued: 'text-[var(--text-secondary)] bg-[var(--bg-input)]',
@@ -117,7 +120,7 @@ const IconBtn: React.FC<{ label: string; onClick: () => void; disabled?: boolean
 
 /** A style chip with its thumbnail (falls back to the style's swatch colours). */
 const StyleChip: React.FC<{ id: LyricAnimationStyle; selected: boolean; onClick: () => void; badge?: React.ReactNode }> = ({ id, selected, onClick, badge }) => {
-  const s = STYLE_OPTIONS.find((x) => x.id === id)!;
+  const s = ALL_STYLE_OPTIONS.find((x) => x.id === id)!;
   const [broken, setBroken] = useState(false);
   return (
     <button
