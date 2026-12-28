@@ -3,9 +3,9 @@
  * the project's CD image spinning clockwise inside (170 deg/s), the "@sir.erok" slab-serif handle above
  * it, a dashed waveform with audio bars under it, and white text on the left that builds word by word
  * and long words syllable by syllable (re-wrap + re-fit per reveal, rows left-aligned, letters shrinking
- * left to right); every 4th line lands in red over the previous white line, which fades. A 2.99 s camera
- * loop (zoom / drift, 1.8x stronger and 1.3x faster by default) plus a slow CD sway moves the CD, case,
- * handle and waveform while the text stays completely still; ring -> iris -> light-line intro, black
+ * left to right); every 4th line lands in red over the previous white line, which fades. The CD movement
+ * measured on the user's motion clip (a 1.25 s translation loop; optional slack, shakes, lean, zoom pulse,
+ * beat kick, sway) moves the CD, case, handle and waveform while the text stays completely still; ring -> iris -> light-line intro, black
  * until the first lyric, and the outro backwards. The optional extra effects (background flip, accent
  * words, outline words, echo line, glitch, dust, star burst, stretched syllable) are off by default.
  *
@@ -36,7 +36,8 @@ import {
   EROK2_HANDLE_FAMILY,
   erok2BarHeights,
   erok2BlockCenter,
-  erok2Cam,
+  erok2Move,
+  EROK2_MOVE_REST,
   erok2FontFamily,
   erok2IsLight,
   erok2Landed,
@@ -835,18 +836,21 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   // the reference stays black after the intro until the first lyric
   const waiting = s.waitFirst && plan.length > 0 && t < plan[0].start - 1e-6;
 
-  // stage space + camera
-  const cam = s.camOn ? erok2Cam(t, s.camAmount, s.camSpeed) : { s: 1, rot: 0, dx: 0, dy: 0 };
-  const drift = stage.R / EROK2_LAND_R;
-  // the camera moves the CD / case / handle / waveform only; the text is drawn in plain stage space so
-  // it stays completely still (v3)
+  // stage space + CD movement
+  const cam = s.camOn ? erok2Move(t, s, beat.pulse) : EROK2_MOVE_REST;
+  // offsets are in case heights; size and roll pivot on the case centre
+  const caseH = (EROK2_CASE.bottom - EROK2_CASE.top) * geo.R;
+  const pivX = geo.discX + ((EROK2_CASE.left + EROK2_CASE.right) / 2) * geo.R;
+  const pivY = geo.discY;
+  // the movement carries the CD / case / handle / waveform only; the text is drawn in plain stage space
+  // so it stays completely still (v3)
   const toStage = () => c.setTransform(k, 0, 0, k, ox, oy);
   const toCam = () => {
     toStage();
-    c.translate(stage.camX + cam.dx * drift, stage.camY + cam.dy * drift);
+    c.translate(pivX + cam.dx * caseH, pivY + cam.dy * caseH);
     c.rotate((cam.rot * Math.PI) / 180);
     c.scale(cam.s, cam.s);
-    c.translate(-stage.camX, -stage.camY);
+    c.translate(-pivX, -pivY);
   };
   toCam();
 
@@ -1042,9 +1046,6 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   drawOverlay(c, W, H, t, duration, s);
   c.restore();
 }
-
-/** Reference disc radius the camera drift table is measured at (stage px). */
-const EROK2_LAND_R = 238.4;
 
 // Start fetching the disc + case bitmaps as soon as this module is loaded (the preview redraws on
 // 'cadence-art-ready', export awaits preloadSirErokV2Art()).
