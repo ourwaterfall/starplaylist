@@ -13,6 +13,7 @@ import { DEEP_GLOW_MAX_EXPOSURE, DEEP_GLOW_MAX_RADIUS, DEEP_GLOW_MAX_SMOOTH, DEE
 import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN } from './fractalRidges';
 import { FX_FADE_OUT_MAX } from './ilhamFx';
 import { SYMBOL_OPTIONS } from '../data/presets';
+import { GALAXY_SLIDERS, type GalaxySlider } from './galaxy';
 import { RAINDROP_SLIDERS, RAINDROP_V2_SLIDERS, RAINDROP_V3_SLIDERS, RAINDROP_VERSIONS, RAINDROP_WATER_SLIDERS, type RaindropSlider } from './raindrops';
 
 type Style = LyricStyleConfig;
@@ -179,6 +180,90 @@ const RAIN: EffectSetting[] = [
   ]),
 ];
 
+const galSl = (k: string) => {
+  const r = GALAXY_SLIDERS.find((x) => x.key === k) as GalaxySlider;
+  return sl(`galaxy.${r.key}`, r.label, r.min, r.max, r.unit ?? '', r.step, r.digits);
+};
+const isPalette = is('galaxy.colorMode', 'palette');
+const galColor = (n: number) => when(col(`galaxy.color${n}`, `Colour ${n}`), (st: Style) => isPalette(st) && Number(readPath(st, 'galaxy.colorCount')) >= n);
+/** Galaxy particles, essentials (shown when the gear opens). */
+export const GALAXY_MAIN: EffectSetting[] = [
+  galSl('density'),
+  galSl('glow'),
+  galSl('starSize'),
+  galSl('twinkle'),
+  galSl('speed'),
+  galSl('starSpeed'),
+  seg('galaxy.colorMode', 'Colours', [
+    ['natural', 'Natural'],
+    ['palette', 'Palette'],
+  ]),
+  when(galSl('hueShift'), isNot('galaxy.colorMode', 'palette')),
+  when(galSl('saturation'), isNot('galaxy.colorMode', 'palette')),
+  when(galSl('colorCount'), isPalette),
+  galColor(1),
+  galColor(2),
+  galColor(3),
+  galColor(4),
+  galSl('opacity'),
+  seg('galaxy.layer', 'Layer', [
+    ['behind', 'Behind lyrics'],
+    ['over', 'Over everything'],
+  ]),
+  seg('galaxy.blend', 'Blend', [
+    ['normal', 'Normal'],
+    ['screen', 'Screen'],
+    ['add', 'Add'],
+    ['lighten', 'Lighten'],
+  ]),
+];
+/** Galaxy particles, the closed Advanced group under the essentials. */
+export const GALAXY_MORE: EffectSetting[] = [
+  seg('galaxy.direction', 'Direction', [
+    ['forward', 'Forward'],
+    ['backward', 'Backward'],
+  ]),
+  tg('galaxy.animate', 'Animate'),
+  galSl('flare'),
+  galSl('layers'),
+  galSl('rotationSpeed'),
+  galSl('tilt'),
+  galSl('focalX'),
+  galSl('focalY'),
+  seg('galaxy.repel', 'Repulsion', [
+    ['off', 'Off'],
+    ['centre', 'From centre'],
+    ['orbit', 'Orbiting point'],
+  ]),
+  when(galSl('repelStrength'), isNot('galaxy.repel', 'off')),
+  when(galSl('orbitSpeed'), is('galaxy.repel', 'orbit')),
+  when(galSl('orbitSize'), is('galaxy.repel', 'orbit')),
+  when(galSl('sway'), is('galaxy.repel', 'off')),
+  seg('galaxy.warp', 'Warp bursts', [
+    ['off', 'Off'],
+    ['lines', 'Every line'],
+    ['interval', 'Every N s'],
+  ]),
+  when(galSl('warpEvery'), is('galaxy.warp', 'interval')),
+  when(galSl('warpStrength'), isNot('galaxy.warp', 'off')),
+  tg('galaxy.intro', 'Warp-in intro'),
+  when(galSl('introSec'), truthy('galaxy.intro')),
+  seg('galaxy.backdrop', 'Background', [
+    ['transparent', 'See-through'],
+    ['solid', 'Solid colour'],
+  ]),
+  tg('galaxy.light', 'Light mode (dark stars)'),
+  when(col('galaxy.background', 'Background colour'), is('galaxy.backdrop', 'solid')),
+  seg('galaxy.quality', 'Quality', [
+    ['low', 'Low'],
+    ['medium', 'Medium (phones)'],
+    ['high', 'High'],
+    ['full', 'Full'],
+  ]),
+];
+/** Galaxy particles: every uniform of the React Bits "Galaxy" shader as a setting (galaxy.ts). */
+const GALAXY: EffectSetting[] = [...GALAXY_MAIN, ...GALAXY_MORE];
+
 /** Shared effect ids that mean the same thing on every style that has them. */
 const SHARED: Record<string, EffectSetting[]> = {
   finisher: FINISHER,
@@ -188,6 +273,7 @@ const SHARED: Record<string, EffectSetting[]> = {
   ridges: RIDGES,
   fadeOut: FX_FADE,
   rain: RAIN,
+  galaxy: GALAXY,
 };
 
 // ---- per-style ------------------------------------------------------------------------------------

@@ -34,6 +34,7 @@ import { ilhamFxSettings } from './ilhamFx';
 import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
 import { raindropSettings } from './raindrops';
+import { galaxySettings } from './galaxy';
 import { ilhamV5Settings } from './ilhamV5Style';
 import { typographyEditV1Settings } from './typographyEditV1Style';
 import { typographyEditV2Settings } from './typographyEditV2Style';
@@ -72,6 +73,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   deepGlow: (s) => normalizeDeepGlow(s.deepGlow) as unknown as Obj,
   finisher: (s) => wordFinisherSettings(s) as unknown as Obj,
   raindrops: (s) => raindropSettings(s) as unknown as Obj,
+  galaxy: (s) => galaxySettings(s) as unknown as Obj,
   tiktokWm: (s) => tiktokWmSettings(s) as unknown as Obj,
 };
 
@@ -204,6 +206,14 @@ const RAIN: StyleEffect = {
   label: 'Raindrops',
   hint: 'Rain on a window in front of the video (Raindrops v1, v2 or v3).',
   parts: [{ path: 'raindrops.enabled', off: false, on: true }],
+};
+
+/** Galaxy particles: a shared starfield on every style (galaxy.ts, the React Bits "Galaxy" shader). */
+const GALAXY: StyleEffect = {
+  id: 'galaxy',
+  label: 'Galaxy particles',
+  hint: 'A twinkling starfield galaxy you fly through, behind or over the lyrics.',
+  parts: [{ path: 'galaxy.enabled', off: false, on: true }],
 };
 
 /** Each style's own effect switches (the shared ones every style has are added below). */
@@ -568,9 +578,9 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
   ],
 };
 
-/** Every style's effect switches, in the order they show (Raindrops last, on every style). */
+/** Every style's effect switches, in the order they show (Galaxy particles, then Raindrops last, on every style). */
 export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = Object.fromEntries(
-  Object.entries(OWN_EFFECTS).map(([id, list]) => [id, [...(list ?? []), RAIN]])
+  Object.entries(OWN_EFFECTS).map(([id, list]) => [id, [...(list ?? []), GALAXY, RAIN]])
 ) as Partial<Record<LyricAnimationStyle, StyleEffect[]>>;
 
 export function effectsFor(id: LyricAnimationStyle | string | undefined): StyleEffect[] {

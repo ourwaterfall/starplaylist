@@ -203,7 +203,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         const timeChanged = Math.abs(mediaTime - lastRenderedMediaTime) > 0.002;
         const warpActive = Boolean(p.style.fractalWarpEnabled && (p.style.fractalWarpMagnitude ?? 0) > 0);
         const deepGlowActive = Boolean(p.style.deepGlow?.enabled && (p.style.deepGlow.exposure ?? 1) > 0 && (p.style.deepGlow.radius ?? 0) > 0);
-        const rainActive = p.style.raindrops?.enabled === true;
+        const rainActive = p.style.raindrops?.enabled === true || p.style.galaxy?.enabled === true;
         const budget = computeAdaptivePreviewBudget(
           lastFrameCostMsRef.current,
           previewScaleRef.current,

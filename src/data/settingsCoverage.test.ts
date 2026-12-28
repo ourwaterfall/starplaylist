@@ -29,6 +29,7 @@ import { FRACTAL_RIDGES_DEFAULTS } from '../utils/fractalRidges';
 import { DEEP_GLOW_DEFAULTS } from '../utils/deepGlow';
 import { WORD_FINISHER_DEFAULTS } from '../utils/wordFinisher';
 import { RAINDROP_DEFAULTS } from '../utils/raindrops';
+import { GALAXY_DEFAULTS } from '../utils/galaxy';
 import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
 import { ILHAM_V5_DEFAULTS } from '../utils/ilhamV5Style';
 import { MOTION_BLUR_DEFAULTS } from '../utils/motionBlur';
@@ -73,6 +74,7 @@ const DEFAULTS: Record<string, object> = {
   deepGlow: DEEP_GLOW_DEFAULTS,
   finisher: WORD_FINISHER_DEFAULTS,
   raindrops: RAINDROP_DEFAULTS,
+  galaxy: GALAXY_DEFAULTS,
   tiktokWm: TIKTOK_WM_DEFAULTS,
   motionBlur: MOTION_BLUR_DEFAULTS,
 };
@@ -113,7 +115,7 @@ test('every top-level setting a renderer reads is exposed in that style\'s panel
     const ui = fam.ui.map(read).join('\n');
     // the shared controls live in styleControls.tsx (CensorToggle / StyleFontPicker), the inspector and
     // RaindropsSection.tsx (Raindrops v1 / v2 / v3, every style)
-    const shared = read('src/components/styleControls.tsx') + read('src/components/LyricsInspector.tsx') + read('src/components/RaindropsSection.tsx');
+    const shared = read('src/components/styleControls.tsx') + read('src/components/LyricsInspector.tsx') + read('src/components/RaindropsSection.tsx') + read('src/components/GalaxySection.tsx');
     const unwritten = fam.exposed.filter((k) => keys.has(k) && !writes(ui, k) && !writes(shared, k));
     assert.deepEqual(unwritten, [], `${name}: listed as exposed but nothing writes ${unwritten.join(', ')}`);
   }
@@ -161,6 +163,7 @@ const INTERFACES: Record<string, [string, string]> = {
   deepGlow: ['src/types/studio.ts', 'DeepGlowSettings'],
   finisher: ['src/types/studio.ts', 'WordFinisherSettings'],
   raindrops: ['src/types/studio.ts', 'RaindropSettings'],
+  galaxy: ['src/types/studio.ts', 'GalaxySettings'],
   tiktokWm: ['src/utils/tiktokWatermark.ts', 'TikTokWmSettings'],
   motionBlur: ['src/utils/motionBlur.ts', 'MotionBlurSettings'],
 };
