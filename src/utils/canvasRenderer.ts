@@ -13,6 +13,8 @@ import {
   shouldShowWatermark,
 } from './lyrics';
 import { bottomSymbolFlipShape, drawBottomSymbol } from './canvasSymbols';
+import { classicBottomSymbolShown, classicIntroFrame } from './lyricIntroClassic';
+import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import {
@@ -1313,13 +1315,31 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   drawCtx.fillRect(0, 0, width, height);
 
   const symbolId = style.bottomSymbol ?? 'star';
-  // Primo v1 / v2 with Watermark v3 (the TikTok stamp) on: the stamp is the only mark, so the old
-  // text handle and the bottom symbol step aside
+  // Primo v1 / v2 with Watermark v3 (the TikTok stamp) on: the stamp replaces the old TEXT handle only.
+  // The bottom symbol follows its own Bottom symbol switch (2026-12-28 fix: "Hide the old handle and
+  // symbol", on by default, also hid the symbol, so Primo v2's Bottom symbol showed on in Effects and
+  // never drew).
   const hidesOldMarks = tiktokHidesOldMarks(style);
-  const hasSymbol = symbolId !== 'none' && !hidesOldMarks;
+  const hasSymbol = classicBottomSymbolShown(style);
 
-  const renderSymbol = (symbolColor: string) => {
+  // Lyric intro (Primo v1 / v2): from the start of the video until the first lyric line
+  const intro = classicIntroFrame(style, animStyle, {
+    lyrics,
+    timingOffsetMs,
+    timeSec: currentTimeSec,
+    title: opts.title,
+    artist: opts.artist,
+    beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+    width,
+    height,
+    show: opts.renderQuality === 'export' || Boolean(opts.isPlaying) || Boolean(opts.livePreview),
+    bg: colorA,
+    fg: colorB,
+  });
+
+  const renderSymbol = (symbolColor: string, entrance?: { scale: number; alpha: number } | null) => {
     if (!hasSymbol) return;
+    if (entrance === null) return;
     const basePx = (style.symbolSize ?? 30) * (Math.min(width, height) / 720);
     const spin = style.symbolSpin !== false;
     const wobbles =
@@ -1368,6 +1388,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       }
     }
 
+    if (entrance) drawCtx.save();
+    if (entrance) drawCtx.globalAlpha *= Math.max(0, Math.min(1, entrance.alpha));
     drawBottomSymbol(
       drawCtx,
       symbolId,
@@ -1376,10 +1398,11 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       basePx,
       symbolColor,
       angle,
-      1 + bassBoost,
+      (1 + bassBoost) * (entrance ? entrance.scale : 1),
       symbolOutlined,
       mirrored
     );
+    if (entrance) drawCtx.restore();
   };
 
   let warpFieldCtx: FractalWarpFieldContext = {
@@ -1391,7 +1414,15 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     currentTimeSec: adjustedTime,
   };
 
-  if (lyrics.length === 0) {
+  if (intro) {
+    // the intro owns the frame until the first lyric: it ends on the style background (colour A), the
+    // bottom symbol scaling in on it the way the references do
+    drawLyricIntro(drawCtx, intro.frame, intro.palette, width, height, {
+      stack: formatCanvasFontStack(style.fontFamily || 'Coolvetica', style.customFontFamily),
+      weight: (style.fontFamily || 'Coolvetica') === 'Coolvetica' ? 400 : Math.max(500, style.fontWeight || 600),
+    });
+    renderSymbol(colorB, intro.frame.bottomSymbol);
+  } else if (lyrics.length === 0) {
     renderSymbol(colorB);
   } else {
     if (active.line) {

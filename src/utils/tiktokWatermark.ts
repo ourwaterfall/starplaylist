@@ -188,8 +188,9 @@ export function tiktokWmCanHideOld(id: LyricAnimationStyle | string | undefined)
 }
 
 /**
- * Whether this frame leaves out the style's old text handle (Watermark v1) and its bottom symbol:
- * Primo v1 / v2 and riri v1 / v2 with Watermark v3 on and "Hide the old handle and symbol" on (default).
+ * Whether this frame leaves out the style's old text handle (Watermark v1). (The bottom symbol is NOT
+ * hidden by it any more, 2026-12-28: it has its own Bottom symbol switch.)
+ * Primo v1 / v2 and riri v1 / v2 with Watermark v3 on and "Hide the old text handle" on (default).
  */
 export function tiktokHidesOldMarks(style: Pick<LyricStyleConfig, 'tiktokWm' | 'animationStyle'> | null | undefined): boolean {
   if (!tiktokWmCanHideOld(style?.animationStyle)) return false;

@@ -713,6 +713,8 @@ export interface LyricStyleConfig {
   galaxy?: Partial<GalaxySettings>;
   /** TikTok watermark (glass circle + note + @username) on the styles in TIKTOK_WM_STYLES (nested, see tiktokWatermark.ts). */
   tiktokWm?: Partial<import('../utils/tiktokWatermark').TikTokWmSettings>;
+  /** Lyric intro before the first line (Primo v1 / v2; lyricIntro.ts). */
+  lyricIntro?: Partial<import('../utils/lyricIntro').LyricIntroSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
   ilhamFx?: Partial<IlhamFxSettings>;
   /** ourplaylist v1 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylistStyle.ts). */
