@@ -43,11 +43,32 @@
 | Readable AI errors / model JSON repair | `src/utils/aiErrors.ts`, `src/utils/modelJson.ts` |
 | Tests | `src/utils/batchImport.test.ts`, `src/utils/aiFixes.test.ts`, `src/utils/batchStyles.test.ts`, `src/components/batchRender.test.tsx` |
 
-- **Retries**: a failed try waits 4 s, then 8 s (x3 for a rate limit, +-15 % jitter) and tries again,
+- **Retries**: a failed try waits 4 s, then 8 s (+-15 % jitter; a rate limit: see below) and tries again,
   3 tries in all; then the item is *Failed* with its error until *Retry*. A rate limit also holds back
   new starts for that wait. Unsupported / missing / undecodable files, a missing or refused Gemini
   key and content refusals are not retried (the server marks them `retryable: false`). Other items
   never wait on a failed one. Errors are shown in plain words (`aiErrors.ts`), never raw provider JSON.
+- **Why a song failed (2026-12-25)**: the item shows the real reason, never "The AI could not
+  transcribe this song": depleted Gemini credits (the exact AI Studio sentence; not retried, Retry
+  once credits are added), a missing / refused key, a rate limit (with the wait the provider asked
+  for), the connection, a busy service, audio that could not be read, a silent sound track, or
+  **no singing detected** (only when every listener answered and the audio analysis found no
+  vocals either). Every listener's failure is kept (`src/utils/transcribeFailure.ts`) and the most
+  useful one is shown, so a backup failing last no longer hides the cause.
+  - A part's lyrics come from one ordered list of listeners (`src/utils/transcribeChain.ts`:
+    the server - Gemini plus its own key backups - then on-device Whisper); another provider chain
+    only changes that list. After depleted credits / a missing key the Gemini-only steps (instant
+    sync) are skipped for 10 min ("Gemini gate"); a manual Retry asks Gemini again.
+  - A partial answer with real words (e.g. 3 words on a short TikTok clip) is kept and flagged on
+    the item ("Only part of the lyrics could be heard") instead of failing the song.
+  - Retries change strategy (`batchImport/retryPlan.ts`): try 2 one effort lower (Ultra Max ->
+    Powerful -> Normal), try 3 Normal and one part at a time; after a rate limit, one part at a time.
+  - A rate limit is not a try: the item waits what the provider said (or a backoff), up to 4 times,
+    and the queue runs one song at a time for 2 min after it. A transient failure (rate limit,
+    connection, busy) that used all its tries starts again by itself after 5 min (then 10 min);
+    Retry still starts it at once.
+  - Regression tests: `src/utils/batchTranscribeFix.test.ts`; real pipeline with mocked AI:
+    `scripts/batch-fix/e2e.mjs`.
 - **Long songs**: parts are transcribed side by side; a part that still fails after its retries no
   longer fails the song (the gap repair covers its stretch). Only when every part fails does the
   song fall back to the official synced lyrics, or fail with a plain message.

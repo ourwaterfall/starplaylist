@@ -569,6 +569,8 @@ const BatchItemCard: React.FC<{
   const pendingWork = it.status === 'queued' || it.status === 'retrying' || running;
   const currentStyle = done ? project?.style.animationStyle : it.options.styleId;
   const retryIn = it.status === 'retrying' && it.nextRetryAt ? Math.max(0, Math.ceil((it.nextRetryAt - now) / 1000)) : null;
+  // a failure that waiting fixes (rate limit, connection) starts again by itself (Retry still works)
+  const resumeIn = it.status === 'failed' && it.nextRetryAt ? Math.max(0, Math.ceil((it.nextRetryAt - now) / 1000)) : null;
   return (
     <li
       data-batch-item={it.id}
@@ -608,12 +610,21 @@ const BatchItemCard: React.FC<{
             </div>
           )}
           <div className="mt-1.5 text-[11px] text-[var(--text-secondary)] truncate">
-            {retryIn !== null ? `Trying again in ${retryIn} s` : it.stage || (it.status === 'queued' ? `Waiting · #${index + 1} in line` : '')}
+            {retryIn !== null
+              ? `${it.failureReason === 'rate_limit' ? 'Rate limit: t' : 'T'}rying again in ${retryIn} s`
+              : resumeIn !== null
+                ? `Failed after ${it.attempts || 1} ${(it.attempts || 1) === 1 ? 'try' : 'tries'} · trying again by itself in ${resumeIn >= 90 ? `${Math.ceil(resumeIn / 60)} min` : `${resumeIn} s`}`
+                : it.stage || (it.status === 'queued' ? `Waiting · #${index + 1} in line` : '')}
             {running && it.progress > 0 ? ` · ${it.progress}%` : ''}
           </div>
           {it.error && it.status !== 'done' && (
-            <div className="mt-1 text-[11px] text-[var(--danger)] line-clamp-2" role="alert">
+            <div className="mt-1 text-[11px] text-[var(--danger)] line-clamp-3" title={it.error} role="alert" data-reason={it.failureReason || undefined} data-testid="batch-error">
               {it.error}
+            </div>
+          )}
+          {done && it.warning && (
+            <div className="mt-1 text-[11px] text-[var(--warning)] line-clamp-2" data-testid="batch-warning">
+              {it.warning}
             </div>
           )}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

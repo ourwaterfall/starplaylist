@@ -20,6 +20,9 @@ import { BatchQueue, type BatchPersist, type BatchRunner, type FileStore } from 
 import { withTimeout } from '../stepTimeout';
 import { MAX_FILES_PER_UPLOAD, PermanentBatchError, statusForStep, type BatchItem, type PersistedBatch } from './queueModel';
 import { isPermanentAiError } from '../aiErrors';
+import { retryStrategy } from './retryPlan';
+import { resetGeminiGate } from '../transcribeChain';
+import { TranscriptionFailure } from '../transcribeFailure';
 
 export interface BatchAppHandlers {
   ownerId: string;
@@ -179,7 +182,9 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
   if (!h) throw new Error('The app is not ready yet.');
   const check = classifyMediaFile(file);
   if (!check.ok) throw new PermanentBatchError(check.error || 'Unsupported file. Use MP3, WAV, M4A, OGG, FLAC, MP4, MOV or WEBM.');
-  ctx.report({ status: 'extracting', stage: 'Waiting for a free slot to read the audio', progress: 1 });
+  // each later try changes strategy (lighter effort, one part at a time after a rate limit)
+  const strategy = retryStrategy(item.options.syncEffort, item.attempts, item.failureReason);
+  ctx.report({ status: 'extracting', stage: strategy.label ? `${strategy.label} · waiting for a free slot to read the audio` : 'Waiting for a free slot to read the audio', progress: 1 });
   const release = await decodeSlots.acquire(file.size, ctx.signal);
   try {
     const d = h.defaults();
@@ -191,7 +196,8 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
         artistHint: item.options.artistHint,
         languageHint: item.options.languageHint,
         existingLyrics: item.options.existingLyrics,
-        syncEffort: item.options.syncEffort,
+        syncEffort: strategy.syncEffort,
+        partsAtOnce: strategy.partsAtOnce,
         providerPrefs: h.providerPrefs(),
         apiKeyStatus: h.apiKeyStatus(),
         defaultStyle: d.style,
@@ -233,8 +239,11 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       lineCount: res.lineCount,
       wordCount: res.wordCount,
       durationSec: project.durationSec,
+      warning: res.warnings?.length ? res.warnings.join(' ') : null,
     };
   } catch (err) {
+    // the pipeline's own classified failure carries its reason, wait time and whether to retry
+    if (err instanceof TranscriptionFailure) throw err;
     // a missing / refused AI key or a content refusal: retrying the item can't help
     if (!(err instanceof PermanentBatchError) && isPermanentAiError(err)) {
       throw new PermanentBatchError(err instanceof Error ? err.message : String(err));
@@ -255,7 +264,8 @@ let instance: BatchQueue | null = null;
 
 export function batchQueue(): BatchQueue {
   if (!instance) {
-    instance = new BatchQueue({ files: idbFileStore, persist: lsPersist });
+    // a manual Retry may follow added credits / a new key: Gemini is asked again
+    instance = new BatchQueue({ files: idbFileStore, persist: lsPersist, onManualRetry: () => resetGeminiGate() });
   }
   return instance;
 }

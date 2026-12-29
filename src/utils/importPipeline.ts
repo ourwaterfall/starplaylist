@@ -52,6 +52,8 @@ import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type ApiKeyPro
 import { providerAuthHeaders, shazamSamplesFromAudioBuffer } from './providerClient';
 import { extractVideoContactSheets } from './videoFrameExtract';
 import { resolveReferenceLyrics, type VideoLyricsDetectionResult } from './videoLyricsDetect';
+import { classifyFailure, failureFromAttempts, isSilent, NO_AUDIO_MESSAGE, TranscriptionFailure, type FailureInfo } from './transcribeFailure';
+import { geminiGate, noteProviderFailure, runTranscribeChain, type TranscribeProvider } from './transcribeChain';
 
 export type AgentStepId = 'extract' | 'transcribe' | 'search' | 'align';
 export type AgentStepStatus = 'pending' | 'active' | 'done' | 'skipped';
@@ -100,6 +102,8 @@ export interface ImportPipelineInput {
   signal: AbortSignal;
   /** Id for the new project (the batch queue passes a stable one); a fresh id when not given. */
   projectId?: string;
+  /** Parts transcribed at once (a retry after a rate limit asks for 1); the device default when not given. */
+  partsAtOnce?: number;
 }
 
 export interface ImportPipelineHooks {
@@ -124,6 +128,8 @@ export interface ImportPipelineResult {
   lines: LyricLine[];
   lineCount: number;
   wordCount: number;
+  /** Things to check in the result (e.g. only part of the lyrics could be heard). */
+  warnings?: string[];
 }
 
 /** Official synced lyrics as timed lines (only when the AI could not time any part of the song). */
@@ -156,7 +162,9 @@ export function settleTranscribedParts(p: { total: number; ok: number; failed: n
   }
   if (p.syncedLrc && p.syncedLrc.trim()) return { kind: 'lrc', note: 'The AI could not time this song right now; using the official synced lyrics' };
   const first = p.firstError;
-  const error = Object.assign(new Error(first ? humanizeAiError(first, 'The AI').message : 'The AI could not transcribe this song. Please try again.'), {
+  // (2026-12-25) never the generic "could not transcribe ... try again": no error means every
+  // listener answered with no words
+  const error = Object.assign(new Error(first ? humanizeAiError(first, 'The AI').message : failureFromAttempts({ errors: [] }).message), {
     status: (first as { status?: number } | undefined)?.status,
     permanent: first ? isPermanentAiError(first) || Boolean((first as { permanent?: boolean }).permanent) : false,
   });
@@ -255,17 +263,33 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     : Promise.resolve(null);
 
   // a decoder that never answers (seen on phones) fails the try so the queue retries it
-  const extracted = await withTimeout(
-    extractAudioAndWaveform(selectedFile, (pct, label) => {
-      setProgress(Math.round(pct * 0.22));
-      setStageLabel(label);
-      updateStep('extract', 'active', label);
-    }),
-    STEP_LIMITS.extractMs,
-    'Reading the audio'
-  );
+  let extracted: Awaited<ReturnType<typeof extractAudioAndWaveform>>;
+  try {
+    extracted = await withTimeout(
+      extractAudioAndWaveform(selectedFile, (pct, label) => {
+        setProgress(Math.round(pct * 0.22));
+        setStageLabel(label);
+        updateStep('extract', 'active', label);
+      }),
+      STEP_LIMITS.extractMs,
+      'Reading the audio'
+    );
+  } catch (err) {
+    if (controller.signal.aborted) return null;
+    // (2026-12-25) said as what it is: the audio could not be read (not "the AI could not transcribe")
+    const info = classifyFailure(err, 'extract');
+    if (info.reason === 'timeout') throw new TranscriptionFailure({ ...info, message: 'Reading the audio from this file took too long (the device may be busy). It will try again.' });
+    throw new TranscriptionFailure(info.reason === 'unknown' ? { reason: 'extract', message: `Could not read the audio from this file: ${info.message}`, transient: false, source: 'extract' } : info);
+  }
 
   if (controller.signal.aborted) return null;
+  // a video with an empty / silent sound track has nothing to transcribe: say exactly that
+  if (extracted.durationSec < 0.3 || isSilent(Array.from({ length: extracted.audioBuffer.numberOfChannels }, (_, c) => extracted.audioBuffer.getChannelData(c)))) {
+    throw new TranscriptionFailure({ reason: 'no_audio', message: NO_AUDIO_MESSAGE, transient: false, source: 'extract' });
+  }
+  /** Every listener's failure this try: the song's final message names the most useful one. */
+  const listenerFailures: FailureInfo[] = [];
+  const warnings: string[] = [];
 
   const phraseCount = extracted.energyHints?.vocalPhrases?.length ?? 0;
   const onsetCount = extracted.energyHints?.energyOnsets?.length ?? 0;
@@ -598,34 +622,44 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       });
       return { result: parsed as unknown as StreamResultEnvelope['result'] } as StreamResultEnvelope;
     };
-    if (providerPrefs.transcription === 'local-whisper' && localWhisperSupported()) return await onDevice();
-
-    try {
-    return await withAiSlot(() => transcribeResilient({
-      fetch: (url, init) => fetch(url, init),
-      body: () => buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
-      authHeaders: () => providerAuthHeaders(),
-      consumeStream: (resp) => consumeTranscriptionStreamResponse(resp, makeSseHandler(chunk.index)),
+    const server: TranscribeProvider<StreamResultEnvelope> = {
+      // the server: Gemini, then the server's own backups (Groq / ElevenLabs / ... when their keys are set)
+      id: 'gemini',
+      run: () =>
+        withAiSlot(() => transcribeResilient({
+          fetch: (url, init) => fetch(url, init),
+          body: () => buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
+          authHeaders: () => providerAuthHeaders(),
+          consumeStream: (resp) => consumeTranscriptionStreamResponse(resp, makeSseHandler(chunk.index)),
+          signal: controller.signal,
+          sleep: sleepAbortable,
+          onAlive: () => hooks.onAlive?.(),
+          onLabel: (l) => setStageLabel(`${partPrefix}${l}`),
+          onUnaryStart: () => {
+            updateStep('transcribe', 'active', `${partPrefix}Transcribing & syncing via direct pass`);
+            updateStep('align', 'active', `${partPrefix}Timing lyrics to vocal onsets`);
+            setStageLabel(`${partPrefix}Transcribing and timing lyrics…`);
+            mapChunkProgress(chunk.index, 56);
+          },
+          onUnaryDone: () => {
+            updateStep('transcribe', 'done', `${partPrefix}Vocal transcript complete`);
+            updateStep('align', 'done', `${partPrefix}Precision word-level timing complete`);
+          },
+        }), { signal: controller.signal, onWait: () => hooks.onAlive?.() }),
+    };
+    const device: TranscribeProvider<StreamResultEnvelope> = { id: 'on-device', available: localWhisperSupported, run: onDevice };
+    // One list (2026-12-25): a different provider chain only changes this order. The on-device
+    // listener picked in settings goes first; otherwise it is the backup when the server can't
+    // (no key, depleted credits, quota, outage).
+    const providers = providerPrefs.transcription === 'local-whisper' ? [device, server] : [server, device];
+    return await runTranscribeChain(providers, {
       signal: controller.signal,
-      sleep: sleepAbortable,
-      onAlive: () => hooks.onAlive?.(),
-      onLabel: (l) => setStageLabel(`${partPrefix}${l}`),
-      onUnaryStart: () => {
-        updateStep('transcribe', 'active', `${partPrefix}Transcribing & syncing via direct pass`);
-        updateStep('align', 'active', `${partPrefix}Timing lyrics to vocal onsets`);
-        setStageLabel(`${partPrefix}Transcribing and timing lyrics…`);
-        mapChunkProgress(chunk.index, 56);
+      onFailure: (info) => {
+        listenerFailures.push(info);
+        if (info.reason === 'billing') setStageLabel(`${partPrefix}Gemini credits are depleted: making the lyrics with a backup listener…`);
+        console.warn(`Transcription (${info.source}) failed: ${info.reason}`);
       },
-      onUnaryDone: () => {
-        updateStep('transcribe', 'done', `${partPrefix}Vocal transcript complete`);
-        updateStep('align', 'done', `${partPrefix}Precision word-level timing complete`);
-      },
-    }), { signal: controller.signal, onWait: () => hooks.onAlive?.() });
-    } catch (err) {
-      if (controller.signal.aborted || !localWhisperSupported()) throw err;
-      console.warn('Server transcription failed; using on-device Whisper:', err instanceof Error ? err.message : String(err));
-      return await onDevice();
-    }
+    });
   };
 
   const chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }> = [];
@@ -650,11 +684,13 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // the part cannot be placed or the timing does not check out.
   let instantLines: RawAlignedLine[] | null = null;
   const instantText = agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
+  // instant sync is Gemini only: skipped while Gemini can't answer (depleted credits / no key)
+  const geminiDown = geminiGate();
   // Verified lyrics first, at every effort (2026-12-24, the user: "when found verified lyrics it uses
   // that instead of generating its own lyrics and guessing"; Ultra Max used to skip this and
   // re-transcribe). A placeholder listen ("[Music]") no longer hides the part that is sung: the
   // whole lyrics are used when the audio is the whole song (sped-up / slowed edits included).
-  if (instantText && !resolvedRef.lyrics && !controller.signal.aborted) {
+  if (instantText && !resolvedRef.lyrics && !geminiDown && !controller.signal.aborted) {
     const heardAll = extracted.durationSec <= 92; // the agent listened to the first 90 s
     const lrcDur = Number(agentFound?.lrclib?.duration) || 0;
     const choice = chooseVerifiedLines({ official: instantText, heard: heardAll ? agentFound?.transcript || '' : '', durationSec: extracted.durationSec, officialDurationSec: lrcDur || null });
@@ -682,7 +718,12 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         controller.signal.addEventListener('abort', onAbort, { once: true });
         try {
           const resp = await fetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: watchdog.signal });
-          const data = (await resp.json().catch(() => null)) as { result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null } | null;
+          const data = (await resp.json().catch(() => null)) as { result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null; error?: string } | null;
+          if (!resp.ok) {
+            const info = classifyFailure(Object.assign(new Error(data?.error || `HTTP ${resp.status}`), { status: resp.status }), 'instant-sync');
+            listenerFailures.push(info);
+            noteProviderFailure(info);
+          }
           const gotRaw = (data?.result?.lines || []) as RawAlignedLine[];
           // the official words exactly, on the timing the audio gave (never the model's spelling)
           const enforcedGot = gotRaw.length ? enforceOfficialWords(gotRaw as Parameters<typeof enforceOfficialWords>[0], sectionLines, extracted.durationSec) : null;
@@ -714,7 +755,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         if (!env?.result) throw new Error('The AI stream ended without returning synced lyrics.');
         return { chunk, env };
       }),
-      transcribeConcurrency()
+      input.partsAtOnce ?? transcribeConcurrency()
     );
     if (controller.signal.aborted) return null;
     for (const r of partResults) {
@@ -731,7 +772,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     let junkOutputs: typeof chunkOutputs = [];
     if (chunkOutputs.length && !assessTimedLyrics(chunkOutputs.flatMap((c) => c.lines) as Parameters<typeof assessTimedLyrics>[0], { durationSec: extracted.durationSec }).ok) {
       console.warn('The transcript was not real lyrics (only tags / too few words); asking the free models.');
-      junkOutputs = chunkOutputs;
+      // a copy (2026-12-25): this used to alias the list, so emptying chunkOutputs emptied it too and
+      // the "[Music]" answer was lost, ending in "The AI could not transcribe this song"
+      junkOutputs = chunkOutputs.slice();
       chunkOutputs.length = 0;
     }
     if (!chunkOutputs.length && !controller.signal.aborted) {
@@ -763,13 +806,27 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         );
         const freeLines = cleanTimedLines(free.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words })));
         if (free.wordsAdded && assessTimedLyrics(freeLines, { durationSec: extracted.durationSec }).ok) chunkOutputs.push({ chunk: chunks[0], lines: freeLines as RawAlignedLine[] });
+        else if (free.wordsAdded && freeLines.length) junkOutputs.push({ chunk: chunks[0], lines: freeLines as RawAlignedLine[] });
       } catch (err) {
         if (controller.signal.aborted) return null;
+        listenerFailures.push(classifyFailure(err, 'free-models'));
         console.warn('Free models backup failed:', err instanceof Error ? err.message : String(err));
       }
     }
-    if (!chunkOutputs.length && junkOutputs.length && !(agentLrclib || streamLrclib)?.syncedLyrics) {
-      throw new Error('The AI could not hear real lyrics in this audio (it only returned tags like [Music]). Try Find song + sync with the song name, or paste the lyrics.');
+    const hasLrc = Boolean((agentLrclib || streamLrclib)?.syncedLyrics);
+    const heardWords = countWords(cleanTimedLines(junkOutputs.flatMap((c) => c.lines) as Array<RawAlignedLine & { text?: string }>));
+    if (!chunkOutputs.length && !hasLrc && heardWords > 0) {
+      // (2026-12-25) a partial answer with real words beats failing the song: it is kept and flagged
+      // so the user checks it (a short TikTok clip often has only a few sung words)
+      const best = junkOutputs.filter((c) => countWords(c.lines as Array<RawAlignedLine & { text?: string }>) > 0);
+      chunkOutputs.push(...best);
+      warnings.push(`Only part of the lyrics could be heard (${heardWords} ${heardWords === 1 ? 'word' : 'words'}). Check them in the editor.`);
+    }
+    if (!chunkOutputs.length && !hasLrc) {
+      // nothing usable from any listener: the most useful real reason (depleted credits, a rate
+      // limit, the connection, no vocals), never the generic "could not transcribe"
+      const errs = [...listenerFailures, ...partResults.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map((r) => (r.reason instanceof TranscriptionFailure ? null : classifyFailure(r.reason)))];
+      throw failureFromAttempts({ errors: errs, vocalPhraseCount: extracted.energyHints?.vocalPhrases?.length ?? null, heardWords });
     }
     const failedParts = partResults.filter((r) => r.status === 'rejected').length;
     const outcome = settleTranscribedParts({
@@ -798,8 +855,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         analysis: fbAnalysis,
       });
       if (!placed) {
-        const err = settleTranscribedParts({ total: chunks.length, ok: 0, failed: chunks.length, firstError: (partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined)?.reason });
-        if (err.kind === 'error') throw err.error;
+        throw failureFromAttempts({ errors: [...listenerFailures, ...partResults.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map((r) => (r.reason instanceof TranscriptionFailure ? null : classifyFailure(r.reason)))], vocalPhraseCount: extracted.energyHints?.vocalPhrases?.length ?? null });
       } else {
         lrcFallbackLines = placed.lines as RawAlignedLine[];
         console.info(`Official synced lyrics placed on the clip (${placed.how}).`);
@@ -1203,5 +1259,6 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     lines: cleanedLines,
     lineCount: cleanedLines.length,
     wordCount: wordCountTotal,
+    ...(warnings.length ? { warnings } : {}),
   };
 }
