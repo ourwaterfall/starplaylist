@@ -265,7 +265,7 @@ function wordFxRow<S extends ClassicFx>(part: 'explode' | 'bars'): FxRow<S> {
 
 // ---- Primo v1 / riri v4 effects (style.editorialFx, editorialFx.ts) --------------------------------------
 
-const ED_FIELDS = ['fadeIn', 'fadeInSec', 'fadeFrom', 'fadeOutSec', 'fill', 'fillMode', 'fillSec', 'ghost', 'ghostWidth', 'sweep', 'sweepStrength', 'sweepWidth', 'sweepSec', 'emboss', 'sheen', 'fontA', 'fontB', 'fontSwitch', 'capFirst', 'symbol3d', 'symbolOutline', 'symbolY'] as const;
+const ED_FIELDS = ['fadeIn', 'fadeInSec', 'fadeFrom', 'fadeOutSec', 'fill', 'fillMode', 'fillSec', 'ghost', 'ghostWidth', 'sweep', 'sweepStrength', 'sweepWidth', 'sweepSec', 'emboss', 'sheen', 'fontA', 'fontB', 'fontSwitch', 'capFirst', 'symbol3d', 'symbolOutline', 'symbolY', 'float'] as const;
 type EdField = (typeof ED_FIELDS)[number];
 const edKey = (f: EdField) => `ed_${f}`;
 
@@ -322,7 +322,7 @@ function editorialRows<S extends ClassicFx>(): FxRow<S>[] {
       on: (s) => s.editorialFx.sweep !== 'off',
       set: (s, x) => edPatch(s.editorialFx, { sweep: x ? (s.editorialFx.sweep === 'off' ? 'both' : s.editorialFx.sweep) : 'off' }) as unknown as Partial<S>,
       main: [
-        { t: 'seg', key: edKey('sweep'), label: 'Sweep across', options: [['word', 'Each word'], ['line', 'The line'], ['both', 'Both']], write: w('sweep') },
+        { t: 'seg', key: edKey('sweep'), label: 'Sweep across', options: [['read', 'Word by word, in order'], ['word', 'Each word'], ['line', 'The line'], ['both', 'Both']], write: w('sweep') },
         sl('sweepStrength', 'Glint strength', '%'),
         sl('sweepSec', 'Glint time', ' s', 2),
       ],
@@ -335,6 +335,14 @@ function editorialRows<S extends ClassicFx>(): FxRow<S>[] {
       on: (s) => s.editorialFx.emboss > 0,
       set: (s, x) => edPatch(s.editorialFx, { emboss: x ? (s.editorialFx.emboss > 0 ? s.editorialFx.emboss : 60) : 0 }) as unknown as Partial<S>,
       main: [sl('emboss', 'Depth', '%')],
+    },
+    {
+      id: 'edFloat',
+      label: 'Text float',
+      hint: 'The whole block of text rocks gently back and forth on a diagonal, about one and a half times a second.',
+      on: (s) => s.editorialFx.float > 0,
+      set: (s, x) => edPatch(s.editorialFx, { float: x ? (s.editorialFx.float > 0 ? s.editorialFx.float : 50) : 0 }) as unknown as Partial<S>,
+      main: [sl('float', 'Strength', '%')],
     },
     {
       id: 'edFonts',
