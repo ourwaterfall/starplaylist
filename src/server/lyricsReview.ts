@@ -8,12 +8,12 @@
  *   2. compare     current words vs the reference word by word: missing words, collapsed repeats,
  *                  wrong / misspelled words
  *   3. gaps        singing with no words (vocal activity of the decoded audio)
- *   4. re-listen   only those windows (padded) to Gemini with the surrounding lyrics and the expected
+ *   4. re-listen   only those windows (padded) to the AI (free providers first, Gemini last) with the surrounding lyrics and the expected
  *                  official words -> exact words with times -> safe fixes (src/utils/lyricsReview.ts)
  *   5. re-time     structural timing repair here; the browser then runs the in-browser precision
  *                  alignment on the changed lines
  *   6. verify      coverage + gaps + timing structure; failures loop back to 4 (up to maxRounds),
- *                  then reference-only fill of anchored slots, then a final whole-clip Gemini check
+ *                  then reference-only fill of anchored slots, then a final whole-clip AI check
  *
  * Everything the network does comes in through `deps` so node:test runs the whole loop on mocks.
  * Every step and every change is emitted as an event (the route streams them as SSE).

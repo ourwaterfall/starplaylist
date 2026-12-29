@@ -11,7 +11,10 @@ test('picker: Auto + every provider, Auto checkboxes, and models without a key a
   for (const label of ['Auto (recommended)', 'Shazam', 'Genius', 'LRCLIB', 'Gemini web search', 'Auto uses']) assert.ok(html.includes(label), label);
   assert.match(html, /<option value="groq-whisper" disabled="">Groq Whisper large-v3 — needs key<\/option>/);
   assert.match(html, /<option value="whisperx">WhisperX/);
-  assert.match(html, /<option value="gemini" selected="">Gemini \(default\)/);
+  // Auto (free providers first) is the default since the free AI providers (Dec 2026); Gemini is still offered
+  assert.match(html, /<option value="auto" selected="">Auto: free providers first \(recommended\)/);
+  assert.match(html, /<option value="cloudflare-whisper" disabled="">Cloudflare Whisper large-v3 turbo \(free daily\) — needs key<\/option>/);
+  assert.match(html, /<option value="gemini">Gemini/);
 });
 
 test('picker: a specific choice for both hides the Auto checkboxes', () => {

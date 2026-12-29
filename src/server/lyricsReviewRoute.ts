@@ -10,7 +10,8 @@
  * Events: step, log, progress, window, fix, lines, verify, report, error (see ReviewEvent), and a
  * ": ping" comment every 10 s so proxies keep the connection.
  *
- * The network (Gemini, LRCLIB, Genius) comes from `makeDeps`, so tests run it on mocks.
+ * The network (the free AI provider chain: Cloudflare Workers AI -> Groq -> Gemini; LRCLIB, Genius)
+ * comes from `makeDeps`, so tests run it on mocks.
  */
 import express from 'express';
 import type { Multer } from 'multer';

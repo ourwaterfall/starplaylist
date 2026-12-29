@@ -3885,8 +3885,9 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
 /**
  * Lyrics Review agent (Dec 2026, the user: "an AI that reviews the whole entire edit then
  * automatically decides what to add ... add every missing word ... make sure I can see it work").
- * Streams every step as SSE; see src/server/lyricsReview.ts. Free: Gemini through the server's
- * GEMINI_API_KEY with the usual model fallback chain, official lyrics from LRCLIB / Genius (no key).
+ * Streams every step as SSE; see src/server/lyricsReview.ts. Listening goes through the free AI provider
+ * chain (src/server/aiProviders.ts): Cloudflare Workers AI (Whisper + LLM) -> Groq -> Gemini (audio, the
+ * last step, with the usual model fallback chain); official lyrics from LRCLIB / Genius (no key).
  */
 app.use(
   createLyricsReviewRouter({

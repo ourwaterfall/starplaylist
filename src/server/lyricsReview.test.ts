@@ -168,7 +168,7 @@ test('no key on the server: the review still runs on the official lyrics + audio
   const events: ReviewEvent[] = [];
   const report = await runLyricsReview({ lines: fx.generated, durationSec: fx.durationSec, vocalPhrases: fx.vocalPhrases }, mockDeps({ listen: undefined, finalCheck: undefined }), (e) => events.push(e));
   assert.ok(report);
-  assert.ok(events.some((e) => e.type === 'log' && /GEMINI_API_KEY is missing/.test((e as { text: string }).text)));
+  assert.ok(events.some((e) => e.type === 'log' && /AI listening is not set up on this server \(no Cloudflare \/ Groq \/ Gemini key\)/.test((e as { text: string }).text)));
   assert.ok(events.some((e) => e.type === 'step' && (e as { id: string }).id === 'relisten' && (e as { status: string }).status === 'failed'));
   // "baby i" and "the" sit in anchored slots: filled from the official lyrics; the dropped chorus cannot be (not anchored inside a line)
   assert.ok(report!.fixes.some((f) => f.source === 'reference'));
