@@ -14,7 +14,7 @@ import type { LyricAnimationStyle, LyricStyleConfig, RiriSettings } from '../../
 import { ilhamFxSettings, type IlhamFxSettings } from '../ilhamFx';
 import { RIRI_MEASURED_RPM, ririSettings } from '../ririStyle';
 import { rowKit, type FxCtl, type FxRow, type FxSettings, type StyleFxAdapter } from './types';
-import { hasLyricIntro, lyricIntroSettings, LYRIC_INTRO_PICK_OPTIONS, type LyricIntroSettings } from '../lyricIntro';
+import { hasLyricIntro, lyricIntroSettings, LYRIC_INTRO_PICK_OPTIONS, RIRI4_INTRO_PICK_OPTIONS, RIRI4_OUTRO_OPTIONS, type LyricIntroSettings } from '../lyricIntro';
 import { VIBEY_SYMBOLS } from '../vibeySymbols';
 import { SIZE_ALT_CTLS, SIZE_ALT_HINT, SIZE_ALT_NOTE, sizeAltSettings, sizeAltWith, type SizeAltCtl, type SizeAltSettings } from '../sizeAlternator';
 import {
@@ -436,6 +436,9 @@ function introFlat(li: LyricIntroSettings) {
     introShowTitle: li.showTitle,
     introShowArtist: li.showArtist,
     introSeed: li.seed,
+    introOutro: li.outro,
+    introOutroPick: li.outroPick,
+    introOutroSec: li.outroSec,
   };
 }
 
@@ -502,6 +505,74 @@ function introRow<S extends ClassicFx>(): FxRow<S> {
   };
 }
 
+/**
+ * riri v4: "Intro & outro" (2026-12-29, the user: "add 12+ the best symbol video intro and outro for
+ * riri v4"). The same settings as the shared intro row, plus the outro after the last lyric: the same
+ * design as the intro, its own riri v4 design, or off, and how long it is. riri v4's Intro picker lists
+ * its own 14 symbol intro & outro designs first.
+ */
+function riri4IntroOutroRow<S extends ClassicFx>(): FxRow<S> {
+  const w = (f: keyof LyricIntroSettings) => introWrite<S>(f);
+  return {
+    id: 'intro',
+    label: 'Intro & outro',
+    hint: 'A symbol intro from the start of the video to the first lyric, and a symbol outro after the last lyric, both ending on the background.',
+    on: (s) => s.lyricIntro.enabled,
+    set: (s, on) => ({ lyricIntro: { ...s.lyricIntro, enabled: on } }) as unknown as Partial<S>,
+    main: [
+      { t: 'select', key: 'introPick', label: 'Intro', options: RIRI4_INTRO_PICK_OPTIONS, write: w('pick') },
+      { t: 'slider', key: 'introSeed', label: 'Random variation', min: 0, max: 99, step: 1, write: w('seed'), when: (s) => s.lyricIntro.pick === 'random' },
+      { t: 'select', key: 'introSymbol', label: 'Symbol', options: INTRO_SYMBOL_OPTIONS, write: w('symbol') },
+      {
+        t: 'seg',
+        key: 'introDurationMode',
+        label: 'Intro length',
+        options: [
+          ['natural', 'As designed'],
+          ['fit', 'Fill the gap'],
+          ['fixed', 'Fixed'],
+        ],
+        write: w('durationMode'),
+      },
+      { t: 'slider', key: 'introSeconds', label: 'Intro seconds', min: 0.5, max: 12, step: 0.1, unit: ' s', digits: 1, write: w('seconds'), when: (s) => s.lyricIntro.durationMode === 'fixed' },
+      { t: 'slider', key: 'introSpeed', label: 'Speed', min: 25, max: 300, step: 5, unit: '%', write: w('speed') },
+      { t: 'slider', key: 'introIntensity', label: 'Intensity', min: 0, max: 200, step: 5, unit: '%', write: w('intensity') },
+      {
+        t: 'seg',
+        key: 'introOutro',
+        label: 'Outro',
+        options: [
+          ['same', 'Same as the intro'],
+          ['own', 'Its own design'],
+          ['off', 'Off'],
+        ],
+        write: w('outro'),
+      },
+      { t: 'select', key: 'introOutroPick', label: 'Outro design', options: RIRI4_OUTRO_OPTIONS, write: w('outroPick'), when: (s) => s.lyricIntro.outro === 'own' },
+      { t: 'slider', key: 'introOutroSec', label: 'Outro length', min: 0.6, max: 8, step: 0.1, unit: ' s', digits: 1, write: w('outroSec'), when: (s) => s.lyricIntro.outro !== 'off' },
+    ],
+    more: [
+      {
+        t: 'seg',
+        key: 'introColour',
+        label: 'Starts on',
+        options: [
+          ['style', "Intro's own"],
+          ['black', 'Black'],
+          ['inverted', 'Text colour'],
+          ['custom', 'Custom'],
+        ],
+        write: w('colour'),
+      },
+      { t: 'color', key: 'introCustomColor', label: 'Start colour', write: w('customColor'), when: (s) => s.lyricIntro.colour === 'custom' },
+      { t: 'toggle', key: 'introShowTitle', label: 'Song title in word intros', write: w('showTitle') },
+      { t: 'toggle', key: 'introShowArtist', label: 'Artist in word intros', write: w('showArtist') },
+      { t: 'slider', key: 'introMinSec', label: 'Skip when the first lyric comes sooner than', min: 0.3, max: 5, step: 0.1, unit: ' s', digits: 1, write: w('minSec') },
+      { t: 'slider', key: 'introMaxSec', label: 'Longest intro', min: 0.5, max: 15, step: 0.1, unit: ' s', digits: 1, write: w('maxSec') },
+      { t: 'note', text: 'The intro plays from the start to the first lyric; the outro plays after the last lyric, ends on the background and never overlaps the lyrics. Both play in the export and while the preview plays.' },
+    ],
+  };
+}
 function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
   const { bool } = rowKit<ClassicFx>();
   const rows: FxRow<ClassicFx>[] = [
@@ -528,7 +599,8 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
   if (styleId === 'editorial' || styleId === 'riri-v4') rows.push(...editorialRows<ClassicFx>());
   // 2026-12-29 riri v4: fractal warp (top-level style keys; on by default in the preset)
   if (styleId === 'riri-v4') rows.push(fractalWarpRow<ClassicFx>());
-  if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
+  if (styleId === 'riri-v4') rows.push(riri4IntroOutroRow<ClassicFx>());
+  else if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
   // 2026-12-28 Word explode + Closing bars (Primo v2)
   if (styleId === 'kinetic-flip') rows.push(sizeAltRow<ClassicFx>(), movingLineRow<ClassicFx>(), wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
   if (styleId === 'boxed-narrow') {
@@ -551,7 +623,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
     styleId,
     field: null,
     read: classicFxSettings,
-    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur intro symbol intro title card opening' + (styleId === 'kinetic-flip' ? ' text size alternator small big alternate ilham word explode letters scatter ring closing bars top bottom horizontal vertical invert hide symbols' : ''),
+    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur intro symbol intro title card opening outro ending' + (styleId === 'kinetic-flip' ? ' text size alternator small big alternate ilham word explode letters scatter ring closing bars top bottom horizontal vertical invert hide symbols' : ''),
     groups: [{ id: 'fx', label: 'Effects', mode: 'multi', rows }],
   };
 }

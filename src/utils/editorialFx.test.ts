@@ -22,7 +22,7 @@ import {
 } from './editorialFx';
 import { presetDefaults } from './styleSettings';
 import { COLOR_COMBINATIONS, SYMBOL_OPTIONS } from '../data/presets';
-import { hasLyricIntro, LYRIC_INTROS } from './lyricIntro';
+import { hasLyricIntro, LYRIC_INTROS, RIRI4_INTROS, lyricIntroSettings } from './lyricIntro';
 
 test('editorialFx: Primo v1 fades words in, riri v4 fills an outline in (per-style defaults, bad values fall back)', () => {
   assert.deepEqual(editorialFxSettings(undefined, 'editorial'), EDITORIAL_FX_DEFAULTS);
@@ -90,6 +90,14 @@ test('riri v4 preset: its own style with the intro, 4:3, line invert, the planet
     assert.equal(SYMBOL_OPTIONS.some((s) => s.id === gone), false, `${gone} removed from the picker`);
   }
   assert.ok(LYRIC_INTROS.length >= 12);
+  // 2026-12-29: 14 riri v4 symbol intro & outro designs; the preset plays Star rise in, and the same design as the outro, 2.4 s
+  assert.ok(RIRI4_INTROS.length >= 12, `${RIRI4_INTROS.length} riri4 designs`);
+  assert.equal(RIRI4_INTROS.length, 14);
+  const li = lyricIntroSettings(d.lyricIntro);
+  assert.equal(li.pick, 'star-rise', 'the reference intro stays the default');
+  assert.equal(li.outro, 'same');
+  assert.equal(li.outroSec, 2.4);
+  assert.equal(li.outroPick, 'riri4-rise-fill');
 });
 
 test('riri v4 (2026-12-29 notes): line glint repeats across the whole line, gentle float, every word capital on Mickten lines, 3 rows max, planet spins flat', async () => {

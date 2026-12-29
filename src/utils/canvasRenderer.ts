@@ -13,7 +13,7 @@ import {
   shouldShowWatermark,
 } from './lyrics';
 import { bottomSymbolFlipShape, drawBottomSymbol } from './canvasSymbols';
-import { classicBottomSymbolShown, classicIntroFrame } from './lyricIntroClassic';
+import { classicBottomSymbolShown, classicIntroFrame, classicOutroFrame, riri4OutroHoldEnd } from './lyricIntroClassic';
 import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
@@ -566,7 +566,17 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   // (capped for long instrumentals, through the end of the clip after the last line), and words
   // shorter than a frame still get on screen. Display only; the lyric data is untouched.
   // "Translate lyrics" (display only): the translated words on the original timing, or both
-  const heldLyrics = heldDisplayLyrics(translatedDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], translateSettingsOf(style)), durationSec);
+  const rawLyrics = Array.isArray(opts.lyrics) ? opts.lyrics : [];
+  // riri v4 outro (2026-12-29): the last line's hold ends where the outro starts, so the line fades out
+  // on the plain background and the symbol outro plays after it, ending on the background
+  const outroStart = riri4OutroHoldEnd(style, style.animationStyle || 'kinetic-flip', {
+    lyrics: rawLyrics,
+    timingOffsetMs,
+    title: opts.title,
+    artist: opts.artist,
+    durationSec,
+  });
+  const heldLyrics = heldDisplayLyrics(translatedDisplayLyrics(rawLyrics, translateSettingsOf(style)), outroStart ?? durationSec);
   // 'Follow vocals' syllable timing calibrates the song's vocal onsets against these words (cached)
   noteVocalLyrics(opts.lyrics);
   // Every style shows at most 6 words per on-screen line: long lines are cut into balanced chunks
@@ -1477,6 +1487,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   const hasSymbol = classicBottomSymbolShown(style) && !wordFxHidesSymbols(wfx);
 
   // Lyric intro (Primo v1 / v2): from the start of the video until the first lyric line
+  const showIntroOutro = opts.renderQuality === 'export' || Boolean(opts.isPlaying) || Boolean(opts.livePreview);
   const intro = classicIntroFrame(style, animStyle, {
     lyrics,
     timingOffsetMs,
@@ -1486,10 +1497,26 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
     width,
     height,
-    show: opts.renderQuality === 'export' || Boolean(opts.isPlaying) || Boolean(opts.livePreview),
+    show: showIntroOutro,
     bg: colorA,
     fg: colorB,
   });
+  // riri v4 outro: after the last lyric, on the style background, ending on the plain background
+  const outro = intro
+    ? null
+    : classicOutroFrame(style, animStyle, {
+        lyrics: rawLyrics,
+        timingOffsetMs,
+        timeSec: currentTimeSec,
+        title: opts.title,
+        artist: opts.artist,
+        width,
+        height,
+        show: showIntroOutro,
+        bg: colorA,
+        fg: colorB,
+        durationSec,
+      });
 
   const renderSymbol = (symbolColor: string, entrance?: { scale: number; alpha: number } | null) => {
     if (!hasSymbol) return;
@@ -1593,6 +1620,14 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       weight: (style.fontFamily || 'Coolvetica') === 'Coolvetica' || libFontByName(style.fontFamily) ? 400 : Math.max(500, style.fontWeight || 600),
     });
     renderSymbol(colorB, intro.frame.bottomSymbol);
+  } else if (outro) {
+    // the riri v4 outro: it starts on the plain background (the bottom symbol fading out where it sits
+    // after the lyrics) and ends on it, the bottom symbol scaling back in
+    drawLyricIntro(drawCtx, outro.frame, outro.palette, width, height, {
+      stack: formatCanvasFontStack(style.fontFamily || 'Coolvetica', style.customFontFamily),
+      weight: (style.fontFamily || 'Coolvetica') === 'Coolvetica' || libFontByName(style.fontFamily) ? 400 : Math.max(500, style.fontWeight || 600),
+    });
+    renderSymbol(colorB, outro.frame.bottomSymbol);
   } else if (lyrics.length === 0) {
     renderSymbol(colorB);
   } else {
