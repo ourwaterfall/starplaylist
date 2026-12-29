@@ -48,6 +48,7 @@ import {
   type MetallicSettings,
 } from '../utils/op2EdgeFx';
 import {
+  ML_APPLY_LABELS,
   ML_ENTRIES,
   ML_ENTRY_LABELS,
   ML_EXIT_LABELS,
@@ -58,6 +59,7 @@ import {
   ML_PATTERN_LABELS,
   MOVING_LINE_DEFAULTS,
   MOVING_LINE_RANGES as MLR,
+  type MovingLineApply,
   type MovingLineEntry,
   type MovingLineExit,
   type MovingLineMaterial,
@@ -703,6 +705,12 @@ export function MovingLineControls(p: { value: MovingLineSettings; onChange: (v:
           ['line', 'Each lyric line'],
         ]}
         onChange={(timing) => set({ timing })}
+      />
+      <PSeg<MovingLineApply>
+        label="Show line on"
+        value={v.apply}
+        options={(['normal', 'big', 'both'] as const).map((x): [MovingLineApply, string] => [x, ML_APPLY_LABELS[x]])}
+        onChange={(apply) => set({ apply })}
       />
       {v.timing === 'interval' && <PSlider label="Every" value={v.every} min={MLR.every[0]} max={MLR.every[1]} step={0.5} digits={1} unit=" s" onChange={(every) => set({ every })} />}
       <Advanced testId="op2-ml-advanced">

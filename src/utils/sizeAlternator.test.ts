@@ -20,7 +20,8 @@ import {
   alternateScaleAt,
   alternateStepScale,
   sizeAltFinalScale,
-  sizeAltFitDiv,
+  sizeAltBigCap,
+  sizeAltFitted,
   sizeAltMax,
   sizeAltKey,
   sizeAltOnLayer,
@@ -81,10 +82,11 @@ test('ilham v5 regression: the shared helper gives exactly the old sizes (every 
   assert.ok(n > 15000);
 });
 
-test('defaults match ilham v5: big 119 % of the small size, big first, ~1 frame (0.03 s) to switch, restart per line, every typed step; off', () => {
+test('defaults match ilham v5: big 119 % of the normal size, big first, ~1 frame (0.03 s) to switch, restart per line, every typed step; off', () => {
   const d = sizeAltSettings(undefined);
   assert.equal(d.on, false);
-  assert.equal(d.big / d.small, ILHAM_V5_DEFAULTS.popScale / 100);
+  assert.equal(d.big, ILHAM_V5_DEFAULTS.popScale);
+  assert.ok(!('small' in d), 'v2: no small size');
   assert.equal(d.start === 'big', ILHAM_V5_DEFAULTS.startBig);
   assert.equal(d.sec, ILHAM_V5_DEFAULTS.popSec);
   assert.equal(d.restart, 'line');
@@ -122,7 +124,9 @@ test('pattern: small, big, small, big per step; start small; carries on through 
   const l2 = [2, 2.5];
   const song = [...l1, ...l2];
   assert.equal(sizeAltScale(on, l2, song, 2.1), 1.19);
-  assert.equal(sizeAltScale({ ...on, restart: 'never' }, l2, song, 2.1), 1, '4th step of the video = small');
+  assert.equal(sizeAltScale({ ...on, restart: 'never' }, l2, song, 2.1), 1, '4th step of the video = normal');
+  // v2: the effect never goes below the normal size, even with Pop overshooting on the way back down
+  for (let t = 0; t < 3; t += 0.002) assert.ok(sizeAltScale({ ...on, pop: 100 }, song, null, t) >= 1, `t ${t}`);
   assert.equal(sizeAltFinalScale(on, l1, null), 1.19);
   assert.equal(sizeAltFinalScale(on, l2, null), 1);
   assert.equal(sizeAltScale({ ...on, on: false }, l1, null, 0.6), 1);
@@ -143,19 +147,67 @@ test('step times: every step (syllables too) or only new words; same instant cou
   assert.deepEqual(sizeAltPhase([1, 2], 2.5), { k: 1, dt: 0.5 });
 });
 
-test('fit: the big size always fits; no shrink when it already does; the same factor for the whole line', () => {
+test('v2 fit: normal words keep the regular lyric size (never shrunk); only the big steps are capped to fit', () => {
   const on = { ...SIZE_ALT_DEFAULTS, on: true };
-  assert.equal(sizeAltFitDiv(on, 100, 300), 1);
-  const d = sizeAltFitDiv(on, 300, 320);
-  assert.ok(Math.abs(300 * 1.19 / d - 320) < 1e-9, 'big size = the max width');
-  assert.ok(sizeAltFitDiv(on, 100, 1000, 500, 550) > 1, 'height too');
-  assert.equal(sizeAltFitDiv({ ...on, on: false }, 900, 100), 1);
-  assert.equal(sizeAltMax({ ...on, small: 130, big: 110 }), 1.3);
+  // fits: big = 119 %, normal = 100 %
+  assert.equal(sizeAltFitted(on, 1, 100, 300), 1);
+  assert.ok(Math.abs(sizeAltFitted(on, 1.19, 100, 300) - 1.19) < 1e-12);
+  // too wide for 119 %: normal stays EXACTLY 1, the big step grows only up to the max width
+  assert.equal(sizeAltFitted(on, 1, 300, 320), 1);
+  assert.ok(Math.abs(300 * sizeAltFitted(on, 1.19, 300, 320) - 320) < 1e-9, 'big = the max width');
+  assert.ok(Math.abs(sizeAltBigCap(on, 300, 320) - 320 / 300) < 1e-12);
+  // already wider than the max: no growth at all, and never smaller than normal
+  assert.equal(sizeAltFitted(on, 1.19, 400, 320), 1);
+  assert.equal(sizeAltBigCap(on, 400, 320), 1);
+  // height too
+  assert.ok(sizeAltFitted(on, 1.19, 100, 1000, 500, 550) < 1.19 && sizeAltFitted(on, 1.19, 100, 1000, 500, 550) > 1);
+  // the eased change between the two sizes maps straight across (smooth, monotone)
+  let prev = 1;
+  for (let r = 1; r <= 1.19; r += 0.01) {
+    const f = sizeAltFitted(on, r, 300, 320);
+    assert.ok(f >= prev - 1e-12 && f >= 1);
+    prev = f;
+  }
+  assert.equal(sizeAltFitted({ ...on, on: false }, 1.19, 100, 300), 1);
+  assert.equal(sizeAltMax(on), 1.19);
+});
+
+test('v2 settings: no small tier; v1 saves migrate keeping the big-to-normal ratio; Apply to has Both', () => {
+  assert.ok(!SIZE_ALT_CTLS.some((c) => (c.field as string) === 'small'), 'the Small size control is gone');
+  assert.ok(!('small' in SIZE_ALT_DEFAULTS));
+  // v1 at the defaults (small 100, big 119) -> big 119
+  assert.equal(sizeAltSettings({ on: true, small: 100, big: 119 }).big, 119);
+  // v1 small 80 / big 120 (1.5x) -> big 150 % of the regular size
+  const m = sizeAltSettings({ on: true, small: 80, big: 120 });
+  assert.equal(m.big, 150);
+  assert.ok(!('small' in m));
+  // a v1 save where 'big' was not bigger -> the smallest real big size
+  assert.equal(sizeAltSettings({ on: true, small: 100, big: 90 }).big, 101);
+  // a v2 save's stray 'small' is ignored
+  assert.equal(sizeAltSettings({ v: 2, on: true, small: 50, big: 130 }).big, 130);
+  // the normal steps are exactly 1 with any saved setting
+  const times = [1, 1.5, 2, 2.5];
+  for (const raw of [{ small: 60, big: 90 }, { small: 140, big: 150 }, { small: 100, big: 119 }]) {
+    const st = sizeAltSettings({ on: true, ...raw });
+    // big first: steps 1 and 3 (t 1.7, 2.7) are the normal steps; steps 0 and 2 the big ones
+    for (const t of [1.7, 2.7]) assert.equal(sizeAltScale(st, times, null, t), 1, `${JSON.stringify(raw)} at ${t}`);
+    for (const t of [1.2, 2.2]) assert.ok(sizeAltScale(st, times, null, t) > 1, `${JSON.stringify(raw)} big at ${t}`);
+  }
+  // Apply to: Both
+  const both = sizeAltSettings({ on: true, target: 'both' });
+  assert.equal(both.target, 'both');
+  assert.deepEqual([sizeAltOnLayer(both, false), sizeAltOnLayer(both, true)], [true, true]);
+  assert.deepEqual(SIZE_ALT_CTLS[0].options?.map((o) => o[0]), ['normal', 'big', 'both']);
+  // 'Small first' is now 'Normal first'
+  assert.deepEqual(SIZE_ALT_CTLS.find((c) => c.field === 'start')?.options, [
+    ['big', 'Big first'],
+    ['small', 'Normal first'],
+  ]);
 });
 
 test('settings: bad values clamp / fall back; controls write the field the renderer reads; reset keeps on', () => {
-  const s = sizeAltSettings({ on: true, target: 'both', small: 10, big: 999, start: 'x', restart: 'never', every: 'word', sec: -1, pop: '40' });
-  assert.deepEqual([s.target, s.small, s.big, s.start, s.restart, s.every, s.sec, s.pop], ['normal', 50, 200, 'big', 'never', 'word', 0, 40]);
+  const s = sizeAltSettings({ v: 2, on: true, target: 'sideways', big: 999, start: 'x', restart: 'never', every: 'word', sec: -1, pop: '40' });
+  assert.deepEqual([s.target, s.big, s.start, s.restart, s.every, s.sec, s.pop], ['normal', 200, 'big', 'never', 'word', 0, 40]);
   // Apply to: normal words by default (old saves without it too), big words when picked; only that layer
   assert.equal(SIZE_ALT_DEFAULTS.target, 'normal');
   assert.equal(sizeAltSettings({ on: true }).target, 'normal');
@@ -170,8 +222,9 @@ test('settings: bad values clamp / fall back; controls write the field the rende
   assert.deepEqual(SIZE_ALT_CTLS[0].options, [
     ['normal', 'Normal words'],
     ['big', 'Big words'],
+    ['both', 'Both'],
   ]);
-  assert.deepEqual(SIZE_ALT_CTLS.filter((c) => c.adv).map((c) => c.field), ['small', 'start', 'restart', 'every', 'sec', 'pop']);
+  assert.deepEqual(SIZE_ALT_CTLS.filter((c) => c.adv).map((c) => c.field), ['start', 'restart', 'every', 'sec', 'pop']);
   assert.equal(sizeAltWith(s, 'big', 140).big, 140);
   const r = sizeAltReset(s);
   assert.equal(r.on, true);
@@ -304,11 +357,17 @@ for (const styleId of ['kinetic-flip', 'ourplaylist-v2'] as const) {
       assert.ok(a.w > 0 && b.w > 0, `text visible at ${at}`);
       ratios.push(a.w / b.w);
     }
-    // word 0 big, word 1 small, word 2 big: the big size is 119 % of the small one (a line that already
-    // fills the width is fitted, so both may be a little smaller than the style's own size, never wider)
+    // word 0 big, word 1 normal, word 2 big: the big size is 119 % of the normal one
     const pair = (r: number[]) => [r[0] / r[1], r[2] / r[1]];
-    for (const q of pair(ratios)) assert.ok(q > 1.12 && q < 1.26, `big / small ~1.19 (${ratios.map((x) => x.toFixed(3))})`);
+    // Primo v2 holds each big step in the frame by the words shown at that step, so the first words grow
+    // the full 119 %; ourplaylist v2 lays out its whole line at once, so a line that already fills the
+    // width can only grow as far as the frame allows (normal stays the regular size either way)
+    const lo = styleId === 'kinetic-flip' ? 1.12 : 1.02;
+    for (const q of pair(ratios)) assert.ok(q > lo && q < 1.26, `big / normal (${ratios.map((x) => x.toFixed(3))})`);
     for (const r of ratios) assert.ok(r <= 1.26, 'never bigger than 119 %');
+    // v2: the normal word is the style's own regular size exactly (never shrunk to make room)
+    assert.ok(Math.abs(ratios[1] - 1) < 0.03, `normal words = regular size (${ratios.map((x) => x.toFixed(3))})`);
+    for (const r of ratios) assert.ok(r >= 0.97, 'never smaller than the regular size');
 
     // the gear's Big size reaches the renderer: 150 % -> big / small ~1.5
     const on150 = withPanel(styleId, 150);
@@ -316,9 +375,11 @@ for (const styleId of ['kinetic-flip', 'ourplaylist-v2'] as const) {
       const at = s + 0.08;
       return inkBox(frame(on150, at)).w / inkBox(frame(offStyle, at)).w;
     });
-    for (const q of pair(r150)) assert.ok(q > 1.4 && q < 1.6, `Big size 150 % (${r150.map((x) => x.toFixed(3))})`);
+    // (the first big word grows the full 150 %; a later, wider step is held inside the frame, still well past 119 %)
+    assert.ok(r150[0] > (styleId === 'kinetic-flip' ? 1.4 : 1.02) && r150[0] < 1.6 && Math.abs(r150[1] - 1) < 0.03, `Big size 150 % (${r150.map((x) => x.toFixed(3))})`);
+    if (styleId === 'kinetic-flip') assert.ok(r150[2] > 1.25 && r150[2] < 1.6, `Big size 150 %, 3rd word (${r150.map((x) => x.toFixed(3))})`);
 
-    // every frame of the video fits the width at Big size 150 % (long lines shrink so the big size fits)
+    // every frame of the video fits the width at Big size 150 % (a big step on a long line is held in the frame)
     for (let at = 6.3; at < DUR; at += 0.25) {
       const b = inkBox(frame(on150, at));
       if (b.w <= 0) continue;

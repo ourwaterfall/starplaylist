@@ -11,6 +11,8 @@
  * Regular (not condensed) Arial: "Cadence Arial" is an @font-face that resolves to the device's real
  * Arial when installed, else the bundled Liberation Sans (SIL OFL, metric-identical to Arial).
  */
+import { libFontByName, libFontStack } from './lyricFontLibrary';
+
 export const ARIAL_STACK = '"Cadence Arial", "Arial", "Liberation Sans", "Arimo", "Helvetica Neue", Helvetica, sans-serif';
 
 export const ARIAL_NARROW_STACK =
@@ -21,9 +23,22 @@ export const MICKTEN_STACK = '"Mickten", "Berkshire Swash", "Lobster Two", Georg
 /** Vogue (the riri v2 face) is commercial and not bundled; Playfair Display (also a Didone) draws until it is uploaded. */
 export const VOGUE_STACK = '"Vogue", "Playfair Display", "Bodoni Moda", Georgia, serif';
 
+/**
+ * The weight the classic styles (Primo v1 / v2, Narrow Box) draw a family at: Coolvetica 400, Arial
+ * Narrow the style's weight, the single-weight library faces 400 (a heavier weight would fake a bold),
+ * any other family at least 500.
+ */
+export function classicFontWeight(fontFamily: string, styleWeight?: number): number {
+  if (fontFamily === 'Coolvetica' || libFontByName(fontFamily)) return 400;
+  if (fontFamily === 'Arial Narrow') return styleWeight || 400;
+  return Math.max(500, styleWeight || 600);
+}
+
 export function formatCanvasFontStack(fontFamily: string, customFamily?: string): string {
   let stack: string;
-  if (fontFamily === 'Arial') stack = ARIAL_STACK;
+  const lib = libFontByName(fontFamily);
+  if (lib) stack = libFontStack(lib);
+  else if (fontFamily === 'Arial') stack = ARIAL_STACK;
   else if (fontFamily === 'Arial Narrow') stack = ARIAL_NARROW_STACK;
   else if (fontFamily === 'Coolvetica') stack = '"Coolvetica", "Plus Jakarta Sans", sans-serif';
   else if (fontFamily === 'Fraunces') stack = '"Fraunces", Georgia, serif';

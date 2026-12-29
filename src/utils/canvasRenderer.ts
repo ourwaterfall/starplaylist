@@ -17,10 +17,12 @@ import { classicBottomSymbolShown, classicIntroFrame } from './lyricIntroClassic
 import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
-import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
+import { barsGapAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
 import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
-import { PRIMO_V2_ALT_ROW_MAX_W, primoV2AltSongTimes, primoV2AltTimes, primoV2BarsBoxes, primoV2BarsLines, primoV2RoomLyrics, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
-import { sizeAltFitDiv, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltSettings } from './sizeAlternator';
+import { drawMovingLine, mlVideoKey, mlVideoSeed, sanitizeMovingLine, type MovingLineSettings } from './movingLineFx';
+import type { EdgeFxScreen } from './op2EdgeFx';
+import { PRIMO_V2_ALT_ROW_MAX_W, primoV2MlPlan, primoV2AltSongTimes, primoV2AltTimes, primoV2BarsBoxes, primoV2BarsLines, primoV2RoomLyrics, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
+import { sizeAltBigCap, sizeAltFitted, sizeAltMax, sizeAltScaleCapped, sizeAltOnLayer, sizeAltScale, sizeAltSettings } from './sizeAlternator';
 import {
   isWebGLWarpAvailable,
   renderWarpedFullFrame,
@@ -33,7 +35,9 @@ import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
 import { applyWordFinisher, finisherSlotGlyphs, finisherStepTimes, invertBeatIndex, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
-import { formatCanvasFontStack } from './fonts';
+import { classicFontWeight, formatCanvasFontStack } from './fonts';
+import { libFontByName } from './lyricFontLibrary';
+import { primoBigFace } from './primoFonts';
 import { drawStyleWatermark } from './watermark';
 import { raindropSettings } from './raindrops';
 import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor, tiktokHidesOldMarks, tiktokWarpsWithFrame } from './tiktokWatermark';
@@ -143,6 +147,8 @@ interface CachedBigWordLayout {
 
 const BIG_WORD_LAYOUT_CACHE = new Map<string, CachedBigWordLayout>();
 const PRIMO_V2_ROW_PX_CACHE = new Map<string, number>();
+/** Text size alternator v2: the big-size cap at each step of a verse row (frame width over the words shown then). */
+const PRIMO_V2_ALT_CAPS = new Map<string, number[]>();
 const VERSE_MEASURE_CACHE = new Map<
   string,
   { drawSpecs: Array<{ wl: string; drawX: number; drawY: number }>; minX: number; maxX: number; minY: number; maxY: number }
@@ -1351,12 +1357,17 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   // 2026-12-29 Text size alternator (Primo v2 only, sizeAlternator.ts): small / big on every typed word
   const altS = animStyle === 'kinetic-flip' ? sizeAltSettings(style.sizeAlt) : null;
   const altOn = Boolean(altS?.on);
-  // Apply to: only the verse rows ('normal') or only the big-word screens ('big'); the other keeps its size
-  const altBig = altS?.target === 'big';
-  const altSong = altS && altOn && altS.restart === 'never' ? primoV2AltSongTimes(lyrics, altS.every, altBig) : null;
-  /** The size alternator's multiplier on this screen at this moment (1 = off / not this layer), the big size fitted in natW x natH. */
+  // Apply to: only the verse rows ('normal'), only the big-word screens ('big'), or both; the other keeps its size
+  const altNormalOn = Boolean(altS && altOn && altS.target !== 'big');
+  const altBigOn = Boolean(altS && altOn && altS.target !== 'normal');
+  const altSong = altS && altOn && altS.restart === 'never' ? primoV2AltSongTimes(lyrics, altS.every, altS.target === 'both' ? 'both' : altS.target === 'big') : null;
+  /**
+   * The size alternator's multiplier on this screen at this moment (1 = off / not this layer). v2: the
+   * normal steps are exactly 1 (the style's own lyric size); only the big steps grow, capped so the text
+   * (natW x natH at its own size) stays within maxW x maxH.
+   */
   const altMulFor = (big: boolean, screenLine: LyricLine | null | undefined, natW: number, maxW: number, natH = 0, maxH = Infinity): number =>
-    altS && sizeAltOnLayer(altS, big) ? sizeAltScale(altS, primoV2AltTimes(screenLine, altS.every), altSong, adjustedTime) / sizeAltFitDiv(altS, natW, maxW, natH, maxH) : 1;
+    altS && sizeAltOnLayer(altS, big) ? sizeAltFitted(altS, sizeAltScale(altS, primoV2AltTimes(screenLine, altS.every), altSong, adjustedTime), natW, maxW, natH, maxH) : 1;
 
   const previewScale =
     shouldWarp && !deepGlowActive && !isWebGLWarpAvailable()
@@ -1407,6 +1418,25 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     }
   }
   let primoBarsGap: ReturnType<typeof barsGapAt> = null;
+
+  // 2026-12-29 Moving line (Primo v2; the same effect and drawing code as ourplaylist v2's,
+  // movingLineFx.ts): one ribbon crossing the video, per-video seed, a pure function of the lyric clock
+  // (preview = export). 'Show line on' = Normal words / Big words / Both: a pass starts only on that kind
+  // of screen (primoV2MlPlan). 'Behind lyrics' goes in here (inside the Closing bars' layer, so it swaps
+  // colour inside the bars like the lyrics); 'Over everything' after the bars (below).
+  const mlS: MovingLineSettings | null = animStyle === 'kinetic-flip' && style.movingLine ? sanitizeMovingLine(style.movingLine) : null;
+  const mlOn = Boolean(mlS && mlS.on && mlS.opacity > 0);
+  const mlPlan = mlOn ? primoV2MlPlan(lyrics) : null;
+  const mlSeed = mlOn && mlS ? mlVideoSeed(mlVideoKey(opts.title, opts.artist, lyrics), mlS.seed) : 0;
+  const drawPrimoMovingLine = (c: CanvasRenderingContext2D, screen: EdgeFxScreen) => {
+    if (!mlS) return;
+    // the GPU path composites in device px: on a scaled scene buffer (warp / glow) use the 2D path
+    const tr = c.getTransform();
+    const identity = tr.a === 1 && tr.b === 0 && tr.c === 0 && tr.d === 1 && tr.e === 0 && tr.f === 0;
+    const exporting = opts.renderQuality === 'export';
+    drawMovingLine({ ctx: c, W: width, H: height, t: adjustedTime, plan: mlPlan, s: mlS, seed: mlSeed, screen, exporting, lowBudget: Boolean(opts.fastSample) && !exporting, noGl: !identity });
+  };
+  if (mlOn && mlS?.layer === 'behind') drawPrimoMovingLine(drawCtx, { ink: fgColor, bg: bgColor, inverted: isInverted });
 
   // Word explode (Primo v2): the letters of the picked verse rows' normal words burst out (v3 default,
   // or fly to random spots / a word ring) at the END of the row, gone exactly when the next screen
@@ -1534,7 +1564,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     // bottom symbol scaling in on it the way the references do
     drawLyricIntro(drawCtx, intro.frame, intro.palette, width, height, {
       stack: formatCanvasFontStack(style.fontFamily || 'Coolvetica', style.customFontFamily),
-      weight: (style.fontFamily || 'Coolvetica') === 'Coolvetica' ? 400 : Math.max(500, style.fontWeight || 600),
+      weight: (style.fontFamily || 'Coolvetica') === 'Coolvetica' || libFontByName(style.fontFamily) ? 400 : Math.max(500, style.fontWeight || 600),
     });
     renderSymbol(colorB, intro.frame.bottomSymbol);
   } else if (lyrics.length === 0) {
@@ -1543,13 +1573,11 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     if (active.line) {
       const line = active.line;
       const fontFamily = style.fontFamily || 'Coolvetica';
-      const fontWeight =
-        fontFamily === 'Coolvetica'
-          ? 400
-          : fontFamily === 'Arial Narrow'
-            ? style.fontWeight || 400
-            : Math.max(500, style.fontWeight || 600);
+      const fontWeight = classicFontWeight(fontFamily, style.fontWeight);
       const fontStack = formatCanvasFontStack(fontFamily, style.customFontFamily);
+      // 2026-12-29 Primo v2 Big words font (primoFonts.ts): the big-word screens' own face ('same' = the
+      // Normal words font above, the default and every old save)
+      const bigFace = isKinetic ? primoBigFace(style) : { fontFamily, fontWeight, fontStack };
       const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
       const centerFrameY = height * (Math.max(22, Math.min(78, safeVertPos)) / 100);
       let inkBox: TextInkBox = {
@@ -1953,21 +1981,28 @@ function renderStyleFrame(opts: RenderFrameOptions) {
 
         const enterT = Math.min(1, Math.max(0, adjustedTime - line.start) / 0.16);
         let enterScale = 0.96 + 0.04 * easeOutCubic(enterT);
-        if (altOn && !altBig) {
-          // Text size alternator: the row small / big on each typed word (about the row's middle, like
-          // ilham v5's block); its big size fitted in the frame from the whole row's width, so the
-          // factor is the same for every frame of the row
-          const fullRowKey = `${fullKey}|${rowFontPx}|w`;
-          let fullRowW = PRIMO_V2_ROW_PX_CACHE.get(fullRowKey);
-          if (fullRowW === undefined) {
+        if (altNormalOn && altS) {
+          // Text size alternator v2: the row big / normal on each typed word (about the row's middle, like
+          // ilham v5's block). Normal = the row's own size exactly (never shrunk); a big step grows up to
+          // Big size, held inside the frame from the words shown at that step (the first words of a long
+          // line still grow fully; the cap only changes on a step, so no jitter)
+          const stepTimes = primoV2AltTimes(line, altS.every);
+          const capKey = `${fullKey}|${rowFontPx}|${altS.every}|${altS.big}|${stepTimes.join(',')}`;
+          let caps = PRIMO_V2_ALT_CAPS.get(capKey);
+          if (!caps) {
             drawCtx.save();
             drawCtx.font = `${fontWeight} ${rowFontPx}px ${fontStack}`;
             setLetterSpacing(drawCtx, '-0.02em');
-            fullRowW = drawCtx.measureText(fullText).width;
+            const starts = parts.map((_, i) => words[i]?.start);
+            caps = stepTimes.map((st) => {
+              const vis = words.length > 0 ? primoV2VisibleRow(parts, starts, st + 1e-6) : fullText;
+              return sizeAltBigCap(altS, drawCtx.measureText(vis).width, width * PRIMO_V2_ALT_ROW_MAX_W);
+            });
             drawCtx.restore();
-            setBoundedCache(PRIMO_V2_ROW_PX_CACHE, fullRowKey, fullRowW);
+            setBoundedCache(PRIMO_V2_ALT_CAPS, capKey, caps);
           }
-          enterScale *= altMulFor(false, line, fullRowW, width * PRIMO_V2_ALT_ROW_MAX_W);
+          const cs = caps;
+          if (sizeAltOnLayer(altS, false)) enterScale *= sizeAltScaleCapped(altS, stepTimes, altSong, adjustedTime, (j) => cs[Math.min(j, cs.length - 1)] ?? 1);
         }
 
         const verseCacheKey = `${width}x${height}|${fontFamily}|${fontWeight}|${rowFontPx}|${centerFrameY.toFixed(1)}|${visibleText}`;
@@ -2136,7 +2171,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         // Single uniform font size for ALL big words — never shrink long words or inflate short ones
         const drawFontPx = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
         const layoutBigWord = (wordText: string) => {
-        const bigWordCacheKey = `${fontFamily}|${fontWeight}|${drawFontPx}|${wordText}`;
+        const bigWordCacheKey = `${bigFace.fontFamily}|${bigFace.fontStack}|${bigFace.fontWeight}|${drawFontPx}|${wordText}`;
         let finalLayout = BIG_WORD_LAYOUT_CACHE.get(bigWordCacheKey);
 
         if (!finalLayout) {
@@ -2144,7 +2179,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           const trackingEm = -0.01;
 
           drawCtx.save();
-          drawCtx.font = `${fontWeight} ${drawFontPx}px ${fontStack}`;
+          drawCtx.font = `${bigFace.fontWeight} ${drawFontPx}px ${bigFace.fontStack}`;
           setLetterSpacing(drawCtx, '0px');
           drawCtx.textAlign = 'left';
           drawCtx.textBaseline = 'alphabetic';
@@ -2197,7 +2232,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         const finalLayout = layoutBigWord(rawWord);
         // Text size alternator: each big word small / big in turn, its big size kept in the frame (never
         // wider than the frame's 92 % unless the word already was)
-        if (altOn && altBig) popScale *= altMulFor(true, line, finalLayout.inkW, Math.max(width * 0.92, finalLayout.inkW), finalLayout.inkH, height * 0.8);
+        if (altBigOn) popScale *= altMulFor(true, line, finalLayout.inkW, Math.max(width * 0.92, finalLayout.inkW), finalLayout.inkH, height * 0.8);
 
         const offsetX = -(finalLayout.minLeft + finalLayout.maxRight) / 2;
         const offsetY = (finalLayout.maxAscent - finalLayout.maxDescent) / 2;
@@ -2214,7 +2249,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           bottom: bigWordY + scaledHalfH,
         };
 
-        const bigFont = `${fontWeight} ${drawFontPx}px ${fontStack}`;
+        const bigFont = `${bigFace.fontWeight} ${drawFontPx}px ${bigFace.fontStack}`;
 
         drawCtx.save();
         drawCtx.font = bigFont;
@@ -2282,7 +2317,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           style,
           color: fgColor,
           fontStack: formatCanvasFontStack(fontFamily, style.customFontFamily),
-          fontWeight: fontFamily === 'Coolvetica' || fontFamily === 'Arial Narrow' ? 400 : 500,
+          fontWeight: fontFamily === 'Coolvetica' || fontFamily === 'Arial Narrow' || libFontByName(fontFamily) ? 400 : 500,
           block: inkBox,
           hasBottomSymbol: hasSymbol,
           legacy: {
@@ -2312,16 +2347,13 @@ function renderStyleFrame(opts: RenderFrameOptions) {
 
     renderSymbol(fgColor);
 
-    // Closing bars (Primo v2, wordFx.ts): one bar at the top + one at the bottom (or left + right)
-    // closing in on the text, kicked faster on every typed word (drawn below, over the lyrics and symbol)
+    // Closing bars (Primo v2, wordFx.ts v3): one bar at the top + one at the bottom (or left + right)
+    // sliding in on one lyric line in every N, then smoothly closing / opening round the text on one
+    // continuous seeded track (drawn below, over the lyrics and symbol)
     if (wfx?.bars.on) {
       const segs = primoV2BarsLines(lyrics);
-      const si = barsLineAt(segs, adjustedTime);
-      if (si >= 0) {
-        const seg = segs[si];
-        const boxes = primoV2BarsBoxes(drawCtx, style, width, height, seg, hasSymbol, altS && sizeAltOnLayer(altS, seg.big) ? sizeAltMax(altS) : 1);
-        primoBarsGap = barsGapAt(seg, segs[si + 1], boxes, adjustedTime, wfx.bars, width, height);
-      }
+      const boxesOf = (i: number) => primoV2BarsBoxes(drawCtx, style, width, height, segs[i], hasSymbol, altS && sizeAltOnLayer(altS, segs[i].big) ? sizeAltMax(altS) : 1);
+      primoBarsGap = barsGapAt(segs, boxesOf, adjustedTime, wfx.bars, width, height);
     }
   }
 
@@ -2370,6 +2402,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         };
     } else drawBars(frameCtx, width, height, primoBarsGap, bs, { bar }, paintInside);
   }
+  // Moving line 'Over everything' (default): over the lyrics, symbol and the Closing bars
+  if (mlOn && mlS?.layer === 'over') drawPrimoMovingLine(frameCtx, { ink: fgColor, bg: bgColor, inverted: isInverted });
 
   // Continuous dark strobe Flash (cleanly named "Flash" in studio)
   const flashAlpha = computeFrameFlash();

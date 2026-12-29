@@ -38,16 +38,25 @@ import type { LyricLine } from '../types/studio';
 
 const root = new URL('../../', import.meta.url);
 
-test('12 big-word fonts, each bundled (file + OFL licence), registered in index.css and the frame harness', () => {
-  assert.equal(OP_BIG_FONTS.length, 12);
-  assert.equal(new Set(OP_BIG_FONTS.map((f) => f.id)).size, 12);
+test('17 big-word fonts: 12 SIL OFL + 5 personal-use library faces, each bundled with its licence, registered in index.css and the frame harness', () => {
+  assert.equal(OP_BIG_FONTS.length, 17);
+  assert.equal(new Set(OP_BIG_FONTS.map((f) => f.id)).size, 17);
   assert.equal(OP_BIG_FONTS[0].id, 'anton', 'the reference face stays first');
+  const personal = new Set(['victory-striker', 'might', 'breaking', 'marathon', 'biscora']);
+  const ofl = OP_BIG_FONTS.filter((f) => !personal.has(f.id));
+  const lib = OP_BIG_FONTS.filter((f) => personal.has(f.id));
+  assert.equal(ofl.length, 12, 'the 12 SIL OFL faces');
+  assert.equal(lib.length, 5, 'the 5 personal-use library faces');
+  assert.deepEqual(OP_BIG_FONTS.slice(0, 12).map((f) => f.id), ofl.map((f) => f.id), 'OFL faces keep their order, library faces come after');
   const css = readFileSync(new URL('src/index.css', root), 'utf8');
   const harness = readFileSync(new URL('scripts/style-frames/render.ts', root), 'utf8');
   for (const f of OP_BIG_FONTS) {
     assert.ok(existsSync(new URL(`public/fonts/${f.file}`, root)), `${f.file} missing`);
-    const lic = f.file.replace(/-[A-Za-z]+\.woff2?$/, '-OFL.txt');
+    const lic = personal.has(f.id)
+      ? f.file.replace(/(-Regular)?\.woff2?$/, '-License.txt')
+      : f.file.replace(/-[A-Za-z]+\.woff2?$/, '-OFL.txt');
     assert.ok(existsSync(new URL(`public/fonts/${lic}`, root)), `${lic} missing`);
+    if (personal.has(f.id)) assert.ok(f.label.includes('personal use'), `${f.label} must say it is personal use only`);
     assert.ok(css.includes(`font-family: '${f.family}'`), `${f.family} has no @font-face`);
     assert.ok(harness.includes(`'${f.family}'`), `${f.family} not registered in the frame harness`);
     assert.ok(f.squeeze > 0.3 && f.squeeze <= 1 && f.capEm > 0.5 && f.capEm < 1);

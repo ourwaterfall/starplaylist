@@ -7,6 +7,8 @@ import { Pause, Upload } from 'lucide-react';
 import type { UserFont } from '../utils/fontStore';
 import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_DECO_OFFSET_MAX, OP_DECO_PEEK_INSET_MAX, OP_SYMBOL_MAX_SIZE, type OpDecoMode, type OpDecoPair, type OpDecoPlacement, type OpDecoSettings, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
 import { OP_SYMBOLS, drawOpSymbol, opSymbolInfo, type OpSymbolPaintMode } from '../utils/opSymbols';
+import { LYRIC_LIB_FONTS, libFontById } from '../utils/lyricFontLibrary';
+import type { Op2LineFont } from '../utils/ourplaylist2Style';
 import { PColor, PSeg, PSlider, PToggle, panelBtn, panelHint, usePick } from './styleControls';
 
 const selectCls =
@@ -76,6 +78,41 @@ export function BigFontPicker(p: {
         </select>
         <UploadFontButton onUploadFont={p.onUploadFont} ariaLabel="Upload a big word font" />
       </div>
+    </div>
+  );
+}
+
+/**
+ * 2026-12-29 ourplaylist v2 "Normal words font": Coolvetica Rg (Onest until installed / uploaded), the
+ * style's condensed face, or one of the lyric font library faces (lyricFontLibrary.ts).
+ */
+export function NormalWordsFontPicker(p: { value: string; onChange: (v: Op2LineFont) => void; onUploadFont?: (file: File) => void }) {
+  const pick = usePick('Normal words font');
+  if (pick.hidden) return null;
+  return (
+    <div className="space-y-1 min-w-0" {...pick.attrs}>
+      <label htmlFor="op2-normal-font" className="text-[11px] font-medium text-[var(--text-secondary)]">
+        Normal words font
+      </label>
+      <div className="flex gap-1.5 items-center">
+        <select id="op2-normal-font" aria-label="Normal words font" value={p.value} onChange={(e) => p.onChange(e.target.value as Op2LineFont)} className={selectCls}>
+          <option value="coolvetica">Coolvetica Rg</option>
+          <option value="condensed">Condensed (reference)</option>
+          {LYRIC_LIB_FONTS.map((f) => (
+            <option key={f.id} value={f.id} style={{ fontFamily: `"${f.family}"` }}>
+              {f.name}
+              {f.licence === 'Free for personal use' ? ' (personal use)' : ''}
+            </option>
+          ))}
+        </select>
+        {p.value === 'coolvetica' && <UploadFontButton onUploadFont={p.onUploadFont} ariaLabel="Upload Coolvetica Rg" />}
+      </div>
+      {p.value === 'coolvetica' && (
+        <p className={panelHint}>
+          Coolvetica Rg (Typodermic) draws when this device has it or you upload your copy; until then the free look-alike Onest draws. Its licence does not allow bundling it in a web app.
+        </p>
+      )}
+      {libFontById(p.value)?.licence === 'Free for personal use' && <p className={panelHint}>This font is free for personal use only: buy the foundry's licence before using it in commercial videos.</p>}
     </div>
   );
 }

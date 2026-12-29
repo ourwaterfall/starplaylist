@@ -8,9 +8,9 @@
 import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, Shuffle } from 'lucide-react';
 import type { AspectRatio, LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2LineFont, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, type Op2ScriptLines, type Op2ScriptWords, type Op2ScriptColorMode, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, OP2_BIG_FONT_SAME, type Op2ScriptLines, type Op2ScriptWords, type Op2ScriptColorMode, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
-import { BigFontPicker, DecoControls, LineFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
+import { BigFontPicker, DecoControls, NormalWordsFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker, PickItem } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -300,7 +300,6 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <PSlider label="Big size" value={s.bigSize} min={30} max={150} unit="%" onChange={(v) => set({ bigSize: v })} />
             <PSlider label="Big width" value={s.bigSqueeze} min={30} max={140} unit="%" onChange={(v) => set({ bigSqueeze: v })} />
           </div>
-          <BigFontPicker id="op2-big-font" value={s.bigFont} onChange={(v) => set({ bigFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
           <PToggle label="Big words in CAPITALS" checked={s.bigCaps} onChange={(v) => set({ bigCaps: v })} />
           <p className={panelHint}>Every other (default): every 2nd line comes in as big words, one huge word at a time, however long the line is. A lyric line longer than "Most words on a normal line" (4) shows its first words as a normal line and the rest as big words, then the next line starts normal again. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
         </>
@@ -637,7 +636,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     vbars: {
       label: 'Closing bars',
-      hint: 'One bar at the top and one at the bottom (or left and right) close in on the words each line, speeding up every time a word is typed; colours invert inside the bars.',
+      hint: 'One bar at the top and one at the bottom (or left and right) slide in on every other line (or every N lines) and smoothly close, open, close and open round the words in a varied rhythm; colours invert inside the bars.',
       on: s.wordFx.bars.on,
       toggle: () => set({ wordFx: wordFxToggle(s.wordFx, 'bars', !s.wordFx.bars.on) }),
       settings: () => <WordFxControls part="bars" value={s.wordFx} onChange={(v) => set({ wordFx: v })} />,
@@ -780,7 +779,9 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       </PSection>
 
       <PSection group="text" testId="op2-text">
-        <LineFontPicker<Op2LineFont> value={s.lineFont} coolvetica="coolvetica" other="condensed" otherLabel="Condensed" onChange={(v) => set({ lineFont: v })} onUploadFont={onUploadFont} />
+        {/* 2026-12-29 two pickers: Normal words font + Big words font (the lyric font library, lyricFontLibrary.ts) */}
+        <NormalWordsFontPicker value={s.lineFont} onChange={(v) => set({ lineFont: v })} onUploadFont={onUploadFont} />
+        <BigFontPicker id="op2-big-font" label="Big words font" value={s.bigFont} extra={[[OP2_BIG_FONT_SAME, 'Same as normal words']]} onChange={(v) => set({ bigFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
         <StyleFontPicker id="op2-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel={s.lineFont === 'coolvetica' ? 'Coolvetica Rg / Onest' : 'Condensed'} />
         <span className="text-[11px] text-[var(--text-muted)]">Normal words</span>
         <PSeg<Op2LineCase>

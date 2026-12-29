@@ -203,3 +203,24 @@ except Satisfy, Yellowtail and Homemade Apple (Apache 2.0, `*-LICENSE.txt`). Reg
 - Licence: SIL Open Font License 1.1 (see `ZillaSlab-OFL.txt`).
 - Source: https://github.com/google/fonts/tree/main/ofl/zillaslab (upstream:
   https://github.com/Typotheque/Zilla-Slab)
+
+## Lyric font library (Primo v2 + ourplaylist v2: Normal words font / Big words font, 2026-12-29)
+
+Six display faces the user asked for, listed in `src/utils/lyricFontLibrary.ts`, selectable as the
+Normal words font and / or the Big words font of Primo v2 (Style tab) and ourplaylist v2 (Text). All
+are single-weight caps-only faces, drawn at weight 400. Each file is the download from
+1001fonts.com, only re-wrapped as WOFF2 with fontTools (no glyph, metric or name changes).
+
+| Face | Foundry | File | Licence | Source |
+| --- | --- | --- | --- | --- |
+| Bebas Neue | Dharma Type | `BebasNeue-Regular.woff2` (already bundled, same v2.000) | SIL OFL 1.1 (`BebasNeue-OFL.txt`) — free for commercial use | https://www.1001fonts.com/bebas-neue-font.html |
+| Victory Striker Sans Demo | Ahweproject | `VictoryStrikerSansDemo.woff2` | **Free for personal use only** (`VictoryStrikerSansDemo-License.txt`); commercial licence: https://ahweproject.com/product/victory-striker/ | https://www.1001fonts.com/victory-striker-sans-demo-font.html |
+| Might | Funtype Co. | `Might-Regular.woff2` | **Free for personal use only** (`Might-License.txt`); commercial licence: https://funtypefonts.com | https://www.1001fonts.com/might-font.html |
+| Breaking | Funtype Co. | `Breaking-Regular.woff2` | **Free for personal use only** (`Breaking-License.txt`); commercial licence: https://funtypefonts.com | https://www.1001fonts.com/breaking-font.html |
+| Marathon | Almairatype | `Marathon-Regular.woff2` | **Free for personal use only** (`Marathon-License.txt`); commercial licence: https://payhip.com/Almairatype | https://www.1001fonts.com/marathon-font.html |
+| Biscora | Almairatype | `Biscora-Regular.woff2` | **Free for personal use only** (`Biscora-License.txt`); commercial licence: https://payhip.com/Almairatype | https://www.1001fonts.com/biscora-font.html |
+
+The five personal-use faces must not be used in commercial videos (monetised channels, client or brand
+work, paid promotion) without buying the foundry's commercial licence; the pickers label them
+"personal use". They load through `@font-face` in `src/index.css` and every preview / export frame
+waits for them (`fontsForAnimationStyle` in `src/utils/styleFontLoads.ts`).

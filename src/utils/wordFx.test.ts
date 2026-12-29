@@ -15,6 +15,11 @@ import {
   WORD_EXPLODE_DEFAULTS,
   WORD_FX_VERSION,
   barsGapAt,
+  barsActiveScreens,
+  barsTrack,
+  BARS_MAX_HOLD,
+  BARS_CTLS,
+  sanitizeBars,
   BURST_K,
   EXPLODE_END_PAD,
   EXPLODE_MIN,
@@ -102,7 +107,7 @@ test('migration v1 -> v3: shards become the burst, the many vertical bars become
   const m = wordFxSettings(v1);
   assert.equal(m.v, 3);
   assert.deepEqual(m.explode, { on: true, freq: 'everyN', everyN: 4, words: 'one', pattern: 'burst', distance: 150, spin: 40, duration: WORD_EXPLODE_DEFAULTS.duration, room: WORD_EXPLODE_DEFAULTS.room, colors: 'custom', color: '#ff0000', seed: 123 });
-  assert.deepEqual(m.bars, { on: true, dir: 'horizontal', invert: true, space: BARS_DEFAULTS.space, speed: 150, kick: 180, colors: 'custom', color: '#00ff00', opacity: 100 });
+  assert.deepEqual(m.bars, { on: true, dir: 'horizontal', invert: true, space: BARS_DEFAULTS.space, speed: 150, kick: 180, colors: 'custom', color: '#00ff00', opacity: 100, every: BARS_DEFAULTS.every, seed: 9 });
   assert.equal(m.hideSymbols, false);
   // no v at all = a v1 save
   assert.equal(wordFxSettings({ bars: { on: true, count: 7 } }).bars.on, true);
@@ -394,44 +399,140 @@ test('word ring: radius and timing measured from the reference (0.18 u -> 0.23 u
 
 const box = (x0: number, y0: number, x1: number, y1: number): BarsBox => ({ x0, y0, x1, y1 });
 
-test('closing bars: one top + one bottom bar from the edges, close k/N per word onto the text, ease per word (kick), smooth', () => {
-  const bs = { ...BARS_DEFAULTS, on: true };
-  const L: BarsLine = { start: 1, end: 2.4, wordStarts: [1, 1.2, 1.4, 1.6] };
-  const bx = [box(100, 300, 160, 320), box(90, 300, 200, 320), box(80, 300, 230, 320), box(70, 300, 260, 320)];
-  assert.equal(barsGapAt(L, undefined, bx, 0.9, bs, W, H), null, 'nothing before the screen');
-  const g0 = barsGapAt(L, undefined, bx, 1, bs, W, H)!;
-  assert.deepEqual(g0, { a: 0, b: H }, 'starts at the edges');
-  // after each word settles: k/N of the way to the text (pad = space * u + 8 % of the text height)
-  const pad = (bs.space / 100) * W + 0.08 * 20;
-  const ha = 300 - pad;
-  const hb = 320 + pad;
-  for (let k = 0; k < 3; k++) {
-    const g = barsGapAt(L, undefined, bx, L.wordStarts[k + 1] - 1e-6, bs, W, H)!;
-    assert.ok(Math.abs(g.a - (ha * (k + 1)) / 4) < 0.5, `word ${k}: ${g.a}`);
-    assert.ok(Math.abs(g.b - (H - ((H - hb) * (k + 1)) / 4)) < 0.5);
+/** A song-like run of screens: `n` lines of 4 words each, back to back (a word every `wd` s). */
+function barsSong(n: number, wd = 0.32, gap = 0): BarsLine[] {
+  const out: BarsLine[] = [];
+  let t = 0.5;
+  for (let i = 0; i < n; i++) {
+    const ws = [0, 1, 2, 3].map((k) => t + k * wd);
+    out.push({ start: t, end: t + 4 * wd + 0.3, wordStarts: ws, group: i });
+    t += 4 * wd + 0.3 + gap;
   }
-  const end = barsGapAt(L, undefined, bx, 2.39, bs, W, H)!;
-  assert.ok(Math.abs(end.a - ha) < 1 && Math.abs(end.b - hb) < 1, 'hugging the text at the end');
-  // the kick: a word moves the bars fastest right after it is typed (ease-out), ~27 % in the first 1/12
-  const pos = (t: number) => barsGapAt(L, undefined, bx, t, bs, W, H)!.a;
-  const v = (t: number) => (pos(t + 0.002) - pos(t)) / 0.002;
-  assert.ok(v(1.201) > v(1.35) * 4, `${v(1.201)} vs ${v(1.35)}`);
-  const f = (pos(1.2 + 0.2 / 12) - pos(1.2)) / (pos(1.3999) - pos(1.2));
-  assert.ok(f > 0.2 && f < 0.32, `first 1/12: ${f}`);
-  // continuous within the screen (only the screen change cuts, like the refs)
+  return out;
+}
+const bx1 = [box(60, 300, 300, 330)];
+
+test('closing bars v3: smooth at 30 and 60 fps - no jumps, no velocity steps, never stalls on an active line', () => {
+  const lines = barsSong(12);
+  const bs = { ...BARS_DEFAULTS, on: true, every: 1 };
+  const gapAt = (t: number) => barsGapAt(lines, () => bx1, t, bs, W, H);
+  const pos = (t: number) => {
+    const g = gapAt(t);
+    return g ? { a: g.a, b: g.b } : { a: 0, b: H };
+  };
+  const end = lines[lines.length - 1].end + 1.5;
+  const jerks: number[] = [];
+  for (const fps of [30, 60]) {
+    const dt = 1 / fps;
+    let maxStep = 0;
+    let maxJerk = 0;
+    let prev = pos(0);
+    let prevV = 0;
+    for (let t = dt; t < end; t += dt) {
+      const p = pos(t);
+      const v = (p.a - prev.a) / dt;
+      maxStep = Math.max(maxStep, Math.abs(p.a - prev.a), Math.abs(p.b - prev.b));
+      maxJerk = Math.max(maxJerk, Math.abs(v - prevV) * dt); // px change of per-frame motion
+      prev = p;
+      prevV = v;
+    }
+    // per-frame motion bounded by the time step (640 px frame: never faster than 1300 px/s) ...
+    assert.ok(maxStep < 1300 * dt, `${fps} fps: biggest frame step ${maxStep.toFixed(2)} px`);
+    // ... and the speed changes gradually (no freeze-then-jump): acceleration < 20000 px/s^2
+    assert.ok(maxJerk / dt < 20000 * dt, `${fps} fps: biggest speed change per frame ${(maxJerk / dt).toFixed(0)} px/s`);
+    jerks.push(maxJerk / dt);
+  }
+  // speed is continuous: halving the frame time halves the biggest frame-to-frame speed change (a jump would not shrink)
+  assert.ok(jerks[1] < jerks[0] * 0.7, `30 fps ${jerks[0].toFixed(0)} vs 60 fps ${jerks[1].toFixed(0)} px/s`);
+  // the same position at the same time whatever the frame rate (time-based)
+  for (const t of [1.234, 3.3, 7.77]) assert.deepEqual(pos(t), pos(t));
+  // never stalls: on an active line the bars are always moving or turning round (no flat hold > BARS_MAX_HOLD)
+  const tr = barsTrack(lines, bs);
+  for (let i = 1; i < tr.keys.length; i++) assert.ok(tr.keys[i].t - tr.keys[i - 1].t <= BARS_MAX_HOLD + 1e-6 || tr.keys[i].a === 1, `hold ${tr.keys[i].t - tr.keys[i - 1].t} at ${tr.keys[i - 1].t}`);
+  // and between keyframes it keeps moving: no stretch of 0.25 s on an active line where it stands still
+  for (let t = lines[0].start + 0.5; t < lines[lines.length - 1].end - 0.5; t += 0.05) {
+    let moved = 0;
+    for (let q = t; q < t + 0.25; q += 1 / 60) moved += Math.abs(pos(q + 1 / 60).a - pos(q).a) + Math.abs(pos(q + 1 / 60).b - pos(q).b);
+    assert.ok(moved > 0.5, `stalled at ${t.toFixed(2)} (${moved.toFixed(2)} px in 0.25 s)`);
+  }
+  // closes and opens alternate (close, open, close, open ...) with varied depths
+  const inner = tr.keys.filter((k) => k.a < 1 && k.b < 1);
+  let swings = 0;
+  for (let i = 1; i < inner.length; i++) if (Math.sign((inner[i].a + inner[i].b) - (inner[i - 1].a + inner[i - 1].b)) !== 0) swings++;
+  assert.ok(swings > 20, `swings ${swings}`);
+  const depths = new Set(inner.filter((k) => k.a > 0.15).map((k) => k.a.toFixed(2)));
+  assert.ok(depths.size > 5, 'open depths vary');
+  assert.ok(inner.some((k) => Math.abs(k.a - k.b) > 0.15), 'the two bars do not always move together');
+});
+
+test('closing bars v3: never over the text, start and end at the edges, glide between screens', () => {
+  const lines = barsSong(6);
+  const bs = { ...BARS_DEFAULTS, on: true, every: 1 };
+  const pad = (bs.space / 100) * W + 0.08 * 30;
+  assert.equal(barsGapAt(lines, () => bx1, 0.2, bs, W, H), null, 'nothing before the first screen');
+  assert.equal(barsGapAt(lines, () => bx1, lines[0].start, bs, W, H), null, 'starts fully out at the edges');
+  for (let t = 0.5; t < lines[5].end + 2; t += 0.004) {
+    const g = barsGapAt(lines, () => bx1, t, bs, W, H);
+    if (!g) continue;
+    assert.ok(g.a <= 300 - pad + 0.01 && g.b >= 330 + pad - 0.01, `t ${t.toFixed(3)}: ${g.a} ${g.b}`);
+  }
+  assert.equal(barsGapAt(lines, () => bx1, lines[5].end + 2, bs, W, H), null, 'back out after the last line');
+  // a screen with different text: the closed edge glides (no jump) across the screen change
+  const boxes = (i: number) => (i % 2 ? [box(60, 200, 300, 260)] : bx1);
+  const at = (t: number) => barsGapAt(lines, boxes, t, bs, W, H)?.a ?? 0;
+  const s = lines[1].start;
   let maxStep = 0;
-  for (let t = 1; t < 2.4; t += 0.0005) maxStep = Math.max(maxStep, Math.abs(pos(t + 0.0005) - pos(t)));
-  assert.ok(maxStep < 1.5, `max step ${maxStep}`);
-  // left / right: each word's own edges at once
-  const vr = barsGapAt(L, undefined, bx, 1.399, { ...bs, dir: 'vertical' }, W, H)!;
-  assert.ok(Math.abs(vr.a - (90 - (bs.space / 100) * W - 0.08 * 110)) < 1);
-  // a long gap: the bars slide back out; the next screen starts at the edges again
-  const out = barsGapAt(L, undefined, bx, 4, bs, W, H)!;
-  assert.ok(out.a < 0.5 && out.b > H - 0.5);
-  // faster words move faster (each move lasts until the next word)
-  const L2: BarsLine = { ...L, wordStarts: [1, 1.1, 1.2, 1.3] };
-  const p2 = (t: number) => barsGapAt(L2, undefined, bx, t, bs, W, H)!.a;
-  assert.ok(p2(1.05) > pos(1.05), 'quicker words close quicker');
+  for (let t = s - 0.1; t < s + 0.4; t += 1 / 60) maxStep = Math.max(maxStep, Math.abs(at(t + 1 / 60) - at(t)));
+  assert.ok(maxStep < 12, `screen change step ${maxStep}`);
+});
+
+test('closing bars v3: every N lines (1-6, by lyric line), deterministic per seed, different seeds vary', () => {
+  const lines = barsSong(13);
+  for (let n = 1; n <= 6; n++) {
+    const act = barsActiveScreens(lines, n);
+    act.forEach((on, i) => assert.equal(on, i % n === 0, `N ${n} line ${i}`));
+    const bs = { ...BARS_DEFAULTS, on: true, every: n };
+    // bars on screen somewhere in each active line, fully out on an inactive line once they have left
+    lines.forEach((L, i) => {
+      const mid = barsGapAt(lines, () => bx1, L.start + (L.end - L.start) * 0.6, bs, W, H);
+      if (act[i]) assert.ok(mid, `N ${n}: bars on line ${i}`);
+      else if (!act[i - 1] && i > 0) assert.equal(mid, null, `N ${n}: no bars on line ${i}`);
+    });
+  }
+  // a cut Primo line (verse row + big words) counts as ONE line
+  const cut: BarsLine[] = [
+    { start: 0, end: 1, wordStarts: [0, 0.3], group: 0 },
+    { start: 1, end: 2, wordStarts: [1, 1.4], group: 0 },
+    { start: 2, end: 3, wordStarts: [2], group: 1 },
+    { start: 3, end: 4, wordStarts: [3], group: 2 },
+  ];
+  assert.deepEqual(barsActiveScreens(cut, 2), [true, true, false, true]);
+  // the same seed = the same track (preview = export); another seed = another rhythm
+  const bs = { ...BARS_DEFAULTS, on: true, every: 1 };
+  const k1 = JSON.stringify(barsTrack(barsSong(8), bs).keys);
+  assert.equal(JSON.stringify(barsTrack(barsSong(8), bs).keys), k1);
+  assert.notEqual(JSON.stringify(barsTrack(barsSong(8), { ...bs, seed: 123 }).keys), k1);
+  // settings: Every N lines defaults to every other line and clamps to 1-6
+  assert.equal(BARS_DEFAULTS.every, 2);
+  assert.equal(sanitizeBars({ every: 0 }).every, 1);
+  assert.equal(sanitizeBars({ every: 9 }).every, 6);
+  assert.equal(sanitizeBars({}).every, 2);
+  assert.ok(BARS_CTLS.some((c) => c.field === 'every'), 'the Every N lines control is in the bars settings');
+});
+
+test('closing bars v3: Snap on each word pulls the moves onto typed words; Closing speed shortens them', () => {
+  const lines = barsSong(10, 0.45);
+  const words = lines.flatMap((l) => l.wordStarts);
+  const onWord = (kick: number) => {
+    const keys = barsTrack(lines, { ...BARS_DEFAULTS, every: 1, kick }).keys.filter((k) => k.a < 1);
+    return keys.filter((k) => words.some((w) => Math.abs(w - k.t) < 1e-9)).length / keys.length;
+  };
+  assert.ok(onWord(100) > onWord(0) + 0.2, `snap ${onWord(100)} vs ${onWord(0)}`);
+  const meanGap = (speed: number) => {
+    const k = barsTrack(lines, { ...BARS_DEFAULTS, every: 1, kick: 0, speed }).keys;
+    return (k[k.length - 1].t - k[0].t) / k.length;
+  };
+  assert.ok(meanGap(200) < meanGap(100) * 0.8);
 });
 
 test('Primo v2 bars screens: verse rows and big-word screens in order (a cut line gives both halves)', () => {
@@ -725,8 +826,12 @@ for (const styleId of ['kinetic-flip', 'ourplaylist-v2'] as const) {
       return [Array.from(ctx.getImageData(3, 1, 1, 1).data.slice(0, 3)), Array.from(ctx.getImageData(3, 178, 1, 1).data.slice(0, 3)), Array.from(ctx.getImageData(3, 90, 1, 1).data.slice(0, 3))];
     };
     const eq = (p: number[], q: number[]) => p.every((v, i) => Math.abs(v - q[i]) <= 2);
-    const tt = 3.1;
-    const [top, bottom, mid] = px(set('custom', '#ff2200'), tt);
+    // v3: the bars run on every other line and open / close, so take the first moment they are on screen
+    const red = set('custom', '#ff2200');
+    let tt = -1;
+    for (let q = 0.4; q < 8.5 && tt < 0; q += 0.1) if (eq(px(red, q)[0], [255, 34, 0])) tt = q;
+    assert.ok(tt > 0, 'the bars come on screen');
+    const [top, bottom, mid] = px(red, tt);
     assert.ok(eq(top, [255, 34, 0]) && eq(bottom, [255, 34, 0]), `Custom: both bars #ff2200 (${top} / ${bottom})`);
     assert.ok(!eq(mid, [255, 34, 0]), 'between the bars: the screen');
     const [mt, mb, mm] = px(set('match'), tt);

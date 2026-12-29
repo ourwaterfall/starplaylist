@@ -72,6 +72,13 @@ export const FONT_OPTIONS: Array<{ value: LyricFontFamily; label: string; style:
   { value: 'Vogue', label: 'Vogue', style: 'Didone display serif (riri v2, ilham v2). Upload your licensed copy; Playfair Display draws until then' },
   { value: 'Mickten', label: 'Mickten', style: 'Display script (bundled; ilham v2)' },
   { value: 'Berkshire Swash', label: 'Berkshire Swash', style: 'Bold calligraphic (free stand-in for Mickten)' },
+  // 2026-12-29 lyric font library (src/utils/lyricFontLibrary.ts, public/fonts/README-fonts.md)
+  { value: 'Bebas Neue', label: 'Bebas Neue', style: 'Tall condensed caps (Dharma Type, free for commercial use)' },
+  { value: 'Victory Striker Sans', label: 'Victory Striker Sans', style: 'Sporty condensed caps (Ahweproject demo, personal use)' },
+  { value: 'Might', label: 'Might', style: 'Heavy condensed caps (Funtype Co., personal use)' },
+  { value: 'Breaking', label: 'Breaking', style: 'Bold condensed caps (Funtype Co., personal use)' },
+  { value: 'Marathon', label: 'Marathon', style: 'Athletic condensed caps (Almairatype, personal use)' },
+  { value: 'Biscora', label: 'Biscora', style: 'Display condensed caps (Almairatype, personal use)' },
 ];
 
 export interface StylePreset {

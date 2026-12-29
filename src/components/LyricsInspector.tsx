@@ -54,6 +54,7 @@ import type {
   WatermarkPosition,
 } from '../types/studio';
 import { ANIMATION_STYLES, COLOR_COMBINATIONS, FONT_OPTIONS, SYMBOL_OPTIONS } from '../data/presets';
+import { PRIMO_BIG_FONT_CUSTOM, PRIMO_BIG_FONT_SAME, primoBigFontChoice } from '../utils/primoFonts';
 import { clamp, distributeWordsProportionally, formatTimecode } from '../utils/lyrics';
 import {
   QUICK_FRACTAL_WARP_PRESETS,
@@ -2410,7 +2411,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             <PSection group="text" testId="typography-section">
               <div className="space-y-1.5">
                 <label htmlFor="lyric-font-select" className="text-[11px] text-[var(--text-muted)]">
-                  Font family (big words always uppercase)
+                  {style.animationStyle === 'kinetic-flip' ? 'Normal words font' : 'Font family (big words always uppercase)'}
                 </label>
                 <div className="flex gap-1.5">
                   <select
@@ -2456,6 +2457,40 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     />
                   </label>
                 </div>
+                {style.animationStyle === 'kinetic-flip' && (
+                  <div className="space-y-1 pt-1">
+                    {/* 2026-12-29 Big words font (primoFonts.ts): Same as normal words by default */}
+                    <label htmlFor="lyric-big-font-select" className="text-[11px] text-[var(--text-muted)]">
+                      Big words font (always uppercase)
+                    </label>
+                    <select
+                      id="lyric-big-font-select"
+                      data-testid="primo-big-font"
+                      value={primoBigFontChoice(style.bigWordFont)}
+                      onChange={(e) => onUpdateStyle({ bigWordFont: e.target.value })}
+                      className="w-full h-9 px-2.5 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                    >
+                      <option value={PRIMO_BIG_FONT_SAME}>Same as normal words</option>
+                      {FONT_OPTIONS.map((f) => (
+                        <option key={f.value} value={f.value}>
+                          {f.label} — {f.style}
+                        </option>
+                      ))}
+                      {userFonts.length > 0 && (
+                        <optgroup label="Your fonts">
+                          {userFonts.map((f) => (
+                            <option key={f.id} value={`${PRIMO_BIG_FONT_CUSTOM}${f.family}`}>
+                              {f.label} (uploaded)
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {primoBigFontChoice(style.bigWordFont).startsWith(PRIMO_BIG_FONT_CUSTOM) && !userFonts.some((f) => `${PRIMO_BIG_FONT_CUSTOM}${f.family}` === style.bigWordFont) && (
+                        <option value={primoBigFontChoice(style.bigWordFont)}>Uploaded font (not on this device)</option>
+                      )}
+                    </select>
+                  </div>
+                )}
                 <p className="text-xs leading-snug text-[var(--text-muted)]">
                   Arial Narrow is used when your device has it; otherwise the bundled look-alike Liberation Sans Narrow.
                   Upload your own Arial Narrow (.ttf/.otf/.woff) to use the exact font.

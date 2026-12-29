@@ -1,6 +1,6 @@
 /**
  * Shared by ourplaylist v1 and v2: pure (DOM-free, unit-tested) pieces.
- *  - The big-word font list (12 bundled SIL OFL display faces, see public/fonts/README-fonts.md).
+ *  - The big-word font list (12 bundled SIL OFL display faces + 5 personal-use library faces, see public/fonts/README-fonts.md).
  *  - Corner decorations (small shapes in two opposite corners that stay put or swap to the other
  *    two corners on every new line / word).
  *  - The word fill-in of a big word (the part already sung is filled, the rest outlined / dim).
@@ -10,6 +10,7 @@ import { syllableStepAt, syllableSteps } from './syllableTiming';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { OP2_TEXTFX_DEFAULTS, sanitizeFontList } from './op2TextFx';
 import { OP2_FONTS_V20, op2FontLoadsFor } from './op2Fonts';
+import { libFontById, libFontLoad } from './lyricFontLibrary';
 
 // ---- Big-word fonts --------------------------------------------------------------------------------
 
@@ -27,7 +28,7 @@ export interface OpBigFont {
   file: string;
 }
 
-/** The 12 big-word faces, best first. Anton (squeezed) is the ourplaylist v2 reference. */
+/** The 17 big-word faces (12 OFL, then 5 personal-use), best first. Anton (squeezed) is the ourplaylist v2 reference. */
 export const OP_BIG_FONTS: OpBigFont[] = [
   { id: 'anton', label: 'Anton (reference)', family: 'Op2 Big', weight: 400, capEm: 0.86, squeeze: 0.52, file: 'Anton-Regular.woff' },
   { id: 'bebas', label: 'Bebas Neue', family: 'OPB Bebas Neue', weight: 400, capEm: 0.7, squeeze: 0.8, file: 'BebasNeue-Regular.woff2' },
@@ -41,6 +42,12 @@ export const OP_BIG_FONTS: OpBigFont[] = [
   { id: 'alfa-slab', label: 'Alfa Slab One', family: 'OPB Alfa Slab One', weight: 400, capEm: 0.78, squeeze: 1, file: 'AlfaSlabOne-Regular.woff2' },
   { id: 'dela-gothic', label: 'Dela Gothic One', family: 'OPB Dela Gothic One', weight: 400, capEm: 0.74, squeeze: 1, file: 'DelaGothicOne-Regular.woff2' },
   { id: 'rubik-mono', label: 'Rubik Mono One', family: 'OPB Rubik Mono One', weight: 400, capEm: 0.7, squeeze: 1, file: 'RubikMonoOne-Regular.woff2' },
+  // 2026-12-29 lyric font library (lyricFontLibrary.ts): free for personal use only (README-fonts.md)
+  { id: 'victory-striker', label: 'Victory Striker Sans (personal use)', family: 'Victory Striker Sans', weight: 400, capEm: 0.7, squeeze: 1, file: 'VictoryStrikerSansDemo.woff2' },
+  { id: 'might', label: 'Might (personal use)', family: 'Might', weight: 400, capEm: 0.68, squeeze: 1, file: 'Might-Regular.woff2' },
+  { id: 'breaking', label: 'Breaking (personal use)', family: 'Breaking', weight: 400, capEm: 0.68, squeeze: 1, file: 'Breaking-Regular.woff2' },
+  { id: 'marathon', label: 'Marathon (personal use)', family: 'Marathon', weight: 400, capEm: 0.68, squeeze: 1, file: 'Marathon-Regular.woff2' },
+  { id: 'biscora', label: 'Biscora (personal use)', family: 'Biscora', weight: 400, capEm: 0.68, squeeze: 1, file: 'Biscora-Regular.woff2' },
 ];
 
 /** ourplaylist v1's own reference face for the huge first word (the line font, Arial Narrow). */
@@ -97,7 +104,9 @@ export function ourplaylistFontLoads(style: { animationStyle?: string; ourplayli
   // (only the selected faces are registered and loaded: v21 has 50; a pre-v21 save that never chose = the v20 six)
   const oldSave = rf && typeof (rf as { v?: unknown }).v === 'number' && ((rf as { v: number }).v < 21);
   const elegant = rf?.fontRandOn === true ? op2FontLoadsFor(sanitizeFontList(rf.fontRandList, oldSave ? OP2_FONTS_V20 : OP2_TEXTFX_DEFAULTS.fontRandList)) : [];
-  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...script, ...elegant];
+  // 2026-12-29 Normal words font from the lyric font library (ourplaylist v2 lineFont)
+  const lf = id === 'ourplaylist-v2' ? libFontById((raw as { lineFont?: unknown } | undefined)?.lineFont) : null;
+  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...(lf ? [libFontLoad(lf)] : []), ...script, ...elegant];
 }
 
 // ---- Corner decorations ------------------------------------------------------------------------------

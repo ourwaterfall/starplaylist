@@ -32,6 +32,8 @@ GlobalFonts.registerFromPath(F + 'Anton-Regular.woff', 'Op2 Big');
 // ourplaylist v1 / v2 big-word font choices
 GlobalFonts.registerFromPath(F + 'BebasNeue-Regular.woff2', 'OPB Bebas Neue');
 GlobalFonts.registerFromPath(F + 'Oswald-Bold.woff2', 'OPB Oswald');
+// 2026-12-29 lyric font library (lyricFontLibrary.ts)
+for (const [file, fam] of [['VictoryStrikerSansDemo.woff2', 'Victory Striker Sans'], ['Might-Regular.woff2', 'Might'], ['Breaking-Regular.woff2', 'Breaking'], ['Marathon-Regular.woff2', 'Marathon'], ['Biscora-Regular.woff2', 'Biscora']]) GlobalFonts.registerFromPath(F + file, fam);
 GlobalFonts.registerFromPath(F + 'BigShouldersDisplay-Black.woff2', 'OPB Big Shoulders');
 GlobalFonts.registerFromPath(F + 'SixCaps-Regular.woff2', 'OPB Six Caps');
 GlobalFonts.registerFromPath(F + 'Teko-Bold.woff2', 'OPB Teko');

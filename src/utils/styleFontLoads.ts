@@ -5,6 +5,7 @@
  */
 import type { LyricStyleConfig } from '../types/studio';
 import { ourplaylistFontLoads } from './ourplaylistShared';
+import { primoFontLoads } from './primoFonts';
 import { vibeyV1FontLoads } from './vibeyV1Style';
 import { rincvzV1FontLoads } from './rincvzV1Style';
 import { ezretV1FontLoads } from './ezretV1Style';
@@ -137,6 +138,8 @@ export function fontsForAnimationStyle(
 
   const perStyle = [
     ...opLoads,
+    // 2026-12-29 Primo v1 / v2 / Narrow Box: the lyric font library faces picked as the Normal / Big words font
+    ...(['kinetic-flip', 'editorial', 'boxed-narrow'].includes(typedStyle.animationStyle) ? primoFontLoads(typedStyle) : []),
     ...vibeyV1FontLoads(typedStyle),
     ...rincvzV1FontLoads(typedStyle),
     ...ezretV1FontLoads(typedStyle),
