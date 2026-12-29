@@ -1,33 +1,35 @@
 /**
- * Word explode + Vertical bars + 'Hide symbols while these effects are on' (2026-12-28; Primo v2 and
- * ourplaylist v2). Pure logic (settings / migration, frequency, normal-word filter, Primo v2 verse
- * rows, shards, bars motion) and, with @napi-rs/canvas (CANVAS_MOD), real frames: off = unchanged,
- * the same frame twice = identical, symbols hidden while on.
+ * Word explode (letters / word ring) + Closing bars + 'Hide symbols while these effects are on'
+ * (2026-12-28, settings v2; Primo v2 and ourplaylist v2). Pure logic (settings / v1 migration,
+ * frequency, normal-word filter, Primo v2 verse rows, letter + ring motion, bars motion) and, with
+ * @napi-rs/canvas (CANVAS_MOD), real frames: off = unchanged, the same frame twice = identical, the
+ * colour swap inside the bars is exact, symbols hidden while on.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import {
-  VBARS_DEFAULTS,
+  BARS_DEFAULTS,
   WORD_EXPLODE_DEFAULTS,
   WORD_FX_VERSION,
-  barsProgress,
+  barsGapAt,
   explodeHitsAt,
   explodeLinePicked,
   explodeSpan,
   explodeWordsFor,
   isNormalWord,
-  shardPose,
-  vbarsAt,
-  voronoiShards,
+  letterPose,
+  ringPose,
   wordFxHidesSymbols,
   wordFxPreview,
   wordFxSettings,
   wordFxToggle,
+  type BarsBox,
   type BarsLine,
 } from './wordFx';
 import { primoV2BarsLines, primoV2VerseSegments } from './primoV2WordFx';
+import { swapColorsIn } from './wordFxRender';
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { presetDefaults } from './styleSettings';
 import { setScratchCanvasFactory } from './scratchCanvas';
@@ -44,28 +46,49 @@ const SONG: LyricLine[] = [ln('a', 'late night drive with you', 0.2, 0.22), ln('
 
 // ---- settings --------------------------------------------------------------------------------------
 
-test('settings: off by default, hide symbols on by default, clamped, migrated (no v / old v / junk)', () => {
+test('settings v2: off by default, hide symbols on by default, clamped, junk ignored, idempotent', () => {
   const d = wordFxSettings(undefined);
   assert.equal(d.v, WORD_FX_VERSION);
+  assert.equal(WORD_FX_VERSION, 2);
   assert.equal(d.explode.on, false);
   assert.equal(d.bars.on, false);
   assert.equal(d.hideSymbols, true);
   assert.equal(d.explode.freq, 'other');
+  assert.equal(d.explode.pattern, 'letters');
+  assert.equal(d.bars.dir, 'horizontal');
+  assert.equal(d.bars.invert, true);
   assert.equal(wordFxHidesSymbols(d), false, 'nothing hidden while both effects are off');
-  const r = wordFxSettings({ explode: { on: true, everyN: 40, shards: 2, freq: 'bogus', color: 'red' }, bars: { count: 999, from: 'top' }, hideSymbols: 'yes' });
+  const r = wordFxSettings({ v: 2, explode: { on: true, everyN: 40, distance: 1, freq: 'bogus', color: 'red', pattern: 'ring' }, bars: { dir: 'vertical', space: 999, invert: false }, hideSymbols: 'yes' });
   assert.equal(r.explode.everyN, 6);
-  assert.equal(r.explode.shards, 12);
+  assert.equal(r.explode.distance, 10);
   assert.equal(r.explode.freq, WORD_EXPLODE_DEFAULTS.freq);
   assert.equal(r.explode.color, WORD_EXPLODE_DEFAULTS.color);
-  assert.equal(r.bars.count, 28);
-  assert.equal(r.bars.from, 'top');
+  assert.equal(r.explode.pattern, 'ring');
+  assert.equal(r.bars.dir, 'vertical');
+  assert.equal(r.bars.invert, false);
+  assert.equal(r.bars.space, 45);
   assert.equal(r.hideSymbols, true);
   assert.equal(wordFxHidesSymbols(r), true);
   assert.equal(wordFxHidesSymbols({ ...r, hideSymbols: false }), false);
-  // an old / future save keeps what it can read and is stamped with this version
-  assert.equal(wordFxSettings({ v: 0, bars: { on: true } }).bars.on, true);
-  assert.equal(wordFxSettings({ v: 99, explode: { words: 'one' } }).v, WORD_FX_VERSION);
-  assert.deepEqual(wordFxSettings(wordFxSettings({ explode: { on: true } })), wordFxSettings({ explode: { on: true } }), 'idempotent');
+  assert.equal(wordFxSettings({ v: 99, explode: { words: 'one' } }).v, WORD_FX_VERSION, 'a newer save is read as this version');
+  assert.deepEqual(wordFxSettings(wordFxSettings({ v: 2, explode: { on: true, pattern: 'ring' } })), wordFxSettings({ v: 2, explode: { on: true, pattern: 'ring' } }), 'idempotent');
+});
+
+test('migration v1 -> v2: shards become letters, the many vertical bars become one top + one bottom bar', () => {
+  const v1 = {
+    v: 1,
+    explode: { on: true, freq: 'everyN', everyN: 4, words: 'one', strength: 150, shards: 80, spread: 200, spin: 40, gravity: 0, duration: 2.2, glow: 90, blur: 10, sparks: 0, colors: 'custom', color: '#ff0000', seed: 123 },
+    bars: { on: true, count: 20, width: 30, length: 45, minLength: 3, from: 'top', colors: 'custom', color: '#00ff00', opacity: 40, shrink: 150, kick: 180, vary: 10, glow: 80, growSec: 0.5, seed: 9 },
+    hideSymbols: false,
+  };
+  const m = wordFxSettings(v1);
+  assert.equal(m.v, 2);
+  assert.deepEqual(m.explode, { on: true, freq: 'everyN', everyN: 4, words: 'one', pattern: 'letters', distance: 150, spin: 40, duration: WORD_EXPLODE_DEFAULTS.duration, colors: 'custom', color: '#ff0000', seed: 123 });
+  assert.deepEqual(m.bars, { on: true, dir: 'horizontal', invert: true, space: BARS_DEFAULTS.space, speed: 150, kick: 180, colors: 'custom', color: '#00ff00', opacity: 100 });
+  assert.equal(m.hideSymbols, false);
+  // no v at all = a v1 save
+  assert.equal(wordFxSettings({ bars: { on: true, count: 7 } }).bars.on, true);
+  assert.equal((wordFxSettings({ bars: { on: true, count: 7 } }).bars as unknown as Record<string, unknown>).count, undefined, 'multi-bar keys dropped');
 });
 
 test('settings per style: Primo v2 in style.wordFx, ourplaylist v2 in ourplaylist2.wordFx (older op2 saves read as off)', () => {
@@ -74,12 +97,12 @@ test('settings per style: Primo v2 in style.wordFx, ourplaylist v2 in ourplaylis
   const op = ourplaylist2Settings({ ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: 21 } } as unknown as LyricStyleConfig);
   assert.equal(op.wordFx.explode.on, false);
   assert.equal(op.wordFx.bars.on, false);
-  const op2 = ourplaylist2Settings({ ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: 21, wordFx: { bars: { on: true, count: 7 } } } } as unknown as LyricStyleConfig);
+  const op2 = ourplaylist2Settings({ ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: 21, wordFx: { v: 2, bars: { on: true, dir: 'vertical' } } } } as unknown as LyricStyleConfig);
   assert.equal(op2.wordFx.bars.on, true);
-  assert.equal(op2.wordFx.bars.count, 7);
+  assert.equal(op2.wordFx.bars.dir, 'vertical');
 });
 
-test('effect rows: Primo v2 picker has Word explode + Vertical bars (not Primo v1); ourplaylist v2 previews switch one on', () => {
+test('effect rows: Primo v2 picker has Word explode + Closing bars (not Primo v1); ourplaylist v2 previews switch one on', () => {
   const ids = KINETIC_FLIP_FX.groups[0].rows.map((r) => r.id);
   assert.ok(ids.includes('wordExplode') && ids.includes('vbars'));
   assert.ok(!EDITORIAL_FX.groups[0].rows.some((r) => r.id === 'wordExplode'));
@@ -154,66 +177,106 @@ test('Primo v2: only verse rows explode (big-word lines never), each from the mo
   if (cut.length) assert.ok(cut[0].words.length < 17 && cut[0].end < long[0].end);
 });
 
-// ---- shards / motion ---------------------------------------------------------------------------------
+// ---- letters / ring / bars motion -----------------------------------------------------------------
 
-test('shards: Voronoi cells tile the word box (area sums to the box), deterministic', () => {
-  const a = voronoiShards(200, 60, 40, 5, [100, 30]);
-  const area = a.reduce((s, c) => s + c.area, 0);
-  assert.ok(Math.abs(area - 200 * 60) < 1, `area ${area}`);
-  assert.ok(a.length >= 30 && a.length <= 40, `${a.length} cells`);
-  assert.deepEqual(voronoiShards(200, 60, 40, 5, [100, 30]), a);
-  assert.notDeepEqual(voronoiShards(200, 60, 40, 6, [100, 30]), a);
-});
-
-test('shard motion: starts in place, flies out and fades by its lifetime; same inputs = same pose (preview = export)', () => {
+test('letters: each starts at its place, flies smoothly to its own random spot on screen, fades by its lifetime', () => {
   const ex = { ...WORD_EXPLODE_DEFAULTS, on: true };
-  const sh = { cx: 150, cy: 20, area: 60 };
-  const p0 = shardPose(sh, 3, 0, [100, 30], { w: 200, h: 60 }, ex, 11, 640, 40);
-  assert.equal(p0.dx, 0);
-  assert.equal(p0.dy, 0);
+  const p0 = letterPose(2, 180, 320, 0, W, H, ex, 77);
+  assert.equal(p0.x, 180);
+  assert.equal(p0.y, 320);
   assert.equal(p0.alpha, 1);
-  const p1 = shardPose(sh, 3, 0.4, [100, 30], { w: 200, h: 60 }, ex, 11, 640, 40);
-  assert.ok(Math.hypot(p1.dx, p1.dy) > 20);
-  assert.ok(p1.dx > 0, 'away from the impact');
-  assert.deepEqual(shardPose(sh, 3, 0.4, [100, 30], { w: 200, h: 60 }, ex, 11, 640, 40), p1);
-  assert.equal(shardPose(sh, 3, explodeSpan(ex), [100, 30], { w: 200, h: 60 }, ex, 11, 640, 40).alpha, 0);
-  // smooth in time: no jumps between 1 ms steps
-  let prev = shardPose(sh, 3, 0, [100, 30], { w: 200, h: 60 }, ex, 11, 640, 40);
-  for (let t = 0.001; t < 1.2; t += 0.001) {
-    const p = shardPose(sh, 3, t, [100, 30], { w: 200, h: 60 }, ex, 11, 640, 40);
-    assert.ok(Math.hypot(p.dx - prev.dx, p.dy - prev.dy) < 3, `jump at ${t}`);
+  assert.equal(p0.rot, 0);
+  const spots = Array.from({ length: 12 }, (_, i) => letterPose(i, 180, 320, ex.duration * 0.98, W, H, ex, 77));
+  for (const p of spots) {
+    assert.ok(p.x > W * 0.04 && p.x < W * 0.96 && p.y > H * 0.04 && p.y < H * 0.96, 'on screen');
+    assert.ok(Math.hypot(p.x - 180, p.y - 320) > Math.min(W, H) * 0.15, 'really leaves its place');
+  }
+  assert.ok(new Set(spots.map((p) => `${Math.round(p.x / 20)},${Math.round(p.y / 20)}`)).size >= 9, 'different spots per letter');
+  assert.deepEqual(letterPose(3, 100, 300, 0.4, W, H, ex, 77), letterPose(3, 100, 300, 0.4, W, H, ex, 77), 'deterministic');
+  assert.notDeepEqual(letterPose(3, 100, 300, 0.4, W, H, ex, 78), letterPose(3, 100, 300, 0.4, W, H, ex, 77), 'the seed moves the spots');
+  assert.equal(letterPose(3, 100, 300, explodeSpan(ex), W, H, ex, 77).alpha, 0);
+  // smooth: no jumps between 1 ms steps, ease-out (fast first, slow at the end)
+  let prev = letterPose(5, 180, 320, 0, W, H, ex, 5);
+  let maxStep = 0;
+  for (let t = 0.001; t < explodeSpan(ex); t += 0.001) {
+    const p = letterPose(5, 180, 320, t, W, H, ex, 5);
+    maxStep = Math.max(maxStep, Math.hypot(p.x - prev.x, p.y - prev.y));
     prev = p;
   }
+  assert.ok(maxStep < 2.5, `max step ${maxStep}`);
+  const at = (t: number) => letterPose(5, 180, 320, t, W, H, ex, 5);
+  const d = (a: number, b: number) => Math.hypot(at(b).x - at(a).x, at(b).y - at(a).y);
+  assert.ok(d(0.1, 0.2) > d(0.6, 0.7) * 2, 'ease-out');
+  // Distance 50 % = half way
+  const full = letterPose(1, 180, 320, 5, W, H, { ...ex, duration: 0.9 }, 9);
+  const half = letterPose(1, 180, 320, 5, W, H, { ...ex, distance: 50 }, 9);
+  assert.ok(Math.abs(half.x - (180 + (full.x - 180) / 2)) < 1e-6);
 });
 
-test('vertical bars: nothing before the first line, grow in from the edges, keep shrinking, speed up on each word, smooth', () => {
-  const lines = primoV2BarsLines(SONG);
-  const bs = { ...VBARS_DEFAULTS, on: true };
-  assert.ok(vbarsAt(lines, 0.1, bs).every((b) => b.top === 0 && b.bottom === 0));
-  assert.ok(vbarsAt(lines, 0.1, { ...bs, on: false }).every((b) => b.top === 0));
-  const mean = (t: number) => {
-    const s = vbarsAt(lines, t, bs);
-    return s.reduce((a, b) => a + b.top + b.bottom, 0) / s.length / 2;
-  };
-  assert.ok(mean(0.2 + bs.growSec) > 0.25, 'grown in');
-  assert.ok(mean(1.6) < mean(0.6), 'shrinking through the line');
-  // continuous everywhere: over 0.05 ms nothing moves more than 0.0003 of the frame height (the fastest
-  // eased grow-in moves ~0.004 per ms, so a jump - an ease restarting on a word - would show here)
-  let maxStep = 0;
-  for (let t = 0.0005; t < 6; t += 0.0005) {
-    const a = vbarsAt(lines, t, bs);
-    const c = vbarsAt(lines, t + 0.00005, bs);
-    for (let b = 0; b < a.length; b++) maxStep = Math.max(maxStep, Math.abs(c[b].top - a[b].top), Math.abs(c[b].bottom - a[b].bottom));
+test('word ring: radius and timing measured from the reference (0.18 u -> 0.23 u after 1 frame -> ~0.54 u at 0.27 s), fades out', () => {
+  const ex = { ...WORD_EXPLODE_DEFAULTS, pattern: 'ring' as const, duration: 0.85 };
+  const u = 360;
+  assert.ok(Math.abs(ringPose(0, u, ex).r / u - 0.18) < 0.005);
+  assert.ok(Math.abs(ringPose(1 / 30, u, ex).r / u - 0.23) < 0.02, `${ringPose(1 / 30, u, ex).r / u}`);
+  assert.ok(Math.abs(ringPose(0.27, u, ex).r / u - 0.54) < 0.04, `${ringPose(0.27, u, ex).r / u}`);
+  assert.equal(ringPose(0.1, u, ex).alpha, 1);
+  assert.ok(ringPose(0.35, u, ex).alpha < 0.6);
+  assert.equal(ringPose(0.52, u, ex).alpha, 0);
+});
+
+const box = (x0: number, y0: number, x1: number, y1: number): BarsBox => ({ x0, y0, x1, y1 });
+
+test('closing bars: one top + one bottom bar from the edges, close k/N per word onto the text, ease per word (kick), smooth', () => {
+  const bs = { ...BARS_DEFAULTS, on: true };
+  const L: BarsLine = { start: 1, end: 2.4, wordStarts: [1, 1.2, 1.4, 1.6] };
+  const bx = [box(100, 300, 160, 320), box(90, 300, 200, 320), box(80, 300, 230, 320), box(70, 300, 260, 320)];
+  assert.equal(barsGapAt(L, undefined, bx, 0.9, bs, W, H), null, 'nothing before the screen');
+  const g0 = barsGapAt(L, undefined, bx, 1, bs, W, H)!;
+  assert.deepEqual(g0, { a: 0, b: H }, 'starts at the edges');
+  // after each word settles: k/N of the way to the text (pad = space * u + 8 % of the text height)
+  const pad = (bs.space / 100) * W + 0.08 * 20;
+  const ha = 300 - pad;
+  const hb = 320 + pad;
+  for (let k = 0; k < 3; k++) {
+    const g = barsGapAt(L, undefined, bx, L.wordStarts[k + 1] - 1e-6, bs, W, H)!;
+    assert.ok(Math.abs(g.a - (ha * (k + 1)) / 4) < 0.5, `word ${k}: ${g.a}`);
+    assert.ok(Math.abs(g.b - (H - ((H - hb) * (k + 1)) / 4)) < 0.5);
   }
-  assert.ok(maxStep < 0.0003, `max step ${maxStep}`);
-  // the shrink speeds up right after a typed word
-  const L: BarsLine = { start: 0, end: 3, wordStarts: [0, 1] };
-  const speed = (t: number) => (barsProgress(L, t + 0.005, bs) - barsProgress(L, t - 0.005, bs)) / 0.01;
-  assert.ok(speed(1.12) > speed(0.95) * 1.8, `${speed(1.12)} vs ${speed(0.95)}`);
-  assert.ok(Math.abs(speed(1.0005) - speed(0.9995)) < 0.05, 'the speed-up eases in (no jump)');
-  // top only / bottom only
-  assert.ok(vbarsAt(lines, 0.8, { ...bs, from: 'top' }).every((b) => b.bottom === 0 && b.top > 0));
-  assert.ok(vbarsAt(lines, 0.8, { ...bs, from: 'bottom' }).every((b) => b.top === 0 && b.bottom > 0));
+  const end = barsGapAt(L, undefined, bx, 2.39, bs, W, H)!;
+  assert.ok(Math.abs(end.a - ha) < 1 && Math.abs(end.b - hb) < 1, 'hugging the text at the end');
+  // the kick: a word moves the bars fastest right after it is typed (ease-out), ~27 % in the first 1/12
+  const pos = (t: number) => barsGapAt(L, undefined, bx, t, bs, W, H)!.a;
+  const v = (t: number) => (pos(t + 0.002) - pos(t)) / 0.002;
+  assert.ok(v(1.201) > v(1.35) * 4, `${v(1.201)} vs ${v(1.35)}`);
+  const f = (pos(1.2 + 0.2 / 12) - pos(1.2)) / (pos(1.3999) - pos(1.2));
+  assert.ok(f > 0.2 && f < 0.32, `first 1/12: ${f}`);
+  // continuous within the screen (only the screen change cuts, like the refs)
+  let maxStep = 0;
+  for (let t = 1; t < 2.4; t += 0.0005) maxStep = Math.max(maxStep, Math.abs(pos(t + 0.0005) - pos(t)));
+  assert.ok(maxStep < 1.5, `max step ${maxStep}`);
+  // left / right: each word's own edges at once
+  const vr = barsGapAt(L, undefined, bx, 1.399, { ...bs, dir: 'vertical' }, W, H)!;
+  assert.ok(Math.abs(vr.a - (90 - (bs.space / 100) * W - 0.08 * 110)) < 1);
+  // a long gap: the bars slide back out; the next screen starts at the edges again
+  const out = barsGapAt(L, undefined, bx, 4, bs, W, H)!;
+  assert.ok(out.a < 0.5 && out.b > H - 0.5);
+  // faster words move faster (each move lasts until the next word)
+  const L2: BarsLine = { ...L, wordStarts: [1, 1.1, 1.2, 1.3] };
+  const p2 = (t: number) => barsGapAt(L2, undefined, bx, t, bs, W, H)!.a;
+  assert.ok(p2(1.05) > pos(1.05), 'quicker words close quicker');
+});
+
+test('Primo v2 bars screens: verse rows and big-word screens in order (a cut line gives both halves)', () => {
+  const segs = primoV2BarsLines(SONG);
+  assert.deepEqual(segs.map((s) => s.big), [false, true, false, true, false]);
+  assert.deepEqual(segs.map((s) => s.start), SONG.map((l) => l.start));
+  const long = [ln('x', 'when the night falls down on me and i cannot find a single reason to stay here', 0.5, 0.18)];
+  const cut = primoV2BarsLines(long);
+  if (cut.length === 2) {
+    assert.equal(cut[0].big, false);
+    assert.equal(cut[1].big, true);
+    assert.ok(cut[1].start >= cut[0].start);
+  }
 });
 
 // ---- real frames (needs @napi-rs/canvas) ---------------------------------------------------------------
@@ -269,9 +332,9 @@ for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
     const napi = loadNapi(t);
     if (!napi) return;
     const none = withFx(undefined);
-    const off = withFx({ explode: { on: false }, bars: { on: false }, hideSymbols: true });
+    const off = withFx({ v: 2, explode: { on: false }, bars: { on: false }, hideSymbols: true });
     for (const tt of TIMES) assert.equal(diff(await frame(napi, none, tt), await frame(napi, off, tt)), 0, `t=${tt}`);
-    const ex = withFx({ explode: { on: true, freq: 'every' }, bars: { on: true } });
+    const ex = withFx({ v: 2, explode: { on: true, freq: 'every' }, bars: { on: true } });
     for (const tt of [1.95, 2.3, 4.25]) {
       const a = await frame(napi, ex, tt);
       assert.equal(diff(a, await frame(napi, ex, tt)), 0, `deterministic t=${tt}`);
@@ -284,7 +347,7 @@ for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
     if (!napi) return;
     const symOn = anim === 'kinetic-flip' ? { bottomSymbol: 'star' } : { op2: { symbol: true } };
     const symOff = anim === 'kinetic-flip' ? { bottomSymbol: 'none' } : { op2: { symbol: false, decoOn: false } };
-    const fxOn = { bars: { on: true, length: 10 } };
+    const fxOn = { v: 2, bars: { on: true } };
     const band = [Math.round(H * 0.8), H] as const;
     const tt = 0.9;
     // bars on + hide: the symbol band equals a frame with no symbol at all
@@ -296,8 +359,39 @@ for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
     const d2 = await frame(napi, withFx({ ...fxOn, hideSymbols: false }, symOff), tt);
     assert.ok(diff(c, d2, band[0], band[1]) > 20, 'shown with Hide symbols off');
     // both effects off: the symbol is back (hide symbols still on)
-    const e = await frame(napi, withFx({ hideSymbols: true }, symOn), tt);
-    const f = await frame(napi, withFx({ hideSymbols: true }, symOff), tt);
+    const e = await frame(napi, withFx({ v: 2, hideSymbols: true }, symOn), tt);
+    const f = await frame(napi, withFx({ v: 2, hideSymbols: true }, symOff), tt);
     assert.ok(diff(e, f, band[0], band[1]) > 20, 'shown with the effects off');
   });
 }
+
+test('colour swap inside the bars is exact: background -> text colour and text -> background (blends too)', (t) => {
+  const napi = loadNapi(t);
+  if (!napi) return;
+  for (const [A, B] of [
+    ['#330704', '#f8db9b'],
+    ['#0a0a52', '#eadbc0'],
+    ['#ffffff', '#000000'],
+    ['#12345a', '#a0e0ff'],
+  ] as const) {
+    const cv = napi.createCanvas(40, 10);
+    const ctx = cv.getContext('2d');
+    const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const a = hex(A);
+    const b = hex(B);
+    ctx.fillStyle = A;
+    ctx.fillRect(0, 0, 40, 10);
+    ctx.fillStyle = B;
+    ctx.fillRect(10, 0, 10, 10);
+    // a 50 % blend
+    ctx.fillStyle = `rgb(${a.map((v, i) => Math.round((v + b[i]) / 2)).join(',')})`;
+    ctx.fillRect(20, 0, 10, 10);
+    swapColorsIn(ctx, [[0, 0, 30, 10]], A, B);
+    const px = (x: number) => Array.from(ctx.getImageData(x, 5, 1, 1).data.slice(0, 3));
+    const close = (p: number[], q: number[]) => p.every((v, i) => Math.abs(v - q[i]) <= 2);
+    assert.ok(close(px(5), b), `${A}/${B} bg -> text colour ${px(5)}`);
+    assert.ok(close(px(15), a), `${A}/${B} text -> bg ${px(15)}`);
+    assert.ok(close(px(25), a.map((v, i) => Math.round((v + b[i]) / 2))), 'a blend stays a blend');
+    assert.ok(close(px(35), a), 'outside the bars untouched');
+  }
+});

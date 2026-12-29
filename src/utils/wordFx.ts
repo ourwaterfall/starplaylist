@@ -1,36 +1,40 @@
 /**
- * Word explode + Vertical bars (2026-12-28), shared by Primo v2 (kinetic-flip) and ourplaylist v2.
+ * Word explode + Closing bars (2026-12-28, v2), shared by Primo v2 (kinetic-flip) and ourplaylist v2.
  *
- * The user: "add word explode effect, a high quality on normal words every other line or once every
- * 1-6 lines, only normal words, and also vertical bars: it grows, starts at the top and bottom and
- * continuously gets smaller, like rain lyrics v1, speeding up when a word is typed, but better in
- * vertical bars and smoother; and remove symbols temporarily".
+ * v2, after the user's correction (20:46): "the individual words exploding into random positions or
+ * spots smoothly - the words explode, not shatter - by each letter; and the bars: horizontal, not
+ * multiple, just 1 bar on top and 1 at the bottom, closing the gap to be at the word, vertical or
+ * horizontal invert, and speeding up the movement when a word is typed". Measured from the user's
+ * three reference clips (files/uploads/1000032815/16/17):
  *
- *  - WORD EXPLODE: when a picked lyric line leaves the screen, its normal words (or one of them)
- *    shatter into Voronoi shards cut from the real letters; the shards fly out from an impact point
- *    with drag, gravity, spin and a tumble, trail a short motion blur, throw a few sparks, glow and
- *    fade. Only normal words: big-word screens, symbols and finisher marks never explode.
- *    Frequency: every line, every other line, or once every N (1-6) lines (a random one of each block
- *    of N, seeded per video).
- *  - VERTICAL BARS: bars hang from the top edge and rise from the bottom edge; on every line they grow
- *    in, then keep shrinking back to the edges, faster for a moment each time a word is typed (a smooth
- *    rise-and-decay speed boost, never a jump), each bar easing to a new length on every word (the
- *    rain lyrics v1 invert bars, as bars). They retract in a long gap.
- *  - HIDE SYMBOLS while either effect is on (on by default; the symbol settings are kept, only hidden).
+ *  - WORD EXPLODE: when a picked lyric line leaves the screen, each LETTER of its normal words (whole,
+ *    intact glyphs) flies smoothly from its place to a random spot on the screen (ease-out, a little
+ *    turn and growth), then fades. Option 'Word ring' = the reference's burst: copies of the word on
+ *    a ring that expands from 0.18 to ~0.85 of the short side in about half a second (velocity
+ *    decaying ~4.5 % a frame), turning slightly, fading from a third of the way. Only normal words.
+ *    Frequency: every line, every other line, or once every N (1-6) lines (seeded per video).
+ *  - CLOSING BARS: ONE bar at the top and ONE at the bottom (or left + right) that close
+ *    in from the edges on every line until they hug the text. Each typed word gives the bars a new
+ *    target (top/bottom: a share of the way to the text, k/N; left/right: that word's edges) and the
+ *    bars ease out onto it (cubic) over the time until the next word: every word kicks them, quick
+ *    words move them quickly (refs: a 0.17 s word moves them in ~0.15 s, a held word settles over
+ *    ~1.3 s at 0.94 of the gap a frame), and the colours flip with each word. Closed form (no stepping): exactly the same at any frame rate, preview = export. 'Invert colours'
+ *    (on by default, like the refs) swaps the screen's two colours inside the bars; off = solid bars.
+ *  - HIDE SYMBOLS while either effect is on (on by default; the symbol settings are kept).
  *
- * Everything is a pure function of the video time, the lyrics and the settings (preview = export).
- * Settings: Primo v2 keeps them in `style.wordFx`, ourplaylist v2 in `style.ourplaylist2.wordFx`
- * (each style its own, saved per style); `v` is the settings version (wordFxSettings migrates).
- * Drawing: wordFxRender.ts.
+ * Settings: Primo v2 keeps them in `style.wordFx`, ourplaylist v2 in `style.ourplaylist2.wordFx`;
+ * `v` is the settings version. v1 (shards + many vertical bars) saves keep on / frequency / words /
+ * colours / seed / speed-up; the shard and multi-bar settings are dropped. Drawing: wordFxRender.ts.
  */
 import { hash3 } from './textSpriteCache';
 
-export const WORD_FX_VERSION = 1;
+export const WORD_FX_VERSION = 2;
 
 export type ExplodeFreq = 'every' | 'other' | 'everyN';
 export type ExplodeWords = 'one' | 'all';
+export type ExplodePattern = 'letters' | 'ring';
 export type WordFxColors = 'match' | 'custom';
-export type BarsFrom = 'both' | 'top' | 'bottom';
+export type BarsDir = 'horizontal' | 'vertical';
 
 export interface WordExplodeSettings {
   on: boolean;
@@ -39,61 +43,46 @@ export interface WordExplodeSettings {
   everyN: number;
   /** One random normal word of the line, or all of its normal words. */
   words: ExplodeWords;
-  /** How hard the shards fly out (%). */
-  strength: number;
-  /** Shards per word. */
-  shards: number;
-  /** How wide the shards scatter (%). */
-  spread: number;
-  /** Spin and tumble (%). */
+  /** Letters fly to random spots, or the word bursts out on a ring (the reference). */
+  pattern: ExplodePattern;
+  /** How far the letters fly (%; 100 = anywhere on the screen). */
+  distance: number;
+  /** Turn while flying (%). */
   spin: number;
-  /** Fall (%). */
-  gravity: number;
-  /** How long the shards live, s. */
+  /** How long the letters live, s. */
   duration: number;
-  /** Soft glow round the shards (%). */
-  glow: number;
-  /** Motion blur trail (%). */
-  blur: number;
-  /** Sparks thrown from the cracks (%). */
-  sparks: number;
   colors: WordFxColors;
   color: string;
-  /** Which lines / words / directions (0-99999; Shuffle). */
+  /** Which lines / words / spots (0-99999; Shuffle). */
   seed: number;
 }
 
-export interface VBarsSettings {
+export interface BarsSettings {
   on: boolean;
-  /** Bars across the frame. */
-  count: number;
-  /** Bar width, % of its slot. */
-  width: number;
-  /** Longest reach of a bar from its edge at the start of a line, % of the frame height. */
-  length: number;
-  /** Shortest a bar gets while a line holds, % of the frame height. */
-  minLength: number;
-  from: BarsFrom;
+  /** 'horizontal': one bar at the top + one at the bottom; 'vertical': one at the left + one at the right. */
+  dir: BarsDir;
+  /** Swap the screen's two colours inside the bars (the refs); off = solid bars in the bar colour. */
+  invert: boolean;
+  /** Space left between the bars and the text, % of the frame's short side. */
+  space: number;
+  /** How fast the bars move (%; 100 = each word's move lasts until the next word). */
+  speed: number;
+  /** How hard each typed word kicks them: the ease-out power (0 = even speed, 100 = cubic, the refs). */
+  kick: number;
   colors: WordFxColors;
   color: string;
+  /** Solid bars only. */
   opacity: number;
-  /** How fast the bars keep getting smaller (%). */
-  shrink: number;
-  /** Speed-up on every typed word (%). */
-  kick: number;
-  /** How much each bar's length changes on every word (%). */
-  vary: number;
-  glow: number;
-  /** Grow-in time at the start of a line, s. */
-  growSec: number;
-  seed: number;
 }
+
+/** v1 name kept for imports. */
+export type VBarsSettings = BarsSettings;
 
 export interface WordFxSettings {
   v: number;
   explode: WordExplodeSettings;
-  bars: VBarsSettings;
-  /** Hide the bottom / corner symbols while Word explode or Vertical bars is on. */
+  bars: BarsSettings;
+  /** Hide the bottom / corner symbols while Word explode or Closing bars is on. */
   hideSymbols: boolean;
 }
 
@@ -102,68 +91,46 @@ export const WORD_EXPLODE_DEFAULTS: WordExplodeSettings = {
   freq: 'other',
   everyN: 3,
   words: 'all',
-  strength: 100,
-  shards: 34,
-  spread: 100,
+  pattern: 'letters',
+  distance: 100,
   spin: 100,
-  gravity: 100,
-  duration: 1.15,
-  glow: 45,
-  blur: 60,
-  sparks: 35,
+  duration: 0.9,
   colors: 'match',
   color: '#ffffff',
   seed: 7,
 };
 
-export const VBARS_DEFAULTS: VBarsSettings = {
+export const BARS_DEFAULTS: BarsSettings = {
   on: false,
-  count: 11,
-  width: 46,
-  length: 40,
-  minLength: 4,
-  from: 'both',
+  dir: 'horizontal',
+  invert: true,
+  space: 14,
+  speed: 100,
+  kick: 100,
   colors: 'match',
   color: '#ffffff',
-  opacity: 80,
-  shrink: 100,
-  kick: 100,
-  vary: 60,
-  glow: 35,
-  growSec: 0.32,
-  seed: 3,
+  opacity: 100,
 };
+export const VBARS_DEFAULTS = BARS_DEFAULTS;
 
-export const WORD_FX_DEFAULTS: WordFxSettings = { v: WORD_FX_VERSION, explode: { ...WORD_EXPLODE_DEFAULTS }, bars: { ...VBARS_DEFAULTS }, hideSymbols: true };
+export const WORD_FX_DEFAULTS: WordFxSettings = { v: WORD_FX_VERSION, explode: { ...WORD_EXPLODE_DEFAULTS }, bars: { ...BARS_DEFAULTS }, hideSymbols: true };
 
 /** [min, max, step] of every number setting (the controls and the sanitiser read these). */
 export const WORD_EXPLODE_RANGES = {
   everyN: [1, 6, 1],
-  strength: [10, 250, 5],
-  shards: [12, 140, 1],
-  spread: [0, 250, 5],
+  distance: [10, 200, 5],
   spin: [0, 250, 5],
-  gravity: [0, 250, 5],
-  duration: [0.4, 2.6, 0.05],
-  glow: [0, 100, 1],
-  blur: [0, 100, 1],
-  sparks: [0, 100, 1],
+  duration: [0.3, 2.5, 0.05],
   seed: [0, 99999, 1],
 } as const;
 
-export const VBARS_RANGES = {
-  count: [3, 28, 1],
-  width: [10, 95, 1],
-  length: [10, 50, 1],
-  minLength: [0, 25, 1],
-  opacity: [10, 100, 1],
-  shrink: [20, 300, 5],
+export const BARS_RANGES = {
+  space: [0, 45, 1],
+  speed: [20, 300, 5],
   kick: [0, 250, 5],
-  vary: [0, 100, 1],
-  glow: [0, 100, 1],
-  growSec: [0.08, 1.2, 0.02],
-  seed: [0, 99999, 1],
+  opacity: [10, 100, 1],
 } as const;
+export const VBARS_RANGES = BARS_RANGES;
 
 const num = (v: unknown, r: readonly [number, number, number], d: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
@@ -173,7 +140,8 @@ const pick = <T extends string>(v: unknown, list: readonly T[], d: T): T => (typ
 const hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : d);
 const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 
-export function sanitizeWordExplode(raw: unknown): WordExplodeSettings {
+/** `v1` = the save is from settings v1 (shards): its strength becomes the distance, its shard duration is dropped. */
+export function sanitizeWordExplode(raw: unknown, v1 = false): WordExplodeSettings {
   const r = obj(raw);
   const D = WORD_EXPLODE_DEFAULTS;
   const R = WORD_EXPLODE_RANGES;
@@ -182,55 +150,47 @@ export function sanitizeWordExplode(raw: unknown): WordExplodeSettings {
     freq: pick(r.freq, ['every', 'other', 'everyN'] as const, D.freq),
     everyN: Math.round(num(r.everyN, R.everyN, D.everyN)),
     words: pick(r.words, ['one', 'all'] as const, D.words),
-    strength: num(r.strength, R.strength, D.strength),
-    shards: Math.round(num(r.shards, R.shards, D.shards)),
-    spread: num(r.spread, R.spread, D.spread),
+    pattern: v1 ? D.pattern : pick(r.pattern, ['letters', 'ring'] as const, D.pattern),
+    distance: num(v1 ? r.strength : r.distance, R.distance, D.distance),
     spin: num(r.spin, R.spin, D.spin),
-    gravity: num(r.gravity, R.gravity, D.gravity),
-    duration: num(r.duration, R.duration, D.duration),
-    glow: num(r.glow, R.glow, D.glow),
-    blur: num(r.blur, R.blur, D.blur),
-    sparks: num(r.sparks, R.sparks, D.sparks),
+    duration: v1 ? D.duration : num(r.duration, R.duration, D.duration),
     colors: pick(r.colors, ['match', 'custom'] as const, D.colors),
     color: hex(r.color, D.color),
     seed: Math.round(num(r.seed, R.seed, D.seed)),
   };
 }
 
-export function sanitizeVBars(raw: unknown): VBarsSettings {
+export function sanitizeBars(raw: unknown, v1 = false): BarsSettings {
   const r = obj(raw);
-  const D = VBARS_DEFAULTS;
-  const R = VBARS_RANGES;
+  const D = BARS_DEFAULTS;
+  const R = BARS_RANGES;
   return {
     on: typeof r.on === 'boolean' ? r.on : D.on,
-    count: Math.round(num(r.count, R.count, D.count)),
-    width: num(r.width, R.width, D.width),
-    length: num(r.length, R.length, D.length),
-    minLength: num(r.minLength, R.minLength, D.minLength),
-    from: pick(r.from, ['both', 'top', 'bottom'] as const, D.from),
+    // v1 had many vertical bars from the top / bottom: they become the one top + one bottom bar
+    dir: v1 ? 'horizontal' : pick(r.dir, ['horizontal', 'vertical'] as const, D.dir),
+    invert: !v1 && typeof r.invert === 'boolean' ? r.invert : D.invert,
+    space: num(r.space, R.space, D.space),
+    speed: v1 ? num(r.shrink, R.speed, D.speed) : num(r.speed, R.speed, D.speed),
+    kick: num(r.kick, R.kick, D.kick),
     colors: pick(r.colors, ['match', 'custom'] as const, D.colors),
     color: hex(r.color, D.color),
-    opacity: num(r.opacity, R.opacity, D.opacity),
-    shrink: num(r.shrink, R.shrink, D.shrink),
-    kick: num(r.kick, R.kick, D.kick),
-    vary: num(r.vary, R.vary, D.vary),
-    glow: num(r.glow, R.glow, D.glow),
-    growSec: num(r.growSec, R.growSec, D.growSec),
-    seed: Math.round(num(r.seed, R.seed, D.seed)),
+    opacity: v1 ? D.opacity : num(r.opacity, R.opacity, D.opacity),
   };
 }
+export const sanitizeVBars = (raw: unknown) => sanitizeBars(raw);
 
 /**
- * The settings, normalised (defaults filled in, values clamped). Version migration: a save with no
- * `v` or an older `v` keeps what it can read (every key is optional) and is stamped with the current
- * version; a save from a NEWER version than this build is read the same way (unknown keys dropped).
+ * The settings, normalised (defaults filled in, values clamped). A save with no `v` or v1 (the shard /
+ * multi-bar version) is migrated; a save from a NEWER version is read as this one (unknown keys dropped).
  */
 export function wordFxSettings(raw: unknown): WordFxSettings {
   const r = obj(raw);
+  const v = typeof r.v === 'number' ? r.v : 1;
+  const v1 = v < 2;
   return {
     v: WORD_FX_VERSION,
-    explode: sanitizeWordExplode(r.explode),
-    bars: sanitizeVBars(r.bars),
+    explode: sanitizeWordExplode(r.explode, v1),
+    bars: sanitizeBars(r.bars, v1),
     hideSymbols: typeof r.hideSymbols === 'boolean' ? r.hideSymbols : WORD_FX_DEFAULTS.hideSymbols,
   };
 }
@@ -291,17 +251,17 @@ export interface ExplodeHit {
   word: number;
   /** Seconds since the line left. */
   age: number;
-  /** Per-word seed (shards, impact, directions). */
+  /** Per-word seed (spots, turns). */
   seed: number;
 }
 
-/** Longest a shard can live after its line leaves (delay + lifetime), s. */
-export const explodeSpan = (ex: Pick<WordExplodeSettings, 'duration'>) => EXPLODE_CRACK + ex.duration * 1.1 + 0.12;
+/** Longest the letters live after their line leaves, s. */
+export const explodeSpan = (ex: Pick<WordExplodeSettings, 'duration'>) => ex.duration + EXPLODE_STAGGER + 0.05;
 
-/** The crack: the intact word swells and flashes for this long before the shards fly, s. */
-export const EXPLODE_CRACK = 0.045;
+/** Letters leave up to this much apart (a little organic stagger), s. */
+export const EXPLODE_STAGGER = 0.05;
 
-/** The words exploding at `t` (lines sorted by time; `normalK[i]` = order of line i among normal lines). */
+/** The words exploding at `t` (lines sorted by time). */
 export function explodeHitsAt(lines: readonly ExplodeLine[], t: number, ex: WordExplodeSettings): ExplodeHit[] {
   if (!ex.on) return [];
   const span = explodeSpan(ex);
@@ -314,240 +274,116 @@ export function explodeHitsAt(lines: readonly ExplodeLine[], t: number, ex: Word
   return out;
 }
 
-// ---- shards (Voronoi cells of the word box) -------------------------------------------------------
+// ---- letter scatter / word ring (pure motion) ------------------------------------------------------
 
-export type Pt = [number, number];
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const sstep = (a: number, b: number, v: number) => {
+  const q = clamp01((v - a) / (b - a));
+  return q * q * (3 - 2 * q);
+};
 
-export interface Shard {
-  /** Polygon, box coordinates (0..w, 0..h). */
-  poly: Pt[];
-  /** Centroid, box coordinates. */
-  cx: number;
-  cy: number;
-  /** Bounding box of the polygon. */
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-  area: number;
-}
-
-/** Clips a convex polygon to the half-plane (p - m) . n <= 0. */
-function clipHalf(poly: Pt[], mx: number, my: number, nx: number, ny: number): Pt[] {
-  const out: Pt[] = [];
-  const n = poly.length;
-  for (let i = 0; i < n; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % n];
-    const da = (a[0] - mx) * nx + (a[1] - my) * ny;
-    const db = (b[0] - mx) * nx + (b[1] - my) * ny;
-    if (da <= 0) out.push(a);
-    if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
-      const u = da / (da - db);
-      out.push([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
-    }
-  }
-  return out;
-}
-
-function polyStats(poly: Pt[]) {
-  let a = 0;
-  let cx = 0;
-  let cy = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const [x0, y0] = poly[i];
-    const [x1, y1] = poly[(i + 1) % poly.length];
-    const c = x0 * y1 - x1 * y0;
-    a += c;
-    cx += (x0 + x1) * c;
-    cy += (y0 + y1) * c;
-  }
-  a /= 2;
-  if (Math.abs(a) < 1e-9) {
-    const mx = poly.reduce((s, p) => s + p[0], 0) / Math.max(1, poly.length);
-    const my = poly.reduce((s, p) => s + p[1], 0) / Math.max(1, poly.length);
-    return { area: 0, cx: mx, cy: my };
-  }
-  return { area: Math.abs(a), cx: cx / (6 * a), cy: cy / (6 * a) };
-}
-
-/**
- * The word box (w x h) cut into about `n` Voronoi shards: a jittered grid plus a cluster of small
- * pieces round the impact point (glass breaks finest where it is hit). Deterministic by `seed`.
- */
-export function voronoiShards(w: number, h: number, n: number, seed: number, impact: Pt): Shard[] {
-  const W = Math.max(1, w);
-  const H = Math.max(1, h);
-  const total = Math.max(4, Math.round(n));
-  const nGrid = Math.max(3, Math.round(total * 0.68));
-  const cols = Math.max(1, Math.round(Math.sqrt((nGrid * W) / H)));
-  const rows = Math.max(1, Math.ceil(nGrid / cols));
-  const sites: Pt[] = [];
-  let q = 0;
-  for (let r = 0; r < rows; r++)
-    for (let c = 0; c < cols; c++) {
-      const jx = hash3(seed, 11 + q, 1) - 0.5;
-      const jy = hash3(seed, 11 + q, 2) - 0.5;
-      sites.push([((c + 0.5 + jx * 0.85) / cols) * W, ((r + 0.5 + jy * 0.85) / rows) * H]);
-      q++;
-    }
-  const diag = Math.hypot(W, H);
-  for (let i = sites.length; i < total; i++) {
-    const a = hash3(seed, 5000 + i, 3) * Math.PI * 2;
-    const rr = Math.pow(hash3(seed, 5000 + i, 4), 1.6) * diag * 0.22;
-    sites.push([Math.min(W - 0.5, Math.max(0.5, impact[0] + Math.cos(a) * rr * (W / diag) * 2.2)), Math.min(H - 0.5, Math.max(0.5, impact[1] + Math.sin(a) * rr * 0.9))]);
-  }
-  const box: Pt[] = [
-    [0, 0],
-    [W, 0],
-    [W, H],
-    [0, H],
-  ];
-  const out: Shard[] = [];
-  for (let i = 0; i < sites.length; i++) {
-    const [sx, sy] = sites[i];
-    let poly = box;
-    for (let j = 0; j < sites.length && poly.length >= 3; j++) {
-      if (j === i) continue;
-      const [tx, ty] = sites[j];
-      const nx = tx - sx;
-      const ny = ty - sy;
-      if (nx === 0 && ny === 0) continue;
-      poly = clipHalf(poly, (sx + tx) / 2, (sy + ty) / 2, nx, ny);
-    }
-    if (poly.length < 3) continue;
-    const st = polyStats(poly);
-    if (st.area < 0.5) continue;
-    let x0 = Infinity;
-    let y0 = Infinity;
-    let x1 = -Infinity;
-    let y1 = -Infinity;
-    for (const [x, y] of poly) {
-      x0 = Math.min(x0, x);
-      y0 = Math.min(y0, y);
-      x1 = Math.max(x1, x);
-      y1 = Math.max(y1, y);
-    }
-    out.push({ poly, cx: st.cx, cy: st.cy, x0, y0, x1, y1, area: st.area });
-  }
-  return out;
-}
-
-/** The impact point of a word (box coordinates): near the middle, a little random. */
-export function explodeImpact(w: number, h: number, seed: number): Pt {
-  return [w * (0.5 + (hash3(seed, 31, 1) - 0.5) * 0.5), h * (0.5 + (hash3(seed, 31, 2) - 0.5) * 0.35)];
-}
-
-export interface ShardPose {
-  /** Offset of the centroid from where it started, px. */
-  dx: number;
-  dy: number;
+export interface LetterPose {
+  /** Centre of the letter now, px. */
+  x: number;
+  y: number;
   rot: number;
-  /** Tumble: horizontal scale (cos of the flip angle, never quite 0). */
-  flip: number;
   scale: number;
   alpha: number;
-  /** Speed now, px/s (motion blur). */
-  speed: number;
 }
 
 /**
- * Where a shard is `age` seconds after its line left. Closed form (deterministic, any frame rate):
- * velocity away from the impact (faster near it, small shards faster), exponential drag, gravity,
- * spin and tumble; each shard leaves a little later the further it is from the impact, and fades /
- * shrinks at the end of its own lifetime. `u` = the frame's short side, `size` = the word's cap px.
+ * Letter `i` of a word, `age` s after its line left: from its place (ox, oy) to a random spot on the
+ * W x H screen (8 % margin; `distance` 100 = the whole spot, less = part of the way), easing out
+ * (1 - (1 - x)^3 over its whole life), turning up to ~35 deg either way and growing 12 %, fading over
+ * the last 45 % of its life. Deterministic by `seed`.
  */
-export function shardPose(sh: Pick<Shard, 'cx' | 'cy' | 'area'>, i: number, age: number, impact: Pt, box: { w: number; h: number }, ex: WordExplodeSettings, seed: number, u: number, size: number): ShardPose {
-  const diag = Math.max(1, Math.hypot(box.w, box.h));
-  let vx = sh.cx - impact[0];
-  let vy = sh.cy - impact[1];
-  const d = Math.hypot(vx, vy);
-  const dist = d / diag;
-  const ang0 = d > 1e-6 ? Math.atan2(vy, vx) : hash3(seed, i, 9) * Math.PI * 2;
-  const spread = ex.spread / 100;
-  const ang = ang0 + (hash3(seed, i, 1) - 0.5) * (0.5 + 0.9 * spread);
-  const small = 1 - Math.min(1, Math.sqrt(sh.area) / Math.max(4, size * 0.9));
-  const sp = (ex.strength / 100) * (0.42 * u + 1.25 * size) * (0.55 + 0.9 * hash3(seed, i, 2)) * (1.2 - 0.55 * dist) * (0.75 + 0.5 * small);
-  vx = Math.cos(ang) * sp * (0.6 + 0.8 * spread);
-  vy = Math.sin(ang) * sp * (0.45 + 0.55 * spread) - sp * 0.28 * hash3(seed, i, 3);
-  const delay = EXPLODE_CRACK + dist * 0.07 + hash3(seed, i, 4) * 0.025;
+export function letterPose(i: number, ox: number, oy: number, age: number, W: number, H: number, ex: Pick<WordExplodeSettings, 'distance' | 'spin' | 'duration'>, seed: number): LetterPose {
+  const delay = hash3(seed, 40 + i, 1) * EXPLODE_STAGGER;
+  const life = Math.max(0.1, ex.duration);
   const tau = Math.max(0, age - delay);
-  const k = 2.6;
-  const e = 1 - Math.exp(-k * tau);
-  const g = (ex.gravity / 100) * 1.35 * u;
-  const dx = (vx * e) / k;
-  const dy = (vy * e) / k + 0.5 * g * tau * tau;
-  const svx = vx * Math.exp(-k * tau);
-  const svy = vy * Math.exp(-k * tau) + g * tau;
-  const spin = ex.spin / 100;
-  const w0 = (hash3(seed, i, 5) < 0.5 ? -1 : 1) * (2 + 7 * hash3(seed, i, 6)) * (0.5 + 0.9 * small) * spin;
-  const rot = (w0 * e) / k + w0 * 0.25 * tau;
-  const fl = (3 + 8 * hash3(seed, i, 7)) * spin;
-  const flipA = fl * tau + hash3(seed, i, 8) * 0.4;
-  const flip = Math.sign(Math.cos(flipA) || 1) * Math.max(0.38, Math.abs(Math.cos(flipA)));
-  const life = ex.duration * (0.62 + 0.38 * hash3(seed, i, 10));
-  const x = Math.min(1, tau / Math.max(0.05, life));
-  const sm = (a: number, b: number, v: number) => {
-    const q = Math.min(1, Math.max(0, (v - a) / (b - a)));
-    return q * q * (3 - 2 * q);
-  };
-  const alpha = tau >= life ? 0 : 1 - sm(0.45, 1, x);
-  const scale = 1 - 0.4 * sm(0.25, 1, x);
-  return { dx, dy, rot, flip: tau > 0 ? flip : 1, scale, alpha, speed: Math.hypot(svx, svy) };
+  // still drifting while it fades (like the reference's ring), never a hard stop
+  const x = clamp01(tau / life);
+  const e = 1 - Math.pow(1 - x, 3);
+  // the spot: anywhere on the screen, pushed away from the letter's own side so they really spread
+  let sx = W * (0.08 + 0.84 * hash3(seed, 40 + i, 2));
+  let sy = H * (0.1 + 0.8 * hash3(seed, 40 + i, 3));
+  const dx0 = sx - ox;
+  const dy0 = sy - oy;
+  const d0 = Math.hypot(dx0, dy0);
+  const minD = Math.min(W, H) * 0.22;
+  if (d0 < minD) {
+    const a = d0 > 1e-6 ? Math.atan2(dy0, dx0) : hash3(seed, 40 + i, 4) * Math.PI * 2;
+    sx = Math.min(W * 0.95, Math.max(W * 0.05, ox + Math.cos(a) * minD));
+    sy = Math.min(H * 0.95, Math.max(H * 0.05, oy + Math.sin(a) * minD));
+  }
+  const k = ex.distance / 100;
+  const tx = ox + (sx - ox) * k;
+  const ty = oy + (sy - oy) * k;
+  const rot = (hash3(seed, 40 + i, 5) - 0.5) * 2 * 0.6 * (ex.spin / 100) * e;
+  const alpha = tau / life >= 1 ? 0 : 1 - sstep(0.55, 1, tau / life);
+  return { x: ox + (tx - ox) * e, y: oy + (ty - oy) * e, rot, scale: 1 + 0.12 * e, alpha };
 }
 
-// ---- vertical bars --------------------------------------------------------------------------------
+/** Copies of the word on the ring (the reference shows 8). */
+export const RING_COPIES = 8;
 
-/** A lyric line as the bars see it: on screen from start, typed words at wordStarts. */
+export interface RingPose {
+  /** Ring radius now, px. */
+  r: number;
+  /** Ring turn, rad. */
+  rot: number;
+  alpha: number;
+}
+
+/**
+ * The word ring `age` s after its line left, measured from the reference (640 x 360, short side u):
+ * radius 0.18 u at the burst, 0.23 u one frame later, 0.54 u at 0.27 s (velocity decaying ~4.5 % a
+ * frame), copies turning a little, fading from ~30 % to ~90 % of the burst (0.5 s at Duration 0.85 s).
+ */
+export function ringPose(age: number, u: number, ex: Pick<WordExplodeSettings, 'distance' | 'spin' | 'duration'>): RingPose {
+  const life = Math.max(0.1, ex.duration * 0.6);
+  const a = Math.max(0, age) * (0.5 / life);
+  const r = u * (0.18 + 1.6 * ((1 - Math.exp(-1.4 * a)) / 1.4) * (ex.distance / 100));
+  const x = age / life;
+  return { r, rot: 0.22 * (ex.spin / 100) * Math.min(1, x), alpha: x >= 1 ? 0 : 1 - sstep(0.3, 0.9, x) };
+}
+
+// ---- closing bars -----------------------------------------------------------------------------------
+
+/** A lyric screen as the bars see it: on screen from start, a typed word at each word start. */
 export interface BarsLine {
   start: number;
   end: number;
   wordStarts: number[];
 }
 
-export interface BarState {
-  /** Reach from the top / bottom edge, share of the frame height (0 = none). */
-  top: number;
-  bottom: number;
-  /** Width pulse (1 = the set width). */
-  widen: number;
+/** A text box, frame px. */
+export interface BarsBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 }
 
-const sstep = (a: number, b: number, v: number) => {
-  const q = Math.min(1, Math.max(0, (v - a) / (b - a)));
-  return q * q * (3 - 2 * q);
-};
-const smoother = (v: number) => {
-  const q = Math.min(1, Math.max(0, v));
-  return q * q * q * (q * (q * 6 - 15) + 10);
-};
-
-/** Word speed-up: a smooth rise and decay of the shrink speed (x e^(1-x)), integrated. */
-const KICK_TAU = 0.12;
-const kickInt = (x: number) => (x <= 0 ? 0 : Math.E * (1 - (1 + x) * Math.exp(-x)));
-const kickShape = (x: number) => (x <= 0 ? 0 : x * Math.exp(1 - x));
-
-/** How far the bars have shrunk on a line at `t` (0 at its start, grows ever faster with each word). */
-export function barsProgress(L: BarsLine, t: number, bs: Pick<VBarsSettings, 'shrink' | 'kick'>): number {
-  const dt = Math.max(0, t - L.start);
-  const rate = (bs.shrink / 100) * 0.35;
-  let p = rate * dt;
-  // each word adds ~0.25 to the progress at 100 % (a visible speed-up, the line keeps shrinking to its end)
-  const K = (bs.kick / 100) * 2.2;
-  for (const ws of L.wordStarts) {
-    if (!(ws <= t) || ws < L.start - 1e-6) continue;
-    p += rate * K * KICK_TAU * kickInt((t - ws) / KICK_TAU);
-  }
-  return p;
+/** The two bars' inner edges along their axis, px: bar one covers [0, a], bar two [b, axis length]. */
+export interface BarsGap {
+  a: number;
+  b: number;
 }
 
-/** Each bar's length factor on word j of a line (0.?..1, the rain bars' new height per word). */
-function barVary(seed: number, line: number, j: number, b: number, side: number, vary: number): number {
-  return 1 - vary * 0.62 * hash3(seed, line * 977 + j * 31 + side, b);
-}
+/**
+ * Each word's move lasts until the next word (the last one: until the screen ends), within these
+ * bounds, s - measured from the refs: a word 0.17 s long moves the bars in ~0.15 s, a held last word
+ * settles over ~1.3 s, so faster words = faster bars.
+ */
+export const BARS_MOVE_MIN = 0.12;
+export const BARS_MOVE_MAX = 1.4;
 
-/** The line on screen for the bars at `t` (the last one started), or -1. */
-function barsLineAt(lines: readonly BarsLine[], t: number): number {
+/** Ease-out power at Snap 100 % (cubic: the refs' 27 % / 59 % / 83 % of the way after 1/12, 1/4, 1/2). */
+export const barsEasePower = (kick: number) => 1 + 2 * (kick / 100);
+
+/** The screen on at `t` for the bars (the last one started), or -1. */
+export function barsLineAt(lines: readonly BarsLine[], t: number): number {
   let lo = 0;
   let hi = lines.length - 1;
   let at = -1;
@@ -561,64 +397,59 @@ function barsLineAt(lines: readonly BarsLine[], t: number): number {
   return at;
 }
 
-function rawBars(lines: readonly BarsLine[], i: number, t: number, bs: VBarsSettings, n: number): BarState[] {
-  const L = lines[i];
-  const maxL = bs.length / 100;
-  const minL = Math.min(maxL, bs.minLength / 100);
-  const p = barsProgress(L, t, bs);
-  const f = minL + (maxL - minL) * Math.exp(-p);
-  // the word on screen and how far its new lengths have eased in (0.26 s, smootherstep)
-  let j = -1;
-  for (let q = 0; q < L.wordStarts.length; q++) if (L.wordStarts[q] <= t) j = q;
-  const kick = j >= 0 ? kickShape((t - L.wordStarts[j]) / 0.12) : 0;
-  // a long gap after the line: the bars retract into the edges
-  const next = lines[i + 1];
-  const holdTo = next ? Math.min(next.start, L.end + 0.7) : L.end + 0.7;
-  const retract = t > holdTo ? 1 - sstep(holdTo, holdTo + 0.8, t) : 1;
-  const vary = bs.vary / 100;
-  const out: BarState[] = [];
-  for (let b = 0; b < n; b++) {
-    // each word eases the bar from wherever it is to that word's new length (chained, so a word typed
-    // before the last ease finished never makes it jump)
-    const side = (sd: number) => {
-      let cur = barVary(bs.seed, i, -1, b, sd, vary);
-      for (let q = 0; q <= j; q++) {
-        const until = q < j ? L.wordStarts[q + 1] : t;
-        cur += (barVary(bs.seed, i, q, b, sd, vary) - cur) * smoother((until - L.wordStarts[q]) / 0.26);
-      }
-      return cur;
-    };
-    out.push({ top: f * side(0) * retract, bottom: f * side(1) * retract, widen: 1 + 0.22 * kick * (bs.kick / 100) });
-  }
-  return out;
+/** The word times the bars react to (the screen start when it has none). */
+function barsWordTimes(L: BarsLine): number[] {
+  const ws = L.wordStarts.filter((x) => Number.isFinite(x)).map((x) => Math.max(L.start, x));
+  if (!ws.length || ws[0] > L.start + 1e-6) ws.unshift(L.start);
+  return ws;
 }
 
 /**
- * The bars at `t`: on each line they grow in from the edges (easing from wherever the last line left
- * them), then keep shrinking, faster for a moment on every typed word, each bar easing to a new length
- * on every word. `n` bars; nothing before the first line.
+ * Where the bars are at `t` on screen L (its words' boxes `boxes[k]` = the text once word k is typed;
+ * a missing box = the last one). The axis is H for top / bottom bars, W for left / right; `u` = the
+ * frame's short side. Each typed word sets a target (top / bottom: k/N of the way from the edges to
+ * the text; left / right: the word's own edges) and the bars ease out onto it (1 - (1 - x)^p) over
+ * the time until the next word, so every word kicks them and quicker words move them quicker.
+ * After the screen's end the bars slide back out (a long gap); the next screen starts at the edges.
  */
-export function vbarsAt(lines: readonly BarsLine[], t: number, bs: VBarsSettings): BarState[] {
-  const n = Math.max(1, Math.round(bs.count));
-  const i = barsLineAt(lines, t);
-  if (!bs.on || i < 0) return Array.from({ length: n }, () => ({ top: 0, bottom: 0, widen: 1 }));
-  const L = lines[i];
-  const now = rawBars(lines, i, t, bs, n);
-  const g = 1 - Math.pow(1 - Math.min(1, Math.max(0, (t - L.start) / Math.max(0.02, bs.growSec))), 3);
-  // grow-in: from the previous line's bars at this line's start (0 for the first line)
-  const prev = i > 0 ? rawBars(lines, i - 1, L.start, bs, n) : null;
-  // each bar grows to a little over its length, then settles (no hard stop)
-  const over = 1 + 0.08 * Math.sin(Math.min(1, (t - L.start) / Math.max(0.02, bs.growSec * 1.8)) * Math.PI) * (1 - g * 0.3);
-  return now.map((s, b) => {
-    const p0 = prev ? prev[b] : { top: 0, bottom: 0 };
-    const stag = Math.min(1, Math.max(0, g * 1.15 - 0.15 * hash3(bs.seed, 91, b)));
-    const gg = stag;
-    return {
-      top: bs.from === 'bottom' ? 0 : Math.max(0, p0.top + (s.top * over - p0.top) * gg),
-      bottom: bs.from === 'top' ? 0 : Math.max(0, p0.bottom + (s.bottom * over - p0.bottom) * gg),
-      widen: s.widen,
-    };
-  });
+export function barsGapAt(L: BarsLine, next: BarsLine | undefined, boxes: readonly BarsBox[], t: number, bs: Pick<BarsSettings, 'dir' | 'space' | 'speed' | 'kick'>, W: number, H: number): BarsGap | null {
+  if (t < L.start) return null;
+  const axis = bs.dir === 'vertical' ? W : H;
+  const u = Math.min(W, H);
+  const ws = barsWordTimes(L);
+  const n = ws.length;
+  const pw = barsEasePower(bs.kick);
+  const target = (k: number): BarsGap => {
+    const bx = boxes.length ? boxes[Math.min(k, boxes.length - 1)] : { x0: W / 2, x1: W / 2, y0: H / 2, y1: H / 2 };
+    const lo = bs.dir === 'vertical' ? bx.x0 : bx.y0;
+    const hi = bs.dir === 'vertical' ? bx.x1 : bx.y1;
+    const pad = (bs.space / 100) * u + 0.08 * (hi - lo);
+    const ha = Math.max(0, Math.min(axis / 2 - 1, lo - pad));
+    const hb = Math.min(axis, Math.max(axis / 2 + 1, hi + pad));
+    if (bs.dir === 'vertical') return { a: ha, b: hb };
+    const f = Math.min(1, (k + 1) / n);
+    return { a: ha * f, b: axis - (axis - hb) * f };
+  };
+  const tt = next ? Math.min(t, next.start) : t;
+  let cur: BarsGap = { a: 0, b: axis };
+  for (let k = 0; k < n; k++) {
+    const from = ws[k];
+    if (from > tt) break;
+    const stop = k + 1 < n ? ws[k + 1] : Math.max(L.end, from);
+    const dur = Math.min(BARS_MOVE_MAX, Math.max(BARS_MOVE_MIN, stop - from)) * (100 / Math.max(1, bs.speed));
+    const until = k + 1 < n && ws[k + 1] <= tt ? ws[k + 1] : tt;
+    const x = clamp01((until - from) / dur);
+    const e = 1 - Math.pow(1 - x, pw);
+    const g = target(k);
+    cur = { a: cur.a + (g.a - cur.a) * e, b: cur.b + (g.b - cur.b) * e };
+  }
+  // a long gap after the screen: the bars slide back out to the edges
+  const holdTo = Math.max(L.end + 0.7, ws[n - 1] + 0.7);
+  if (t > holdTo && (!next || next.start > holdTo)) {
+    const q = sstep(holdTo, holdTo + 0.5, t);
+    cur = { a: cur.a * (1 - q), b: cur.b + (axis - cur.b) * q };
+  }
+  return cur;
 }
 
 // ---- controls (one list for both styles: Primo v2's effect picker and ourplaylist v2's panel) -----
@@ -642,13 +473,13 @@ export interface WordFxCtl {
 
 const rng = (r: readonly [number, number, number]) => ({ min: r[0], max: r[1], step: r[2] });
 const ER = WORD_EXPLODE_RANGES;
-const BR = VBARS_RANGES;
+const BR = BARS_RANGES;
 const COLOUR_OPTS: Array<[string, string]> = [
   ['match', 'Text colour'],
   ['custom', 'Custom'],
 ];
 export const HIDE_SYMBOLS_CTL: WordFxCtl = { group: 'root', field: 'hideSymbols', label: 'Hide symbols while these effects are on', t: 'toggle' };
-/** The same switch in the Vertical bars settings (one setting for both effects; its own label so the settings search lists both). */
+/** The same switch in the bars settings (one setting for both effects; its own label so the settings search lists both). */
 const HIDE_SYMBOLS_CTL_BARS: WordFxCtl = { ...HIDE_SYMBOLS_CTL, label: 'Hide symbols while bars / explode are on' };
 
 export const WORD_EXPLODE_CTLS: WordFxCtl[] = [
@@ -674,48 +505,46 @@ export const WORD_EXPLODE_CTLS: WordFxCtl[] = [
       ['one', 'One normal word'],
     ],
   },
-  { group: 'explode', field: 'strength', label: 'Strength', t: 'slider', ...rng(ER.strength), unit: '%' },
-  { group: 'explode', field: 'shards', label: 'Shards per word', t: 'slider', ...rng(ER.shards) },
+  {
+    group: 'explode',
+    field: 'pattern',
+    label: 'Explode into',
+    t: 'seg',
+    options: [
+      ['letters', 'Letters to random spots'],
+      ['ring', 'Word ring'],
+    ],
+  },
+  { group: 'explode', field: 'distance', label: 'Distance', t: 'slider', ...rng(ER.distance), unit: '%' },
   { group: 'explode', field: 'duration', label: 'Duration', t: 'slider', ...rng(ER.duration), unit: ' s', digits: 2 },
-  { group: 'explode', field: 'colors', label: 'Shard colour', t: 'seg', options: COLOUR_OPTS },
+  { group: 'explode', field: 'colors', label: 'Letter colour', t: 'seg', options: COLOUR_OPTS },
   { group: 'explode', field: 'color', label: 'Custom colour', t: 'color', when: (fx) => fx.explode.colors === 'custom' },
   HIDE_SYMBOLS_CTL,
-  { group: 'explode', field: 'spread', label: 'Spread', t: 'slider', ...rng(ER.spread), unit: '%', adv: true },
-  { group: 'explode', field: 'spin', label: 'Spin & tumble', t: 'slider', ...rng(ER.spin), unit: '%', adv: true },
-  { group: 'explode', field: 'gravity', label: 'Gravity', t: 'slider', ...rng(ER.gravity), unit: '%', adv: true },
-  { group: 'explode', field: 'glow', label: 'Glow', t: 'slider', ...rng(ER.glow), unit: '%', adv: true },
-  { group: 'explode', field: 'blur', label: 'Motion blur', t: 'slider', ...rng(ER.blur), unit: '%', adv: true },
-  { group: 'explode', field: 'sparks', label: 'Sparks', t: 'slider', ...rng(ER.sparks), unit: '%', adv: true },
+  { group: 'explode', field: 'spin', label: 'Turn', t: 'slider', ...rng(ER.spin), unit: '%', adv: true },
   { group: 'explode', field: 'seed', label: 'Random variation', t: 'slider', min: 0, max: 999, step: 1, adv: true },
 ];
 
 export const VBARS_CTLS: WordFxCtl[] = [
-  { group: 'bars', field: 'count', label: 'Bars', t: 'slider', ...rng(BR.count) },
-  { group: 'bars', field: 'width', label: 'Bar width', t: 'slider', ...rng(BR.width), unit: '%' },
-  { group: 'bars', field: 'length', label: 'Longest reach', t: 'slider', ...rng(BR.length), unit: '%' },
-  { group: 'bars', field: 'shrink', label: 'Shrink speed', t: 'slider', ...rng(BR.shrink), unit: '%' },
-  { group: 'bars', field: 'kick', label: 'Speed-up on each word', t: 'slider', ...rng(BR.kick), unit: '%' },
   {
     group: 'bars',
-    field: 'from',
-    label: 'From',
+    field: 'dir',
+    label: 'Bars',
     t: 'seg',
     options: [
-      ['both', 'Top & bottom'],
-      ['top', 'Top'],
-      ['bottom', 'Bottom'],
+      ['horizontal', 'Top & bottom'],
+      ['vertical', 'Left & right'],
     ],
   },
-  { group: 'bars', field: 'colors', label: 'Bar colour', t: 'seg', options: COLOUR_OPTS },
-  { group: 'bars', field: 'color', label: 'Custom colour', t: 'color', when: (fx) => fx.bars.colors === 'custom' },
+  { group: 'bars', field: 'invert', label: 'Invert colours inside the bars', t: 'toggle' },
+  { group: 'bars', field: 'space', label: 'Space round the text', t: 'slider', ...rng(BR.space), unit: '%' },
+  { group: 'bars', field: 'speed', label: 'Closing speed', t: 'slider', ...rng(BR.speed), unit: '%' },
+  { group: 'bars', field: 'kick', label: 'Snap on each word', t: 'slider', ...rng(BR.kick), unit: '%' },
+  { group: 'bars', field: 'colors', label: 'Bar colour', t: 'seg', options: COLOUR_OPTS, when: (fx) => !fx.bars.invert },
+  { group: 'bars', field: 'color', label: 'Custom colour', t: 'color', when: (fx) => !fx.bars.invert && fx.bars.colors === 'custom' },
   HIDE_SYMBOLS_CTL_BARS,
-  { group: 'bars', field: 'opacity', label: 'Opacity', t: 'slider', ...rng(BR.opacity), unit: '%', adv: true },
-  { group: 'bars', field: 'glow', label: 'Glow', t: 'slider', ...rng(BR.glow), unit: '%', adv: true },
-  { group: 'bars', field: 'minLength', label: 'Shortest', t: 'slider', ...rng(BR.minLength), unit: '%', adv: true },
-  { group: 'bars', field: 'vary', label: 'New lengths on each word', t: 'slider', ...rng(BR.vary), unit: '%', adv: true },
-  { group: 'bars', field: 'growSec', label: 'Grow-in time', t: 'slider', ...rng(BR.growSec), unit: ' s', digits: 2, adv: true },
-  { group: 'bars', field: 'seed', label: 'Random variation', t: 'slider', min: 0, max: 999, step: 1, adv: true },
+  { group: 'bars', field: 'opacity', label: 'Opacity', t: 'slider', ...rng(BR.opacity), unit: '%', adv: true, when: (fx) => !fx.bars.invert },
 ];
+export const BARS_CTLS = VBARS_CTLS;
 
 /** A control's current value. */
 export function wordFxCtlValue(fx: WordFxSettings, c: WordFxCtl): unknown {

@@ -17,9 +17,9 @@ import { classicBottomSymbolShown, classicIntroFrame } from './lyricIntroClassic
 import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
-import { explodeHitsAt, vbarsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
-import { drawVBars, drawWordExplosions } from './wordFxRender';
-import { primoV2BarsLines, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
+import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
+import { drawBars, drawWordExplosions } from './wordFxRender';
+import { primoV2BarsBoxes, primoV2BarsLines, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
 import {
   isWebGLWarpAvailable,
   renderWarpedFullFrame,
@@ -1319,14 +1319,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   drawCtx.fillStyle = bgColor;
   drawCtx.fillRect(0, 0, width, height);
 
-  // Vertical bars (Primo v2): behind the lyrics, from the top and bottom edges
-  if (wfx?.bars.on && lyrics.length) {
-    const bars = vbarsAt(primoV2BarsLines(lyrics), adjustedTime, wfx.bars);
-    drawVBars(drawCtx, width, height, bars, wfx.bars, wfx.bars.colors === 'custom' ? wfx.bars.color : fgColor, { lowBudget: Boolean(opts.fastSample) && opts.renderQuality !== 'export' });
-  }
-
-  // Word explode (Primo v2): the picked verse rows' normal words shatter as the row leaves, behind
-  // the next lyric so it stays readable
+  // Word explode (Primo v2): the letters of the picked verse rows' normal words fly to random spots
+  // (or burst out on a ring) as the row leaves, behind the next lyric so it stays readable
   if (wfx?.explode.on) {
     const segs = primoV2VerseSegments(lyrics);
     const hits = explodeHitsAt(segs, adjustedTime, wfx.explode);
@@ -1336,9 +1330,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         const hs = hits.filter((h) => h.line === seg);
         items.push(...primoV2VerseWordItems(drawCtx, style, width, height, segs[seg], hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed)));
       }
-      drawWordExplosions(drawCtx, width, height, items, wfx.explode, wfx.explode.colors === 'custom' ? wfx.explode.color : fgColor, {
-        lowBudget: Boolean(opts.fastSample) && opts.renderQuality !== 'export',
-      });
+      drawWordExplosions(drawCtx, width, height, items, wfx.explode, wfx.explode.colors === 'custom' ? wfx.explode.color : fgColor);
     }
   }
 
@@ -2205,6 +2197,20 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     }
 
     renderSymbol(fgColor);
+
+    // Closing bars (Primo v2, wordFx.ts): one bar at the top + one at the bottom (or left + right)
+    // closing in on the text, kicked faster on every typed word; 'Invert colours' swaps the screen's two
+    // colours inside them, so it goes over the lyrics and the symbol just drawn
+    if (wfx?.bars.on) {
+      const segs = primoV2BarsLines(lyrics);
+      const si = barsLineAt(segs, adjustedTime);
+      if (si >= 0) {
+        const seg = segs[si];
+        const boxes = primoV2BarsBoxes(drawCtx, style, width, height, seg, hasSymbol);
+        const gap = barsGapAt(seg, segs[si + 1], boxes, adjustedTime, wfx.bars, width, height);
+        drawBars(drawCtx, width, height, gap, wfx.bars, { bg: bgColor, ink: fgColor, bar: wfx.bars.colors === 'custom' ? wfx.bars.color : fgColor });
+      }
+    }
   }
 
   // Continuous dark strobe Flash (cleanly named "Flash" in studio)

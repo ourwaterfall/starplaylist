@@ -66,7 +66,7 @@ export function classicFxSettings(style: LyricStyleConfig) {
   };
 }
 
-// ---- Word explode + Vertical bars (Primo v2; style.wordFx, wordFx.ts) ------------------------------------
+// ---- Word explode + Closing bars (Primo v2; style.wordFx, wordFx.ts) ------------------------------------
 
 const wxKey = (c: WordFxCtl) => `wx_${c.group}_${c.field}`;
 
@@ -92,16 +92,16 @@ function wordFxRow<S extends ClassicFx>(part: 'explode' | 'bars'): FxRow<S> {
   const ctls = part === 'explode' ? WORD_EXPLODE_CTLS : VBARS_CTLS;
   return {
     id: part === 'explode' ? 'wordExplode' : 'vbars',
-    label: part === 'explode' ? 'Word explode' : 'Vertical bars',
+    label: part === 'explode' ? 'Word explode' : 'Closing bars',
     hint:
       part === 'explode'
-        ? 'Normal words shatter into pieces of their letters as the line leaves (every other line by default; never big words or symbols).'
-        : 'Bars grow in from the top and bottom on every line, then keep getting smaller, speeding up each time a word is typed.',
+        ? 'The letters of normal words fly apart to random spots as the line leaves (or burst out on a word ring); every other line by default, never big words or symbols.'
+        : 'One bar at the top and one at the bottom (or left and right) close in on the words each line, speeding up every time a word is typed; colours invert inside the bars.',
     on: (s) => s.wordFx[part].on,
     set: (s, on) => ({ wordFx: wordFxToggle(s.wordFx, part, on) }) as unknown as Partial<S>,
     preview: (s) => ({ wordFx: wordFxPreview(s.wordFx, part) }) as unknown as Partial<S>,
     main: ctls.filter((c) => !c.adv).map((c) => wordFxCtl<S>(c)),
-    more: [...ctls.filter((c) => c.adv).map((c) => wordFxCtl<S>(c)), { t: 'note', text: 'Symbols come back when both Word explode and Vertical bars are off, or when "Hide symbols while these effects are on" is off. Preview = export.' }],
+    more: [...ctls.filter((c) => c.adv).map((c) => wordFxCtl<S>(c)), { t: 'note', text: 'Symbols come back when both Word explode and Closing bars are off, or when "Hide symbols while these effects are on" is off. Preview = export.' }],
   };
 }
 
@@ -212,7 +212,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
     },
   ];
   if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
-  // 2026-12-28 Word explode + Vertical bars (Primo v2)
+  // 2026-12-28 Word explode + Closing bars (Primo v2)
   if (styleId === 'kinetic-flip') rows.push(wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
   if (styleId === 'boxed-narrow') {
     rows.push(
@@ -234,7 +234,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
     styleId,
     field: null,
     read: classicFxSettings,
-    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur intro symbol intro title card opening' + (styleId === 'kinetic-flip' ? ' word explode shatter shards particles vertical bars hide symbols' : ''),
+    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur intro symbol intro title card opening' + (styleId === 'kinetic-flip' ? ' word explode letters scatter ring closing bars top bottom horizontal vertical invert hide symbols' : ''),
     groups: [{ id: 'fx', label: 'Effects', mode: 'multi', rows }],
   };
 }
