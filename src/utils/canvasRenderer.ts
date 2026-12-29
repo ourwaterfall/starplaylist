@@ -17,6 +17,9 @@ import { classicBottomSymbolShown, classicIntroFrame } from './lyricIntroClassic
 import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
+import { explodeHitsAt, vbarsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
+import { drawVBars, drawWordExplosions } from './wordFxRender';
+import { primoV2BarsLines, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
 import {
   isWebGLWarpAvailable,
   renderWarpedFullFrame,
@@ -1287,6 +1290,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   const bgColor = isInverted ? colorB : colorA;
   const fgColor = isInverted ? colorA : colorB;
   const symbolOutlined = animStyle === 'editorial' && isLightHexColor(bgColor);
+  // 2026-12-28 Word explode / Vertical bars (Primo v2 only, wordFx.ts)
+  const wfx = animStyle === 'kinetic-flip' ? wordFxSettings(style.wordFx) : null;
 
   const previewScale =
     shouldWarp && !deepGlowActive && !isWebGLWarpAvailable()
@@ -1314,13 +1319,38 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   drawCtx.fillStyle = bgColor;
   drawCtx.fillRect(0, 0, width, height);
 
+  // Vertical bars (Primo v2): behind the lyrics, from the top and bottom edges
+  if (wfx?.bars.on && lyrics.length) {
+    const bars = vbarsAt(primoV2BarsLines(lyrics), adjustedTime, wfx.bars);
+    drawVBars(drawCtx, width, height, bars, wfx.bars, wfx.bars.colors === 'custom' ? wfx.bars.color : fgColor);
+  }
+
+  // Word explode (Primo v2): the picked verse rows' normal words shatter as the row leaves, behind
+  // the next lyric so it stays readable
+  if (wfx?.explode.on) {
+    const segs = primoV2VerseSegments(lyrics);
+    const hits = explodeHitsAt(segs, adjustedTime, wfx.explode);
+    if (hits.length) {
+      const items = [];
+      for (const seg of new Set(hits.map((h) => h.line))) {
+        const hs = hits.filter((h) => h.line === seg);
+        items.push(...primoV2VerseWordItems(drawCtx, style, width, height, segs[seg], hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed)));
+      }
+      drawWordExplosions(drawCtx, width, height, items, wfx.explode, wfx.explode.colors === 'custom' ? wfx.explode.color : fgColor, {
+        lowBudget: Boolean(opts.fastSample) && opts.renderQuality !== 'export',
+      });
+    }
+  }
+
   const symbolId = style.bottomSymbol ?? 'star';
   // Primo v1 / v2 with Watermark v3 (the TikTok stamp) on: the stamp replaces the old TEXT handle only.
   // The bottom symbol follows its own Bottom symbol switch (2026-12-28 fix: "Hide the old handle and
   // symbol", on by default, also hid the symbol, so Primo v2's Bottom symbol showed on in Effects and
   // never drew).
   const hidesOldMarks = tiktokHidesOldMarks(style);
-  const hasSymbol = classicBottomSymbolShown(style);
+  // 2026-12-28 Word explode / Vertical bars (wfx, above): 'Hide symbols while these effects are on'
+  // (default on) hides the bottom symbol; its settings are kept
+  const hasSymbol = classicBottomSymbolShown(style) && !wordFxHidesSymbols(wfx);
 
   // Lyric intro (Primo v1 / v2): from the start of the video until the first lyric line
   const intro = classicIntroFrame(style, animStyle, {
