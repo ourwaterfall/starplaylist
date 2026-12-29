@@ -198,7 +198,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'riri-v4',
     label: 'riri v4',
-    summary: 'Forest green and cream swap on every line; the line shows as an outline and each word fills in, embossed Berkshire Swash switching to Mickten on every invert, capital first word, every word capitalised on the Mickten lines, a light sweep across the whole line, a gentle float, 1 - 3 rows and an outlined planet spinning with its moon at the bottom, 4:3',
+    summary: 'Forest green and cream swap on every line; the line shows as an outline and each word fills in, embossed Berkshire Swash switching to Mickten on every invert, all lowercase on the Berkshire Swash lines, every word capitalised on the Mickten lines, a light sweep across the whole line, a gentle float, 1 - 3 rows and an outlined planet spinning with its moon at the bottom, 4:3',
     swatchBg: '#1A2B1E',
     swatchFg: '#E8D9BC',
     patch: {

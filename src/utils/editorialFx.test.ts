@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {
   applyCapFirst,
@@ -6,9 +7,11 @@ import {
   editorialFontLoads,
   editorialFxSettings,
   editorialLineFont,
+  editorialLineInverted,
   EDITORIAL_FX_DEFAULTS,
   fadeInAlpha,
   glintProgress,
+  lineCapMode,
   lineFadeOut,
   READ_GLINT_SLOPE,
   readGlintPlan,
@@ -54,6 +57,7 @@ test('capital first word, font switch on every invert, 3D symbol turn never vani
   assert.deepEqual(applyCapFirst(['when', 'you', 'looked'], 'line'), ['When', 'you', 'looked']);
   assert.deepEqual(applyCapFirst(['"what\'s', 'up?"'], 'every'), ['"What\'s', 'Up?"']);
   assert.deepEqual(applyCapFirst(['a', 'b'], 'off'), ['a', 'b']);
+  assert.deepEqual(applyCapFirst(['When', 'You', 'Looked', "I'm"], 'lower'), ['when', 'you', 'looked', "i'm"]);
   assert.equal(capitalizeWord('(asi)'), '(Asi)');
   const fx = { fontA: 'Berkshire Swash', fontB: 'Mickten', fontSwitch: true };
   assert.equal(editorialLineFont(fx, false), 'Berkshire Swash');
@@ -100,8 +104,12 @@ test('riri v4 (2026-12-29 notes): line glint repeats across the whole line, gent
   }
   assert.deepEqual(textFloat(3, 0, 1080), { dx: 0, dy: 0, rot: 0 });
   assert.equal(lineCapMode(fx, true), 'every');
-  assert.equal(lineCapMode(fx, false), 'line');
-  assert.equal(lineCapMode({ ...fx, capFontB: 'same' }, true), 'line');
+  assert.equal(lineCapMode(fx, false), 'lower');
+  assert.equal(lineCapMode({ ...fx, capFontB: 'same' }, true), 'lower');
+  // Berkshire Swash (font A) lines: all lowercase; Mickten (font B) lines: every word capitalised
+  assert.equal(fx.capFirst, 'lower');
+  assert.equal(editorialLineFont(fx, false), 'Berkshire Swash');
+  assert.equal(editorialLineFont(fx, true), 'Mickten');
   const { ririPlanetPose } = await import('./ririPlanet');
   const a = ririPlanetPose(1);
   const b = ririPlanetPose(1 + 1 / 60);
@@ -153,4 +161,22 @@ test('riri v4 preset: fractal warp on by default, tuned values, and its own effe
   assert.equal(warp!.on(RIRI_V4_FX.read({ ...d, fractalWarpEnabled: false } as never)), false);
   const keys = [...(warp!.main ?? []), ...(warp!.more ?? [])].map((c) => c.key).filter(Boolean);
   assert.deepEqual(keys, ['fractalWarpMagnitude', 'fractalWarpDetail', 'fractalWarpParallaxY', 'fractalWarpParallaxYSpeed', 'fractalWarpOctaves']);
+});
+
+test('riri v4 auto-invert: face and letter case follow the LINE parity only, never the per-word colour beat', () => {
+  const fx = editorialFxSettings({ v: 1 }, 'riri-v4');
+  for (let line = 0; line < 6; line++) {
+    const inv = editorialLineInverted(line);
+    assert.equal(inv, line % 2 === 1);
+    assert.equal(editorialLineFont(fx, inv), inv ? 'Mickten' : 'Berkshire Swash');
+    assert.equal(lineCapMode(fx, inv), inv ? 'every' : 'lower');
+    // the same face and case whatever word beat of the line is lit
+    for (let beat = 0; beat < 5; beat++) assert.equal(lineCapMode(fx, inv), inv ? 'every' : 'lower');
+  }
+  // the renderer keys the editorial face and case on the line parity, not on the per-word invert state
+  const src = readFileSync(new URL('./canvasRenderer.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes('editorialLineFont(edFx, lineInverted)'));
+  assert.ok(src.includes('lineCapMode(edFx, lineInverted)'));
+  assert.ok(!/editorialLineFont\(edFx,\s*isInverted\)/.test(src));
+  assert.ok(!/lineCapMode\(edFx,\s*isInverted\)/.test(src));
 });
