@@ -77,6 +77,7 @@ import { renderSirErokV2Frame } from './sirErokV2Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV5Frame } from './ilhamV5Renderer';
+import { renderOurplaylist3Frame } from './ourplaylist3Renderer';
 import { renderTypographyEditV1Frame } from './typographyEditV1Renderer';
 import { renderTypographyEditV2Frame } from './typographyEditV2Renderer';
 import { renderTypographyEditV3Frame } from './typographyEditV3Renderer';
@@ -891,6 +892,26 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     return;
   }
 
+  if (style.animationStyle === 'ourplaylist-v3') {
+    // ourplaylist v3: self-contained black minimal music-player screen (see ourplaylist3Style.ts /
+    // ourplaylist3Renderer.ts). Pure function of the lyric clock; Deep glow (Effects) lays over it.
+    const op3Input = {
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: heldLyrics,
+      style,
+      durationSec,
+      title: opts.title,
+      artist: opts.artist,
+      backdropImage: opts.backdropImage ?? null,
+      backdropVideo: opts.backdropVideo ?? null,
+      exporting: opts.renderQuality === 'export',
+    };
+    drawWithDeepGlow((target) => renderOurplaylist3Frame({ ...op3Input, ctx: target }));
+    ctx.restore();
+    return;
+  }
   if (style.animationStyle === 'typography-edit-v1') {
     // typography edit v1: self-contained, a pure function of the lyric clock (see typographyEditV1Style.ts).
     drawWithDeepGlow((target) =>

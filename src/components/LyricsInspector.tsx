@@ -93,6 +93,7 @@ import { SirErokV1Panel } from './SirErokV1Panel';
 import { SirErokV2Panel } from './SirErokV2Panel';
 import { RainLyricsV1Panel, RainWarpOptions } from './RainLyricsV1Panel';
 import { IlhamV5Panel, IlhamV5WarpOptions } from './IlhamV5Panel';
+import { Ourplaylist3Panel } from './Ourplaylist3Panel';
 import { TypographyEditV1Panel } from './TypographyEditV1Panel';
 import { TypographyEditV2Panel } from './TypographyEditV2Panel';
 import { TypographyEditV3Panel } from './TypographyEditV3Panel';
@@ -655,9 +656,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isRainLyricsV1 = style.animationStyle === 'rain-lyrics-v1';
   // ilham v5: own panel (colour combos, type-in smear, small / big, first-word stretch, background, watermark)
   const isIlhamV5 = style.animationStyle === 'ilham-v5';
+  // ourplaylist v3: own panel (music-player screen: Effects switches per part, colour palettes)
+  const isOurplaylist3 = style.animationStyle === 'ourplaylist-v3';
   // typography edit v1-v5: own panels (palettes, fonts + upload, motion, effects, watermark)
   const isTypoEdit = typeof style.animationStyle === 'string' && style.animationStyle.startsWith('typography-edit-v');
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1 || isVibeyV1 || isRincvzV1 || isEzretV1 || isSirErokV1 || isSirErokV2 || isRainLyricsV1 || isIlhamV5 || isTypoEdit;
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1 || isVibeyV1 || isRincvzV1 || isEzretV1 || isSirErokV1 || isSirErokV2 || isRainLyricsV1 || isIlhamV5 || isOurplaylist3 || isTypoEdit;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -2098,6 +2101,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
             {isRainLyricsV1 && <RainLyricsV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} aspectRatio={project.aspectRatio} />}
             {isIlhamV5 && <IlhamV5Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {isOurplaylist3 && <Ourplaylist3Panel style={style} onUpdateStyle={onUpdateStyle} />}
             {style.animationStyle === 'typography-edit-v1' && <TypographyEditV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {style.animationStyle === 'typography-edit-v2' && <TypographyEditV2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {style.animationStyle === 'typography-edit-v3' && <TypographyEditV3Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
@@ -2851,7 +2855,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
-            {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && !isVibeyV1 && !isRincvzV1 && !isEzretV1 && !isSirErokV1 && !isSirErokV2 && !isRainLyricsV1 && !isIlhamV5 && !isTypoEdit && (
+            {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && !isVibeyV1 && !isRincvzV1 && !isEzretV1 && !isSirErokV1 && !isSirErokV2 && !isRainLyricsV1 && !isIlhamV5 && !isOurplaylist3 && !isTypoEdit && (
             <PSection group="watermark" testId="watermark-section">
               <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
               <ToggleSection label="Show watermark" hint="Your handle on the video." checked={wmMode !== 'off'} onChange={(v) => onUpdateStyle({ watermarkMode: v ? 'always' : 'off' })} testId="watermark-toggle">
