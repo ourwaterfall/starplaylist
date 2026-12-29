@@ -94,6 +94,7 @@ import { SirErokV2Panel } from './SirErokV2Panel';
 import { RainLyricsV1Panel, RainWarpOptions } from './RainLyricsV1Panel';
 import { IlhamV5Panel, IlhamV5WarpOptions } from './IlhamV5Panel';
 import { Ourplaylist3Panel } from './Ourplaylist3Panel';
+import { Ourplaylist4Panel } from './Ourplaylist4Panel';
 import { TypographyEditV1Panel } from './TypographyEditV1Panel';
 import { TypographyEditV2Panel } from './TypographyEditV2Panel';
 import { TypographyEditV3Panel } from './TypographyEditV3Panel';
@@ -660,7 +661,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isOurplaylist3 = style.animationStyle === 'ourplaylist-v3';
   // typography edit v1-v5: own panels (palettes, fonts + upload, motion, effects, watermark)
   const isTypoEdit = typeof style.animationStyle === 'string' && style.animationStyle.startsWith('typography-edit-v');
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1 || isVibeyV1 || isRincvzV1 || isEzretV1 || isSirErokV1 || isSirErokV2 || isRainLyricsV1 || isIlhamV5 || isOurplaylist3 || isTypoEdit;
+  // ourplaylist v4: own panel (lyrics text, effects, layout, background)
+  const isOurplaylist4 = style.animationStyle === 'ourplaylist-v4';
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1 || isVibeyV1 || isRincvzV1 || isEzretV1 || isSirErokV1 || isSirErokV2 || isRainLyricsV1 || isIlhamV5 || isOurplaylist3 || isOurplaylist4 || isTypoEdit;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -2102,6 +2105,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {isRainLyricsV1 && <RainLyricsV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} aspectRatio={project.aspectRatio} />}
             {isIlhamV5 && <IlhamV5Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isOurplaylist3 && <Ourplaylist3Panel style={style} onUpdateStyle={onUpdateStyle} />}
+            {isOurplaylist4 && <Ourplaylist4Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {style.animationStyle === 'typography-edit-v1' && <TypographyEditV1Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {style.animationStyle === 'typography-edit-v2' && <TypographyEditV2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {style.animationStyle === 'typography-edit-v3' && <TypographyEditV3Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}

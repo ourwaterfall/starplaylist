@@ -1,5 +1,11 @@
 # Bundled fonts
 
+## Inter 4.001 (ourplaylist v4)
+- File: `Inter-Regular.woff2` — the upstream Inter 4.001 variable font (rsms/inter) instanced to
+  weight 400, optical size 14 (fontTools `varLib.instancer wght=400 opsz=14`) and subset to the
+  Latin set; glyphs and names otherwise unchanged (family "Inter", weight 400).
+- Licence: SIL Open Font License 1.1 (see `Inter-OFL.txt`).
+- Source: https://github.com/rsms/inter
 ## Liberation Sans Narrow 1.07.6 (fallback for Arial Narrow)
 
 - Files: `LiberationSansNarrow-Regular.ttf`, `LiberationSansNarrow-Bold.ttf` (unmodified)

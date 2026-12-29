@@ -291,6 +291,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
           'A black minimal music-player screen: your photo as cover art inside a turning rounded-square outline, the title and artist, repeat / progress / stop controls, a static white waveform, a grey gradient card whose bars get swept by a white wipe as the song plays, the home indicator, a small handle typed on at the top and the lyric line under the card, word by word.',
         tags: ['music player', 'minimal', 'black', 'card wipe', 'typed handle', 'photo'],
       },
+      {
+        id: 'ourplaylist-v4',
+        version: 'v4',
+        description:
+          'White squeezed Inter words centred on a very dark black & white night drive: every word fades in on its own beat, the line hard-cuts to the next, a tiny glow on the letters. A small handle at the bottom centre types itself on with a cursor bar, holds, then wipes away again, in a 15 second loop.',
+        tags: ['black & white', 'night drive', 'video', 'fade in', 'word by word', 'typewriter handle'],
+      },
     ],
   },
   {

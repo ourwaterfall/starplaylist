@@ -33,6 +33,7 @@ import { GALAXY_DEFAULTS } from '../utils/galaxy';
 import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
 import { ILHAM_V5_DEFAULTS } from '../utils/ilhamV5Style';
 import { OURPLAYLIST3_DEFAULTS } from '../utils/ourplaylist3Style';
+import { OURPLAYLIST4_DEFAULTS } from '../utils/ourplaylist4Style';
 import { MOTION_BLUR_DEFAULTS } from '../utils/motionBlur';
 import { TYPO_V1_DEFAULTS } from '../utils/typographyEditV1Style';
 import { TYPO_V2_DEFAULTS } from '../utils/typographyEditV2Style';
@@ -63,6 +64,7 @@ const DEFAULTS: Record<string, object> = {
   rainLyricsV1: RAIN_LYRICS_V1_DEFAULTS,
   ilhamV5: ILHAM_V5_DEFAULTS,
   ourplaylist3: OURPLAYLIST3_DEFAULTS,
+  ourplaylist4: OURPLAYLIST4_DEFAULTS,
   typographyEditV1: TYPO_V1_DEFAULTS,
   typographyEditV2: TYPO_V2_DEFAULTS,
   typographyEditV3: TYPO_V3_DEFAULTS,
@@ -153,6 +155,7 @@ const INTERFACES: Record<string, [string, string]> = {
   rainLyricsV1: ['src/utils/rainLyricsV1Style.ts', 'RainLyricsV1Settings'],
   ilhamV5: ['src/utils/ilhamV5Style.ts', 'IlhamV5Settings'],
   ourplaylist3: ['src/utils/ourplaylist3Style.ts', 'Ourplaylist3Settings'],
+  ourplaylist4: ['src/utils/ourplaylist4Style.ts', 'Ourplaylist4Settings'],
   typographyEditV1: ['src/utils/typographyEditV1Style.ts', 'TypographyEditV1Settings'],
   typographyEditV2: ['src/utils/typographyEditV2Style.ts', 'TypographyEditV2Settings'],
   typographyEditV3: ['src/utils/typographyEditV3Style.ts', 'TypographyEditV3Settings'],
@@ -192,6 +195,7 @@ test('Deep glow (shown for every style) is applied to the self-contained styles 
   for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {
     assert.ok(src.includes(`${fn}({ ...input, ctx: target })`), `${fn} is drawn without Deep glow`);
   }
+  assert.ok(/drawWithDeepGlow\(\(target\) =>\s*renderOurplaylist4Frame\(\{ \.\.\.op4Input, ctx: target \}\)\)/.test(src), 'renderOurplaylist4Frame is drawn without Deep glow');
   // ourplaylist v2 (like kenn v1) draws inside drawWithDeepGlow, warped or straight onto its target
   assert.ok(/drawWithDeepGlow\(\(target\) => \{[\s\S]{0,1200}renderOurplaylist2Frame\(\{ \.\.\.op2Input, ctx: target \}\)/.test(src), 'renderOurplaylist2Frame is drawn without Deep glow');
   // rain lyrics v1 (like vibey v1) draws inside drawWithDeepGlow, warped (text or whole video) or straight

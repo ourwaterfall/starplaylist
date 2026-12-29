@@ -13,6 +13,7 @@ import type {
 import { generateDeterministicPeaks } from '../utils/audioExtract';
 import { nearestColorCombo } from '../utils/colorDedupe';
 import { OP2_VERSION } from '../utils/ourplaylist2Style';
+import { OURPLAYLIST4_VERSION } from '../utils/ourplaylist4Style';
 
 // Every theme is Black Ice's black glass lit in another colour (src/theme/accentThemes.ts).
 export const THEMES: ThemeMeta[] = ACCENT_THEMES.map((t) => ({
@@ -1223,6 +1224,44 @@ export const ANIMATION_STYLES: StylePreset[] = [
       boxedNarrowMotionBlurEnabled: false,
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
       ourplaylist2: { v: OP2_VERSION },
+    },
+  },
+  {
+    id: 'ourplaylist-v4',
+    label: 'ourplaylist v4',
+    summary: 'White Inter words (squeezed to 57 %) centred on a very dark black & white night drive, each word fading in on its own beat, hard cuts to the next line, a tiny glow, and a handle at the bottom that types itself on with a cursor bar and wipes away again, 16:9',
+    swatchBg: '#0A0A0A',
+    swatchFg: '#FFFFFF',
+    patch: {
+      animationStyle: 'ourplaylist-v4',
+      fontFamily: 'Arial',
+      customFontFamily: '',
+      fontWeight: 400,
+      textCase: 'none',
+      textAlign: 'center',
+      verticalPosition: 50,
+      autoInvertEnabled: false,
+      blackFlashEnabled: false,
+      backdropMode: 'solid',
+      backdropDim: 0,
+      glowIntensity: 0,
+      bottomSymbol: 'none',
+      symbolSpin: false,
+      symbolBeatBounce: false,
+      // Never prefill a handle: the box stays blank (a blank box shows the family handle, as in the reference).
+      watermarkText: '',
+      watermarkMode: 'off',
+      aspectRatio: '16:9',
+      fractalWarpEnabled: false,
+      textSheen: false,
+      boxedNarrowMotionBlurEnabled: false,
+      solidColor: '#0A0A0A',
+      gradientFrom: '#0A0A0A',
+      gradientTo: '#0A0A0A',
+      activeColor: '#FFFFFF',
+      accentColor: '#FFFFFF',
+      // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
+      ourplaylist4: { v: OURPLAYLIST4_VERSION },
     },
   },
   {

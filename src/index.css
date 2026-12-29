@@ -1520,6 +1520,15 @@ label:has(input[type='file']) {
 /* Regular Arial for ilham v1: the real Arial when the device has it (Windows / macOS / iOS), else the
    bundled Liberation Sans (SIL OFL, metric-identical to Arial). A unique family name so Android's
    "arial" -> Roboto alias can never kick in. */
+/* Inter Regular 4.001 (SIL OFL 1.1, see public/fonts/Inter-OFL.txt): the ourplaylist v4 face. The
+   upstream variable font (rsms/inter) instanced at wght 400 / opsz 14 and subset to Latin. */
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
 @font-face {
   font-family: 'Cadence Arial';
   src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans'),
