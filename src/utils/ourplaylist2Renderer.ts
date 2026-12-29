@@ -107,6 +107,7 @@ import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
 import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
 import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
+import { sizeAltFinalScale, sizeAltFitDiv, sizeAltKey, sizeAltMax, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -622,10 +623,24 @@ function op2BarsBoxes(ctx: CanvasRenderingContext2D, W: number, H: number, u: nu
     m = new Map();
     BOX_CACHE.set(plan, m);
   }
-  const key = `${line.index}|${W}x${H}`;
+  const key = `${line.index}|${W}x${H}|${sizeAltKey(s.sizeAlt)}`;
   const hit = m.get(key);
   if (hit) return hit;
   const keep = boxAnchor;
+  let out: BarsBox[];
+  // Text size alternator: the bars close in on the biggest size, so they never cover the letters
+  altForceMax = true;
+  try {
+    out = op2BarsBoxesRaw(ctx, W, H, u, line, s, style);
+  } finally {
+    altForceMax = false;
+  }
+  boxAnchor = keep;
+  m.set(key, out);
+  return out;
+}
+
+function op2BarsBoxesRaw(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig): BarsBox[] {
   let out: BarsBox[];
   if (line.big) out = line.wordTimes.map((w) => lineTextBox(ctx, W, H, u, line, s, style, Math.min(line.end, w.start + 1e-3)));
   else {
@@ -634,8 +649,6 @@ function op2BarsBoxes(ctx: CanvasRenderingContext2D, W: number, H: number, u: nu
     const { y: base, cap } = boxAnchor;
     out = [{ x0: b.x0, x1: b.x1, y0: base - cap * 1.12, y1: base + cap * 0.3 }];
   }
-  boxAnchor = keep;
-  m.set(key, out);
   return out;
 }
 
@@ -720,6 +733,13 @@ function op2NormalWordItems(ctx: CanvasRenderingContext2D, W: number, H: number,
     cap *= f;
     font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   }
+  // Text size alternator: the letters burst from the size the line ends at
+  const am = op2AltMul(line, s, 'final', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  if (am !== 1) {
+    px *= am;
+    cap *= am;
+    font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
+  }
   const visW = widthOf(font, px);
   const baseline = H / 2 + cap / 2;
   const sp = spaceOf(font, px) * sq;
@@ -779,6 +799,13 @@ function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
     px *= f;
     cap *= f;
     w = lineMaxW;
+  }
+  // Text size alternator: the size at t, else the biggest (what sits round the line keeps clear of it)
+  const am = op2AltMul(line, s, t ?? 'max', w, W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  if (am !== 1) {
+    px *= am;
+    cap *= am;
+    w *= am;
   }
   const baseline = H / 2 + cap / 2;
   boxAnchor = { x: W / 2 - w / 2, y: baseline, cap };
@@ -949,6 +976,55 @@ export function op2ScriptGeom(ctx: CanvasRenderingContext2D, W: number, g: { bas
 
 /** The frame being drawn: its plan and its Random font picks (set once per frame). */
 let framePlan: Op2Plan | null = null;
+
+// ---- 2026-12-29 Text size alternator (sizeAlternator.ts, like ilham v5) ---------------------------------
+
+const ALT_LINE_TIMES = new WeakMap<Op2Line, { every: SizeAltEvery; times: number[] }>();
+const ALT_SONG_TIMES = new WeakMap<Op2Plan, { every: SizeAltEvery; times: number[] }>();
+/** While set (the closing bars' boxes), every size is the biggest one. */
+let altForceMax = false;
+
+function op2AltLineTimes(line: Op2Line, every: SizeAltEvery): number[] {
+  const hit = ALT_LINE_TIMES.get(line);
+  if (hit && hit.every === every) return hit.times;
+  const times = sizeAltStepTimes(line.steps, every);
+  ALT_LINE_TIMES.set(line, { every, times });
+  return times;
+}
+
+function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery): number[] | null {
+  if (!plan) return null;
+  const hit = ALT_SONG_TIMES.get(plan);
+  if (hit && hit.every === every) return hit.times;
+  const all: number[] = [];
+  for (const l of plan.lines) all.push(...op2AltLineTimes(l, every));
+  all.sort((a, b) => a - b);
+  ALT_SONG_TIMES.set(plan, { every, times: all });
+  return all;
+}
+
+/**
+ * The text size alternator's size multiplier for a line / big screen: `at` = a time (the size then),
+ * 'max' = the biggest size (what is placed round the text keeps clear of it), 'final' = the size
+ * after its last step (the Word explode letters start from there). natW x natH is the text at its own
+ * fitted size (the whole line / word); the big size is fitted into maxW x maxH (sizeAltFitDiv).
+ */
+function op2AltMul(line: Op2Line, s: Ourplaylist2Settings, at: number | 'max' | 'final', natW: number, maxW: number, natH: number, maxH: number): number {
+  const a = s.sizeAlt;
+  if (!a?.on) return 1;
+  const div = sizeAltFitDiv(a, natW, maxW, natH, maxH);
+  if (at === 'max' || altForceMax || (typeof at === 'number' && !Number.isFinite(at))) return sizeAltMax(a) / div;
+  const lt = op2AltLineTimes(line, a.every);
+  const song = a.restart === 'never' ? op2AltSongTimes(framePlan, a.every) : null;
+  return (at === 'final' ? sizeAltFinalScale(a, lt, song) : sizeAltScale(a, lt, song, at)) / div;
+}
+
+/** A big layout scaled about the frame's middle (font, sizes, ink box, spacing). */
+function scaleBigLayout(L: BigLayout, m: number, H: number): BigLayout {
+  const y = (v: number) => H / 2 + (v - H / 2) * m;
+  const px = L.px * m;
+  return { ...L, font: L.font.replace(/(\d+(?:\.\d+)?)px/, `${px.toFixed(2)}px`), px, cap: L.cap * m, baseline: y(L.baseline), top: y(L.top), bottom: y(L.bottom), padX: L.padX * m, ls: L.ls * m };
+}
 /** The frame's background and text colours (Line sweep 'auto' colours). */
 let frameBg = '#000000';
 let frameInk = '#FFFFFF';
@@ -1029,6 +1105,14 @@ interface BigLayout {
  * (it fits the frame at its widest spacing), so the letters open / close without the word resizing.
  */
 function bigLayout(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, w: number, s: Ourplaylist2Settings, style: LyricStyleConfig, t: number | 'peak', partRaw?: string): BigLayout {
+  const L = bigLayoutBase(ctx, W, H, u, line, w, s, style, t, partRaw);
+  if (!s.sizeAlt?.on) return L;
+  // Text size alternator: the big word small / big on each typed step, its big size fitted in the frame
+  const m = op2AltMul(line, s, t === 'peak' ? 'max' : t, spacedWidth(ctx, L, L.full) + L.padX * 1.2, W * 0.96, L.bottom - L.top, H * 0.9);
+  return m === 1 ? L : scaleBigLayout(L, m, H);
+}
+
+function bigLayoutBase(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, w: number, s: Ourplaylist2Settings, style: LyricStyleConfig, t: number | 'peak', partRaw?: string): BigLayout {
   const maxW = W * OP2_MAX_W;
   const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
   const raw = line.words[w] ?? partRaw ?? '';
@@ -1317,6 +1401,14 @@ function drawNormalLine(
     cap *= f;
     font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   }
+  // Text size alternator: the whole line small / big on each typed step (about the frame's middle, like
+  // ilham v5's block), its big size fitted in the frame
+  const am = op2AltMul(line, s, t, Math.min(fullW, lineMaxW), W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  if (am !== 1) {
+    px *= am;
+    cap *= am;
+    font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
+  }
   const shownWords = words.slice(0, vis.word);
   shownWords.push(shown(vis.part, mode, style));
   const visW = widthOf(font, shownWords);
@@ -1446,6 +1538,13 @@ function normalLineGeom(ctx: CanvasRenderingContext2D, W: number, H: number, u: 
     const f = (W * OP2_LINE_MAX_W) / fullW;
     px *= f;
     cap *= f;
+    font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
+  }
+  // Text size alternator: watermarks keep clear of the biggest size
+  const am = op2AltMul(line, s, 'max', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  if (am !== 1) {
+    px *= am;
+    cap *= am;
     font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   }
   const visW = widthOf(font, px);

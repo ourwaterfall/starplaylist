@@ -28,6 +28,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
 import { lineEndWordText, typingSchedule } from './wordFinisher';
+import { alternateScaleAt, alternateStepScale } from './sizeAlternator';
 
 /**
  * v3 (2026-12-26): auto invert (the colours swap on every word, every syllable step and every
@@ -817,8 +818,8 @@ const easeOutCubic = (x: number) => 1 - Math.pow(1 - clamp01(x), 3);
 /** Resting size of the block after step k (1 = small). */
 export function ilhamV5StepScale(s: Pick<IlhamV5Settings, 'popMode' | 'popScale' | 'startBig'>, k: number): number {
   if (s.popMode !== 'alternate' || k < 0) return 1;
-  const big = s.startBig ? k % 2 === 0 : k % 2 === 1;
-  return big ? s.popScale / 100 : 1;
+  // shared with the Text size alternator effect (sizeAlternator.ts)
+  return alternateStepScale({ small: 1, big: s.popScale / 100, startBig: s.startBig }, k);
 }
 
 /** Size of the block at `dt` s after step k landed. */
@@ -830,11 +831,7 @@ export function ilhamV5ScaleAt(s: Pick<IlhamV5Settings, 'popMode' | 'popScale' |
     if (s.popSec <= 0) return 1;
     return big + (1 - big) * easeOutCubic(dt / Math.max(0.01, s.popSec * 4));
   }
-  const cur = ilhamV5StepScale(s, k);
-  if (k <= 0) return cur;
-  const prev = ilhamV5StepScale(s, k - 1);
-  if (s.popSec <= 0 || dt >= s.popSec) return cur;
-  return prev + (cur - prev) * easeOutCubic(dt / s.popSec);
+  return alternateScaleAt({ small: 1, big, startBig: s.startBig, sec: s.popSec }, k, dt);
 }
 
 const STRETCH_MIN_SEC = 0.06;
