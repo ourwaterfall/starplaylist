@@ -42,6 +42,8 @@ import {
   erok2Kick,
   erok2KickStartScale,
   erok2Layout,
+  erok2Pages,
+  erok2PageAt,
   erok2FrameCam,
   EROK2_FRAMECAM_REST,
   erok2TextMove,
@@ -386,6 +388,18 @@ function cachedLayout(words: string[], s: SirErokV2Settings, stage: Erok2View['s
   if (layoutCache.size > 240) layoutCache.clear();
   layoutCache.set(key, lay);
   return lay;
+}
+const pagesCache = new Map<string, number[][]>();
+/** The line's short phrase pages (erok2Pages), measured in the lyric face. */
+function cachedPages(words: string[], starts: number[], s: SirErokV2Settings, face: Face): number[][] {
+  const key = `${face.fam}|${face.wt}|${face.sq}|${s.tracking}|${s.maxRows}|${s.maxWords}|${s.rowLen}|${starts.join(',')}|${words.join(' ')}`;
+  const hit = pagesCache.get(key);
+  if (hit) return hit;
+  const measure = (text: string, px: number) => measureAdvance(text, face.fam, face.wt, px, s.tracking / 100) * face.sq;
+  const pages = erok2Pages(words, s, measure, starts);
+  if (pagesCache.size > 240) pagesCache.clear();
+  pagesCache.set(key, pages);
+  return pages;
 }
 
 // ---- beats / bars ------------------------------------------------------------------------------------------
@@ -911,11 +925,16 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         if (blurP && shouldBlurLyricWord(text, true)) text = maskCurseWord(text);
         return s.curly ? erok2Curly(text) : text;
       };
-      // words appear one by one exactly when sung (a hard cut, no fade). The rows are the whole line's,
-      // but the size fits the words on screen: the first word shows big and the block re-fits smaller
-      // as each word arrives, with a one-frame motion smear and a quick ease (the word kick)
-      const words = seg.words.map((w) => shown(w.text));
-      const n = erok2Landed(seg, t);
+      // a long line shows a short phrase page at a time (at most maxWords words in maxRows rows of 1-2
+      // words); each page clears the screen and starts big again. Words appear one by one exactly when
+      // sung (a hard cut, no fade). The rows are the whole page's, but the size fits the words on
+      // screen: the first word shows big and the block re-fits smaller as each word arrives
+      const lineWords = seg.words.map((w) => shown(w.text));
+      const pages = cachedPages(lineWords, seg.words.map((w) => w.start), s, face);
+      const pi = erok2PageAt(seg, pages, t);
+      const page = pi >= 0 ? pages[pi] : [];
+      const words = page.map((k) => lineWords[k]);
+      const n = pi >= 0 ? Math.min(page.length, Math.max(0, erok2Landed(seg, t) - page[0])) : 0;
       if (n > 0) {
         const bc = erok2BlockCenter(s, stage);
         const tm = erok2TextMove(t, s, stage.sw);
@@ -923,7 +942,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         c.translate(bc.x + tm.dx, bc.y);
         c.rotate((tm.rot * Math.PI) / 180);
         const lay = cachedLayout(words, s, stage, face, n);
-        const wNew = seg.words[n - 1];
+        const wNew = seg.words[page[n - 1]];
         // default (word kick 0): one clean cut, the block already at its new size. A kick above 0 eases
         // from at most a few % larger and blurs for a frame or two, composited as an average (no glitch)
         const kick = erok2Kick(t - wNew.start, s.wordKick / 100);
@@ -935,7 +954,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         }
         if (kick.smear > 0.01) {
           // seeded direction per word: mostly vertical / horizontal like the reference's whip frames
-          const h = hash3(seg.key, n, 7);
+          const h = hash3(seg.key, page[n - 1] + 1, 7);
           const ang = [Math.PI / 2, 0, Math.PI / 2, Math.PI / 4, -Math.PI / 4][Math.floor(h * 5) % 5];
           const len = SMEAR_LEN * stage.sh * kick.smear;
           // drawn after the camera glow: the glow's lift + bloom would push the blur's soft grey edges up

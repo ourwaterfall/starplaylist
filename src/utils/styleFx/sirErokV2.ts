@@ -20,11 +20,11 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
       rows: [
         {
           id: 'rows',
-          label: 'Short balanced rows',
-          hint: 'Words appear one by one exactly as they are sung, each with one clean cut (no fade, no smear). Each line takes short rows of one or two words (up to 5); the first word shows big and the block re-fits smaller as words arrive. Off = every line on one row.',
+          label: 'Short phrases, short rows',
+          hint: 'Words appear one by one exactly as they are sung, each with one clean cut (no fade, no smear). A long line is shown a short phrase at a time (Max words on screen, default 5) in rows of one or two words (Max rows, default 3); each phrase clears the screen and starts big, then re-fits smaller as words arrive. Off = one row at a time.',
           on: (s) => s.maxRows > 1,
           set: (s, on) => ({ maxRows: on ? (s.maxRows > 1 ? s.maxRows : D.maxRows) : 1 }),
-          main: [sl('rowLen', 'Longest row', ' em', 1), sl('maxRows', 'Most rows per line')],
+          main: [sl('maxWords', 'Max words on screen'), sl('maxRows', 'Max rows'), sl('rowLen', 'Longest row', ' em', 1)],
         },
         amount('wordKick', 'Word blur on arrival (optional)', 'wordKick', 60, {
           hint: 'Off by default: each new word just pops in. On, a new word gets a soft motion blur for a frame or two and the block eases in from a few % larger.',

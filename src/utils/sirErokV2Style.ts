@@ -41,7 +41,7 @@ import { hash3, strHash } from './textSpriteCache';
 import { computeRiriCamera } from './ririStyle';
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 
-export const SIR_EROK_V2_VERSION = 7;
+export const SIR_EROK_V2_VERSION = 8;
 
 // ---- fonts -------------------------------------------------------------------------------------------------
 
@@ -119,8 +119,14 @@ export interface SirErokV2Settings {
   maxEm: number;
   /** Row pitch, em (reference 1.17). */
   pitch: number;
-  /** Most rows a line may take (1-5; the reference's lines take 1-3 short rows of 1-2 words). */
+  /** Most rows on screen at once (1-5, reference 3: the reference shows 1-3 short rows of 1-2 words). */
   maxRows: number;
+  /**
+   * Most words on screen at once (reference 5). A longer lyric line is split into short phrase pages at
+   * natural breaks ("Ain’t nobody in here / that could say / that I did you wrong"); each page clears the
+   * screen and starts big again.
+   */
+  maxWords: number;
   /** Longest row, em of the face (reference 4.1: one or two short words a row); longer lines take more rows. */
   rowLen: number;
   /**
@@ -224,7 +230,8 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   maxEm1: 39.5,
   maxEm: 26.5,
   pitch: 1.12,
-  maxRows: 5,
+  maxRows: 3,
+  maxWords: 5,
   rowLen: 4.1,
   wordKick: 0,
   moveGlow: true,
@@ -282,6 +289,7 @@ export const SIR_EROK_V2_SPEC = {
   maxEm: { min: 8, max: 40, step: 0.2 },
   pitch: { min: 0.9, max: 1.8, step: 0.01 },
   maxRows: { min: 1, max: 5, step: 1 },
+  maxWords: { min: 1, max: 10, step: 1 },
   rowLen: { min: 2, max: 10, step: 0.1 },
   wordKick: { min: 0, max: 200, step: 5 },
   moveGlowStrength: { min: 0, max: 100, step: 1 },
@@ -402,6 +410,17 @@ function migrateV6(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * v8 (2026-12-28): long lyric lines are split into short phrase pages (at most `maxWords` words, at most
+ * `maxRows` rows of 1-2 words). The old "Most rows per line" squeezed a whole long line into that many
+ * long rows (3-4 words a row at 3), so v1-v7 saves take the new default rows (3).
+ */
+function migrateV7(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  delete out.maxRows;
+  return out;
+}
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
   const raw = (style?.sirErokV2 && typeof style.sirErokV2 === 'object' ? style.sirErokV2 : {}) as Record<string, unknown>;
@@ -410,7 +429,8 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   const r3 = typeof raw.v === 'number' && raw.v < 4 ? migrateV3(r2) : r2;
   const r4 = typeof raw.v === 'number' && raw.v < 5 ? migrateV4(r3) : r3;
   const r5 = typeof raw.v === 'number' && raw.v < 6 ? migrateV5(r4) : r4;
-  const r = typeof raw.v === 'number' && raw.v < 7 ? migrateV6(r5) : r5;
+  const r6 = typeof raw.v === 'number' && raw.v < 7 ? migrateV6(r5) : r5;
+  const r = typeof raw.v === 'number' && raw.v < 8 ? migrateV7(r6) : r6;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
@@ -419,6 +439,7 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   for (const k of ['camOn', 'frameCam', 'moveGlow', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'waitFirst', 'curly'] as const) out[k] = bool(r[k], D[k]);
   out.fontWeight = Math.round(out.fontWeight / 100) * 100;
   out.maxRows = Math.round(out.maxRows);
+  out.maxWords = Math.round(out.maxWords);
   out.font = typeof r.font === 'string' && (EROK2_FONT_IDS.includes(r.font) || /^custom:.{1,80}$/.test(r.font)) ? r.font : D.font;
   out.textCase = oneOf(r.textCase, ['asis', 'upper'] as const, D.textCase);
   out.bgFlip = oneOf(r.bgFlip, ['off', 'line', 'beat'] as const, D.bgFlip);
@@ -1040,10 +1061,10 @@ export const EROK2_TOP_HEAVY = 0.1;
  * second row, ...), so the reference's "You really / got my / soul untold", "Off their / pants".
  * `rowW(i, j)` is the width of words i..j (inclusive) on one row.
  */
-export function erok2BalancedRows(count: number, n: number, rowW: (i: number, j: number) => number, limit = Infinity): number[][] {
+export function erok2BalancedRows(count: number, n: number, rowW: (i: number, j: number) => number, limit = Infinity, perRow = Infinity): number[][] {
   if (count <= 0) return [];
   n = Math.max(1, Math.min(count, n));
-  const all: { cuts: number[]; max: number; ws: number[] }[] = [];
+  let all: { cuts: number[]; max: number; ws: number[] }[] = [];
   const cuts: number[] = [];
   const consider = () => {
     const ws: number[] = [];
@@ -1066,6 +1087,9 @@ export function erok2BalancedRows(count: number, n: number, rowW: (i: number, j:
     }
   };
   rec(1, n - 1);
+  // at most `perRow` words a row, when some split allows it
+  const fits = all.filter((x) => [...x.cuts, count].every((c, i, arr) => c - (i ? arr[i - 1] : 0) <= perRow));
+  if (fits.length) all = fits;
   const minMax = Math.min(...all.map((x) => x.max));
   // (and never wider than `limit` when the narrowest split fits it)
   const lim = Math.min(minMax * (1 + EROK2_TOP_HEAVY), Math.max(minMax, limit)) + 1e-9;
@@ -1084,6 +1108,146 @@ export function erok2BalancedRows(count: number, n: number, rowW: (i: number, j:
     a = c;
   }
   return out;
+}
+
+/** Most words on one row: the reference never puts more than two on a row ("The lean / got me / like"). */
+export const EROK2_ROW_WORDS = 2;
+
+/** Rows filled in order (pure): a row takes the next word while it stays within `rowLen` em and EROK2_ROW_WORDS words. */
+export function erok2GreedyRows(n: number, rowW: (i: number, j: number) => number, rowLen: number): number[][] {
+  if (n <= 0) return [];
+  const rows: number[][] = [[0]];
+  for (let k = 1; k < n; k++) {
+    const r = rows[rows.length - 1];
+    if (r.length < EROK2_ROW_WORDS && rowW(r[0], k) <= rowLen + 1e-9) r.push(k);
+    else rows.push([k]);
+  }
+  return rows;
+}
+
+// ---- phrase pages: a long lyric line shown a short phrase at a time ---------------------------------------
+
+/** Words a page should not end on (they lean on the next word: "the / way", "your / s-", "I / did"). */
+const EROK2_LEAN_FWD = new Set(['a', 'an', 'the', 'my', 'your', 'ya', 'his', 'her', 'our', 'their', 'its', 'this', 'these', 'those', 'to', 'of', 'in', 'on', 'at', 'with', 'from', 'for', 'into', 'onto', 'by', 'and', 'but', 'or', 'nor', 'so', 'if', 'when', 'cause', 'because', 'i', 'we', 'they', 'he', 'she', 'i’m', "i'm", 'i’ma', "i'ma", 'don’t', "don't", 'ain’t', "ain't", 'can’t', "can't", 'won’t', "won't", 'gonna', 'wanna', 'gotta', 'could', 'would', 'should', 'will', 'can', 'just', 'not', 'no', 'every', 'all', 'some', 'that’s', "that's"]);
+/** Words a page likes to start on (a new clause or phrase: "that could say", "the way I done", "with your s-"). */
+const EROK2_CLAUSE = new Set(['and', 'but', 'or', 'so', 'that', 'cause', '’cause', "'cause", 'because', 'when', 'while', 'if', 'then', 'til', '’til', "'til", 'till', 'until', 'who', 'where', 'what', 'why', 'how', 'since', 'unless', 'though', 'like']);
+const EROK2_PREP = new Set(['in', 'on', 'at', 'with', 'from', 'to', 'for', 'into', 'onto', 'by', 'up', 'down', 'out', 'over', 'under', 'through', 'the', 'my', 'your', 'a']);
+
+function bare(w: string): string {
+  return w.toLowerCase().replace(/^[^\p{L}\p{N}’']+|[^\p{L}\p{N}’']+$/gu, '');
+}
+
+/**
+ * Splits a lyric line into short phrase pages (pure). Each page holds at most `maxWords` words and lays
+ * out in at most `maxRows` rows of 1-2 words, each within `rowLen` em (a single word wider than that gets
+ * a row of its own). Among the splits into the fewest pages possible (or one more, when that reads much
+ * better) the best wins: breaks after punctuation, before a new clause ("that", "and", "the way") or a
+ * preposition, and at a pause in the singing score well; a page ending on a word that leans on the next
+ * ("the", "your", "I", "gonna") scores badly, as does a page of one short word and pages of very
+ * different lengths. `words` are the texts as shown, `measure(text, 100) / 100` their width in em, and
+ * `starts` (optional) the word start times. Returns the word indices of each page.
+ */
+export function erok2Pages(words: string[], s: Pick<SirErokV2Settings, 'maxWords' | 'maxRows' | 'rowLen'>, measure: Erok2Measure, starts?: number[]): number[][] {
+  const n = words.length;
+  if (n <= 1) return n ? [[0]] : [];
+  const maxWords = Math.max(1, Math.round(s.maxWords));
+  const maxRows = Math.max(1, Math.round(s.maxRows));
+  const memo = new Map<number, number>();
+  const rowW = (i: number, j: number) => {
+    const key = i * 1000 + j;
+    let w = memo.get(key);
+    if (w === undefined) {
+      w = measure(words.slice(i, j + 1).join(' '), 100) / 100;
+      memo.set(key, w);
+    }
+    return w;
+  };
+  // page i..j fits when its words fill at most maxRows rows (greedy filling gives the fewest rows)
+  const fits = (i: number, j: number) => {
+    if (j - i + 1 > maxWords) return false;
+    return erok2GreedyRows(j - i + 1, (a, b) => rowW(i + a, i + b), s.rowLen).length <= maxRows;
+  };
+  // the pause before each word, relative to the line's typical word step
+  const steps: number[] = [];
+  if (starts && starts.length === n) for (let k = 1; k < n; k++) steps.push(Math.max(0, starts[k] - starts[k - 1]));
+  const med = steps.length ? steps.slice().sort((a, b) => a - b)[Math.floor(steps.length / 2)] : 0;
+  // cost of a break before word b (page ends with word b - 1)
+  const breakCost = (b: number) => {
+    const prev = words[b - 1];
+    const next = bare(words[b]);
+    let c = 0;
+    if (/[,.;:!?…)\]"”—–-]$/.test(prev) && !/^\p{L}-$/u.test(prev)) c -= 0.9;
+    if (EROK2_LEAN_FWD.has(bare(prev))) c += 0.9;
+    if (EROK2_CLAUSE.has(next)) c -= 0.5;
+    else if (EROK2_PREP.has(next)) c -= 0.25;
+    if (med > 0 && steps.length) c -= 0.6 * Math.max(0, Math.min(1, (steps[b - 1] - med) / med));
+    return c;
+  };
+  const pageCost = (i: number, j: number, target: number) => {
+    const cnt = j - i + 1;
+    let c = 0.15 * (cnt - target) * (cnt - target);
+    if (cnt === 1) {
+      // a lone short word on screen reads as a glitch; a long one ("Screamin’", "Telephone") is fine
+      c += bare(words[i]).length >= 6 ? 0.4 : 1.6;
+    }
+    return c;
+  };
+  let best: { cost: number; pages: number[][] } | null = null;
+  // fewest pages possible (DP), then try that many and one more
+  const minPages = (() => {
+    const f = new Array<number>(n + 1).fill(Infinity);
+    f[0] = 0;
+    for (let j = 1; j <= n; j++) for (let i = j - 1; i >= 0 && j - i <= maxWords; i--) if (f[i] + 1 < f[j] && fits(i, j - 1)) f[j] = f[i] + 1;
+    return f[n];
+  })();
+  if (!Number.isFinite(minPages)) return words.map((_, k) => [k]);
+  for (let k = minPages; k <= Math.min(n, minPages + 1); k++) {
+    const target = n / k;
+    // g[p][j]: best cost of the first j words in p pages
+    const g: number[][] = Array.from({ length: k + 1 }, () => new Array<number>(n + 1).fill(Infinity));
+    const from: number[][] = Array.from({ length: k + 1 }, () => new Array<number>(n + 1).fill(-1));
+    g[0][0] = 0;
+    for (let p = 1; p <= k; p++)
+      for (let j = p; j <= n; j++)
+        for (let i = j - 1; i >= p - 1 && j - i <= maxWords; i--) {
+          if (!Number.isFinite(g[p - 1][i]) || !fits(i, j - 1)) continue;
+          const c = g[p - 1][i] + pageCost(i, j - 1, target) + (i > 0 ? breakCost(i) : 0);
+          if (c < g[p][j]) {
+            g[p][j] = c;
+            from[p][j] = i;
+          }
+        }
+    if (!Number.isFinite(g[k][n])) continue;
+    // one page more costs a little (fewer, fuller pages like the reference's 3-5 words)
+    const cost = g[k][n] + 0.7 * (k - minPages);
+    if (!best || cost < best.cost - 1e-9) {
+      const pages: number[][] = [];
+      let j = n;
+      for (let p = k; p >= 1; p--) {
+        const i = from[p][j];
+        const pg: number[] = [];
+        for (let q = i; q < j; q++) pg.push(q);
+        pages.unshift(pg);
+        j = i;
+      }
+      best = { cost, pages };
+    }
+  }
+  return best ? best.pages : [words.map((_, k) => k)];
+}
+
+/**
+ * The page on screen at a time (pure): a page shows from its first word's start until the next page's
+ * first word starts (the last page until the line leaves). Returns its index, or -1 before the line.
+ */
+export function erok2PageAt(seg: Pick<Erok2Seg, 'words'>, pages: number[][], t: number): number {
+  let idx = -1;
+  for (let p = 0; p < pages.length; p++) {
+    const w = seg.words[pages[p][0]];
+    if (w && w.start <= t + 1e-6) idx = p;
+    else break;
+  }
+  return idx;
 }
 
 /**
@@ -1108,15 +1272,10 @@ export function erok2ChooseRows(words: string[], s: Pick<SirErokV2Settings, 'max
     return w;
   };
   const maxRows = Math.max(1, Math.min(n, Math.round(s.maxRows)));
-  // fill each row up to rowLen (top-heavy, as the reference: "The lean / got me / like")
-  let rows: number[][] = [[0]];
-  for (let k = 1; k < n; k++) {
-    const r = rows[rows.length - 1];
-    if (rowW(r[0], k) <= s.rowLen + 1e-9) r.push(k);
-    else rows.push([k]);
-  }
+  // fill each row up to rowLen and 2 words (top-heavy, as the reference: "The lean / got me / like")
+  let rows = erok2GreedyRows(n, rowW, s.rowLen);
   // that many rows (maxRows at most), balanced: "They / singin’ / my song", "I can’t / let go"
-  rows = erok2BalancedRows(n, Math.min(maxRows, rows.length), rowW, s.rowLen);
+  rows = erok2BalancedRows(n, Math.min(maxRows, rows.length), rowW, s.rowLen, EROK2_ROW_WORDS);
   const em = erok2FitEm(rows.map((r) => rowW(r[0], r[r.length - 1])), s.pitch, box, n === 1 ? cap1 : capN);
   return { rows, em };
 }

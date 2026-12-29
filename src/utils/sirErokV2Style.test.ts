@@ -31,6 +31,9 @@ import {
   erok2IsLight,
   erok2Layout,
   erok2BalancedRows,
+  erok2Pages,
+  erok2PageAt,
+  EROK2_ROW_WORDS,
   erok2ChooseRows,
   erok2TextMove,
   erok2FrameCam,
@@ -122,7 +125,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(old.maxEm1, SIR_EROK_V2_DEFAULTS.maxEm1);
   assert.equal(old.handleText, '@me');
   assert.equal(old.camAmount, 100); // v4: every old save takes the measured movement
-  assert.equal(old.v, 7);
+  assert.equal(old.v, 8);
   // v5: the extra lyric effects are gone from every old save (it lands on the one type-on animation)
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in old), k);
   const v2 = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 } as never });
@@ -131,7 +134,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.deepEqual([v2own.camAmount, v2own.spin], [100, 200]);
   // v3 (the old 2.99 s camera at 180 % / 1.3x, sway 2.5): the movement becomes the measured one, the rest stays
   const v3 = sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 180, camSpeed: 1.3, tiltSway: 2.5, spin: 222, camOn: false, dust: 12 } as never });
-  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 7]);
+  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 8]);
   assert.ok(erok2IsReferenceMove(sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 140, camSpeed: 2 } as never })));
   // a v4 save keeps every movement setting, drops the red line / syllables / extras and takes the v5
   // text block (the old greedy wrap's box could give five tall rows)
@@ -139,19 +142,25 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
     sirErokV2: { v: 4, camAmount: 140, camSpeed: 2, moveSlack: 30, shakeZ: 20, moveSeed: 7, accentMode: 'line', syllables: 'long', glitch: 50, morphSec: 0.1, boxWidth: 30, maxEm: 30, handleText: '@k', bgFlip: 'line' } as never,
   });
   assert.deepEqual([v4.camAmount, v4.camSpeed, v4.moveSlack, v4.shakeZ, v4.moveSeed], [140, 2, 30, 20, 7]);
-  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 7]);
+  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 8]);
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in v4), k);
   // a v5 save keeps its motion settings but takes the v6 text block (rows from the line, size from the
   // words on screen, up to 5 short rows); the camera glow comes on, the word kick stays off (v7)
   const v5 = sirErokV2Settings({ sirErokV2: { v: 5, boxWidth: 30, swing: 40, frameCam: false, frameCamStrength: 150, maxRows: 2, maxEm: 27, handleText: '@z' } as never });
-  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 7]);
+  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 8]);
   for (const k of EROK2_V5_RETUNED) assert.equal(v5[k], SIR_EROK_V2_DEFAULTS[k], k);
-  assert.deepEqual([v5.maxRows, v5.wordKick, v5.moveGlow, v5.moveGlowStrength], [5, 0, true, 50]);
+  assert.deepEqual([v5.maxRows, v5.maxWords, v5.wordKick, v5.moveGlow, v5.moveGlowStrength], [3, 5, 0, true, 50]);
   // a v6 save keeps everything except its word kick (the v6 default 100 drew the white word glitch): words pop in clean
   const v6 = sirErokV2Settings({ sirErokV2: { v: 6, boxWidth: 30, maxRows: 2, rowLen: 6, wordKick: 100, moveGlow: false, moveGlowStrength: 80 } as never });
-  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength, v6.v], [30, 2, 6, 0, false, 80, 7]);
-  // a v7 save keeps a word blur the user turned on
-  assert.equal(sirErokV2Settings({ sirErokV2: { v: 7, wordKick: 60 } as never }).wordKick, 60);
+  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength, v6.v], [30, 3, 6, 0, false, 80, 8]);
+  // a v7 save keeps a word blur the user turned on; its "Most rows per line" (which squeezed a long line
+  // into that many long rows) takes the v8 default 3, its row length stays (v8)
+  const v7 = sirErokV2Settings({ sirErokV2: { v: 7, wordKick: 60, maxRows: 5, rowLen: 5 } as never });
+  assert.deepEqual([v7.wordKick, v7.maxRows, v7.maxWords, v7.rowLen, v7.v], [60, 3, 5, 5, 8]);
+  // a v8 save keeps its rows and words
+  const v8 = sirErokV2Settings({ sirErokV2: { v: 8, maxRows: 2, maxWords: 3.6 } as never });
+  assert.deepEqual([v8.maxRows, v8.maxWords], [2, 4]);
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 8, maxWords: 99 } as never }).maxWords, 10);
   assert.equal(SIR_EROK_V2_DEFAULTS.wordKick, 0);
   // the CD image id survives a round trip (the panel saves the whole settings object)
   assert.equal(sirErokV2Settings({ sirErokV2: { cdImageId: 'photo_9' } as never }).cdImageId, 'photo_9');
@@ -443,9 +452,11 @@ test('layout: short rows of one or two words like the reference, 1-5 rows (never
   for (const [line, want] of ref) assert.deepEqual(rowsOf(erok2Layout(line.split(' '), S(), EROK2_LAND, roboto)), want, line);
   // the user's screenshot line (was 3 long rows "Nobody is coming / here to save ya, I / did enough"): short rows, at most 5
   const shot = 'Nobody is coming here to save ya, I did enough'.split(' ');
-  const lay = erok2Layout(shot, S(), EROK2_LAND, roboto);
+  const lay = erok2Layout(shot, S({ maxRows: 5 }), EROK2_LAND, roboto);
   assert.ok(lay.rows.length >= 4 && lay.rows.length <= 5, rowsOf(lay).join(' / '));
-  for (const r of rowsOf(lay)) assert.ok(r.split(' ').length <= 3 && roboto(r, 1) <= D.rowLen * 1.15 + 1e-9, r);
+  // (laid out whole, without pages, 5 rows must hold 10 words: two a row, never three; the renderer
+  // splits such a line into phrase pages first, see the erok2Pages tests)
+  for (const r of rowsOf(lay)) assert.ok(r.split(' ').length <= 2 && roboto(r, 1) <= D.rowLen * 1.5 + 1e-9, r);
   assert.ok(lay.w <= box.w + 1e-6 && lay.h <= box.h + 1e-6, `${lay.w} x ${lay.h}`);
   // a long line never takes more than maxRows rows (max 5): it gets smaller instead
   const long = 'I keep on running back to you every single night until the morning comes'.split(' ');
@@ -454,15 +465,15 @@ test('layout: short rows of one or two words like the reference, 1-5 rows (never
     assert.equal(l.rows.length, maxRows);
     assert.ok(l.w <= box.w + 1e-6 && l.h <= box.h + 1e-6);
   }
-  assert.equal(sirErokV2Settings({ sirErokV2: { v: 6, maxRows: 9 } as never }).maxRows, 5);
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 8, maxRows: 9 } as never }).maxRows, 5);
   // a longer row length keeps more words a row
   assert.ok(rowsOf(erok2Layout(shot, S({ rowLen: 9 }), EROK2_LAND, roboto)).length <= 3);
   // rows are left-aligned and pitch * em apart (flat), and the layout is deterministic (preview == export)
   assert.ok(Math.abs(lay.rows[1].y - lay.rows[0].y - D.pitch * lay.em) < 1e-6);
-  assert.deepEqual(erok2Layout(shot, S(), EROK2_LAND, roboto), lay);
+  assert.deepEqual(erok2Layout(shot, S({ maxRows: 5 }), EROK2_LAND, roboto), lay);
   assert.ok(lay.rows.map((r) => r.letters[0]).every((l) => l.x < 0));
   // the portrait stage keeps the same rows
-  assert.deepEqual(rowsOf(erok2Layout(shot, S(), EROK2_PORT, roboto)), rowsOf(lay));
+  assert.deepEqual(rowsOf(erok2Layout(shot, S({ maxRows: 5 }), EROK2_PORT, roboto)), rowsOf(lay));
   assert.deepEqual(erok2ChooseRows(['a'], S(), box, 100, 50, roboto).rows, [[0]]);
 });
 
@@ -681,4 +692,98 @@ test('font loads: the Roboto lyric face and the slab handle for this style only'
   assert.deepEqual(sirErokV2FontLoads(null), []);
   const custom = sirErokV2FontLoads({ animationStyle: 'sir-erok-v2', sirErokV2: { v: 1, font: 'custom:My Face', fontWeight: 600 } });
   assert.ok(custom.includes('600 64px "My Face"'));
+});
+
+// ---- phrase pages (v8): a long line shows a short phrase at a time ----------------------------------------
+
+const pageTexts = (line: string, p: Partial<SirErokV2Settings> = {}, starts?: number[]) => {
+  const w = line.split(' ');
+  return erok2Pages(w, S(p), roboto, starts).map((pg) => pg.map((k) => w[k]).join(' '));
+};
+/** Every state a page shows (first k words of the page) laid out: words on screen and words per row. */
+const pageStates = (line: string, p: Partial<SirErokV2Settings> = {}, stage = EROK2_LAND) => {
+  const w = line.split(' ');
+  const out: { words: number; rows: string[] }[] = [];
+  for (const pg of erok2Pages(w, S(p), roboto)) {
+    const pw = pg.map((k) => w[k]);
+    for (let k = 1; k <= pw.length; k++) out.push({ words: k, rows: rowsOf(erok2Layout(pw, S(p), stage, roboto, 1, k)) });
+  }
+  return out;
+};
+
+test('pages: the two long lines from the user\'s screenshots split into short phrases at natural breaks', () => {
+  // was: the whole 12-word line on screen (5 rows of 2-3 words / 3 rows of 3-4 words)
+  assert.deepEqual(pageTexts('Ain\u2019t nobody in here that could say that I did you wrong'), ['Ain\u2019t nobody in here', 'that could say', 'that I did you wrong']);
+  assert.deepEqual(pageTexts('Don\u2019t nobody gonna put up with your s- the way I done'), ['Don\u2019t nobody', 'gonna put up', 'with your s-', 'the way I done']);
+  // with "Most rows" at 3 (the setting that gave the 3 long rows) and at 5: still short phrases
+  for (const maxRows of [1, 2, 3, 4, 5])
+    for (const line of ['Ain\u2019t nobody in here that could say that I did you wrong', 'Don\u2019t nobody gonna put up with your s- the way I done']) {
+      for (const st of pageStates(line, { maxRows })) {
+        assert.ok(st.words <= SIR_EROK_V2_DEFAULTS.maxWords, `${line}: ${st.rows.join(' / ')}`);
+        assert.ok(st.rows.length <= maxRows, `${maxRows}: ${st.rows.join(' / ')}`);
+        for (const r of st.rows) assert.ok(r.split(' ').length <= EROK2_ROW_WORDS, `${maxRows}: row "${r}"`);
+      }
+    }
+});
+
+test('pages: the reference clip\'s lines stay whole (one page each) and keep their rows', () => {
+  const ref = ['I like hanging with', 'Crazy fans', 'Screaming', 'Screamin\u2019 they like', 'Off their pants', 'The lean got me like', 'They singin\u2019 my song', 'Like, ooh', 'I said', 'Stop!', 'I can\u2019t let go', 'You really got me'];
+  for (const line of ref) assert.deepEqual(pageTexts(line), [line], line);
+  // its one 6-word line splits in half at the default 5 words (and stays whole at 6)
+  assert.deepEqual(pageTexts('You really got my soul untold'), ['You really got', 'my soul untold']);
+  assert.ok(pageTexts('You really got my soul untold', { maxWords: 6, rowLen: 4.6 }).length === 1);
+});
+
+test('pages: max words, max rows, no lone short word, breaks at punctuation and pauses', () => {
+  const lines = [
+    'Nobody is coming here to save ya, I did enough',
+    'Ain\u2019t nobody taking you away from me,',
+    'I keep on running back to you every single night until the morning comes',
+    'Baby I just wanna hold you close tonight and never let you go away from here',
+  ];
+  for (const line of lines)
+    for (const maxWords of [2, 3, 4, 5, 6])
+      for (const maxRows of [1, 2, 3]) {
+        const pages = pageTexts(line, { maxWords, maxRows });
+        assert.equal(pages.join(' '), line, 'every word once, in order');
+        for (const pg of pages) assert.ok(pg.split(' ').length <= maxWords, `${maxWords}: ${pg}`);
+        for (const st of pageStates(line, { maxWords, maxRows })) {
+          assert.ok(st.rows.length <= maxRows, `${maxRows}: ${st.rows.join(' / ')}`);
+          for (const r of st.rows) assert.ok(r.split(' ').length <= 2, `row "${r}"`);
+        }
+        // no page of a single short word when the line could avoid it (one row of 4.1 em can't always hold two)
+        if (maxWords >= 3 && maxRows >= 2) for (const pg of pages) assert.ok(pg.split(' ').length > 1 || pg.replace(/[^\p{L}]/gu, '').length >= 6, `${maxWords}/${maxRows}: lone "${pg}" in ${pages.join(' // ')}`);
+      }
+  // a comma ends a page: "... save ya, / I did enough"
+  assert.ok(pageTexts(lines[0]).some((p) => p.endsWith('ya,')), pageTexts(lines[0]).join(' // '));
+  // a pause in the singing moves the break there
+  const w = 'one two three four five six seven eight'.split(' ');
+  const even = w.map((_, i) => i * 0.3);
+  const pause = even.map((t, i) => (i >= 3 ? t + 0.8 : t));
+  assert.equal(pageTexts(w.join(' '), {}, pause)[0], 'one two three');
+  assert.notDeepEqual(pageTexts(w.join(' '), {}, pause), pageTexts(w.join(' '), {}, even));
+  // short lines and edge cases
+  assert.deepEqual(erok2Pages([], S(), roboto), []);
+  assert.deepEqual(erok2Pages(['Stop!'], S(), roboto), [[0]]);
+  // one word a page at max words 1
+  assert.deepEqual(pageTexts('I can\u2019t let go', { maxWords: 1 }), ['I', 'can\u2019t', 'let', 'go']);
+  // pages and rows depend only on the words and the face (em), not the stage: 4:3 == 9:16 == any canvas size
+  const line = 'Don\u2019t nobody gonna put up with your s- the way I done';
+  assert.deepEqual(pageStates(line, {}, EROK2_PORT).map((x) => x.rows), pageStates(line).map((x) => x.rows));
+});
+
+test('pages: each page shows from its first word until the next page starts, and starts big again', () => {
+  const words = 'Ain\u2019t nobody in here that could say that I did you wrong'.split(' ');
+  const line: LyricLine = { id: 'l', text: words.join(' '), start: 1, end: 4.6, words: words.map((t, i) => ({ text: t, start: 1 + i * 0.3, end: 1.3 + i * 0.3 })) } as LyricLine;
+  const seg = planErok2([line], 10)[0];
+  const pages = erok2Pages(words, S(), roboto, seg.words.map((x) => x.start));
+  assert.equal(erok2PageAt(seg, pages, 0.5), -1);
+  assert.equal(erok2PageAt(seg, pages, 1), 0);
+  assert.equal(erok2PageAt(seg, pages, 1 + 0.3 * pages[1][0] - 0.01), 0);
+  assert.equal(erok2PageAt(seg, pages, 1 + 0.3 * pages[1][0]), 1);
+  assert.equal(erok2PageAt(seg, pages, 9), pages.length - 1);
+  // the first word of a new page is as big as the line's first word (the size restarts per page)
+  const em1 = (pg: number[]) => erok2Layout(pg.map((k) => words[k]), S(), EROK2_LAND, roboto, 1, 1).em;
+  const emAll = (pg: number[]) => erok2Layout(pg.map((k) => words[k]), S(), EROK2_LAND, roboto).em;
+  for (const pg of pages) assert.ok(em1(pg) > emAll(pg) * 1.2, 'starts big then shrinks');
 });
