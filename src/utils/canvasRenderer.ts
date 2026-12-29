@@ -18,7 +18,7 @@ import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
-import { applyCapFirst, editorialLineFont, fadeInAlpha, glintProgress, isEditorialEngine, lineCapMode, lineFadeOut, mixHex, repeatGlintProgress, styleEditorialFx, symbolTurnScaleX, textFloat, wordInAt } from './editorialFx';
+import { applyCapFirst, editorialLineFont, fadeInAlpha, glintProgress, isEditorialEngine, lineCapMode, lineFadeOut, mixHex, readGlintAt, repeatGlintProgress, styleEditorialFx, symbolTurnScaleX, textFloat, wordInAt } from './editorialFx';
 import { drawRiriPlanet } from './ririPlanet';
 import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed, sanitizeMovingLine, type MovingLineSettings } from './movingLineFx';
@@ -2040,6 +2040,56 @@ function renderStyleFrame(opts: RenderFrameOptions) {
                 lc.clip();
                 band(x0 + (x1 - x0) * p, tok.y, halfW, lineFontPx * 1.2, Math.sin(Math.PI * p) * fadeOutTail);
                 lc.restore();
+              }
+            }
+            if (edFx.sweep === 'read') {
+              // riri v4 (1000039830, measured): one pure-white glint, near upright (leaning 78 degrees), about
+              // half a letter wide, runs through the words in reading order - along the first row, then the
+              // next - once a line, starting ~0.37 s in, at ~0.95 frame widths a second
+              const rowsY: number[] = [];
+              for (const tok of positioned) if (!rowsY.some((y) => Math.abs(y - tok.y) < lineFontPx * 0.3)) rowsY.push(tok.y);
+              rowsY.sort((a, b) => a - b);
+              const halfW = lineFontPx * 0.3 * wk;
+              const segsR = rowsY.map((y) => {
+                const ts = positioned.filter((tk) => Math.abs(tk.y - y) < lineFontPx * 0.3);
+                const l = Math.min(...ts.map((tk) => tk.x - tk.width / 2)) - halfW * 2;
+                const r = Math.max(...ts.map((tk) => tk.x + tk.width / 2)) + halfW * 2;
+                return { y, l, r };
+              });
+              const pathLen = segsR.reduce((a, g) => a + (g.r - g.l), 0);
+              const t0 = line.start + Math.min(0.37, lineDur * 0.3);
+              const sPos = readGlintAt(adjustedTime, t0, pathLen + halfW * 2, width / Math.max(0.2, edFx.sweepSec));
+              if (sPos !== null) {
+                const peak = clamp((edFx.sweepStrength / 100) * 0.96 * fadeOutTail, 0, 1);
+                const th = (78 * Math.PI) / 180;
+                // the band runs up-right; its gradient goes across it
+                const nx = Math.sin(th);
+                const ny = Math.cos(th);
+                let off = 0;
+                for (const g of segsR) {
+                  const len = g.r - g.l;
+                  const local = sPos - off;
+                  off += len;
+                  // a row shows the band while it crosses it (both rows briefly at a row change)
+                  if (local < -halfW * 2 || local > len + halfW * 2 || peak <= 0.01) continue;
+                  const cx = g.l + local;
+                  const cy = g.y;
+                  const gr = lc.createLinearGradient(cx - nx * halfW, cy - ny * halfW, cx + nx * halfW, cy + ny * halfW);
+                  gr.addColorStop(0, 'rgba(255,255,255,0)');
+                  gr.addColorStop(0.28, `rgba(255,255,255,${(peak * 0.4).toFixed(3)})`);
+                  gr.addColorStop(0.42, `rgba(255,255,255,${(peak * 0.92).toFixed(3)})`);
+                  gr.addColorStop(0.5, `rgba(255,255,255,${peak.toFixed(3)})`);
+                  gr.addColorStop(0.58, `rgba(255,255,255,${(peak * 0.92).toFixed(3)})`);
+                  gr.addColorStop(0.72, `rgba(255,255,255,${(peak * 0.4).toFixed(3)})`);
+                  gr.addColorStop(1, 'rgba(255,255,255,0)');
+                  lc.save();
+                  lc.beginPath();
+                  lc.rect(g.l, g.y - lineFontPx * 0.95, len, lineFontPx * 1.9);
+                  lc.clip();
+                  lc.fillStyle = gr;
+                  lc.fillRect(cx - lineFontPx * 1.2, g.y - lineFontPx, lineFontPx * 2.4, lineFontPx * 2);
+                  lc.restore();
+                }
               }
             }
             if (edFx.sweep === 'line' || edFx.sweep === 'both') {

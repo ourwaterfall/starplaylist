@@ -17,7 +17,7 @@
  */
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 
-export type EdFxSweep = 'off' | 'line' | 'word' | 'both';
+export type EdFxSweep = 'off' | 'line' | 'word' | 'both' | 'read';
 export type EdFxCapFirst = 'off' | 'line' | 'every';
 export type EdFxFillMode = 'fade' | 'wipe';
 
@@ -116,12 +116,16 @@ export const RIRI4_FX_DEFAULTS: EditorialFxSettings = {
   fadeOutSec: 0.2,
   // 2026-12-29 (the user: "it's only showing on each word and not sweeping across all the words"): one
   // diagonal glint crosses the whole block, again and again, as in 1000039830
-  sweep: 'line',
-  sweepSec: 0.9,
-  sweepEvery: 1.7,
+  // 2026-12-29 v2 (measured frame by frame on 1000039830): ONE pure-white, near-upright (78 degrees) glint
+  // about half a letter wide runs through the words in reading order, row after row, once a line,
+  // starting ~0.37 s after the line appears and moving ~1.3 frame widths a second (sweepSec = the time
+  // it takes to cross the frame width)
+  sweep: 'read',
+  sweepSec: 0.75,
+  sweepEvery: 0,
   sweepWidth: 100,
-  // the reference block drifts by about 0.4 % of the height (measured 1000039830)
-  float: 45,
+  // the block rocks diagonally back and forth, ~1.5 times a second, ~0.35 % of the height
+  float: 50,
   // "the mickten font ... each first letter capital for all the lyrics words"
   capFontB: 'every',
   emboss: 60,
@@ -186,7 +190,7 @@ export function editorialFxSettings(raw: unknown, styleId?: string): EditorialFx
     fillSec: num(r.fillSec, D.fillSec, R.fillSec),
     ghost: num(r.ghost, D.ghost, R.ghost),
     ghostWidth: num(r.ghostWidth, D.ghostWidth, R.ghostWidth),
-    sweep: pick(r.sweep, ['off', 'line', 'word', 'both'] as const, D.sweep),
+    sweep: pick(r.sweep, ['off', 'line', 'word', 'both', 'read'] as const, D.sweep),
     sweepStrength: num(r.sweepStrength, D.sweepStrength, R.sweepStrength),
     sweepWidth: num(r.sweepWidth, D.sweepWidth, R.sweepWidth),
     sweepSec: num(r.sweepSec, D.sweepSec, R.sweepSec),
@@ -261,12 +265,27 @@ export function repeatGlintProgress(t: number, start: number, sec: number, every
 export function textFloat(t: number, amount: number, h: number): { dx: number; dy: number; rot: number } {
   const k = Math.max(0, amount) / 50;
   if (k <= 0) return { dx: 0, dy: 0, rot: 0 };
-  const A = h * 0.0042 * k;
+  // 2026-12-29 v2, measured on 1000039830 (960 x 720, 30 fps): the block rocks back and forth along a
+  // diagonal (down-right <-> up-left) about 1.5 times a second: +-2.2 px across, +-2.5 px up / down
   const TAU = Math.PI * 2;
-  const dx = A * (0.62 * Math.sin(TAU * 0.53 * t + 0.4) + 0.38 * Math.sin(TAU * 1.27 * t + 2.1));
-  const dy = A * (0.6 * Math.sin(TAU * 0.71 * t + 1.3) + 0.4 * Math.sin(TAU * 1.13 * t + 4.2));
-  const rot = (0.28 * k * Math.PI) / 180 * Math.sin(TAU * 0.41 * t + 0.9);
-  return { dx, dy, rot };
+  const ph = TAU * FLOAT_HZ * t;
+  const dx = h * 0.0031 * k * Math.sin(ph);
+  const dy = h * 0.0035 * k * Math.sin(ph + 0.22);
+  return { dx, dy, rot: 0 };
+}
+
+/** Text float rate, Hz (1000039830: one back-and-forth every ~0.65 s). */
+export const FLOAT_HZ = 1.5;
+
+/**
+ * Reading-order glint (riri v4): where the glint is on its path through the rows at `t`, px along the
+ * path (row after row, each row's span laid end to end), or null before it starts / after it is through.
+ * `speed` = px a second.
+ */
+export function readGlintAt(t: number, t0: number, pathLen: number, speed: number): number | null {
+  if (t < t0 || speed <= 0) return null;
+  const s = (t - t0) * speed;
+  return s > pathLen ? null : s;
 }
 
 /** Capital mode for a line: font B (inverted) lines may have their own. */
