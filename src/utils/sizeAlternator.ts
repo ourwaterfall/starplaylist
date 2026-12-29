@@ -55,10 +55,18 @@ export function alternateScaleAt(p: AlternatePattern & { sec: number; pop?: numb
 
 export type SizeAltRestart = 'line' | 'never';
 export type SizeAltEvery = 'step' | 'word';
+/**
+ * Which words it runs on (2026-12-29 user: "it should either be normal words or big words"):
+ * 'normal' = the normal-size lyric lines / verse rows only, 'big' = the big-word screens only. The
+ * other layer keeps its own size untouched.
+ */
+export type SizeAltTarget = 'normal' | 'big';
 
 export interface SizeAltSettings {
   v: number;
   on: boolean;
+  /** Apply to: the normal words or the big words (never both). */
+  target: SizeAltTarget;
   /** The small size, % of the style's own text size (ilham v5: 100). */
   small: number;
   /** The big size, % of the style's own text size (ilham v5: 119). */
@@ -81,6 +89,7 @@ export const SIZE_ALT_VERSION = 1;
 export const SIZE_ALT_DEFAULTS: SizeAltSettings = {
   v: SIZE_ALT_VERSION,
   on: false,
+  target: 'normal',
   small: 100,
   big: 119,
   start: 'big',
@@ -110,6 +119,7 @@ export function sizeAltSettings(raw: unknown): SizeAltSettings {
   return {
     v: SIZE_ALT_VERSION,
     on: typeof r.on === 'boolean' ? r.on : D.on,
+    target: oneOf(r.target, ['normal', 'big'] as const, D.target),
     small: num(r.small, D.small, SIZE_ALT_RANGES.small),
     big: num(r.big, D.big, SIZE_ALT_RANGES.big),
     start: oneOf(r.start, ['big', 'small'] as const, D.start),
@@ -122,10 +132,25 @@ export function sizeAltSettings(raw: unknown): SizeAltSettings {
 
 /** A short key of what changes the drawing (for caches). */
 export function sizeAltKey(s: SizeAltSettings): string {
-  return s.on ? [s.small, s.big, s.start, s.restart, s.every, s.sec, s.pop].join(',') : 'off';
+  return s.on ? [s.target, s.small, s.big, s.start, s.restart, s.every, s.sec, s.pop].join(',') : 'off';
 }
 
 const patternOf = (s: SizeAltSettings) => ({ small: s.small / 100, big: s.big / 100, startBig: s.start === 'big', sec: s.sec, pop: s.pop / 100 });
+
+type SizeAltProbe = (layer: 'normal' | 'big', applied: boolean) => void;
+let probe: SizeAltProbe | null = null;
+/** Dev / tests: told each time a renderer sizes a layer while the effect is on (applied = it is the chosen layer). */
+export function setSizeAltProbe(fn: SizeAltProbe | null): void {
+  probe = fn;
+}
+
+/** True when the effect runs on this layer (`big` = a big-word screen, else a normal line / verse row). */
+export function sizeAltOnLayer(s: SizeAltSettings | null | undefined, big: boolean): boolean {
+  if (!s?.on) return false;
+  const yes = (s.target === 'big') === big;
+  if (probe) probe(big ? 'big' : 'normal', yes);
+  return yes;
+}
 
 /** The bigger of the two sizes (what the layout must leave room for). */
 export function sizeAltMax(s: SizeAltSettings): number {
@@ -216,6 +241,15 @@ export interface SizeAltCtl {
 const rng = (r: readonly [number, number, number]) => ({ min: r[0], max: r[1], step: r[2] });
 
 export const SIZE_ALT_CTLS: SizeAltCtl[] = [
+  {
+    field: 'target',
+    label: 'Apply to',
+    t: 'seg',
+    options: [
+      ['normal', 'Normal words'],
+      ['big', 'Big words'],
+    ],
+  },
   { field: 'big', label: 'Big size', t: 'slider', ...rng(SIZE_ALT_RANGES.big), unit: '%' },
   { field: 'small', label: 'Small size', t: 'slider', ...rng(SIZE_ALT_RANGES.small), unit: '%', adv: true },
   {
@@ -252,15 +286,15 @@ export const SIZE_ALT_CTLS: SizeAltCtl[] = [
   { field: 'pop', label: 'Pop (overshoot)', t: 'slider', ...rng(SIZE_ALT_RANGES.pop), unit: '%', adv: true },
 ];
 
-export const SIZE_ALT_HINT = 'Like ilham v5: the text goes small, then bigger, then small, then bigger as each word is typed. The line still fits the screen at the big size.';
-export const SIZE_ALT_NOTE = 'Defaults match ilham v5 (big first, 119 %, a new size the frame after each word, starting again on every line). Preview = export.';
+export const SIZE_ALT_HINT = 'Like ilham v5: the text goes small, then bigger, then small, then bigger as each word is typed. Apply to: the normal words or the big words; the other words keep their size. The line still fits the screen at the big size.';
+export const SIZE_ALT_NOTE = 'Defaults match ilham v5 (big first, 119 %, a new size the frame after each word, starting again on every line). Apply to = Normal words or Big words only; the other layer keeps its own size. Preview = export.';
 
 /** The whole settings with one control changed (normalised). */
 export function sizeAltWith(s: SizeAltSettings, field: keyof SizeAltSettings, v: unknown): SizeAltSettings {
   return sizeAltSettings({ ...s, [field]: v });
 }
 
-/** Back to the defaults, keeping on / off. */
+/** Back to the defaults, keeping on / off and Apply to. */
 export function sizeAltReset(s: SizeAltSettings): SizeAltSettings {
-  return sizeAltSettings({ ...SIZE_ALT_DEFAULTS, on: s.on });
+  return sizeAltSettings({ ...SIZE_ALT_DEFAULTS, on: s.on, target: s.target });
 }

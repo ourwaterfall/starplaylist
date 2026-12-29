@@ -20,7 +20,7 @@ import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
 import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect } from './wordFxRender';
 import { PRIMO_V2_ALT_ROW_MAX_W, primoV2AltSongTimes, primoV2AltTimes, primoV2BarsBoxes, primoV2BarsLines, primoV2RoomLyrics, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
-import { sizeAltFitDiv, sizeAltMax, sizeAltScale, sizeAltSettings } from './sizeAlternator';
+import { sizeAltFitDiv, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltSettings } from './sizeAlternator';
 import {
   isWebGLWarpAvailable,
   renderWarpedFullFrame,
@@ -1299,10 +1299,12 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   // 2026-12-29 Text size alternator (Primo v2 only, sizeAlternator.ts): small / big on every typed word
   const altS = animStyle === 'kinetic-flip' ? sizeAltSettings(style.sizeAlt) : null;
   const altOn = Boolean(altS?.on);
-  const altSong = altS && altOn && altS.restart === 'never' ? primoV2AltSongTimes(lyrics, altS.every) : null;
-  /** The size alternator's multiplier on this screen at this moment (1 = off), the big size fitted in natW x natH. */
-  const altMulFor = (screenLine: LyricLine | null | undefined, natW: number, maxW: number, natH = 0, maxH = Infinity): number =>
-    altS && altOn ? sizeAltScale(altS, primoV2AltTimes(screenLine, altS.every), altSong, adjustedTime) / sizeAltFitDiv(altS, natW, maxW, natH, maxH) : 1;
+  // Apply to: only the verse rows ('normal') or only the big-word screens ('big'); the other keeps its size
+  const altBig = altS?.target === 'big';
+  const altSong = altS && altOn && altS.restart === 'never' ? primoV2AltSongTimes(lyrics, altS.every, altBig) : null;
+  /** The size alternator's multiplier on this screen at this moment (1 = off / not this layer), the big size fitted in natW x natH. */
+  const altMulFor = (big: boolean, screenLine: LyricLine | null | undefined, natW: number, maxW: number, natH = 0, maxH = Infinity): number =>
+    altS && sizeAltOnLayer(altS, big) ? sizeAltScale(altS, primoV2AltTimes(screenLine, altS.every), altSong, adjustedTime) / sizeAltFitDiv(altS, natW, maxW, natH, maxH) : 1;
 
   const previewScale =
     shouldWarp && !deepGlowActive && !isWebGLWarpAvailable()
@@ -1341,7 +1343,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       const items = [];
       for (const seg of new Set(hits.map((h) => h.line))) {
         const hs = hits.filter((h) => h.line === seg);
-        const its = primoV2VerseWordItems(drawCtx, style, width, height, segs[seg], hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed), hs[0].dur, altS && altOn ? { s: altS, song: altSong } : undefined);
+        const its = primoV2VerseWordItems(drawCtx, style, width, height, segs[seg], hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed), hs[0].dur, altS && sizeAltOnLayer(altS, false) ? { s: altS, song: altSong } : undefined);
         if (hs[0].lineOn && active.line && active.line.id === segs[seg].line.id) for (const it of its) explodeHide.push(explodeHideRect(it));
         items.push(...its);
       }
@@ -1875,7 +1877,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
 
         const enterT = Math.min(1, Math.max(0, adjustedTime - line.start) / 0.16);
         let enterScale = 0.96 + 0.04 * easeOutCubic(enterT);
-        if (altOn) {
+        if (altOn && !altBig) {
           // Text size alternator: the row small / big on each typed word (about the row's middle, like
           // ilham v5's block); its big size fitted in the frame from the whole row's width, so the
           // factor is the same for every frame of the row
@@ -1889,7 +1891,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             drawCtx.restore();
             setBoundedCache(PRIMO_V2_ROW_PX_CACHE, fullRowKey, fullRowW);
           }
-          enterScale *= altMulFor(line, fullRowW, width * PRIMO_V2_ALT_ROW_MAX_W);
+          enterScale *= altMulFor(false, line, fullRowW, width * PRIMO_V2_ALT_ROW_MAX_W);
         }
 
         const verseCacheKey = `${width}x${height}|${fontFamily}|${fontWeight}|${rowFontPx}|${centerFrameY.toFixed(1)}|${visibleText}`;
@@ -2119,7 +2121,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         const finalLayout = layoutBigWord(rawWord);
         // Text size alternator: each big word small / big in turn, its big size kept in the frame (never
         // wider than the frame's 92 % unless the word already was)
-        if (altOn) popScale *= altMulFor(line, finalLayout.inkW, Math.max(width * 0.92, finalLayout.inkW), finalLayout.inkH, height * 0.8);
+        if (altOn && altBig) popScale *= altMulFor(true, line, finalLayout.inkW, Math.max(width * 0.92, finalLayout.inkW), finalLayout.inkH, height * 0.8);
 
         const offsetX = -(finalLayout.minLeft + finalLayout.maxRight) / 2;
         const offsetY = (finalLayout.maxAscent - finalLayout.maxDescent) / 2;
@@ -2242,7 +2244,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       const si = barsLineAt(segs, adjustedTime);
       if (si >= 0) {
         const seg = segs[si];
-        const boxes = primoV2BarsBoxes(drawCtx, style, width, height, seg, hasSymbol, altS && altOn ? sizeAltMax(altS) : 1);
+        const boxes = primoV2BarsBoxes(drawCtx, style, width, height, seg, hasSymbol, altS && sizeAltOnLayer(altS, seg.big) ? sizeAltMax(altS) : 1);
         const gap = barsGapAt(seg, segs[si + 1], boxes, adjustedTime, wfx.bars, width, height);
         drawBars(drawCtx, width, height, gap, wfx.bars, { bg: bgColor, ink: fgColor, bar: wfx.bars.colors === 'custom' ? wfx.bars.color : fgColor });
       }

@@ -39,4 +39,9 @@ test('SizeAltControls: Advanced closed at first, reset button inside it', () => 
   assert.match(html, /aria-expanded="false"/);
   assert.match(html, /Reset Text size alternator settings/);
   assert.match(html, /Big size/);
+  // Apply to: Normal words / Big words, outside Advanced, Normal words picked by default
+  assert.match(html, /Apply to/);
+  assert.match(html, /Normal words/);
+  assert.match(html, /Big words/);
+  assert.ok(html.indexOf('Apply to') < html.indexOf('op2-sizealt-advanced'));
 });

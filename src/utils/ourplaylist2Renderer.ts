@@ -107,7 +107,7 @@ import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
 import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
 import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
-import { sizeAltFinalScale, sizeAltFitDiv, sizeAltKey, sizeAltMax, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
+import { sizeAltFinalScale, sizeAltFitDiv, sizeAltKey, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -734,7 +734,7 @@ function op2NormalWordItems(ctx: CanvasRenderingContext2D, W: number, H: number,
     font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   }
   // Text size alternator: the letters burst from the size the line ends at
-  const am = op2AltMul(line, s, 'final', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  const am = op2AltMul('normal', line, s, 'final', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
   if (am !== 1) {
     px *= am;
     cap *= am;
@@ -801,7 +801,7 @@ function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
     w = lineMaxW;
   }
   // Text size alternator: the size at t, else the biggest (what sits round the line keeps clear of it)
-  const am = op2AltMul(line, s, t ?? 'max', w, W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  const am = op2AltMul('normal', line, s, t ?? 'max', w, W * OP2_MAX_W, cap * 1.4, H * 0.9);
   if (am !== 1) {
     px *= am;
     cap *= am;
@@ -980,7 +980,7 @@ let framePlan: Op2Plan | null = null;
 // ---- 2026-12-29 Text size alternator (sizeAlternator.ts, like ilham v5) ---------------------------------
 
 const ALT_LINE_TIMES = new WeakMap<Op2Line, { every: SizeAltEvery; times: number[] }>();
-const ALT_SONG_TIMES = new WeakMap<Op2Plan, { every: SizeAltEvery; times: number[] }>();
+const ALT_SONG_TIMES = new WeakMap<Op2Plan, { every: SizeAltEvery; big: boolean; times: number[] }>();
 /** While set (the closing bars' boxes), every size is the biggest one. */
 let altForceMax = false;
 
@@ -992,14 +992,15 @@ function op2AltLineTimes(line: Op2Line, every: SizeAltEvery): number[] {
   return times;
 }
 
-function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery): number[] | null {
+/** Every switch time of the video on one layer (big screens / normal lines), sorted (pattern carrying on). */
+function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery, big: boolean): number[] | null {
   if (!plan) return null;
   const hit = ALT_SONG_TIMES.get(plan);
-  if (hit && hit.every === every) return hit.times;
+  if (hit && hit.every === every && hit.big === big) return hit.times;
   const all: number[] = [];
-  for (const l of plan.lines) all.push(...op2AltLineTimes(l, every));
+  for (const l of plan.lines) if (l.big === big) all.push(...op2AltLineTimes(l, every));
   all.sort((a, b) => a - b);
-  ALT_SONG_TIMES.set(plan, { every, times: all });
+  ALT_SONG_TIMES.set(plan, { every, big, times: all });
   return all;
 }
 
@@ -1009,13 +1010,14 @@ function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery): number[] | 
  * after its last step (the Word explode letters start from there). natW x natH is the text at its own
  * fitted size (the whole line / word); the big size is fitted into maxW x maxH (sizeAltFitDiv).
  */
-function op2AltMul(line: Op2Line, s: Ourplaylist2Settings, at: number | 'max' | 'final', natW: number, maxW: number, natH: number, maxH: number): number {
+function op2AltMul(layer: 'normal' | 'big', line: Op2Line, s: Ourplaylist2Settings, at: number | 'max' | 'final', natW: number, maxW: number, natH: number, maxH: number): number {
   const a = s.sizeAlt;
-  if (!a?.on) return 1;
+  // Apply to: only the chosen layer (normal lines or big words); the other keeps its own size exactly
+  if (!sizeAltOnLayer(a, layer === 'big')) return 1;
   const div = sizeAltFitDiv(a, natW, maxW, natH, maxH);
   if (at === 'max' || altForceMax || (typeof at === 'number' && !Number.isFinite(at))) return sizeAltMax(a) / div;
   const lt = op2AltLineTimes(line, a.every);
-  const song = a.restart === 'never' ? op2AltSongTimes(framePlan, a.every) : null;
+  const song = a.restart === 'never' ? op2AltSongTimes(framePlan, a.every, layer === 'big') : null;
   return (at === 'final' ? sizeAltFinalScale(a, lt, song) : sizeAltScale(a, lt, song, at)) / div;
 }
 
@@ -1106,9 +1108,9 @@ interface BigLayout {
  */
 function bigLayout(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, w: number, s: Ourplaylist2Settings, style: LyricStyleConfig, t: number | 'peak', partRaw?: string): BigLayout {
   const L = bigLayoutBase(ctx, W, H, u, line, w, s, style, t, partRaw);
-  if (!s.sizeAlt?.on) return L;
+  if (!sizeAltOnLayer(s.sizeAlt, true)) return L;
   // Text size alternator: the big word small / big on each typed step, its big size fitted in the frame
-  const m = op2AltMul(line, s, t === 'peak' ? 'max' : t, spacedWidth(ctx, L, L.full) + L.padX * 1.2, W * 0.96, L.bottom - L.top, H * 0.9);
+  const m = op2AltMul('big', line, s, t === 'peak' ? 'max' : t, spacedWidth(ctx, L, L.full) + L.padX * 1.2, W * 0.96, L.bottom - L.top, H * 0.9);
   return m === 1 ? L : scaleBigLayout(L, m, H);
 }
 
@@ -1403,7 +1405,7 @@ function drawNormalLine(
   }
   // Text size alternator: the whole line small / big on each typed step (about the frame's middle, like
   // ilham v5's block), its big size fitted in the frame
-  const am = op2AltMul(line, s, t, Math.min(fullW, lineMaxW), W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  const am = op2AltMul('normal', line, s, t, Math.min(fullW, lineMaxW), W * OP2_MAX_W, cap * 1.4, H * 0.9);
   if (am !== 1) {
     px *= am;
     cap *= am;
@@ -1541,7 +1543,7 @@ function normalLineGeom(ctx: CanvasRenderingContext2D, W: number, H: number, u: 
     font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   }
   // Text size alternator: watermarks keep clear of the biggest size
-  const am = op2AltMul(line, s, 'max', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  const am = op2AltMul('normal', line, s, 'max', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
   if (am !== 1) {
     px *= am;
     cap *= am;
