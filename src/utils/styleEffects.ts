@@ -43,6 +43,7 @@ import { typographyEditV4Settings } from './typographyEditV4Style';
 import { typographyEditV5Settings } from './typographyEditV5Style';
 import { tiktokWmSettings } from './tiktokWatermark';
 import { ezretV1Settings } from './ezretV1Style';
+import { ourplaylist3Settings } from './ourplaylist3Style';
 type Style = LyricStyleConfig;
 type Obj = Record<string, unknown>;
 /** Nested settings fields: how to read the full (filled-in) settings object. */
@@ -67,6 +68,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   typographyEditV4: (s) => typographyEditV4Settings(s) as unknown as Obj,
   typographyEditV5: (s) => typographyEditV5Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
+  ourplaylist3: (s) => ourplaylist3Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
   riri: (s) => ririSettings(s) as unknown as Obj,
   ilhamFx: (s) => ilhamFxSettings(s) as unknown as Obj,
@@ -537,6 +539,22 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('wordPop', 'Word pop', 'Big words spring in with one echo copy.', 'ourplaylist2.popOn'),
     toggle('liquidV2', 'Liquid text v2', 'The letters themselves drip: they stretch, pinch off and fall.', 'ourplaylist2.liq2On'),
     WARP,
+  ],
+  'ourplaylist-v3': [
+    toggle('player', 'Player screen', 'The whole music-player screen (off: only the lyrics and handle).', 'ourplaylist3.playerOn'),
+    toggle('cover', 'Cover art', 'Your photo as the square album cover.', 'ourplaylist3.coverOn'),
+    toggle('outline', 'Turning outline', 'The white rounded-square outline that turns around the cover.', 'ourplaylist3.coverOutlineOn'),
+    toggle('pause', 'Pause glyph', 'The small pause bars inside the cover.', 'ourplaylist3.pauseGlyphOn'),
+    toggle('title', 'Title', 'The bold white song title under the cover.', 'ourplaylist3.titleOn'),
+    toggle('artist', 'Artist', 'The grey artist line under the title.', 'ourplaylist3.artistOn'),
+    toggle('controls', 'Player controls', 'Repeat, progress line, dots, pill and stop button.', 'ourplaylist3.controlsOn'),
+    toggle('wave', 'Outer waveform', 'The white waveform bars either side of the card.', 'ourplaylist3.waveOn'),
+    toggle('card', 'Gradient card', 'The grey gradient card with its rounded bars.', 'ourplaylist3.cardOn'),
+    toggle('sweep', 'Card wipe', 'The white wipe that crosses the card as the song plays.', 'ourplaylist3.sweepOn'),
+    toggle('home', 'Home indicator', 'The white home pill at the very bottom.', 'ourplaylist3.homeBarOn'),
+    toggle('lyrics', 'Lyrics', 'The word-by-word karaoke lyric line.', 'ourplaylist3.lyricsOn'),
+    toggle('handle', 'Typed handle', 'A small handle at the top that types on and wipes away.', 'ourplaylist3.handleOn'),
+    toggle('fade', 'Fade in / out', 'Fades in from black at the start and out at the end.', 'ourplaylist3.fadeInSec', 0.52, 0),
   ],
   'kenn-v1': [
     toggle('echo', 'Giant word echo', 'Giant words echo behind themselves.', 'kenn.echo'),
