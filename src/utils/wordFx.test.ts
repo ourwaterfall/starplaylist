@@ -18,6 +18,14 @@ import {
   BURST_K,
   EXPLODE_END_PAD,
   EXPLODE_MIN,
+  EXPLODE_SEEN,
+  ROOM_CATCH_UP,
+  explodeRoomFreezes,
+  explodeRoomNeeded,
+  freezeTime,
+  lyricsThroughFreezes,
+  setExplodeProbe,
+  WORD_EXPLODE_CTLS,
   burstAlpha,
   burstEase,
   burstPose,
@@ -92,7 +100,7 @@ test('migration v1 -> v3: shards become the burst, the many vertical bars become
   };
   const m = wordFxSettings(v1);
   assert.equal(m.v, 3);
-  assert.deepEqual(m.explode, { on: true, freq: 'everyN', everyN: 4, words: 'one', pattern: 'burst', distance: 150, spin: 40, duration: WORD_EXPLODE_DEFAULTS.duration, colors: 'custom', color: '#ff0000', seed: 123 });
+  assert.deepEqual(m.explode, { on: true, freq: 'everyN', everyN: 4, words: 'one', pattern: 'burst', distance: 150, spin: 40, duration: WORD_EXPLODE_DEFAULTS.duration, room: WORD_EXPLODE_DEFAULTS.room, colors: 'custom', color: '#ff0000', seed: 123 });
   assert.deepEqual(m.bars, { on: true, dir: 'horizontal', invert: true, space: BARS_DEFAULTS.space, speed: 150, kick: 180, colors: 'custom', color: '#00ff00', opacity: 100 });
   assert.equal(m.hideSymbols, false);
   // no v at all = a v1 save
@@ -147,7 +155,7 @@ test('effect rows: Primo v2 picker has Word explode + Closing bars (not Primo v1
 
 // ---- which lines / words -----------------------------------------------------------------------------
 
-test('frequency: every line, every other line, once every N lines (1-6, exactly one per block, seeded)', () => {
+test('frequency: every line, every other line, once every N lines (1-6, exactly every N-th line, seeded offset)', () => {
   const ex = { ...WORD_EXPLODE_DEFAULTS };
   for (let k = 0; k < 24; k++) assert.equal(explodeLinePicked(k, { ...ex, freq: 'every' }), true);
   for (let k = 0; k < 24; k++) assert.equal(explodeLinePicked(k, { ...ex, freq: 'other' }), k % 2 === 0);
@@ -162,6 +170,12 @@ test('frequency: every line, every other line, once every N lines (1-6, exactly 
   const pat = (seed: number) => Array.from({ length: 30 }, (_, k) => (explodeLinePicked(k, { ...ex, freq: 'everyN', everyN: 4, seed }) ? 1 : 0)).join('');
   assert.equal(pat(9), pat(9), 'deterministic');
   assert.ok(new Set([1, 2, 3, 4, 5, 6, 7, 8].map(pat)).size > 1, 'the seed changes which line of a block');
+  // v4: a steady beat - picked lines are exactly N apart (v3's random line per block gave two in a row)
+  for (let n = 2; n <= 6; n++)
+    for (const seed of [1, 7, 4242]) {
+      const ks = Array.from({ length: 40 }, (_, k) => k).filter((k) => explodeLinePicked(k, { ...ex, freq: 'everyN', everyN: n, seed }));
+      for (let i = 1; i < ks.length; i++) assert.equal(ks[i] - ks[i - 1], n, `N=${n} seed ${seed}`);
+    }
 });
 
 test('normal words only: symbols, marks and dashes never explode; one / all', () => {
@@ -185,9 +199,10 @@ test('Primo v2: only verse rows explode (big-word lines never), at the END of th
   assert.deepEqual(segs.map((s) => s.nextStart), [SONG[1].start, SONG[3].start, Infinity], 'the next screen = the next lyric line (big or not)');
   const ex = { ...WORD_EXPLODE_DEFAULTS, on: true, freq: 'every' as const };
   // row 0: last word 'you' at 1.08, next screen 1.75 (gap 0.1 s after the row's end): compressed into the
-  // end of the row, the last word seen for min(0.3 s, 45 % of the time left), gone EXPLODE_END_PAD before 'stay'
+  // end of the row, gone EXPLODE_END_PAD before 'stay'; 45 % of the time left as hold would leave less than
+  // EXPLODE_MIN, so the last word is seen a little less and the explosion lasts EXPLODE_MIN
   const w0 = explodeWindow(segs[0], ex)!;
-  assert.ok(Math.abs(w0.start - (1.08 + Math.min(0.3, 0.45 * (1.75 - EXPLODE_END_PAD - 1.08)))) < 1e-9, `${w0.start}`);
+  assert.ok(Math.abs(w0.start - (1.75 - EXPLODE_END_PAD - EXPLODE_MIN)) < 1e-9 && w0.start >= 1.08 + EXPLODE_SEEN, `${w0.start}`);
   assert.ok(Math.abs(w0.end - (1.75 - EXPLODE_END_PAD)) < 1e-9);
   assert.equal(explodeHitsAt(segs, w0.start - 0.01, ex).length, 0, 'nothing before');
   const hits = explodeHitsAt(segs, w0.start + 0.1, ex);
@@ -216,12 +231,13 @@ test('Primo v2: only verse rows explode (big-word lines never), at the END of th
   if (cut.length) {
     assert.ok(cut[0].words.length < 17 && cut[0].end < long[0].end);
     assert.ok(Math.abs((cut[0].nextStart ?? 0) - cut[0].end) < 1e-6, 'the big half starts as the row ends');
-    const wc = explodeWindow(cut[0], ex);
-    if (wc) assert.ok(wc.end <= cut[0].end + 1e-9);
+    // v4: it still explodes (renderers first delay the big half: 'Make room for explosion')
+    const wc = explodeWindow(cut[0], ex)!;
+    assert.ok(wc && wc.start >= Math.min(cut[0].end, (cut[0].lastWordStart ?? 0) + EXPLODE_SEEN) - 1e-9);
   }
 });
 
-test('timing: every explosion ends at or before the next screen, never overlaps it; full Duration with room; too short = none', () => {
+test('timing: explosions end at or before the next screen; full Duration with room; too short = still explodes (EXPLODE_MIN, overrun)', () => {
   const ex = { ...WORD_EXPLODE_DEFAULTS, on: true, freq: 'every' as const };
   // the reference: word held 1.0 s, next text at 2.467 s -> explodes 1.0 -> 2.4 (1.4 s), 2 frames before
   const ref = explodeWindow({ start: 0, end: 2.4667, lastWordStart: 0, nextStart: 2.4667, words: ['TEXT'] }, ex)!;
@@ -230,14 +246,22 @@ test('timing: every explosion ends at or before the next screen, never overlaps 
   assert.deepEqual(explodeWindow({ start: 0, end: 3, lastWordStart: 2, nextStart: 9, words: ['a'] }, ex), { start: 3, end: 4.4 });
   // short window: compressed, ends before the next screen
   const c = explodeWindow({ start: 0, end: 1.2, lastWordStart: 0.5, nextStart: 1.2, words: ['a'] }, ex)!;
-  assert.ok(c.start >= 0.5 + 0.12 && c.end <= 1.2 && c.end - c.start >= EXPLODE_MIN - 1e-9 && c.end - c.start < ex.duration);
-  // no room even with the shortest hold: no explosion (a 3-frame burst looks like a glitch)
-  assert.equal(explodeWindow({ start: 0, end: 1, lastWordStart: 0.8, nextStart: 1, words: ['a'] }, ex), null);
+  assert.ok(c.start >= 0.5 + EXPLODE_SEEN && c.end <= 1.2 && c.end - c.start >= EXPLODE_MIN - 1e-9 && c.end - c.start < ex.duration);
+  // tight (0.55 s after the last word): last word seen EXPLODE_SEEN, EXPLODE_MIN of explosion, before the next screen
+  const tight = explodeWindow({ start: 0, end: 1.35, lastWordStart: 0.8, nextStart: 1.35, words: ['a'] }, ex)!;
+  assert.ok(tight.start >= 0.8 + EXPLODE_SEEN - 1e-9 && tight.end <= 1.35 && tight.end - tight.start >= EXPLODE_MIN - 1e-9, JSON.stringify(tight));
+  // v4: no room even so (0.2 s): it still explodes (v3 returned none here - on real songs nearly every
+  // line), the last word seen EXPLODE_SEEN, EXPLODE_MIN long, running into the next screen
+  const over = explodeWindow({ start: 0, end: 1, lastWordStart: 0.8, nextStart: 1, words: ['a'] }, ex)!;
+  assert.ok(Math.abs(over.start - (0.8 + EXPLODE_SEEN)) < 1e-9 && Math.abs(over.end - over.start - EXPLODE_MIN) < 1e-9, JSON.stringify(over));
+  // the last word arrives as the line leaves: explodes as it leaves
+  const late = explodeWindow({ start: 0, end: 1, lastWordStart: 0.95, nextStart: 1, words: ['a'] }, ex)!;
+  assert.equal(late.start, 1);
   // random songs: for every line and frame time, nothing draws at or after the next screen's start
   let seed = 3;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   for (let song = 0; song < 40; song++) {
-    const lines = [];
+    const lines: Array<{ start: number; end: number; lastWordStart: number; nextStart: number; words: string[] }> = [];
     let t = rnd();
     for (let i = 0; i < 12; i++) {
       const start = t;
@@ -249,19 +273,21 @@ test('timing: every explosion ends at or before the next screen, never overlaps 
     }
     const dur = 0.3 + rnd() * 2;
     const e2 = { ...ex, duration: dur };
+    const tightL = (L: (typeof lines)[number]) => L.nextStart - L.end < dur + EXPLODE_END_PAD && L.nextStart - Math.min(L.lastWordStart, L.end) < EXPLODE_SEEN + Math.min(EXPLODE_MIN, dur) - 1e-9;
     lines.forEach((L, i) => {
       const win = explodeWindow(L, e2);
-      if (!win) return;
-      assert.ok(win.end <= L.nextStart + 1e-9, `song ${song} line ${i}: ends ${win.end} > next ${L.nextStart}`);
+      assert.ok(win, `song ${song} line ${i}: always explodes`);
+      if (!tightL(L)) assert.ok(win.end <= L.nextStart + 1e-9, `song ${song} line ${i}: ends ${win.end} > next ${L.nextStart}`);
+      else assert.ok(Math.abs(win.end - win.start - Math.min(EXPLODE_MIN, dur)) < 1e-9, 'overrun: the shortest explosion');
       assert.ok(win.start >= L.start - 1e-9 && win.start <= L.end + 1e-9, 'starts while the line is on, or as it leaves');
-      assert.ok(win.start >= Math.min(L.end, L.lastWordStart + 0.12) - 1e-9, 'the last word is seen first');
+      assert.ok(win.start >= Math.min(L.end, L.lastWordStart + EXPLODE_SEEN) - 1e-9, 'the last word is seen first');
       assert.ok(win.end - win.start <= dur + 1e-9);
     });
     for (let f = 0; f < 60 * 30; f++) {
       const tt = f / 60;
       for (const h of explodeHitsAt(lines, tt, e2)) {
         const L = lines[h.line];
-        if (tt >= L.nextStart - 1e-9) assert.ok(h.age >= h.dur, `song ${song} t ${tt}: still drawing on the next line`);
+        if (tt >= L.nextStart - 1e-9 && !tightL(L)) assert.ok(h.age >= h.dur, `song ${song} t ${tt}: still drawing on the next line`);
         assert.ok(h.dur > 0 && h.age >= 0);
       }
     }
@@ -488,7 +514,8 @@ for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
     if (!napi) return;
     // symbols shown in both (the explode alone would hide them: 'Hide symbols' is tested below)
     const off = withFx({ v: 3, explode: { on: false }, hideSymbols: false });
-    const on = withFx({ v: 3, explode: { on: true, freq: 'every' }, hideSymbols: false });
+    // room 0: the next screen comes on time (the wait is tested with real songs below)
+    const on = withFx({ v: 3, explode: { on: true, freq: 'every', room: 0 }, hideSymbols: false });
     const ink = (px: Uint8ClampedArray) => {
       // pixels of the middle band that are not the background (taken at the band's left edge)
       let n = 0;
@@ -568,3 +595,126 @@ test('colour swap inside the bars is exact: background -> text colour and text -
     assert.ok(close(px(35), a), 'outside the bars untouched');
   }
 });
+
+// ---- v4 (2026-12-28): real songs - the chosen frequency is honoured, 'Make room for explosion' ---------
+
+test('make room: the next screen waits just enough (capped), every later word keeps its order and shows, back in sync after the catch-up', () => {
+  const ex = { ...WORD_EXPLODE_DEFAULTS, on: true, freq: 'every' as const };
+  // last word at 0.9, next screen at 1.1 (a real song: lines back to back): needs SEEN + MIN + pad - 0.2
+  const L = { start: 0, end: 1.1, lastWordStart: 0.9, nextStart: 1.1, words: ['go'] };
+  const need = 0.9 + EXPLODE_SEEN + EXPLODE_MIN + EXPLODE_END_PAD - 1.1;
+  assert.ok(Math.abs(explodeRoomNeeded(L, ex) - Math.min(ex.room, need)) < 1e-9);
+  assert.equal(explodeRoomNeeded(L, { ...ex, room: 0 }), 0, '0 = never wait');
+  assert.equal(explodeRoomNeeded({ ...L, lastWordStart: 0.2 }, ex), 0, 'fits: no wait');
+  assert.equal(explodeRoomNeeded({ ...L, nextStart: 9 }, ex), 0, 'long gap: no wait');
+  assert.ok(explodeRoomNeeded({ ...L, lastWordStart: 1.1 }, { ...ex, room: 0.3 }) <= 0.3 + 1e-12, 'capped');
+  // only exploding lines get room (every other: lines 0 and 2)
+  const lines = [0, 1, 2, 3].map((i) => ({ start: i * 1.1, end: (i + 1) * 1.1, lastWordStart: i * 1.1 + 0.9, nextStart: (i + 1) * 1.1, words: ['a', 'b'] }));
+  const fr = explodeRoomFreezes(lines, { ...ex, freq: 'other' });
+  assert.equal(fr.length, 2);
+  assert.ok(Math.abs(fr[0].at - 1.1) < 1e-9 && Math.abs(fr[1].at - 3.3) < 1e-9);
+  assert.equal(explodeRoomFreezes(lines, { ...ex, on: false }).length, 0);
+  assert.equal(explodeRoomFreezes(lines, { ...ex, room: 0 }).length, 0);
+  // the map: before the wait unchanged, the next screen moved by d, strictly increasing (no word lost),
+  // unchanged again after the catch-up
+  const d = fr[0].d;
+  assert.equal(freezeTime(1.0, fr), 1.0);
+  assert.ok(Math.abs(freezeTime(1.1, fr) - (1.1 + d)) < 1e-9);
+  assert.ok(Math.abs(freezeTime(1.1 + ROOM_CATCH_UP(d) + 0.01, [fr[0]]) - (1.1 + ROOM_CATCH_UP(d) + 0.01)) < 1e-9);
+  let prev = -1;
+  for (let x = 0; x < 6; x += 0.01) {
+    const y = freezeTime(x, fr);
+    assert.ok(y > prev, `monotone at ${x}`);
+    prev = y;
+  }
+  const song = [ln('p', 'one two three four', 0, 0.25, 0), ln('q', 'five six seven eight', 1.0, 0.06, 0), ln('r', 'nine ten', 1.24, 0.3, 0)] as unknown as Array<{ start: number; end: number; words: Array<{ start: number; end: number }> }>;
+  const out = lyricsThroughFreezes(song, [{ at: 1.0, d: 0.3, span: ROOM_CATCH_UP(0.3) }]);
+  const starts = out.flatMap((l) => l.words.map((x) => x.start));
+  assert.equal(starts.length, 10);
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] > starts[i - 1], 'every word keeps its own moment');
+  assert.ok(Math.abs(out[1].start - 1.3) < 1e-9 && Math.abs(out[0].end - 1.3) < 1e-9, 'the exploding line holds until the next screen');
+  assert.equal(song[1].start, 1.0, 'input untouched');
+  assert.equal(lyricsThroughFreezes(song, []), song, 'nothing to wait: same array');
+  // the video's last line, held to the end of the clip with nothing after it: explodes before the clip ends
+  const last = [{ start: 10, end: 14, lastWordStart: 12, words: ['bye'] }];
+  assert.equal(explodeHitsAt(last, 13.5, ex).length, 0, 'without the clip end: only after the line leaves');
+  const hs = explodeHitsAt(last, 13.5, ex, 14);
+  assert.ok(hs.length === 1 && hs[0].age < hs[0].dur && 13.5 - hs[0].age + hs[0].dur <= 14 + 1e-9, 'gone by the end of the clip');
+});
+
+/** The first lines of a real song (LRCLIB 3973556, "SMOKE IT OFF!" by Lumi Athena), as the app's official-lyrics path builds them. */
+const REAL_LRC = `[00:06.31] When I'm throwin' up, watch it all fall down
+[00:08.05] I can turn a smile into a frown
+[00:09.68] Smoke it up! Roll it up, let's go!
+[00:11.23] Life is way easier when I'm on a roll
+[00:12.86] Talk to me, baby, I can't let go
+[00:14.45] You done stole me, stole my soul
+[00:16.19] You done stole me, stole my soul
+[00:17.62] You done stole me, stole my soul (bye, bye!)
+[00:19.16] Stop! I can't let go
+[00:21.07] You really got my soul untold
+[00:22.55] Stop! I can't let go
+[00:24.16] You really got me down, you really got me down
+[00:25.60] Like, stop! I can't let go`;
+
+for (const styleId of ['kinetic-flip', 'ourplaylist-v2'] as const) {
+  test(`real song, ${styleId === 'kinetic-flip' ? 'Primo v2' : 'ourplaylist v2'}: the panel's Explode setting reaches the renderer - every line / every other / every 3rd all honoured`, async (t) => {
+    const napi = loadNapi(t);
+    if (!napi) return;
+    const { parseLrc } = await import('./songProviders');
+    const { lrcEntriesToRawLines } = await import('./importPipeline');
+    const { normalizeLyricLines } = await import('./lyrics');
+    const { renderLyricFrame } = await import('./canvasRenderer');
+    const { fxCtlPatch, fxStylePatch } = await import('./styleFx/types');
+    const { wordFxWith } = await import('./wordFx');
+    const DUR = 30;
+    const lyrics = normalizeLyricLines(lrcEntriesToRawLines(parseLrc(REAL_LRC), DUR) as never, DUR);
+    const freqCtl = WORD_EXPLODE_CTLS.find((c) => c.field === 'freq')!;
+    const nCtl = WORD_EXPLODE_CTLS.find((c) => c.field === 'everyN')!;
+    // the panel's own update functions: Primo v2's effect picker (fxCtlPatch on KINETIC_FLIP_FX), and
+    // ourplaylist v2's panel (WordFxControls -> wordFxWith -> set({ wordFx }) into style.ourplaylist2)
+    const withPanel = (freq: string, n?: number): LyricStyleConfig => {
+      let style = presetDefaults(styleId);
+      if (styleId === 'kinetic-flip') {
+        const rows = KINETIC_FLIP_FX.groups[0].rows;
+        const row = rows.find((r) => r.id === 'wordExplode')!;
+        style = { ...style, ...fxStylePatch(KINETIC_FLIP_FX, style, row.set(KINETIC_FLIP_FX.read(style), true) as never) };
+        const ctls = [...(row.main ?? []), ...(row.more ?? [])];
+        const fc = ctls.find((c) => c.key === 'wx_explode_freq')!;
+        style = { ...style, ...fxCtlPatch(KINETIC_FLIP_FX, style, fc, freq) };
+        if (n) style = { ...style, ...fxCtlPatch(KINETIC_FLIP_FX, style, ctls.find((c) => c.key === 'wx_explode_everyN')!, n) };
+      } else {
+        const s0 = ourplaylist2Settings(style);
+        let fx = wordFxToggle(s0.wordFx, 'explode', true);
+        fx = wordFxWith(fx, freqCtl, freq);
+        if (n) fx = wordFxWith(fx, nCtl, n);
+        style = { ...style, ourplaylist2: { ...s0, wordFx: fx } } as LyricStyleConfig;
+      }
+      return style;
+    };
+    const count = (style: LyricStyleConfig) => {
+      const cv = napi.createCanvas(120, 214);
+      const ctx = cv.getContext('2d');
+      const seen = new Set<number>();
+      let total = 0;
+      setExplodeProbe((hits, ls) => {
+        total = ls.length;
+        for (const h of hits) if (h.age < h.dur) seen.add(h.k);
+      });
+      try {
+        for (let f = 0; f < DUR * 12; f++) renderLyricFrame({ ctx, width: 120, height: 214, currentTimeSec: f / 12, durationSec: DUR, title: '', artist: '', lyrics, style, timingOffsetMs: 0, renderQuality: 'export' } as never);
+      } finally {
+        setExplodeProbe(null);
+      }
+      return { total, ks: [...seen].sort((a, b) => a - b) };
+    };
+    const every = count(withPanel('every'));
+    assert.ok(every.total >= 10, `${every.total} normal lines`);
+    assert.equal(every.ks.length, every.total, `every line explodes (${every.ks.join(',')})`);
+    const other = count(withPanel('other'));
+    assert.deepEqual(other.ks, Array.from({ length: other.total }, (_, k) => k).filter((k) => k % 2 === 0), 'every other line');
+    const third = count(withPanel('everyN', 3));
+    assert.equal(third.ks.length, Math.ceil((third.total - third.ks[0]) / 3));
+    for (let i = 1; i < third.ks.length; i++) assert.equal(third.ks[i] - third.ks[i - 1], 3, 'every 3rd line');
+  });
+}

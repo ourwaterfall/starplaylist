@@ -19,7 +19,7 @@ import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
 import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect } from './wordFxRender';
-import { primoV2BarsBoxes, primoV2BarsLines, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
+import { primoV2BarsBoxes, primoV2BarsLines, primoV2RoomLyrics, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
 import {
   isWebGLWarpAvailable,
   renderWarpedFullFrame,
@@ -509,8 +509,11 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   // Every style shows at most 6 words per on-screen line: long lines are cut into balanced chunks
   // that follow the words' own timing (display only; the lyric data is untouched).
   // Word finisher (every style): "per-" while a word types, or a mark after each line's last word.
+  // Word explode 'Make room for explosion' (Primo v2): the screen after an exploding verse row waits a
+  // moment when the row's explosion would not fit (primoV2RoomLyrics; display only)
+  const splitLyrics = splitDisplayLyrics(heldLyrics);
   const lyrics = applyWordFinisher(
-    splitDisplayLyrics(heldLyrics),
+    style.animationStyle === 'kinetic-flip' && style.wordFx ? primoV2RoomLyrics(splitLyrics, wordFxSettings(style.wordFx).explode) : splitLyrics,
     Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
     style
   );
@@ -1325,7 +1328,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   const explodeHide: Array<[number, number, number, number]> = [];
   if (wfx?.explode.on) {
     const segs = primoV2VerseSegments(lyrics);
-    const hits = explodeHitsAt(segs, adjustedTime, wfx.explode);
+    const hits = explodeHitsAt(segs, adjustedTime, wfx.explode, durationSec);
     if (hits.length) {
       const items = [];
       for (const seg of new Set(hits.map((h) => h.line))) {
