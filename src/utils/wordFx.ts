@@ -299,7 +299,7 @@ export interface ExplodeHit {
 export const explodeSpan = (ex: Pick<WordExplodeSettings, 'duration'>) => EXPLODE_CRACK + ex.duration * 1.1 + 0.12;
 
 /** The crack: the intact word swells and flashes for this long before the shards fly, s. */
-export const EXPLODE_CRACK = 0.07;
+export const EXPLODE_CRACK = 0.045;
 
 /** The words exploding at `t` (lines sorted by time; `normalK[i]` = order of line i among normal lines). */
 export function explodeHitsAt(lines: readonly ExplodeLine[], t: number, ex: WordExplodeSettings): ExplodeHit[] {
@@ -570,7 +570,6 @@ function rawBars(lines: readonly BarsLine[], i: number, t: number, bs: VBarsSett
   // the word on screen and how far its new lengths have eased in (0.26 s, smootherstep)
   let j = -1;
   for (let q = 0; q < L.wordStarts.length; q++) if (L.wordStarts[q] <= t) j = q;
-  const ease = j >= 0 ? smoother((t - L.wordStarts[j]) / 0.26) : 1;
   const kick = j >= 0 ? kickShape((t - L.wordStarts[j]) / 0.12) : 0;
   // a long gap after the line: the bars retract into the edges
   const next = lines[i + 1];
@@ -579,10 +578,15 @@ function rawBars(lines: readonly BarsLine[], i: number, t: number, bs: VBarsSett
   const vary = bs.vary / 100;
   const out: BarState[] = [];
   for (let b = 0; b < n; b++) {
-    const side = (s: number) => {
-      const now = barVary(bs.seed, i, j, b, s, vary);
-      const was = j > 0 ? barVary(bs.seed, i, j - 1, b, s, vary) : 1;
-      return was + (now - was) * ease;
+    // each word eases the bar from wherever it is to that word's new length (chained, so a word typed
+    // before the last ease finished never makes it jump)
+    const side = (sd: number) => {
+      let cur = barVary(bs.seed, i, -1, b, sd, vary);
+      for (let q = 0; q <= j; q++) {
+        const until = q < j ? L.wordStarts[q + 1] : t;
+        cur += (barVary(bs.seed, i, q, b, sd, vary) - cur) * smoother((until - L.wordStarts[q]) / 0.26);
+      }
+      return cur;
     };
     out.push({ top: f * side(0) * retract, bottom: f * side(1) * retract, widen: 1 + 0.22 * kick * (bs.kick / 100) });
   }
@@ -644,6 +648,8 @@ const COLOUR_OPTS: Array<[string, string]> = [
   ['custom', 'Custom'],
 ];
 export const HIDE_SYMBOLS_CTL: WordFxCtl = { group: 'root', field: 'hideSymbols', label: 'Hide symbols while these effects are on', t: 'toggle' };
+/** The same switch in the Vertical bars settings (one setting for both effects; its own label so the settings search lists both). */
+const HIDE_SYMBOLS_CTL_BARS: WordFxCtl = { ...HIDE_SYMBOLS_CTL, label: 'Hide symbols while bars / explode are on' };
 
 export const WORD_EXPLODE_CTLS: WordFxCtl[] = [
   {
@@ -702,7 +708,7 @@ export const VBARS_CTLS: WordFxCtl[] = [
   },
   { group: 'bars', field: 'colors', label: 'Bar colour', t: 'seg', options: COLOUR_OPTS },
   { group: 'bars', field: 'color', label: 'Custom colour', t: 'color', when: (fx) => fx.bars.colors === 'custom' },
-  HIDE_SYMBOLS_CTL,
+  HIDE_SYMBOLS_CTL_BARS,
   { group: 'bars', field: 'opacity', label: 'Opacity', t: 'slider', ...rng(BR.opacity), unit: '%', adv: true },
   { group: 'bars', field: 'glow', label: 'Glow', t: 'slider', ...rng(BR.glow), unit: '%', adv: true },
   { group: 'bars', field: 'minLength', label: 'Shortest', t: 'slider', ...rng(BR.minLength), unit: '%', adv: true },

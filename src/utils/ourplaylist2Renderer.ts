@@ -484,7 +484,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     drawMovingLine({ ctx, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
   if (s.movingLine.on && s.movingLine.layer === 'behind') movingLine();
   // Vertical bars (wordFx.ts): behind the lyrics, from the top and bottom edges
-  if (s.wordFx.bars.on) drawVBars(ctx, W, H, vbarsAt(op2BarsLines(plan), t, s.wordFx.bars), s.wordFx.bars, s.wordFx.bars.colors === 'custom' ? op2DipColor(s.wordFx.bars.color, dipF) : ink);
+  if (s.wordFx.bars.on) drawVBars(ctx, W, H, vbarsAt(op2BarsLines(plan), t, s.wordFx.bars), s.wordFx.bars, s.wordFx.bars.colors === 'custom' ? op2DipColor(s.wordFx.bars.color, dipF) : ink, { lowBudget: Boolean(input.fastSample) && !input.exporting });
   // Word explode (wordFx.ts): the picked normal lines' normal words shatter as the line leaves (behind the
   // next lyric, so it stays readable)
   if (s.wordFx.explode.on) {

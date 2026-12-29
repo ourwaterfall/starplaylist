@@ -62,6 +62,8 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
       'bottomSymbol', 'symbolSize', 'symbolSpin', 'symbolBeatBounce', 'symbolMirrorOnSteps',
       'boxedNarrowMotionBlurEnabled', 'boxedNarrowMotionBlur', 'boxedNarrowMotionBlurBlend', 'boxedNarrowMotionBlurDirection', 'boxedNarrowMotionBlurSamples',
       ...WATERMARK_KEYS, ...WARP_KEYS, 'finisher',
+      // 2026-12-28 Word explode + Vertical bars + hide symbols (Primo v2 effect picker, styleFx/legacy.ts)
+      'wordFx',
     ],
   },
   'ilham-v1': {

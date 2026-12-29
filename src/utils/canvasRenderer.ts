@@ -1322,7 +1322,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   // Vertical bars (Primo v2): behind the lyrics, from the top and bottom edges
   if (wfx?.bars.on && lyrics.length) {
     const bars = vbarsAt(primoV2BarsLines(lyrics), adjustedTime, wfx.bars);
-    drawVBars(drawCtx, width, height, bars, wfx.bars, wfx.bars.colors === 'custom' ? wfx.bars.color : fgColor);
+    drawVBars(drawCtx, width, height, bars, wfx.bars, wfx.bars.colors === 'custom' ? wfx.bars.color : fgColor, { lowBudget: Boolean(opts.fastSample) && opts.renderQuality !== 'export' });
   }
 
   // Word explode (Primo v2): the picked verse rows' normal words shatter as the row leaves, behind
