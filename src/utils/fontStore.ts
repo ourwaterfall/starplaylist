@@ -4,6 +4,7 @@
  * Arial Narrow file, which cannot be bundled.
  */
 import { createAssetId, listAssets, saveAsset } from './assetStore';
+import { bumpFontEpoch } from './fonts';
 
 export interface UserFont {
   id: string;
@@ -64,6 +65,8 @@ async function register(id: string, label: string, blob: Blob): Promise<UserFont
     }
     const f = { id, family, label };
     registered.set(id, f);
+    // a face added by hand never says "loading" to document.fonts: drop layouts measured without it
+    bumpFontEpoch();
     return f;
   } catch {
     return null;
