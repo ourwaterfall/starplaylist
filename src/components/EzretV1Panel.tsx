@@ -14,6 +14,7 @@ import {
   ezretColors,
   ezretResetToReference,
   ezretV1Settings,
+  type EzretCutMode,
   type EzretLineCase,
   type EzretNumKey,
   type EzretV1Settings,
@@ -172,10 +173,19 @@ export const EzretV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           {sl('halo', 'Light-screen glow', '%')}
           {sl('flicker', 'Background flicker', '%', 1)}
           {sl('weave', 'Camera weave', '%')}
-          {sl('transDur', 'Colour cut time', ' s', 2)}
           {sl('endFade', 'Fade out at the end', ' s', 2)}
         </Grid>
-        <p className={panelHint}>Flicker at 9 % matches the reference clip&apos;s film-like frame-to-frame brightness. Landing stretch and smear are strongest on the first frame of each word.</p>
+        <PSeg<EzretCutMode>
+          label="Colour flip transition"
+          value={s.cutMode}
+          options={[
+            ['smooth', 'Smooth dissolve'],
+            ['instant', 'Instant cut'],
+          ]}
+          onChange={(v) => set({ cutMode: v })}
+        />
+        {s.cutMode === 'smooth' ? sl('transDur', 'Smooth dissolve time', ' s', 2) : null}
+        <p className={panelHint}>When the screens swap: Smooth = a short cross-dissolve of the time above (0.07 s in the reference); Instant = a hard cut on the beat, with no dissolve. Flicker at 9 % matches the reference clip&apos;s film-like frame-to-frame brightness.</p>
       </PSection>
 
       {/* ---------------- watermark ---------------- */}

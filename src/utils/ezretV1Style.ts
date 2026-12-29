@@ -149,6 +149,8 @@ export function ezretBigFace(id: string): EzretFace {
 
 export type EzretLineCase = 'asis' | 'lower';
 export type EzretWmSide = 'left' | 'right' | 'auto';
+/** How the colour flips (the light / dark swap): a short cross-dissolve, or a hard cut. */
+export type EzretCutMode = 'smooth' | 'instant';
 export type EzretNumKey = keyof typeof EZRET_V1_SPEC;
 
 export interface EzretV1Settings {
@@ -188,6 +190,8 @@ export interface EzretV1Settings {
   stretch: number;
   /** Landing smear / blur amount, %. */
   blur: number;
+  /** How the colour flips: 'smooth' = short cross-dissolve, 'instant' = hard cut. */
+  cutMode: EzretCutMode;
   /** Cross-dissolve time of a colour cut (s). */
   transDur: number;
   /** White halo around the ink on the light screen, %. */
@@ -233,6 +237,7 @@ export const EZRET_V1_DEFAULTS: EzretV1Settings = {
   wordSpacing: 14,
   stretch: 100,
   blur: 100,
+  cutMode: 'smooth',
   transDur: 0.07,
   halo: 100,
   flicker: 9,
@@ -308,6 +313,7 @@ export function ezretV1Settings(style: Pick<LyricStyleConfig, 'ezretV1'> | null 
     wordSpacing: num(r.wordSpacing, 'wordSpacing', D.wordSpacing),
     stretch: num(r.stretch, 'stretch', D.stretch),
     blur: num(r.blur, 'blur', D.blur),
+    cutMode: oneOf(r.cutMode, ['smooth', 'instant'] as const, D.cutMode),
     transDur: num(r.transDur, 'transDur', D.transDur),
     halo: num(r.halo, 'halo', D.halo),
     flicker: num(r.flicker, 'flicker', D.flicker),
@@ -794,6 +800,14 @@ export function ezretStateAt(plan: Pick<EzretPlan, 'states'>, t: number): number
 export function ezretCutProgress(t: number, te: number, transDur: number): number {
   const d = Math.max(0.01, transDur);
   return Math.min(1, Math.max(0, (t - te + EZRET_GEOM.transLead) / d));
+}
+/** How far before a state's time its colour cut starts: the dissolve lead, or none for an instant cut. */
+export function ezretCutLead(s: Pick<EzretV1Settings, 'cutMode'>): number {
+  return s.cutMode === 'instant' ? 0 : EZRET_GEOM.transLead;
+}
+/** Colour cut progress 0..1 at `t` for a state landing at `te`: the smooth dissolve, or a hard 0 / 1 switch at `te`. */
+export function ezretCutAt(t: number, te: number, s: Pick<EzretV1Settings, 'cutMode' | 'transDur'>): number {
+  return s.cutMode === 'instant' ? (t >= te - 1e-9 ? 1 : 0) : ezretCutProgress(t, te, s.transDur);
 }
 
 /** First-lyric fade-in progress from black (0..1). */
