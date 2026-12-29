@@ -22,7 +22,8 @@ import {
   ezretBigFace,
   ezretBigFit,
   ezretColors,
-  ezretCutProgress,
+  ezretCutAt,
+  ezretCutLead,
   ezretEndFadeAt,
   ezretFillStretch,
   ezretFlicker,
@@ -469,10 +470,11 @@ export function renderEzretV1Frame(o: EzretV1FrameInput) {
     return;
   }
   const m = ezretFlicker(t, s.seed, s.flicker);
-  // The cut into a state starts transLead s BEFORE its time, so at t the newest state already
-  // under way is the last one whose time is <= t + transLead.
+  // The cut into a state starts transLead s BEFORE its time (an instant cut starts right at it), so
+  // at t the newest state already under way is the last one whose time is <= t + lead.
+  const lead = ezretCutLead(s);
   let j = k;
-  while (j + 1 < plan.states.length && plan.states[j + 1].t <= t + EZRET_GEOM.transLead + 1e-9) j++;
+  while (j + 1 < plan.states.length && plan.states[j + 1].t <= t + lead + 1e-9) j++;
   const st = plan.states[j];
   if (j === 0) {
     const p = ezretIntroProgress(t, plan.first);
@@ -486,8 +488,9 @@ export function renderEzretV1Frame(o: EzretV1FrameInput) {
     } else drawContent(main, W, H, st, t, s, style, plan, m, wmText);
   } else {
     const prev = plan.states[j - 1];
-    const p = ezretCutProgress(t, st.t, s.transDur);
+    const p = ezretCutAt(t, st.t, s);
     if (p >= 1) drawContent(main, W, H, st, t, s, style, plan, m, wmText);
+    else if (s.cutMode === 'instant') drawContent(main, W, H, prev, t, s, style, plan, m, wmText);
     else {
       const A = layer('ezret-a', main, W, H);
       const B = layer('ezret-b', main, W, H);

@@ -58,7 +58,7 @@ export const EZRET_FX: StyleFxAdapter<EzretV1Settings> = {
       mode: 'multi',
       rows: [
         bool('flip', 'Colour flip on every piece', 'flip', {
-          hint: 'The light and dark screens swap on every word and syllable, with a quick cross-dissolve.',
+          hint: 'The light and dark screens swap on every word and syllable: smooth (a quick cross-dissolve) or instant (a hard cut).',
           main: [{ t: 'note', text: 'The two screens are the colour pair picked in the panel above.' }],
         }),
         bool('startLight', 'Start on the light screen', 'startLight', {
@@ -84,7 +84,18 @@ export const EZRET_FX: StyleFxAdapter<EzretV1Settings> = {
           ],
         }),
       ],
-      more: [sl('transDur', 'Cut time', ' s', 2)],
+      more: [
+        {
+          t: 'seg',
+          key: 'cutMode',
+          label: 'Colour flip transition',
+          options: [
+            ['smooth', 'Smooth dissolve'],
+            ['instant', 'Instant cut'],
+          ],
+        },
+        { ...sl('transDur', 'Smooth dissolve time', ' s', 2), when: (s) => s.cutMode === 'smooth' },
+      ],
     },
     {
       id: 'motion',

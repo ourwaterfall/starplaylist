@@ -14,6 +14,8 @@ import {
   ezretBigText,
   ezretChunks,
   ezretColors,
+  ezretCutAt,
+  ezretCutLead,
   ezretCutProgress,
   ezretEndFadeAt,
   ezretFillStretch,
@@ -308,6 +310,18 @@ test('state lookup, cut dissolve, intro fade and landing shapes', () => {
   close(ezretCutProgress(1.0, 1.0, 0.07), 0.055 / 0.07, 1e-9);
   assert.equal(ezretCutProgress(1.0 + 0.07, 1.0, 0.07), 1);
   assert.equal(ezretCutProgress(1.0 - 0.1, 1.0, 0.07), 0);
+  // smooth (default) vs instant colour flip
+  assert.equal(S().cutMode, 'smooth');
+  assert.equal(ezretCutLead(S()), 0.055);
+  assert.equal(ezretCutLead(S({ cutMode: 'instant' })), 0);
+  assert.equal(ezretCutAt(1.0 - 0.03, 1.0, S()), ezretCutProgress(1.0 - 0.03, 1.0, 0.07));
+  const inst = S({ cutMode: 'instant' });
+  assert.equal(ezretCutAt(1.0 - 0.03, 1.0, inst), 0);
+  assert.equal(ezretCutAt(1.0 - 1e-6, 1.0, inst), 0);
+  assert.equal(ezretCutAt(1.0, 1.0, inst), 1);
+  assert.equal(ezretCutAt(1.0 + 0.01, 1.0, inst), 1);
+  assert.equal(ezretV1Settings({ ezretV1: { cutMode: 'nope' as never } }).cutMode, 'smooth');
+  assert.equal(ezretV1Settings({ ezretV1: { cutMode: 'instant' } }).cutMode, 'instant');
 
   assert.equal(ezretIntroProgress(0.5 - 0.02, 0.5), 0);
   close(ezretIntroProgress(0.5, 0.5), 0.01 / 0.07, 1e-9);
