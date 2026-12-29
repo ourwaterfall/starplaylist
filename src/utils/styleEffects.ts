@@ -402,6 +402,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('vignette', 'Vignette', 'Darker corners over the video.', 'ilhamV3.vignette', 70),
     toggle('clipFade', 'Fade from / to black', 'Exports fade in from black at the start and out to black at the end.', 'ilhamV3.clipFade'),
     toggle('watermark', 'Handle watermark', 'Your handle, small and grey, at the bottom centre.', 'ilhamV3.wmShow'),
+    { ...WARP, hint: 'Liquid wobble on the lyrics only, tuned to the reference.' },
   ],
   'ilham-v5': [
     toggle('invert', 'Auto invert', 'Background, video and text swap light / dark on every word.', 'ilhamV5.autoInvert'),
@@ -584,6 +585,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('typing', 'Typewriter loop', 'The handle types itself on with a cursor bar, holds, deletes and repeats.', 'ourplaylist4.wmAnim', 'type', 'static'),
     toggle('cursor', 'Cursor bar', 'The bar that types the handle on.', 'ourplaylist4.wmCursor'),
     toggle('end', 'Last line fades out', 'The lyric fades out before the song ends.', 'ourplaylist4.endFade'),
+    { ...WARP, hint: 'Gentle wobble on the lyrics only, tuned to the reference.' },
   ],
   'kenn-v1': [
     toggle('echo', 'Giant word echo', 'Giant words echo behind themselves.', 'kenn.echo'),

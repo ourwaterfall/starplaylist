@@ -326,3 +326,14 @@ test('registered: preset (Arial Narrow, 16:9, dark flat background), library ent
   assert.ok(ids.indexOf('ilham-v3') < ids.indexOf('ilham-v5'), 'oldest first: v3 before v5');
   assert.equal(styleUsesVideoBackdrop({ animationStyle: 'ilham-v3', backdropMode: 'solid' }), true);
 });
+
+test('maxWords: lines are cut into short chunks of 6 words by default, clamped to 2..12', () => {
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1 } }).maxWords, 6);
+  assert.equal(ILHAM_V3_DEFAULTS.maxWords, 6);
+  assert.deepEqual([ILHAM_V3_SPEC.maxWords.min, ILHAM_V3_SPEC.maxWords.max, ILHAM_V3_SPEC.maxWords.step], [2, 12, 1]);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 1 } as never }).maxWords, 2);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 99 } as never }).maxWords, 12);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 4.6 } as never }).maxWords, 5);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 'x' } as never }).maxWords, 6);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 4 } as never }).maxWords, 4);
+});

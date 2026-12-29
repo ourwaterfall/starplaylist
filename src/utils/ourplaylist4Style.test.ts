@@ -240,3 +240,14 @@ test('geometry: the size unit is 1 at 1280x720 and follows the height in landsca
   // Inter cap height 0.7275 em: the reference cap of 74 px is em 101.7
   assert.ok(Math.abs(OURPLAYLIST4_GEOM.em * 0.7275 - 74) < 0.2);
 });
+
+test('maxWords: lines are cut into short chunks of 6 words by default, clamped to 2..12', () => {
+  assert.equal(ourplaylist4Settings(style()).maxWords, 6);
+  assert.equal(OURPLAYLIST4_DEFAULTS.maxWords, 6);
+  assert.deepEqual([OURPLAYLIST4_SPEC.maxWords.min, OURPLAYLIST4_SPEC.maxWords.max, OURPLAYLIST4_SPEC.maxWords.step], [2, 12, 1]);
+  assert.equal(ourplaylist4Settings(style({ ourplaylist4: { maxWords: 1 } as never })).maxWords, 2);
+  assert.equal(ourplaylist4Settings(style({ ourplaylist4: { maxWords: 99 } as never })).maxWords, 12);
+  assert.equal(ourplaylist4Settings(style({ ourplaylist4: { maxWords: 4.6 } as never })).maxWords, 5);
+  assert.equal(ourplaylist4Settings(style({ ourplaylist4: { maxWords: 'x' } as never })).maxWords, 6);
+  assert.equal(ourplaylist4Settings(style({ ourplaylist4: { maxWords: 4 } as never })).maxWords, 4);
+});

@@ -32,6 +32,9 @@ import {
 
 export interface IlhamV3FrameInput {
   ctx: CanvasRenderingContext2D;
+  /** When set, the lyrics are drawn on this (transparent) canvas instead of `ctx`: the background and
+   *  the handle stay on `ctx`, so the caller can warp the lyrics layer alone (Fractal warp). */
+  textCtx?: CanvasRenderingContext2D | null;
   width: number;
   height: number;
   /** Lyric clock (timing offset applied). */
@@ -343,9 +346,10 @@ export function renderIlhamV3Frame(o: IlhamV3FrameInput): void {
 
   drawBackground(ctx as Ctx, W, H, s, o, unit);
 
+  const textOut = (o.textCtx ?? ctx) as Ctx;
   const plan = planFor(o.lyrics || [], s, o.durationSec);
   const li = ilhamV3LineAt(plan, t);
-  if (li >= 0) drawLine(ctx as Ctx, plan[li], t, s, o.style, W, H, unit);
+  if (li >= 0) drawLine(textOut, plan[li], t, s, o.style, W, H, unit);
 
   drawWatermark(ctx as Ctx, W, H, s, unit, 1);
 
@@ -359,6 +363,16 @@ export function renderIlhamV3Frame(o: IlhamV3FrameInput): void {
       ctx.fillStyle = css([0, 0, 0], 1 - edge);
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
+      if (o.textCtx) {
+        // the lyrics layer fades with the frame
+        o.textCtx.save();
+        o.textCtx.setTransform(1, 0, 0, 1, 0, 0);
+        o.textCtx.globalAlpha = 1;
+        o.textCtx.globalCompositeOperation = 'destination-out';
+        o.textCtx.fillStyle = css([0, 0, 0], 1 - edge);
+        o.textCtx.fillRect(0, 0, W, H);
+        o.textCtx.restore();
+      }
     }
   }
 }

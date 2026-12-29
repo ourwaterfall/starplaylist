@@ -73,6 +73,8 @@ export interface Ourplaylist4Settings {
   textY: number;
   /** Longest row, % of the frame width: longer lines shrink to fit (one row, like the reference). */
   maxWidth: number;
+  /** Most words on one screen line: a longer lyric line is cut into short balanced chunks (reference ~6). */
+  maxWords: number;
   /** Fade-in of each word, s (reference 0.28). */
   fadeSec: number;
   /** Each word fades in at its own start (off: the whole line fades in together). */
@@ -133,6 +135,7 @@ export const OURPLAYLIST4_DEFAULTS: Ourplaylist4Settings = {
   textX: 50,
   textY: 50,
   maxWidth: 92,
+  maxWords: 6,
   fadeSec: 0.28,
   wordByWord: true,
   lineChange: 'cut',
@@ -170,6 +173,7 @@ export const OURPLAYLIST4_SPEC = {
   textX: { min: 10, max: 90, step: 1 },
   textY: { min: 10, max: 90, step: 1 },
   maxWidth: { min: 40, max: 100, step: 1 },
+  maxWords: { min: 2, max: 12, step: 1 },
   fadeSec: { min: 0, max: 1.5, step: 0.01 },
   lineFadeSec: { min: 0.02, max: 1, step: 0.01 },
   glow: { min: 0, max: 100, step: 1 },
@@ -216,6 +220,7 @@ export function ourplaylist4Settings(style: Pick<LyricStyleConfig, 'ourplaylist4
     textX: n('textX'),
     textY: n('textY'),
     maxWidth: n('maxWidth'),
+    maxWords: Math.round(n('maxWords')),
     fadeSec: n('fadeSec'),
     wordByWord: bool(r.wordByWord, D.wordByWord),
     lineChange: oneOf(r.lineChange, ['cut', 'fade'] as const, D.lineChange),

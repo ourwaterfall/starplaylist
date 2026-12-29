@@ -58,16 +58,17 @@ export const Ourplaylist4Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       <StyleFxSection adapter={OURPLAYLIST4_FX} style={style} onUpdateStyle={onUpdateStyle} testId="ourplaylist4-fx" />
 
       {/* ---------------- size & layout ---------------- */}
-      <PSection group="layout" testId="ourplaylist4-layout" keywords="size width spacing position centre">
+      <PSection group="layout" testId="ourplaylist4-layout" keywords="size width spacing position centre words per line split chunks">
         <Grid>
           {sl('textSize', 'Text size', '%')}
           {sl('letterWidth', 'Letter width', '%')}
           {sl('letterSpacing', 'Letter spacing', '%')}
           {sl('maxWidth', 'Longest row', '%')}
+          {sl('maxWords', 'Most words per line')}
           {sl('textX', 'Across', '%')}
           {sl('textY', 'Height on screen', '%')}
         </Grid>
-        <p className={panelHint}>Text size 100 % is the reference (cap height 74 px at 720p). A line longer than Longest row shrinks to fit on one row.</p>
+        <p className={panelHint}>Text size 100 % is the reference (cap height 74 px at 720p). Long lyric lines are cut into short lines of at most Most words per line (6, like the reference); a line longer than Longest row still shrinks to fit on one row.</p>
       </PSection>
 
       {/* ---------------- background ---------------- */}
