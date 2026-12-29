@@ -64,6 +64,8 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
       ...WATERMARK_KEYS, ...WARP_KEYS, 'finisher',
       // 2026-12-28 Word explode + Vertical bars + hide symbols (Primo v2 effect picker, styleFx/legacy.ts)
       'wordFx',
+      // 2026-12-29 Text size alternator (Primo v2 effect picker, styleFx/legacy.ts)
+      'sizeAlt',
     ],
   },
   'ilham-v1': {

@@ -26,6 +26,7 @@ export type Op2EffectId =
   | 'script'
   | 'extend'
   | 'pop'
+  | 'sizeAlt'
   | 'liq2'
   | 'stretch'
   | 'fill'
@@ -87,6 +88,8 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
     case 'movingLine':
       // a pass every 2 s so the few preview seconds always show one
       return { patch: { movingLine: { ...s.movingLine, on: true, timing: 'interval', every: Math.min(s.movingLine.every, 2.6), speed: Math.max(s.movingLine.speed, 1.1) } } };
+    case 'sizeAlt':
+      return { patch: { sizeAlt: { ...s.sizeAlt, on: true } } };
     case 'explode':
       return { patch: { wordFx: wordFxPreview(s.wordFx, 'explode') } };
     case 'vbars':

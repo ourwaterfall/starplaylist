@@ -20,6 +20,43 @@ import { computeUniformBigWordPx } from './lyrics';
 import { shouldBlurLyricWord, maskCurseWord } from './profanity';
 import { explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, type BarsBox, type BarsLine, type ExplodeLine, type WordExplodeSettings } from './wordFx';
 import type { ExplodeWordItem } from './wordFxRender';
+import { sizeAltFinalScale, sizeAltFitDiv, sizeAltStepTimes, type SizeAltEvery, type SizeAltSettings } from './sizeAlternator';
+
+// ---- 2026-12-29 Text size alternator (sizeAlternator.ts) -------------------------------------------------
+
+/** Widest a verse row may get at the big size (its own size fits 86 % of the frame). */
+export const PRIMO_V2_ALT_ROW_MAX_W = 0.92;
+
+/**
+ * When the size switches on a screen (a verse row or a big-word screen): each word's start, and with
+ * 'step' each word-finisher step of a word typed in by syllables (the same clock the text is drawn by).
+ */
+export function primoV2AltTimes(line: LyricLine | null | undefined, every: SizeAltEvery): number[] {
+  if (!line) return [];
+  const ws = Array.isArray(line.words) ? line.words : [];
+  const steps: Array<{ t: number; w: number }> = [];
+  ws.forEach((w, wi) => {
+    const fs = (w as { finisherSteps?: number[] }).finisherSteps;
+    if (every === 'step' && Array.isArray(fs) && fs.length) for (const t of fs) steps.push({ t, w: wi });
+    else if (Number.isFinite(w?.start)) steps.push({ t: w.start, w: wi });
+  });
+  if (!steps.length && Number.isFinite(line.start)) steps.push({ t: line.start, w: 0 });
+  return sizeAltStepTimes(steps, every);
+}
+
+const ALT_SONG = new WeakMap<readonly LyricLine[], { every: SizeAltEvery; times: number[] }>();
+
+/** Every switch time of the video, sorted (the pattern carrying on through the video). */
+export function primoV2AltSongTimes(lyrics: readonly LyricLine[], every: SizeAltEvery): number[] {
+  const hit = ALT_SONG.get(lyrics);
+  if (hit && hit.every === every) return hit.times;
+  const times: number[] = [];
+  for (const seg of primoV2BarsLines(lyrics)) times.push(...primoV2AltTimes(seg.line, every));
+  times.sort((a, b) => a - b);
+  ALT_SONG.set(lyrics, { every, times });
+  return times;
+}
+
 
 export interface PrimoVerseSeg extends ExplodeLine {
   /** The row's line as the renderer drew it (the first half of a cut line). */
@@ -123,7 +160,15 @@ const BOX_CACHE = new Map<string, BarsBox[]>();
  * a verse row = the words shown so far, centred, at the row's fitted size; a big screen = that one
  * big word, centred at the big-word height. (The renderer's small 'enter' and 'pop' scales are left out.)
  */
-export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, width: number, height: number, seg: PrimoBarsSeg, hasSymbol: boolean): BarsBox[] {
+export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, width: number, height: number, seg: PrimoBarsSeg, hasSymbol: boolean, grow = 1): BarsBox[] {
+  // Text size alternator: the boxes at the biggest size, so the bars never cover the letters
+  if (grow !== 1) {
+    const b = primoV2BarsBoxes(ctx, style, width, height, seg, hasSymbol);
+    const safeVert = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
+    const cy0 = height * (Math.max(22, Math.min(78, safeVert)) / 100);
+    const cy = seg.big && hasSymbol ? Math.min(cy0, height * 0.47) : cy0;
+    return b.map((x) => ({ x0: width / 2 + (x.x0 - width / 2) * grow, x1: width / 2 + (x.x1 - width / 2) * grow, y0: cy + (x.y0 - cy) * grow, y1: cy + (x.y1 - cy) * grow }));
+  }
   const { fontWeight, fontStack } = verseFace(style);
   const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
   const centerFrameY = height * (Math.max(22, Math.min(78, safeVertPos)) / 100);
@@ -207,7 +252,7 @@ function setLs(ctx: CanvasRenderingContext2D, v: string) {
  * The verse row's words as drawn when it leaves the screen: font, size and each word's left edge /
  * width / baseline (only the words in `which`).
  */
-export function primoV2VerseWordItems(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, width: number, height: number, seg: PrimoVerseSeg, which: readonly number[], age: number, seeds: readonly number[], dur?: number): ExplodeWordItem[] {
+export function primoV2VerseWordItems(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, width: number, height: number, seg: PrimoVerseSeg, which: readonly number[], age: number, seeds: readonly number[], dur?: number, alt?: { s: SizeAltSettings; song: readonly number[] | null }): ExplodeWordItem[] {
   if (!which.length) return [];
   const { fontWeight, fontStack } = verseFace(style);
   const blurProfanity = style.blurProfanity !== false;
@@ -245,13 +290,17 @@ export function primoV2VerseWordItems(ctx: CanvasRenderingContext2D, style: Lyri
   const drawY = centerFrameY + (ascent - descent) / 2;
   const rowLeft = drawX - m.width / 2;
   ctx.textAlign = 'left';
+  // Text size alternator: the row ends at its last step's size, scaled about the frame's middle
+  const sc = alt?.s.on ? sizeAltFinalScale(alt.s, primoV2AltTimes(seg.line, alt.s.every), alt.s.restart === 'never' ? alt.song : null) / sizeAltFitDiv(alt.s, m.width, width * PRIMO_V2_ALT_ROW_MAX_W) : 1;
+  const sx = (x: number) => width / 2 + (x - width / 2) * sc;
+  const scFont = sc === 1 ? font : `${fontWeight} ${(rowPx * sc).toFixed(2)}px ${fontStack}`;
   const out: ExplodeWordItem[] = [];
   which.forEach((wi, q) => {
     if (wi < 0 || wi >= parts.length) return;
     const prefix = wi > 0 ? `${parts.slice(0, wi).join(' ')} ` : '';
     const x = rowLeft + (prefix ? ctx.measureText(prefix).width : 0);
     const w = ctx.measureText(parts[wi]).width;
-    out.push({ text: parts[wi], font, fontPx: rowPx, ls: -0.02 * rowPx, sq: 1, x, baseline: drawY, w, age, dur, seed: seeds[q] ?? wi });
+    out.push({ text: parts[wi], font: scFont, fontPx: rowPx * sc, ls: -0.02 * rowPx * sc, sq: 1, x: sx(x), baseline: centerFrameY + (drawY - centerFrameY) * sc, w: w * sc, age, dur, seed: seeds[q] ?? wi });
   });
   ctx.restore();
   return out;

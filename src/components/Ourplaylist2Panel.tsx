@@ -28,6 +28,8 @@ import { applyTextShadowPreset } from '../utils/textShadow';
 import { EffectPicker, type PickerRow } from './EffectPicker';
 import { Op2FontPicker } from './Op2FontPicker';
 import { WordFxControls } from './WordFxControls';
+import { SizeAltControls } from './SizeAltControls';
+import { SIZE_ALT_HINT } from '../utils/sizeAlternator';
 import { wordFxToggle } from '../utils/wordFx';
 import { ElectricBorderControls, ElectricControls, FireControls, FluidGlassControls, LightningControls, MetallicControls, MovingLineControls, StarBorderControls } from './Op2EdgeFxControls';
 
@@ -46,7 +48,7 @@ const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
 ];
 
 /** The effect rows, top to bottom (the four v20 type effects first). */
-export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'movingLine', 'explode', 'vbars', 'deco', 'symbol'];
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'sizeAlt', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'movingLine', 'explode', 'vbars', 'deco', 'symbol'];
 
 /** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
 function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
@@ -618,6 +620,13 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       on: s.movingLine.on,
       toggle: () => set({ movingLine: { ...s.movingLine, on: !s.movingLine.on } }),
       settings: () => <MovingLineControls value={s.movingLine} onChange={(v) => set({ movingLine: v })} />,
+    },
+    sizeAlt: {
+      label: 'Text size alternator',
+      hint: SIZE_ALT_HINT,
+      on: s.sizeAlt.on,
+      toggle: () => set({ sizeAlt: { ...s.sizeAlt, on: !s.sizeAlt.on } }),
+      settings: () => <SizeAltControls value={s.sizeAlt} onChange={(v) => set({ sizeAlt: v })} />,
     },
     explode: {
       label: 'Word explode',

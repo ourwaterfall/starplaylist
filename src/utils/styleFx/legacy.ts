@@ -16,6 +16,7 @@ import { RIRI_MEASURED_RPM, ririSettings } from '../ririStyle';
 import { rowKit, type FxCtl, type FxRow, type FxSettings, type StyleFxAdapter } from './types';
 import { hasLyricIntro, lyricIntroSettings, LYRIC_INTRO_PICK_OPTIONS, type LyricIntroSettings } from '../lyricIntro';
 import { VIBEY_SYMBOLS } from '../vibeySymbols';
+import { SIZE_ALT_CTLS, SIZE_ALT_HINT, SIZE_ALT_NOTE, sizeAltSettings, sizeAltWith, type SizeAltCtl, type SizeAltSettings } from '../sizeAlternator';
 import { VBARS_CTLS, WORD_EXPLODE_CTLS, wordFxCtlValue, wordFxPreview, wordFxSettings, wordFxToggle, wordFxWith, type WordFxCtl, type WordFxSettings } from '../wordFx';
 
 // ---- shared: top-level flash ---------------------------------------------------------------------------
@@ -63,6 +64,39 @@ export function classicFxSettings(style: LyricStyleConfig) {
     boxedNarrowMotionBlurSamples: style.boxedNarrowMotionBlurSamples ?? 4,
     ...introFlat(lyricIntroSettings(style.lyricIntro)),
     ...wordFxFlat(wordFxSettings(style.wordFx)),
+    ...sizeAltFlat(sizeAltSettings(style.sizeAlt)),
+  };
+}
+
+// ---- Text size alternator (Primo v2; style.sizeAlt, sizeAlternator.ts) ---------------------------------
+
+const saKey = (c: SizeAltCtl) => `sa_${c.field}`;
+
+/** style.sizeAlt (normalised), with every control's value copied flat so the controls can show it. */
+function sizeAltFlat(sa: SizeAltSettings) {
+  const flat: Record<string, unknown> = {};
+  for (const c of SIZE_ALT_CTLS) flat[saKey(c)] = sa[c.field];
+  return { sizeAlt: sa, ...flat };
+}
+
+/** A size alternator control as an effect-picker control (writes the whole normalised style.sizeAlt back). */
+function sizeAltCtl<S extends ClassicFx>(c: SizeAltCtl): FxCtl<S> {
+  const write = ((v: never, s: S) => ({ sizeAlt: sizeAltWith(s.sizeAlt, c.field, v) })) as never;
+  const base = { key: saKey(c), label: c.label, write };
+  if (c.t === 'slider') return { ...base, t: 'slider', min: c.min ?? 0, max: c.max ?? 100, step: c.step, unit: c.unit, digits: c.digits };
+  return { ...base, t: 'seg', options: c.options ?? [] };
+}
+
+function sizeAltRow<S extends ClassicFx>(): FxRow<S> {
+  return {
+    id: 'sizeAlt',
+    label: 'Text size alternator',
+    hint: SIZE_ALT_HINT,
+    on: (s) => s.sizeAlt.on,
+    set: (s, on) => ({ sizeAlt: sizeAltSettings({ ...s.sizeAlt, on }) }) as unknown as Partial<S>,
+    preview: (s) => ({ sizeAlt: sizeAltSettings({ ...s.sizeAlt, on: true }) }) as unknown as Partial<S>,
+    main: SIZE_ALT_CTLS.filter((c) => !c.adv).map((c) => sizeAltCtl<S>(c)),
+    more: [...SIZE_ALT_CTLS.filter((c) => c.adv).map((c) => sizeAltCtl<S>(c)), { t: 'note', text: SIZE_ALT_NOTE }],
   };
 }
 
@@ -213,7 +247,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
   ];
   if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
   // 2026-12-28 Word explode + Closing bars (Primo v2)
-  if (styleId === 'kinetic-flip') rows.push(wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
+  if (styleId === 'kinetic-flip') rows.push(sizeAltRow<ClassicFx>(), wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
   if (styleId === 'boxed-narrow') {
     rows.push(
       bool('blur', 'Motion blur', 'boxedNarrowMotionBlurEnabled', {
@@ -234,7 +268,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
     styleId,
     field: null,
     read: classicFxSettings,
-    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur intro symbol intro title card opening' + (styleId === 'kinetic-flip' ? ' word explode letters scatter ring closing bars top bottom horizontal vertical invert hide symbols' : ''),
+    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur intro symbol intro title card opening' + (styleId === 'kinetic-flip' ? ' text size alternator small big alternate ilham word explode letters scatter ring closing bars top bottom horizontal vertical invert hide symbols' : ''),
     groups: [{ id: 'fx', label: 'Effects', mode: 'multi', rows }],
   };
 }
