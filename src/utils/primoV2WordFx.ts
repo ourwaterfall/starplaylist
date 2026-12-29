@@ -44,16 +44,16 @@ export function primoV2AltTimes(line: LyricLine | null | undefined, every: SizeA
   return sizeAltStepTimes(steps, every);
 }
 
-const ALT_SONG = new WeakMap<readonly LyricLine[], { every: SizeAltEvery; times: number[] }>();
+const ALT_SONG = new WeakMap<readonly LyricLine[], { every: SizeAltEvery; big: boolean; times: number[] }>();
 
-/** Every switch time of the video, sorted (the pattern carrying on through the video). */
-export function primoV2AltSongTimes(lyrics: readonly LyricLine[], every: SizeAltEvery): number[] {
+/** Every switch time of the video on one layer (big-word screens / verse rows), sorted (the pattern carrying on through the video). */
+export function primoV2AltSongTimes(lyrics: readonly LyricLine[], every: SizeAltEvery, big = false): number[] {
   const hit = ALT_SONG.get(lyrics);
-  if (hit && hit.every === every) return hit.times;
+  if (hit && hit.every === every && hit.big === big) return hit.times;
   const times: number[] = [];
-  for (const seg of primoV2BarsLines(lyrics)) times.push(...primoV2AltTimes(seg.line, every));
+  for (const seg of primoV2BarsLines(lyrics)) if (seg.big === big) times.push(...primoV2AltTimes(seg.line, every));
   times.sort((a, b) => a - b);
-  ALT_SONG.set(lyrics, { every, times });
+  ALT_SONG.set(lyrics, { every, big, times });
   return times;
 }
 
@@ -291,7 +291,7 @@ export function primoV2VerseWordItems(ctx: CanvasRenderingContext2D, style: Lyri
   const rowLeft = drawX - m.width / 2;
   ctx.textAlign = 'left';
   // Text size alternator: the row ends at its last step's size, scaled about the frame's middle
-  const sc = alt?.s.on ? sizeAltFinalScale(alt.s, primoV2AltTimes(seg.line, alt.s.every), alt.s.restart === 'never' ? alt.song : null) / sizeAltFitDiv(alt.s, m.width, width * PRIMO_V2_ALT_ROW_MAX_W) : 1;
+  const sc = alt?.s.on && alt.s.target !== 'big' ? sizeAltFinalScale(alt.s, primoV2AltTimes(seg.line, alt.s.every), alt.s.restart === 'never' ? alt.song : null) / sizeAltFitDiv(alt.s, m.width, width * PRIMO_V2_ALT_ROW_MAX_W) : 1;
   const sx = (x: number) => width / 2 + (x - width / 2) * sc;
   const scFont = sc === 1 ? font : `${fontWeight} ${(rowPx * sc).toFixed(2)}px ${fontStack}`;
   const out: ExplodeWordItem[] = [];
