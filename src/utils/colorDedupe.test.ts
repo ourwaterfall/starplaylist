@@ -18,7 +18,7 @@ test('colour combos: no two combos look the same (CIEDE2000 under the threshold)
 test('colour combos: ids are unique and every category still has combos', () => {
   const ids = COLOR_COMBINATIONS.map((c) => c.id);
   assert.equal(new Set(ids).size, ids.length);
-  for (const cat of ['Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono']) {
+  for (const cat of ['Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono', 'Jewel', 'Sunset', 'Ocean', 'Neon', 'Candy', 'Luxury', 'Vintage', 'Botanical', 'Dreamy']) {
     assert.ok(COLOR_COMBINATIONS.some((c) => c.category === cat), `${cat} is empty`);
   }
 });
@@ -50,4 +50,22 @@ test('dedupe keeps the first of look-alikes', () => {
   ]);
   assert.deepEqual(r.kept.map((x) => x.id), ['a', 'c']);
   assert.equal(r.removed[0].duplicateOf.id, 'a');
+});
+
+test('colour combos: every palette is readable (text vs background contrast at least 4.5:1)', async () => {
+  const { hexToRgb } = await import('./colorDedupe');
+  const lum = (hex: string) => {
+    const rgb = hexToRgb(hex)!;
+    const lin = (c: number) => {
+      const v = c / 255;
+      return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  };
+  for (const c of COLOR_COMBINATIONS) {
+    const a = lum(c.bg);
+    const b = lum(c.fg);
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    assert.ok(ratio >= 4.5, `${c.id} contrast ${ratio.toFixed(2)}`);
+  }
 });

@@ -126,11 +126,13 @@ import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSect
 import { creatorHandle } from '../utils/watermarkCreator';
 import { QualityBadge, SttTriedList } from './QualityBadge';
 import { LEGACY_FX, LegacyStyleFxPanel } from './LegacyStyleFxPanel';
+import { vibeySymbol, vibeySymbolPathData, VIBEY_SYMBOL_IDS } from '../utils/vibeySymbols';
+import { resolveBottomSymbolId } from '../utils/canvasSymbols';
 import { FxAdvanced } from './StyleFxSection';
 import { loadAutoReview, pinStatusLine } from '../utils/pinStage';
 import { TRANSLATE_LANGUAGES, translateSettingsOf } from '../utils/lyricTranslate';
 
-const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono', 'Riri'];
+const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono', 'Jewel', 'Sunset', 'Ocean', 'Neon', 'Candy', 'Luxury', 'Vintage', 'Botanical', 'Dreamy'];
 
 /** Black or white, whichever reads on a #RRGGBB background. */
 const contrastHex = (hex: string) => {
@@ -242,13 +244,26 @@ const MiniSymbolGlyph: React.FC<{ id: BottomSymbolId }> = ({ id }) => {
           <path d="M12 12c2.2-3.5 6.8-3.8 7.6 0 .8 3.8-4.4 4.2-7.6 0-3.2-4.2-8.4-3.8-7.6 0 .8 3.8 5.4 3.5 7.6 0z" />
         </svg>
       );
-    default:
+    default: {
+      // 2026-12-29: every shared / new symbol draws its real vector path (the old circle-and-slash
+      // "no entry" glyph is gone: it was shown for every id that had no hand-drawn case here).
+      const sid = resolveBottomSymbolId(id);
+      if (sid !== 'none' && VIBEY_SYMBOL_IDS.includes(sid)) {
+        const def = vibeySymbol(sid);
+        return (
+          <svg viewBox="-1.12 -1.12 2.24 2.24" className="w-4 h-4 fill-current" aria-hidden="true">
+            <path d={vibeySymbolPathData(def)} fillRule={def.rule === 'evenodd' ? 'evenodd' : 'nonzero'} />
+          </svg>
+        );
+      }
+      // 'none': a quiet dashed ring with a dash — "no symbol"
       return (
-        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-none stroke-current" strokeWidth="2">
-          <circle cx="12" cy="12" r="7" />
-          <path d="M7 17L17 7" />
+        <svg viewBox="0 0 24 24" className="w-4 h-4 fill-none stroke-current" strokeWidth="1.6">
+          <circle cx="12" cy="12" r="7" strokeDasharray="2.4 2.6" />
+          <path d="M8.5 12h7" strokeLinecap="round" />
         </svg>
       );
+    }
   }
 };
 

@@ -21,6 +21,7 @@
  * over the real intro length D: T = t * N / D (N = its natural length).
  */
 import { vibeySymbol, vibeySymbolGeo, vibeyComputeSymbolGeo, vibeyInside, vibeySymbolPolys, VIBEY_SYMBOL_IDS, type VibeySymbolDef, type VibeySymbolGeo } from './vibeySymbols';
+import { LEGACY_BOTTOM_SYMBOLS } from './canvasSymbols';
 import { vibeyIntroFrame, VIBEY_INTRO_ANIMS } from './vibeyIntro';
 import { vibeyHash } from './vibeyV1Style';
 
@@ -111,25 +112,105 @@ const DES = (id: string, label: string, natural: number, symbol: string, start: 
 
 /** The bottom-symbol ids (canvasSymbols) and the intro shapes that draw them. */
 export const BOTTOM_TO_INTRO_SYMBOL: Record<string, string> = {
-  star: 'star5',
-  moon: 'moon',
-  sparkle: 'sparkle',
-  bolt: 'bolt',
-  heart: 'heart',
+  'star': 'star5',
+  'moon': 'moon',
+  'sparkle': 'sparkle',
+  'bolt': 'bolt',
+  'heart': 'heart',
   'music-note': 'note',
-  cross: 'cross',
-  flame: 'flame',
-  diamond: 'diamond',
-  flower: 'flower',
-  sun: 'sun',
-  crown: 'crown',
-  butterfly: 'butterfly',
-  infinity: 'infinity',
-  vinyl: 'circle',
-  planet: 'planet',
-  moonstar: 'moonstar',
-  star4: 'star4',
-  clover: 'clover',
+  'cross': 'cross',
+  'flame': 'flame',
+  'diamond': 'diamond',
+  'flower': 'flower',
+  'sun': 'sun',
+  'crown': 'crown',
+  'butterfly': 'butterfly',
+  'infinity': 'infinity',
+  'vinyl': 'circle',
+  'planet': 'planet',
+  // 2026-12-29: the new bottom symbols are shared shapes, so their intro shape has the same id
+  rose: 'rose',
+  tulip: 'tulip',
+  lotus: 'lotus',
+  blossom: 'blossom',
+  leaf: 'leaf',
+  palm: 'palm',
+  cactus: 'cactus',
+  mushroom: 'mushroom',
+  sprout: 'sprout',
+  shell: 'shell',
+  starfish: 'starfish',
+  wave: 'wave',
+  moonphases: 'moonphases',
+  eclipse: 'eclipse',
+  galaxy: 'galaxy',
+  shootingstar: 'shootingstar',
+  constellation: 'constellation',
+  rocket: 'rocket',
+  ufo: 'ufo',
+  atom: 'atom',
+  cupid: 'cupid',
+  bow: 'bow',
+  key: 'key',
+  lock: 'lock',
+  tiara: 'tiara',
+  diamondring: 'diamondring',
+  hourglass: 'hourglass',
+  watch: 'watch',
+  compass: 'compass',
+  anchor: 'anchor',
+  helm: 'helm',
+  sailboat: 'sailboat',
+  lighthouse: 'lighthouse',
+  balloon: 'balloon',
+  gift: 'gift',
+  champagne: 'champagne',
+  cocktail: 'cocktail',
+  teacup: 'teacup',
+  icecream: 'icecream',
+  lollipop: 'lollipop',
+  strawberry: 'strawberry',
+  peach: 'peach',
+  lemon: 'lemon',
+  macaron: 'macaron',
+  cupcake: 'cupcake',
+  headphones: 'headphones',
+  mic: 'mic',
+  cassette: 'cassette',
+  pick: 'pick',
+  speaker: 'speaker',
+  signal: 'signal',
+  wand: 'wand',
+  potion: 'potion',
+  crystalball: 'crystalball',
+  candle: 'candle',
+  lantern: 'lantern',
+  bulb: 'bulb',
+  sparkles: 'sparkles',
+  brokenheart: 'brokenheart',
+  rainbow: 'rainbow',
+  feather: 'feather',
+  swan: 'swan',
+  note: 'note',
+  drop: 'drop',
+  gem: 'gem',
+  twinkle: 'twinkle',
+  wing: 'wing',
+  ankh: 'ankh',
+  horus: 'horus',
+  daisy: 'daisy',
+  arrow: 'arrow',
+  ring: 'ring',
+  star6: 'star6',
+  star8: 'star8',
+  rays: 'rays',
+  hexagram: 'hexagram',
+  starburst: 'starburst',
+  asterisk: 'asterisk',
+  // old ids that were removed from the picker still resolve to the closest shape for saved projects
+  moonstar: 'moon',
+  star4: 'sparkle',
+  clover: 'flower',
   cherry: 'cherry',
   cloud: 'cloud',
   snowflake: 'snowflake',
@@ -141,7 +222,6 @@ export const BOTTOM_TO_INTRO_SYMBOL: Record<string, string> = {
   comet: 'comet',
   yinyang: 'yinyang',
 };
-
 export const LYRIC_INTROS: LyricIntroDef[] = [
   // ---- the five reference clips (measured) -------------------------------------------------------------
   REF('star-rise', 'Star rise', 3.08, 'star5', 'A small star rises from the bottom, spinning, then grows until it fills the frame (ref 1).'),
@@ -424,7 +504,9 @@ export function introSymbolGeo(id: string): VibeySymbolGeo {
 export function introSymbolFor(def: LyricIntroDef, s: LyricIntroSettings, bottomSymbol: string | undefined): string {
   const pick = s.symbol === 'auto' ? def.symbol : s.symbol;
   if (pick !== 'bottom') return pick;
-  const b = bottomSymbol && bottomSymbol !== 'none' ? bottomSymbol : 'star';
+  let b = bottomSymbol && bottomSymbol !== 'none' ? bottomSymbol : 'star';
+  // a removed picker id (clover, cloud, smiley...) maps to its closest remaining bottom symbol first
+  b = LEGACY_BOTTOM_SYMBOLS[b] ?? b;
   return BOTTOM_TO_INTRO_SYMBOL[b] ?? 'star5';
 }
 
