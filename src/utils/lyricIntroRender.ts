@@ -36,6 +36,11 @@ export function introPalette(def: LyricIntroDef, s: LyricIntroSettings, bg: stri
   return { base, bg, fg, white: '#FFFFFF', dark: '#000000', accentA: mix(fg, '#FF2D55', 0.8), accentB: mix(fg, '#00E5FF', 0.8) };
 }
 
+/** The riri v4 outro's colours: it plays on the style background (the frame the last lyric faded into). */
+export function outroPalette(bg: string, fg: string): IntroPalette {
+  return { base: bg, bg, fg, white: '#FFFFFF', dark: '#000000', accentA: mix(fg, '#FF2D55', 0.8), accentB: mix(fg, '#00E5FF', 0.8) };
+}
+
 const colourOf = (p: IntroPalette, r: IntroRole) => p[r];
 
 function traceSymbol(ctx: Ctx, id: string) {

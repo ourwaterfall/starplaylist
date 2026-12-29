@@ -260,8 +260,9 @@ export const ANIMATION_STYLES: StylePreset[] = [
       textSheen: true,
       // the style's own effects (fill in, emboss, fonts A / B, capital first word, symbol 3D) in ONE field
       editorialFx: { v: 1 },
-      // the star rises on the cream and grows until the forest green fills the frame (riri v4 reference)
-      lyricIntro: { v: 1, enabled: true, pick: 'star-rise', colour: 'inverted' },
+      // the star rises on the cream and grows until the forest green fills the frame (riri v4 reference);
+      // the outro after the last lyric uses the same design (Rise & fill), 2.4 s, ending on the green
+      lyricIntro: { v: 1, enabled: true, pick: 'star-rise', colour: 'inverted', outro: 'same', outroPick: 'riri4-rise-fill', outroSec: 2.4 },
       // the TikTok stamp keeps one spot (left, under the text) instead of jumping round the block each line
       tiktokWm: { place: 'below-left', show: 'lines', everyLines: 3 },
     },

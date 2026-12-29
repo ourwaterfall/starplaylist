@@ -29,6 +29,8 @@ import { vibeyHash } from './vibeyV1Style';
 
 export type LyricIntroDurationMode = 'natural' | 'fit' | 'fixed';
 export type LyricIntroColourMode = 'style' | 'black' | 'inverted' | 'custom';
+/** The outro after the last lyric (riri v4): off, the same design as the intro, or its own design. */
+export type LyricIntroOutroMode = 'off' | 'same' | 'own';
 
 export interface LyricIntroSettings {
   v: 1;
@@ -56,6 +58,12 @@ export interface LyricIntroSettings {
   showArtist: boolean;
   /** Random pick variation (0..99): a different intro for the same song. */
   seed: number;
+  /** Outro after the last lyric (riri v4 only): off, same as the intro, or its own design. */
+  outro: LyricIntroOutroMode;
+  /** The outro design when outro = 'own' (a riri4 design id). */
+  outroPick: string;
+  /** Outro length (s), 0.6 .. 8. */
+  outroSec: number;
 }
 
 export const LYRIC_INTRO_DEFAULTS: LyricIntroSettings = {
@@ -74,7 +82,14 @@ export const LYRIC_INTRO_DEFAULTS: LyricIntroSettings = {
   showTitle: true,
   showArtist: true,
   seed: 0,
+  outro: 'off',
+  outroPick: 'riri4-rise-fill',
+  outroSec: 2.4,
 };
+
+/** Outro length limits (s). */
+export const RIRI4_OUTRO_MIN = 0.6;
+export const RIRI4_OUTRO_MAX = 8;
 
 /** Styles that have the intro (its settings live in style.lyricIntro). */
 export const LYRIC_INTRO_STYLES: readonly string[] = ['editorial', 'kinetic-flip', 'riri-v4'];
@@ -86,7 +101,7 @@ export interface LyricIntroDef {
   id: string;
   label: string;
   /** Which group the picker lists it under. */
-  group: 'reference' | 'design' | 'symbol';
+  group: 'reference' | 'design' | 'symbol' | 'riri4';
   /** Natural length (s): the measured reference, or as designed. */
   natural: number;
   /** Its own symbol when the setting is 'auto'. */
@@ -109,6 +124,40 @@ const HOLDS: Record<string, number> = {'star-rise': 2.37, 'sparkle-bloom': 3.0, 
 
 const REF = (id: string, label: string, natural: number, symbol: string, hint: string, words = false): LyricIntroDef => ({ id, label, group: 'reference', natural, symbol, start: 'black', hint, words, hold: HOLDS[id] });
 const DES = (id: string, label: string, natural: number, symbol: string, start: LyricIntroDef['start'], hint: string, words = false): LyricIntroDef => ({ id, label, group: 'design', natural, symbol, start, hint, words, hold: HOLDS[id] });
+
+/**
+ * riri v4 symbol intro & outro designs (2026-12-29, the user: "add 12+ the best symbol video intro and
+ * outro for riri v4"). Each design is written twice: as an intro (the symbol plays on the cream, then
+ * fills the frame with the forest green) and as an outro (the symbol plays on the green after the last
+ * lyric, then the green closes over it and the bottom symbol returns).
+ * `nIn` / `nOut` are the natural lengths (s); both end 0.45 s after the frame is covered so the bottom
+ * symbol has scaled back in by the hand-over.
+ */
+interface Riri4Design {
+  id: string;
+  label: string;
+  hint: string;
+  nIn: number;
+  nOut: number;
+}
+/** The 0.45 s tail every riri4 design keeps after the frame is covered (the bottom symbol scales in). */
+const R4_TAIL = 0.45;
+export const RIRI4_DESIGNS: readonly Riri4Design[] = [
+  { id: 'riri4-rise-fill', label: 'Rise & fill', hint: 'The symbol rises from the bottom, turning, then grows until it fills the frame.', nIn: 2.75, nOut: 2.4 },
+  { id: 'riri4-draw-on', label: 'Draw & fill', hint: 'The symbol draws itself on as an outline, fills in with a glow, then grows to fill the frame.', nIn: 2.85, nOut: 2.5 },
+  { id: 'riri4-spin-trail', label: 'Spin & trails', hint: 'The symbol spins in with soft motion trails, lands with a squash, then spins out to fill the frame.', nIn: 2.8, nOut: 2.45 },
+  { id: 'riri4-sparkle-burst', label: 'Sparkle burst', hint: 'The symbol pops in and throws a ring of sparkles and a shock ring, then grows to fill the frame.', nIn: 2.7, nOut: 2.5 },
+  { id: 'riri4-flip-3d', label: '3D flip', hint: 'The symbol flips in like a turning card, settles, then grows to fill the frame.', nIn: 2.8, nOut: 2.5 },
+  { id: 'riri4-ring-pulse', label: 'Ring pulse', hint: 'The symbol pops in and sends three rings out, then grows to fill the frame.', nIn: 2.75, nOut: 2.5 },
+  { id: 'riri4-drop-bounce', label: 'Drop & bounce', hint: 'The symbol drops in from above, squashes, hops once and settles, then grows to fill the frame.', nIn: 2.9, nOut: 2.55 },
+  { id: 'riri4-portal', label: 'Portal', hint: 'Rings stream in towards the symbol like a tunnel, then the symbol turns and grows to fill the frame.', nIn: 2.85, nOut: 2.55 },
+  { id: 'riri4-stardust', label: 'Stardust', hint: 'Stardust swirls in and gathers into the symbol, then it grows to fill the frame.', nIn: 2.85, nOut: 2.55 },
+  { id: 'riri4-orbit', label: 'Orbit & moons', hint: 'Two small moons circle the symbol on a fine orbit, spiral in, then it grows to fill the frame.', nIn: 2.85, nOut: 2.55 },
+  { id: 'riri4-rays', label: 'Sunburst rays', hint: 'Rays breathe out from behind the symbol, then it grows to fill the frame.', nIn: 2.75, nOut: 2.55 },
+  { id: 'riri4-glow-pulse', label: 'Glow pulse', hint: 'The symbol breathes with a soft glow, then grows to fill the frame.', nIn: 2.75, nOut: 2.5 },
+  { id: 'riri4-bloom-petals', label: 'Bloom petals', hint: 'Eight petals open around the symbol like a flower, fold back, then it grows to fill the frame.', nIn: 2.9, nOut: 2.55 },
+  { id: 'riri4-comet', label: 'Comet', hint: 'The symbol sweeps in on a curve with a comet trail, then grows to fill the frame.', nIn: 2.85, nOut: 2.55 },
+];
 
 /** The bottom-symbol ids (canvasSymbols) and the intro shapes that draw them. */
 export const BOTTOM_TO_INTRO_SYMBOL: Record<string, string> = {
@@ -242,6 +291,10 @@ export const LYRIC_INTROS: LyricIntroDef[] = [
   DES('split-reveal', 'Split reveal', 2.0, 'bottom', 'black', 'A glowing seam draws across, the frame splits open and the title grows in the gap.', true),
   DES('beat-flash', 'Flash on the beat', 2.0, 'bottom', 'black', 'Hard flash cuts on the beat, the symbol stepping bigger each time.'),
   DES('iris', 'Iris open', 1.6, 'bottom', 'black', 'A ringed iris opens from the centre onto the background, the title fading in.', true),
+  // ---- riri v4: symbol intro & outro designs --------------------------------------------------------------
+  ...RIRI4_DESIGNS.map(
+    (d): LyricIntroDef => ({ id: d.id, label: d.label, group: 'riri4', natural: d.nIn, symbol: 'bottom', start: 'fg', hint: d.hint, hold: d.nIn - R4_TAIL })
+  ),
   // ---- vibey v1's symbol intros ---------------------------------------------------------------------------
   ...VIBEY_INTRO_ANIMS.map(
     (a): LyricIntroDef => ({ id: `symbol-${a.id}`, label: `Symbol: ${a.label}`, group: 'symbol', natural: 2.4, symbol: 'bottom', start: 'black', hold: 2.4 * 0.88, hint: 'One of the vibey v1 symbol intros: the symbol plays in, then grows until it covers the frame.' })
@@ -250,6 +303,20 @@ export const LYRIC_INTROS: LyricIntroDef[] = [
 
 export const LYRIC_INTRO_IDS: readonly string[] = LYRIC_INTROS.map((d) => d.id);
 export const LYRIC_INTRO_PICK_OPTIONS: Array<[string, string]> = [['random', 'Random (per video)'], ...LYRIC_INTROS.map((d): [string, string] => [d.id, d.label])];
+
+/** riri v4's own symbol intro / outro designs (each one has an intro and an outro). */
+export const RIRI4_INTROS: LyricIntroDef[] = LYRIC_INTROS.filter((d) => d.group === 'riri4');
+export const RIRI4_IDS: readonly string[] = RIRI4_INTROS.map((d) => d.id);
+/** The outro a riri v4 video plays when its intro is not one of the riri4 designs (and the default own pick). */
+export const RIRI4_OUTRO_DEFAULT = 'riri4-rise-fill';
+/** riri v4's Intro picker: Random, its own 14 designs first, then every other intro. */
+export const RIRI4_INTRO_PICK_OPTIONS: Array<[string, string]> = [
+  ['random', 'Random (per video)'],
+  ...RIRI4_INTROS.map((d): [string, string] => [d.id, d.label]),
+  ...LYRIC_INTROS.filter((d) => d.group !== 'riri4').map((d): [string, string] => [d.id, d.label]),
+];
+/** riri v4's Outro design picker. */
+export const RIRI4_OUTRO_OPTIONS: Array<[string, string]> = RIRI4_INTROS.map((d): [string, string] => [d.id, d.label]);
 
 export function lyricIntroDef(id: string): LyricIntroDef {
   return LYRIC_INTROS.find((d) => d.id === id) ?? LYRIC_INTROS[0];
@@ -267,6 +334,8 @@ export function lyricIntroSettings(raw: unknown): LyricIntroSettings {
   const pick = typeof r.pick === 'string' && (r.pick === 'random' || LYRIC_INTRO_IDS.includes(r.pick)) ? r.pick : D.pick;
   const symbol = typeof r.symbol === 'string' && (r.symbol === 'auto' || r.symbol === 'bottom' || r.symbol === 'sparkleRef' || VIBEY_SYMBOL_IDS.includes(r.symbol)) ? r.symbol : D.symbol;
   const minSec = clampN(r.minSec, 0.3, 5, D.minSec);
+  const outro = r.outro === 'same' || r.outro === 'own' || r.outro === 'off' ? r.outro : D.outro;
+  const outroPick = typeof r.outroPick === 'string' && RIRI4_IDS.includes(r.outroPick) ? r.outroPick : D.outroPick;
   return {
     v: 1,
     enabled: typeof r.enabled === 'boolean' ? r.enabled : D.enabled,
@@ -283,6 +352,9 @@ export function lyricIntroSettings(raw: unknown): LyricIntroSettings {
     showTitle: typeof r.showTitle === 'boolean' ? r.showTitle : D.showTitle,
     showArtist: typeof r.showArtist === 'boolean' ? r.showArtist : D.showArtist,
     seed: Math.round(clampN(r.seed, 0, 99, D.seed)),
+    outro,
+    outroPick,
+    outroSec: clampN(r.outroSec, RIRI4_OUTRO_MIN, RIRI4_OUTRO_MAX, D.outroSec),
   };
 }
 
@@ -293,6 +365,8 @@ export interface LyricIntroSong {
   artist?: string;
   /** Video time (s) the first lyric line starts (offset applied); undefined / NaN = no lyrics. */
   firstLyricSec?: number;
+  /** Video time (s) the last lyric line (and its last word) ends (offset applied); for the riri v4 outro. */
+  lastLyricEndSec?: number;
   /** The first lyric line's text (seeds the random pick when there is no title). */
   firstLine?: string;
   /** Song beat times (s), for the beat intro; optional. */
@@ -664,6 +738,78 @@ function words(c: Ctx): { title: string; artist: string } {
 function fitSize(c: Ctx, text: string, share: number, maxPx: number, em = 0.56): number {
   const n = Math.max(1, text.length);
   return Math.max(10, Math.min(maxPx, (c.W * share) / (n * em)));
+}
+
+// ---- riri v4 symbol intro / outro kit ---------------------------------------------------------------------
+
+const TAU = Math.PI * 2;
+/** Progress of T through [a, b], clamped to 0..1. */
+const seg = (T: number, a: number, b: number) => clamp01((T - a) / Math.max(1e-6, b - a));
+const easeInQuad = (x: number) => {
+  const u = clamp01(x);
+  return u * u;
+};
+const easeOutQuad = (x: number) => 1 - (1 - clamp01(x)) * (1 - clamp01(x));
+
+/** Any symbol (the design's own, or an accent like a sparkle, moon or leaf) with its visual middle on (px, py). */
+function symOf(c: Ctx, sym: string, px: number, py: number, scale: number, rot: number, extra: Partial<IntroSymItem> = {}): IntroSymItem {
+  if (sym === c.sym) return symAt(c, px, py, scale, rot, extra);
+  const g = introSymbolGeo(sym);
+  const sx = extra.sx ?? 1;
+  const sy = extra.sy ?? 1;
+  const kk = smooth((scale * g.inR) / c.S / 0.5 - 0.3);
+  const ax = g.ax * scale * sx * kk;
+  const ay = g.ay * scale * sy * kk;
+  const co = Math.cos(rot);
+  const si = Math.sin(rot);
+  return { k: 'sym', sym, x: px - (ax * co - ay * si), y: py - (ax * si + ay * co), rot, scale, sx, sy, alpha: 1, role: 'bg', blur: 0, ...extra };
+}
+
+/** A filled disc. */
+const disc = (x: number, y: number, r: number, role: IntroRole, alpha: number, extra: Partial<IntroFillItem> = {}): IntroFillItem => ({
+  k: 'fill',
+  shape: { t: 'circle', cx: x, cy: y, r: Math.max(0, r) },
+  role,
+  alpha,
+  ...extra,
+});
+
+/** A ring (an outlined circle) of line width `w`. */
+const ring = (x: number, y: number, r: number, w: number, role: IntroRole, alpha: number, extra: Partial<IntroFillItem> = {}): IntroFillItem => ({
+  k: 'fill',
+  shape: { t: 'circle', cx: x, cy: y, r: Math.max(0.01, r) },
+  role,
+  alpha,
+  stroke: Math.max(0.5, w),
+  ...extra,
+});
+
+/** A tapered ray from (x, y) along `ang`, `len` long, `w` wide at its base. */
+function rayPts(x: number, y: number, ang: number, len: number, w: number): number[] {
+  const co = Math.cos(ang);
+  const si = Math.sin(ang);
+  return [x - si * w * 0.5, y + co * w * 0.5, x + co * len, y + si * len, x + si * w * 0.5, y - co * w * 0.5];
+}
+
+/**
+ * An outro's close: the background irises shut over the motif from the centre (a fine rim of the text
+ * colour rides its edge). By Tc the disc holds the whole frame, which is the plain background.
+ */
+function irisClose(c: Ctx, T: number, T0: number, Tc: number, edge: IntroRole): IntroItem[] {
+  if (T < T0) return [];
+  const u = seg(T, T0, Tc);
+  const R = Math.pow(u, 2.2) * c.halfDiag * 1.12;
+  const w = Math.max(1.5, 0.007 * c.S);
+  return [disc(c.cx, c.cy, R, 'bg', 1), ring(c.cx, c.cy, R + w * 0.5, w, edge, 0.85 * (1 - 0.85 * u))];
+}
+
+/**
+ * An outro frame before it closes: the plain background, with the style's bottom symbol fading out over
+ * the first 0.22 s (the gap frame the last lyric faded into), then the motif's items on top.
+ */
+function oframe(c: Ctx, items: IntroItem[]): LyricIntroFrame {
+  const fade = 1 - smooth(c.T / 0.22);
+  return frame('bg', items, fade > 0.01 ? { scale: 1, alpha: fade } : null, 1);
 }
 
 // ---- the intros ------------------------------------------------------------------------------------------
@@ -1200,6 +1346,400 @@ const BUILDERS: Record<string, Builder> = {
     if (txt) items.push({ k: 'text', text: txt, x: c.cx, y: c.cy, size: fitSize(c, txt, 0.7, S * 0.1), alpha: smooth((T - 0.45) / 0.4) * (1 - smooth((T - 1.25) / 0.25)), role: 'fg', caps: true, tracking: 0.18 });
     return frame('base', items);
   },
+
+  // ---- riri v4 symbol intros (2026-12-29): the symbol in the background colour on the start colour,
+  // growing until the background fills the frame, then the bottom symbol scales back in ---------------
+
+  /** Rises from the bottom, turning, then grows until it fills the frame. */
+  'riri4-rise-fill': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tr = 1.15;
+    const rot = (T - T0) * 110 * DEG;
+    if (T >= T0) {
+      const e = easeOutCubic(seg(T, T0, Tr));
+      if (T < Tr) {
+        const y = lerp(0.94, 0.5, e) * c.H;
+        const r = lerp(0.05, 0.12, e) * S;
+        if (k > 0) items.push(disc(c.cx, y, r * 1.9, 'bg', 0.08 * smooth(seg(T, T0, T0 + 0.4)) * Math.min(1.5, k)));
+        items.push(symAt(c, c.cx, y, r, rot));
+      } else {
+        items.push(symAt(c, c.cx, c.cy, introGrow(T, Tr, 0.12 * S, 0.9 * S, Tc, visualCoverScale(c, (Tc - T0) * 110 * DEG)), rot));
+      }
+    }
+    return frame('base', items);
+  },
+
+  /** Draws itself on as an outline, fills in with a glow, then grows to fill the frame. */
+  'riri4-draw-on': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const Td = 0.12;
+    const Tf = 1.25;
+    const Tg = 1.62;
+    const r0 = 0.15 * S;
+    const rot = (T - Td) * 45 * DEG;
+    if (T >= Td) {
+      if (T < Tg) {
+        const glow = 0.05 * S * k * smooth(seg(T, Td, Td + 0.4)) * (1 - 0.4 * smooth(seg(T, Tg - 0.3, Tg)));
+        items.push(
+          symAt(c, c.cx, c.cy, r0 * (1 + 0.03 * Math.sin(seg(T, Td, Tg) * Math.PI)), rot, {
+            trace: smooth(seg(T, Td, Tf)),
+            fill: smooth(seg(T, Tf, Tg)),
+            glow: glow > 0.5 ? glow : undefined,
+            glowRole: 'bg',
+          })
+        );
+      } else {
+        items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.8 * S, Tc, visualCoverScale(c, (Tc - Td) * 45 * DEG)), rot));
+      }
+    }
+    return frame('base', items);
+  },
+
+  /** Spins in with soft motion trails, lands with a squash, then spins out to fill the frame. */
+  'riri4-spin-trail': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.1;
+    const Tl = 1.25;
+    const Tg = 1.45;
+    const r0 = 0.13 * S;
+    const ang = (tt: number) => (1 - Math.pow(1 - seg(tt, T0, Tl), 2.2)) * 720 * DEG + Math.max(0, tt - Tl) * 160 * DEG;
+    if (T >= T0) {
+      if (T < Tg) {
+        const e = easeOutCubic(seg(T, T0, Tl));
+        const r = lerp(0.03, r0, e);
+        const sq = T < Tl ? Math.pow(seg(T, Tl - 0.12, Tl), 2) : Math.exp(-(T - Tl) / 0.1);
+        for (let i = 3; i >= 1; i--) {
+          const dt = i * 0.055;
+          if (T - dt < T0) continue;
+          items.push(symAt(c, c.cx, c.cy, r * (1 - 0.07 * i), ang(T - dt), { alpha: 0.22 / i, blur: k > 0 ? 1.6 * i * k : 0 }));
+        }
+        items.push(symAt(c, c.cx, c.cy, r, ang(T), { sx: 1 + 0.14 * sq, sy: 1 - 0.16 * sq }));
+      } else {
+        items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 1.0 * S, Tc, visualCoverScale(c, ang(Tc))), ang(T)));
+      }
+    }
+    return frame('base', items);
+  },
+
+  /** Pops in and throws a ring of sparkles and a shock ring, then grows to fill the frame. */
+  'riri4-sparkle-burst': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.1;
+    const Tp = 0.55;
+    const Tg = 1.35;
+    const r0 = 0.13 * S;
+    const bu = seg(T, Tp - 0.05, Tg);
+    if (T > Tp - 0.05 && bu < 1) {
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * TAU + 0.26 + vibeyHash(c.seed, 701, i) * 0.5;
+        const d = lerp(0.14, 0.44 + 0.12 * vibeyHash(c.seed, 703, i), easeOutCubic(bu)) * S;
+        const sz = (0.016 + 0.012 * vibeyHash(c.seed, 707, i)) * S * (1 - 0.4 * bu);
+        items.push(symOf(c, 'sparkle', c.cx + Math.cos(a) * d, c.cy + Math.sin(a) * d, sz, a, { alpha: (1 - smooth(bu)) * 0.95 }));
+      }
+      const rr = lerp(r0, 0.44 * S, easeOutCubic(bu));
+      items.push(ring(c.cx, c.cy, rr, Math.max(1.5, 0.01 * S * (1 - 0.6 * bu)), 'bg', 0.5 * (1 - smooth(bu))));
+    }
+    if (T >= T0) {
+      if (T < Tg) {
+        const r = r0 * Math.max(0, introEaseOutBack(seg(T, T0, Tp), 1.6)) * (1 + 0.03 * Math.sin(seg(T, Tp, Tg) * TAU));
+        items.push(symAt(c, c.cx, c.cy, r, 0));
+      } else {
+        items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, 0)), 0));
+      }
+    }
+    return frame('base', items);
+  },
+
+  /** Flips in like a turning card, settles, then grows to fill the frame. */
+  'riri4-flip-3d': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.1;
+    const Tf = 1.15;
+    const Tg = 1.45;
+    const r0 = 0.14 * S;
+    if (T >= T0) {
+      if (T < Tg) {
+        const u = seg(T, T0, Tf);
+        const flip = (1 - easeOutCubic(u)) * 540 * DEG;
+        const sx = Math.cos(flip);
+        items.push(symAt(c, c.cx, c.cy, r0, 0, { sx: Math.abs(sx) < 0.03 ? 0.03 : sx, sy: 1 + 0.06 * Math.abs(Math.sin(flip)), alpha: smooth(seg(T, T0, T0 + 0.22)) }));
+      } else {
+        items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, 0)), 0));
+      }
+    }
+    return frame('base', items);
+  },
+
+  /** Pops in and sends three rings out, then grows to fill the frame. */
+  'riri4-ring-pulse': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tg = 1.45;
+    const r0 = 0.13 * S;
+    for (let i = 0; i < 3; i++) {
+      const t0 = T0 + 0.1 + i * 0.34;
+      const u = seg(T, t0, t0 + 0.95);
+      if (T > t0 && u < 1) {
+        items.push(ring(c.cx, c.cy, lerp(r0, 0.62 * S, easeOutCubic(u)), Math.max(1.5, 0.012 * S * (1 - 0.5 * u)), 'bg', 0.7 * (1 - smooth(u)) * (0.6 + 0.4 * Math.min(1.5, k))));
+      }
+    }
+    if (T >= T0) {
+      if (T < Tg) {
+        const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, T0, 0.62), 1.8)) * (1 + 0.025 * Math.sin(seg(T, 0.62, Tg) * TAU));
+        items.push(symAt(c, c.cx, c.cy, r, 0));
+      } else {
+        items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, 0)), 0));
+      }
+    }
+    return frame('base', items);
+  },
+
+  /** Drops in from above, squashes, hops once and settles, then grows to fill the frame. */
+  'riri4-drop-bounce': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.08;
+    const Tl = 1.15;
+    const Tg = Tl + 0.4;
+    const r0 = 0.13 * S;
+    if (T >= T0) {
+      if (T < Tl) {
+        const u = seg(T, T0, Tl);
+        items.push(symAt(c, c.cx, lerp(-0.12, 0.5, easeInQuad(u)) * c.H, r0, 0, { sx: 1 - 0.08 * u, sy: 1 + 0.12 * u }));
+      } else {
+        const s = T - Tl;
+        if (T < Tg) {
+          const sq = Math.exp(-s / 0.09);
+          const hop = Math.sin(clamp01(s / 0.4) * Math.PI) * 0.05 * c.H;
+          items.push(symAt(c, c.cx, c.cy - hop, r0, 0, { sx: 1 + 0.16 * sq, sy: 1 - 0.18 * sq }));
+        } else {
+          items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, 0)), 0));
+        }
+      }
+    }
+    return frame('base', items);
+  },
+
+  /** Rings stream in towards the symbol like a tunnel, then the symbol turns and grows to fill the frame. */
+  'riri4-portal': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const Tg = 1.5;
+    const r0 = 0.11 * S;
+    if (T > 0.1) {
+      for (let i = 0; i < 6; i++) {
+        const ph = (T / 1.1 + i / 6) % 1;
+        const rr = lerp(0.68, r0, easeInQuad(ph)) * S;
+        items.push(ring(c.cx, c.cy, rr, Math.max(1.2, 0.008 * S * (1 - ph * 0.5)), 'bg', Math.sin(ph * Math.PI) * 0.55 * (0.6 + 0.4 * Math.min(1.5, k))));
+      }
+    }
+    if (T < Tg) {
+      const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, 0.1, 0.7), 1.5)) * (1 + 0.03 * Math.sin(T * 6));
+      items.push(symAt(c, c.cx, c.cy, r, T * 0.6));
+    } else {
+      items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, Tc * 0.6)), T * 0.6));
+    }
+    return frame('base', items);
+  },
+
+  /** Stardust swirls in and gathers into the symbol, then it grows to fill the frame. */
+  'riri4-stardust': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const Ta = 0.1;
+    const Tb = 1.2;
+    for (let i = 0; i < 30; i++) {
+      const a = vibeyHash(c.seed, 901, i) * TAU;
+      const d0 = (0.32 + 0.5 * vibeyHash(c.seed, 903, i)) * S;
+      const delay = 0.28 * vibeyHash(c.seed, 905, i);
+      const u = seg(T, Ta + delay, Tb + delay * 0.5);
+      if (u <= 0 || u >= 1) continue;
+      const e = easeInCubic(u);
+      const d = lerp(d0, 0.03 * S, e);
+      const sz = (0.01 + 0.012 * vibeyHash(c.seed, 907, i)) * S * (0.6 + 0.4 * (1 - u));
+      const sw = (1 - e) * 0.9;
+      items.push(symOf(c, 'sparkle', c.cx + Math.cos(a + sw) * d, c.cy + Math.sin(a + sw) * d, sz, a + sw, { alpha: Math.sin(Math.PI * Math.pow(u, 0.7)) * 0.9 }));
+    }
+    const Tg = 1.4;
+    const r0 = 0.12 * S;
+    if (T >= 0.85) {
+      const gl = k > 0 ? (0.05 * S * k * (1 - smooth(seg(T, 0.9, 1.6))) + 0.012 * S * k) : 0;
+      if (T < Tg) {
+        const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, 0.85, Tg), 1.7)) * (1 + 0.03 * Math.sin(seg(T, 0.85, Tg) * TAU));
+        items.push(symAt(c, c.cx, c.cy, r, 0, { glow: gl > 0.5 ? gl : undefined, glowRole: 'bg' }));
+      } else {
+        items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, 0)), 0));
+      }
+    }
+    return frame('base', items);
+  },
+
+  /** Two small moons circle the symbol on a fine orbit, spiral in, then it grows to fill the frame. */
+  'riri4-orbit': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const Tg = 1.5;
+    const r0 = 0.11 * S;
+    const orb = 0.24 * S;
+    const ra = smooth(seg(T, 0.35, 0.9)) * (1 - smooth(seg(T, Tg - 0.15, Tg + 0.1)));
+    if (ra > 0.01) items.push(ring(c.cx, c.cy, orb, Math.max(1.2, 0.005 * S), 'bg', 0.45 * ra));
+    for (let i = 0; i < 2; i++) {
+      const t0 = 0.3 + i * 0.18;
+      if (T < t0) continue;
+      const a = (T - t0) * (2.4 + i * 0.5) + i * Math.PI;
+      const rr = orb * lerp(0.4, 1, easeOutCubic(seg(T, t0, t0 + 0.45))) * (1 - easeInCubic(seg(T, Tg - 0.55, Tg)));
+      const al = smooth(seg(T, t0, t0 + 0.3)) * (1 - smooth(seg(T, Tg - 0.2, Tg)));
+      if (al > 0.01) items.push(symOf(c, 'moon', c.cx + Math.cos(a) * rr, c.cy + Math.sin(a) * rr, (0.035 - 0.008 * i) * S, a * 0.5, { alpha: al }));
+    }
+    if (T < Tg) {
+      const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, 0.1, 0.65), 1.6)) * (1 + 0.025 * Math.sin(seg(T, 0.65, Tg) * TAU));
+      items.push(symAt(c, c.cx, c.cy, r, 0));
+    } else {
+      items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, 0)), 0));
+    }
+    return frame('base', items);
+  },
+
+  /** Rays breathe out from behind the symbol, then it grows to fill the frame. */
+  'riri4-rays': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const Tg = 1.45;
+    const r0 = 0.12 * S;
+    const grow = smooth(seg(T, 0.2, 0.95));
+    const fade = 1 - smooth(seg(T, Tg - 0.35, Tg + 0.05));
+    if (grow > 0.001 && fade > 0.001) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * TAU + T * 0.35;
+        const long = i % 2 === 0;
+        const len = lerp(r0 * 1.5, (long ? 0.44 : 0.3) * S, easeOutCubic(grow)) * (0.85 + 0.3 * Math.abs(Math.sin(T * 2.2 + i * 0.8)));
+        items.push({ k: 'fill', shape: { t: 'poly', pts: rayPts(c.cx, c.cy, a, len, (long ? 0.05 : 0.03) * S * grow) }, role: 'bg', alpha: 0.85 * fade });
+      }
+    }
+    if (T < Tg) {
+      const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, 0.1, 0.65), 1.6)) * (1 + 0.025 * Math.sin(seg(T, 0.65, Tg) * TAU));
+      // the symbol sits on a disc of the start colour so the rays stay behind it
+      if (T >= 0.1 && fade > 0.01) items.push(disc(c.cx, c.cy, r * 1.32, 'base', 1));
+      items.push(symAt(c, c.cx, c.cy, r, 0));
+    } else {
+      items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, 0)), 0));
+    }
+    return frame('base', items);
+  },
+
+  /** The symbol breathes with a soft glow, then grows to fill the frame. */
+  'riri4-glow-pulse': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const Tg = 1.5;
+    const r0 = 0.13 * S;
+    const env = 1 - smooth(seg(T, Tg - 0.3, Tg));
+    const beat = (0.5 - 0.5 * Math.cos((T * TAU) / 0.55)) * env;
+    const a = smooth(seg(T, 0.08, 0.5));
+    if (a > 0.01) {
+      if (k > 0) items.push(disc(c.cx, c.cy, r0 * (1.9 + 0.35 * beat), 'bg', 0.1 * a * (0.6 + 0.4 * Math.min(1.5, k)) * env));
+      const gl = (0.05 + 0.045 * beat) * S * a * k;
+      if (T < Tg) items.push(symAt(c, c.cx, c.cy, r0 * a * (1 + 0.05 * beat), 0, { glow: gl > 0.5 ? gl : undefined, glowRole: 'bg' }));
+      else items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, 0)), 0, { glow: gl > 0.5 ? gl : undefined, glowRole: 'bg' }));
+    }
+    return frame('base', items);
+  },
+
+  /** Eight petals open around the symbol like a flower, fold back, then it grows to fill the frame. */
+  'riri4-bloom-petals': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const Tg = 1.55;
+    const r0 = 0.115 * S;
+    const open = easeOutCubic(seg(T, 0.15, 1.05));
+    const close = smooth(seg(T, Tg - 0.4, Tg));
+    const fold = open * (1 - close);
+    if (fold > 0.01) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + (1 - open) * 0.9 + T * 0.12;
+        const d = lerp(r0 * 0.8, r0 * 2.35, fold);
+        items.push(
+          symOf(c, 'leaf', c.cx + Math.cos(a) * d, c.cy + Math.sin(a) * d, 0.085 * S * (0.55 + 0.45 * fold), a + Math.PI / 2, {
+            alpha: 0.9 * smooth(seg(T, 0.15, 0.4)) * (1 - close),
+          })
+        );
+      }
+    }
+    if (T < Tg) {
+      const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, 0.1, 0.6), 1.6)) * (1 + 0.025 * Math.sin(seg(T, 0.6, Tg) * TAU));
+      items.push(symAt(c, c.cx, c.cy, r, 0));
+    } else {
+      items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, 0)), 0));
+    }
+    return frame('base', items);
+  },
+
+  /** The symbol sweeps in on a curve with a comet trail, then grows to fill the frame. */
+  'riri4-comet': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('base', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.1;
+    const Ta = 1.25;
+    const Tg = 1.5;
+    const r0 = 0.12 * S;
+    const rot = (T - T0) * 4.2;
+    const p0 = { x: -0.12 * c.W, y: 1.08 * c.H };
+    const p1 = { x: 0.2 * c.W, y: 0.85 * c.H };
+    const at = (u: number) => {
+      const v = 1 - u;
+      return { x: v * v * p0.x + 2 * v * u * p1.x + u * u * c.cx, y: v * v * p0.y + 2 * v * u * p1.y + u * u * c.cy };
+    };
+    if (T >= T0) {
+      if (T < Tg) {
+        const e = easeOutCubic(seg(T, T0, Ta));
+        for (let i = 4; i >= 1; i--) {
+          const uu = Math.max(0, e - i * 0.04);
+          const pt = at(uu);
+          items.push(symAt(c, pt.x, pt.y, r0 * (1 - 0.06 * i), rot - i * 0.16, { alpha: 0.24 / i, blur: k > 0 ? 1.5 * i * k : 0 }));
+        }
+        const head = at(e);
+        items.push(symAt(c, head.x, head.y, r0, rot));
+      } else {
+        items.push(symAt(c, c.cx, c.cy, introGrow(T, Tg, r0, 0.9 * S, Tc, visualCoverScale(c, (Tc - T0) * 4.2)), rot));
+      }
+    }
+    return frame('base', items);
+  },
 };
 
 function bounceEase(x: number): number {
@@ -1249,6 +1789,412 @@ function vibeyBuilder(anim: string): Builder {
 }
 
 for (const a of VIBEY_INTRO_ANIMS) BUILDERS[`symbol-${a.id}`] = vibeyBuilder(a.id);
+
+/**
+ * riri v4 symbol outros (2026-12-29): each design's outro. It starts on the plain background with the
+ * style's bottom symbol fading out (the frame the last lyric faded into), plays the symbol in the text
+ * colour on the background, then the background closes over it from the centre and the bottom symbol
+ * scales back in — the video ends on the plain background, like the intro hands over to the lyrics.
+ */
+const OUTRO_BUILDERS: Record<string, Builder> = {
+  /** Rises from the bottom symbol's spot to the centre, turning, then lifts away as the background closes. */
+  'riri4-rise-fill': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.15;
+    const Tr = 1.0;
+    const rot = -(T - T0) * 120 * DEG;
+    if (T >= T0) {
+      const e = easeOutCubic(seg(T, T0, Tr));
+      const out = smooth(seg(T, Tr, Tc - 0.25));
+      items.push(symAt(c, c.cx, lerp(0.93, 0.5, e) * c.H - out * 0.06 * c.H, lerp(0.055, 0.13, e) * S * (1 - 0.25 * out), rot, { role: 'fg', alpha: 1 - out }));
+    }
+    items.push(...irisClose(c, T, Tc - 0.6, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Draws itself on as an outline, fills in with a glow, then shrinks away as the background closes. */
+  'riri4-draw-on': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const Td = 0.12;
+    const Tf = 1.0;
+    const Tg = 1.35;
+    const r0 = 0.16 * S;
+    const rot = -(T - Td) * 40 * DEG;
+    if (T >= Td && T < Tg + 0.25) {
+      const fade = 1 - smooth(seg(T, Tg, Tg + 0.25));
+      const glow = 0.05 * S * k * smooth(seg(T, Td, Td + 0.35)) * fade;
+      items.push(
+        symAt(c, c.cx, c.cy, r0 * (1 - 0.2 * smooth(seg(T, Tg, Tg + 0.25))), rot, {
+          role: 'fg',
+          trace: smooth(seg(T, Td, Tf)),
+          fill: smooth(seg(T, Tf, Tg)),
+          alpha: fade,
+          glow: glow > 0.5 ? glow : undefined,
+          glowRole: 'fg',
+        })
+      );
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Spins up with motion trails, then shrinks into the centre as the background closes. */
+  'riri4-spin-trail': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tp = 1.15;
+    const r0 = 0.07 * S;
+    const ang = (tt: number) => Math.pow(seg(tt, T0, Tp), 1.6) * 1080 * DEG + Math.max(0, tt - Tp) * 420 * DEG;
+    const rad = (tt: number) => lerp(r0, 0.14 * S, easeOutCubic(seg(tt, T0, Tp))) * (1 - 0.65 * smooth(seg(tt, Tp, Tc - 0.1)));
+    if (T >= T0) {
+      const al = smooth(seg(T, T0, T0 + 0.18)) * (1 - smooth(seg(T, Tp, Tc - 0.15)));
+      if (al > 0.01) {
+        for (let i = 3; i >= 1; i--) {
+          const tt = T - i * 0.05;
+          if (tt < T0) continue;
+          items.push(symAt(c, c.cx, c.cy, rad(tt), ang(tt), { role: 'fg', alpha: (0.2 / i) * al, blur: k > 0 ? 1.5 * i * k : 0 }));
+        }
+        items.push(symAt(c, c.cx, c.cy, rad(T), ang(T), { role: 'fg', alpha: al }));
+      }
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Pops in, then throws a ring of sparkles and a shock ring as it shrinks away. */
+  'riri4-sparkle-burst': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tp = 0.55;
+    const Tb = 0.8;
+    const Te = 1.5;
+    const r0 = 0.14 * S;
+    if (T >= T0 && T < Tp) items.push(symAt(c, c.cx, c.cy, r0 * Math.max(0.02, introEaseOutBack(seg(T, T0, Tp), 1.6)), 0, { role: 'fg' }));
+    if (T >= Tp && T < Tb) items.push(symAt(c, c.cx, c.cy, r0 * (1 + 0.02 * Math.sin(seg(T, Tp, Tb) * TAU)), 0, { role: 'fg' }));
+    const bu = seg(T, Tb, Te);
+    if (T >= Tb && bu < 1) {
+      const gone = smooth(seg(T, Tb, Tb + 0.25));
+      if (gone < 1) items.push(symAt(c, c.cx, c.cy, r0 * (1 - 0.5 * gone), 0, { role: 'fg', alpha: 1 - gone }));
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * TAU + 0.26 + vibeyHash(c.seed, 701, i) * 0.5;
+        const d = lerp(0.12, 0.46 + 0.12 * vibeyHash(c.seed, 703, i), easeOutCubic(bu)) * S;
+        const sz = (0.016 + 0.012 * vibeyHash(c.seed, 707, i)) * S * (1 - 0.4 * bu);
+        items.push(symOf(c, 'sparkle', c.cx + Math.cos(a) * d, c.cy + Math.sin(a) * d, sz, a, { role: 'fg', alpha: (1 - smooth(bu)) * 0.95 }));
+      }
+      items.push(ring(c.cx, c.cy, lerp(r0, 0.46 * S, easeOutCubic(bu)), Math.max(1.5, 0.01 * S * (1 - 0.6 * bu)), 'fg', 0.5 * (1 - smooth(bu))));
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Flips in like a turning card, rests, then flips out and shrinks away. */
+  'riri4-flip-3d': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tf = 0.8;
+    const To = 0.95;
+    const Te = 1.55;
+    const r0 = 0.15 * S;
+    if (T >= T0 && T < Te) {
+      const flip = (1 - easeOutCubic(seg(T, T0, Tf))) * 90 * DEG + easeInCubic(seg(T, To, Te)) * 90 * DEG;
+      const sx = Math.cos(flip);
+      const gone = smooth(seg(T, To, Te));
+      items.push(
+        symAt(c, c.cx, c.cy, r0 * (1 - 0.3 * gone), 0, {
+          role: 'fg',
+          sx: Math.abs(sx) < 0.03 ? 0.03 : sx,
+          sy: 1 + 0.06 * Math.abs(Math.sin(flip)),
+          alpha: smooth(seg(T, T0, T0 + 0.2)) * (1 - gone),
+        })
+      );
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Three rings fall in towards the symbol, then it shrinks away as the background closes. */
+  'riri4-ring-pulse': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tp = 0.62;
+    const r0 = 0.14 * S;
+    for (let i = 0; i < 3; i++) {
+      const t0 = 0.3 + i * 0.3;
+      const u = seg(T, t0, t0 + 0.85);
+      if (T > t0 && u < 1) {
+        items.push(ring(c.cx, c.cy, lerp(0.64 * S, r0, easeInCubic(u)), Math.max(1.5, 0.012 * S * (0.6 + 0.4 * u)), 'fg', 0.7 * Math.sin(Math.PI * Math.pow(u, 0.7)) * (0.6 + 0.4 * Math.min(1.5, k))));
+      }
+    }
+    if (T >= T0) {
+      const out = smooth(seg(T, 1.35, 1.75));
+      const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, T0, Tp), 1.7)) * (1 - 0.6 * out);
+      items.push(symAt(c, c.cx, c.cy, r, 0, { role: 'fg', alpha: 1 - out }));
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Drops in from above, squashes, hops once, then shrinks away as the background closes. */
+  'riri4-drop-bounce': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tl = 0.85;
+    const Tg = Tl + 0.45;
+    const r0 = 0.14 * S;
+    if (T >= T0) {
+      if (T < Tl) {
+        const u = seg(T, T0, Tl);
+        items.push(symAt(c, c.cx, lerp(-0.1, 0.5, easeInQuad(u)) * c.H, r0, 0, { role: 'fg', sx: 1 - 0.08 * u, sy: 1 + 0.12 * u }));
+      } else {
+        const s = T - Tl;
+        const hop = Math.sin(clamp01(s / 0.45) * Math.PI) * 0.045 * c.H;
+        const sq = Math.exp(-s / 0.09);
+        const out = smooth(seg(T, Tg, Tg + 0.3));
+        if (out < 1) {
+          items.push(symAt(c, c.cx, c.cy - hop, r0 * (1 - 0.3 * out), 0, { role: 'fg', sx: 1 + 0.16 * sq * (1 - out), sy: 1 - 0.18 * sq * (1 - out), alpha: 1 - out }));
+        }
+      }
+    }
+    items.push(...irisClose(c, T, Tc - 0.6, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Rings stream out from the symbol like a tunnel opening, then it shrinks away as the background closes. */
+  'riri4-portal': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tg = 1.4;
+    const r0 = 0.12 * S;
+    if (T > 0.15) {
+      for (let i = 0; i < 6; i++) {
+        const ph = (T / 1.0 + i / 6) % 1;
+        items.push(ring(c.cx, c.cy, lerp(r0, 0.7, easeOutCubic(ph)) * S, Math.max(1.2, 0.008 * S * (0.5 + 0.5 * ph)), 'fg', Math.sin(ph * Math.PI) * 0.55 * (0.6 + 0.4 * Math.min(1.5, k))));
+      }
+    }
+    if (T >= T0) {
+      const out = smooth(seg(T, Tg - 0.25, Tg + 0.15));
+      const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, T0, 0.65), 1.5)) * (1 + 0.03 * Math.sin(T * 6)) * (1 - 0.7 * out);
+      items.push(symAt(c, c.cx, c.cy, r, T * 0.7, { role: 'fg', alpha: 1 - out }));
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** The symbol pops in and breathes while stardust spirals in and gathers into it, then the background closes. */
+  'riri4-stardust': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tp = 0.6;
+    const r0 = 0.13 * S;
+    if (T >= T0) {
+      const e = Math.max(0.02, introEaseOutBack(seg(T, T0, Tp), 1.7));
+      const beat = Math.sin(Math.max(0, T - Tp) * (TAU / 0.75));
+      const gl = k > 0 ? 0.035 * S * k * (0.65 + 0.35 * beat) : 0;
+      items.push(symAt(c, c.cx, c.cy, r0 * e * (1 + 0.035 * beat), 0, { role: 'fg', glow: gl > 0.5 ? gl : undefined, glowRole: 'fg' }));
+    }
+    // 34 sparkles spiral in to the symbol in a loop: each has its own radius, period and start
+    const PER = 1.2;
+    for (let i = 0; i < 34; i++) {
+      const a = vibeyHash(c.seed, 901, i) * TAU;
+      const d0 = (0.3 + 0.5 * vibeyHash(c.seed, 903, i)) * S;
+      const off = 0.6 * vibeyHash(c.seed, 905, i);
+      const tt = T - 0.3 - off;
+      if (tt < 0) continue;
+      const u = (tt / PER) % 1;
+      const e = easeInCubic(u);
+      const d = lerp(d0, 0.02 * S, e);
+      const sz = (0.01 + 0.012 * vibeyHash(c.seed, 907, i)) * S * (0.6 + 0.4 * (1 - u));
+      const sw = (1 - e) * 1.1;
+      items.push(symOf(c, 'sparkle', c.cx + Math.cos(a + sw) * d, c.cy + Math.sin(a + sw) * d, sz, a + sw, { role: 'fg', alpha: Math.sin(Math.PI * Math.pow(u, 0.7)) * 0.85 }));
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Two moons circle the symbol on a fine orbit while it fades away. */
+  'riri4-orbit': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tp = 0.65;
+    const Tg = 1.45;
+    const r0 = 0.12 * S;
+    const orb = 0.24 * S;
+    const out = smooth(seg(T, Tg - 0.3, Tg + 0.15));
+    const ra = smooth(seg(T, 0.4, 0.95)) * (1 - out);
+    if (ra > 0.01) items.push(ring(c.cx, c.cy, orb, Math.max(1.2, 0.005 * S), 'fg', 0.45 * ra));
+    for (let i = 0; i < 2; i++) {
+      const t0 = 0.35 + i * 0.16;
+      if (T < t0) continue;
+      const a = (T - t0) * (2.2 + i * 0.5) + i * Math.PI;
+      const rr = orb * lerp(0.35, 1, easeOutCubic(seg(T, t0, t0 + 0.5)));
+      const al = smooth(seg(T, t0, t0 + 0.3)) * (1 - out);
+      if (al > 0.01) items.push(symOf(c, 'moon', c.cx + Math.cos(a) * rr, c.cy + Math.sin(a) * rr, (0.035 - 0.008 * i) * S, a * 0.5, { role: 'fg', alpha: al }));
+    }
+    if (T >= T0 && out < 1) {
+      const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, T0, Tp), 1.6)) * (1 + 0.025 * Math.sin(seg(T, Tp, Tg) * TAU)) * (1 - 0.55 * out);
+      items.push(symAt(c, c.cx, c.cy, r, 0, { role: 'fg', alpha: 1 - out }));
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Rays breathe out from behind the symbol, then retract as it shrinks away. */
+  'riri4-rays': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tp = 0.6;
+    const Tg = 1.45;
+    const r0 = 0.13 * S;
+    const out = smooth(seg(T, Tg - 0.3, Tg + 0.1));
+    const grow = smooth(seg(T, 0.2, 0.95)) * (1 - out);
+    if (grow > 0.001) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * TAU - T * 0.35;
+        const long = i % 2 === 0;
+        const len = lerp(r0 * 1.5, (long ? 0.44 : 0.3) * S, easeOutCubic(grow)) * (0.85 + 0.3 * Math.abs(Math.sin(T * 2.2 + i * 0.8)));
+        items.push({ k: 'fill', shape: { t: 'poly', pts: rayPts(c.cx, c.cy, a, len, (long ? 0.05 : 0.03) * S * grow) }, role: 'fg', alpha: 0.85 * Math.min(1, grow * 1.5) * (1 - out) });
+      }
+    }
+    if (T >= T0 && out < 1) {
+      const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, T0, Tp), 1.6)) * (1 + 0.025 * Math.sin(seg(T, Tp, Tg) * TAU)) * (1 - 0.6 * out);
+      if (grow > 0.01) items.push(disc(c.cx, c.cy, r * 1.32, 'bg', 1));
+      items.push(symAt(c, c.cx, c.cy, r, 0, { role: 'fg', alpha: 1 - out }));
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** The symbol breathes with a soft glow, then shrinks away as the background closes. */
+  'riri4-glow-pulse': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.1;
+    const Tp = 0.55;
+    const Tg = 1.4;
+    const r0 = 0.14 * S;
+    const a = smooth(seg(T, T0, Tp));
+    const env = 1 - smooth(seg(T, Tg, Tg + 0.3));
+    const beat = (0.5 - 0.5 * Math.cos((T * TAU) / 0.6)) * env;
+    if (a > 0.01 && env > 0.01) {
+      if (k > 0) items.push(disc(c.cx, c.cy, r0 * (1.8 + 0.4 * beat) * (0.5 + 0.5 * env), 'fg', 0.1 * a * (0.6 + 0.4 * Math.min(1.5, k)) * env));
+      const gl = (0.05 + 0.05 * beat) * S * a * k * env;
+      items.push(symAt(c, c.cx, c.cy, r0 * a * (1 + 0.06 * beat) * (0.45 + 0.55 * env), 0, { role: 'fg', alpha: Math.min(1, env * 1.5), glow: gl > 0.5 ? gl : undefined, glowRole: 'fg' }));
+    }
+    items.push(...irisClose(c, T, Tc - 0.6, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** Petals open around the symbol like a flower, fold shut, then it shrinks away. */
+  'riri4-bloom-petals': (c) => {
+    const { T, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Tp = 0.6;
+    const Tg = 1.45;
+    const r0 = 0.12 * S;
+    const open = easeOutCubic(seg(T, 0.15, 0.9));
+    const shut = smooth(seg(T, 0.95, Tg + 0.1));
+    const fold = open * (1 - shut);
+    if (fold > 0.01) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + (1 - open) * 0.9 - T * 0.12;
+        const d = lerp(r0 * 0.8, r0 * 2.35, fold);
+        items.push(
+          symOf(c, 'leaf', c.cx + Math.cos(a) * d, c.cy + Math.sin(a) * d, 0.085 * S * (0.55 + 0.45 * fold), a + Math.PI / 2, {
+            role: 'fg',
+            alpha: 0.9 * smooth(seg(T, 0.15, 0.4)) * (1 - shut),
+          })
+        );
+      }
+    }
+    if (T >= T0) {
+      const out = smooth(seg(T, Tg - 0.25, Tg + 0.15));
+      if (out < 1) {
+        const r = r0 * Math.max(0.02, introEaseOutBack(seg(T, T0, Tp), 1.6)) * (1 + 0.025 * Math.sin(seg(T, Tp, Tg) * TAU)) * (1 - 0.6 * out);
+        items.push(symAt(c, c.cx, c.cy, r, 0, { role: 'fg', alpha: 1 - out }));
+      }
+    }
+    items.push(...irisClose(c, T, Tc - 0.55, Tc, 'fg'));
+    return oframe(c, items);
+  },
+
+  /** The symbol sweeps in from the right on a curve with a comet trail, then flies away up and left. */
+  'riri4-comet': (c) => {
+    const { T, k, S } = c;
+    const Tc = c.N - R4_TAIL;
+    if (T >= Tc) return frame('bg', [full('bg')], bottomIn(T, Tc + 0.03, 0.4));
+    const items: IntroItem[] = [];
+    const T0 = 0.12;
+    const Ta = 0.95;
+    const Te = 1.6;
+    const r0 = 0.13 * S;
+    const rot = (T - T0) * 4.0;
+    const pin = [
+      { x: 1.1 * c.W, y: 0.12 * c.H },
+      { x: 0.62 * c.W, y: 0.28 * c.H },
+      { x: c.cx, y: c.cy },
+    ];
+    const pout = [
+      { x: c.cx, y: c.cy },
+      { x: 0.3 * c.W, y: 0.7 * c.H },
+      { x: -0.12 * c.W, y: 0.18 * c.H },
+    ];
+    const bez = (p: Array<{ x: number; y: number }>, u: number) => {
+      const v = 1 - u;
+      return { x: v * v * p[0].x + 2 * v * u * p[1].x + u * u * p[2].x, y: v * v * p[0].y + 2 * v * u * p[1].y + u * u * p[2].y };
+    };
+    const pathAt = (tt: number) => (tt < Ta ? { p: bez(pin, easeOutCubic(seg(tt, T0, Ta))), gone: 0 } : { p: bez(pout, easeInQuad(seg(tt, Ta, Te))), gone: seg(tt, Ta, Te) });
+    if (T >= T0 && T < Te) {
+      for (let i = 4; i >= 1; i--) {
+        const tt = T - i * 0.045;
+        if (tt < T0) continue;
+        const g = pathAt(tt);
+        items.push(symAt(c, g.p.x, g.p.y, r0 * (1 - 0.06 * i), rot - i * 0.18, { role: 'fg', alpha: (0.24 / i) * (1 - g.gone), blur: k > 0 ? 1.5 * i * k : 0 }));
+      }
+      const h = pathAt(T);
+      items.push(symAt(c, h.p.x, h.p.y, r0, rot, { role: 'fg', alpha: 1 - smooth(seg(T, Te - 0.2, Te)) }));
+    }
+    items.push(...irisClose(c, T, Tc - 0.6, Tc, 'fg'));
+    return oframe(c, items);
+  },
+};
 
 /**
  * Natural clock T for real time t: squeezed evenly when the intro has less room than it needs; with
@@ -1325,4 +2271,117 @@ export function lyricIntroCoveredFrom(plan: LyricIntroPlan, s: LyricIntroSetting
     if (f && f.items.length && f.items[0].k === 'fill' && f.items[0].shape.t === 'full' && f.items[0].role === 'bg' && f.items[0].alpha >= 1) return i / fps;
   }
   return null;
+}
+
+// ---- riri v4 outro ---------------------------------------------------------------------------------------
+
+/** The riri4 design whose outro follows each older intro for "Same as the intro" (anything else: Rise & fill). */
+export const INTRO_TO_OUTRO: Record<string, string> = {
+  'star-rise': 'riri4-rise-fill',
+  'sparkle-bloom': 'riri4-sparkle-burst',
+  'sparkle-flicker': 'riri4-sparkle-burst',
+  'star-bounce': 'riri4-drop-bounce',
+  'spin-in': 'riri4-spin-trail',
+  'pop-glow': 'riri4-glow-pulse',
+  iris: 'riri4-ring-pulse',
+  'ink-spread': 'riri4-portal',
+  'focus-pull': 'riri4-portal',
+  'light-sweep': 'riri4-glow-pulse',
+  'split-reveal': 'riri4-bloom-petals',
+};
+
+/** A riri4 outro design (its intro and outro are the same design). */
+export function riri4OutroDef(id: string): LyricIntroDef {
+  return RIRI4_INTROS.find((d) => d.id === id) ?? RIRI4_INTROS.find((d) => d.id === RIRI4_OUTRO_DEFAULT) ?? LYRIC_INTROS[0];
+}
+
+/** The riri4 design that plays as the outro for a given intro pick ("Same as the intro"). */
+export function riri4OutroForIntro(id: string): string {
+  if (RIRI4_IDS.includes(id)) return id;
+  return INTRO_TO_OUTRO[id] ?? RIRI4_OUTRO_DEFAULT;
+}
+
+export interface Riri4OutroPlan {
+  def: LyricIntroDef;
+  /** Real length (s): the outro runs over [start, end). */
+  dur: number;
+  /** Video time (s) the outro starts: right after the last lyric (and its fade-out). */
+  start: number;
+  /** Video time (s) the outro ends: the end of the clip. */
+  end: number;
+  /** Natural length (s) of its clock. */
+  natural: number;
+  seed: number;
+}
+
+/**
+ * The riri v4 outro this video plays, or null (off, no lyrics, or less than 0.6 s between the last lyric
+ * and the end of the clip). It always ends on the end of the clip, starts at least a frame after the last
+ * lyric's end (so it never overlaps the lyrics), and is 0.6 .. 8 s long.
+ */
+export function riri4OutroPlan(s: LyricIntroSettings, song: LyricIntroSong, durationSec: number): Riri4OutroPlan | null {
+  if (!s.enabled || s.outro === 'off') return null;
+  const last = Number(song.lastLyricEndSec);
+  const dur = Number(durationSec);
+  if (!Number.isFinite(last) || !Number.isFinite(dur) || dur <= 0) return null;
+  // a frame of margin after the last sung word (its fade-out lands on the plain background)
+  const available = dur - (last + 1 / 30);
+  if (available < RIRI4_OUTRO_MIN) return null;
+  const len = Math.min(Math.max(s.outroSec, RIRI4_OUTRO_MIN), RIRI4_OUTRO_MAX, available);
+  const introDef = lyricIntroPickFor(song, s);
+  const id = s.outro === 'own' ? s.outroPick : riri4OutroForIntro(introDef.id);
+  const def = riri4OutroDef(id);
+  // the outro's own natural length (the intro's is def.natural)
+  const natural = RIRI4_DESIGNS.find((d) => d.id === def.id)?.nOut ?? def.natural;
+  return { def, dur: len, start: dur - len, end: dur, natural, seed: lyricIntroSeed(song, s) };
+}
+
+/**
+ * The outro frame at video time `t` (null before / after it, or none). `bottomSymbol` is the style's
+ * bottom symbol id (for 'Same as bottom symbol').
+ */
+export function riri4OutroFrame(
+  plan: Riri4OutroPlan | null,
+  s: LyricIntroSettings,
+  song: LyricIntroSong,
+  t: number,
+  W: number,
+  H: number,
+  bottomSymbol?: string
+): LyricIntroFrame | null {
+  if (!plan || !(t >= plan.start) || t >= plan.end) return null;
+  const sym = introSymbolFor(plan.def, s, bottomSymbol);
+  const T = ((t - plan.start) / plan.dur) * plan.natural;
+  const c: Ctx = {
+    W,
+    H,
+    S: Math.min(W, H),
+    cx: W / 2,
+    cy: H / 2,
+    halfDiag: Math.hypot(W, H) / 2,
+    T,
+    t: t - plan.start,
+    N: plan.natural,
+    D: plan.dur,
+    k: s.intensity / 100,
+    seed: plan.seed,
+    sym,
+    geo: introSymbolGeo(sym),
+    title: '',
+    artist: '',
+    beats: [],
+  };
+  const build = OUTRO_BUILDERS[plan.def.id] ?? OUTRO_BUILDERS[RIRI4_OUTRO_DEFAULT];
+  const f = build(c);
+  // a solid symbol in the background colour that already holds the frame: just the background
+  const items: IntroItem[] = [];
+  for (const it of f.items) {
+    if (it.k === 'sym' && it.role === 'bg' && introCovers(it, W, H)) {
+      items.length = 0;
+      items.push(full());
+      continue;
+    }
+    items.push(it);
+  }
+  return { ...f, items };
 }
