@@ -7,6 +7,8 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
+import { previewVideoFor } from './movingBackdrop';
+import type { PreparedPhoto } from './photoBackdrop';
 import {
   OP3,
   OP3_CARD_GRADIENT,
@@ -39,6 +41,11 @@ export interface Ourplaylist3FrameInput {
   artist?: string;
   backdropImage?: HTMLImageElement | HTMLCanvasElement | null;
   backdropVideo?: HTMLVideoElement | null;
+  backdropPhotos?: PreparedPhoto[] | null;
+  /** Live preview is playing (cover video follows the timeline). */
+  isPlaying?: boolean;
+  /** The editor's live player (never the style-library thumbnails). */
+  livePreview?: boolean;
   exporting?: boolean;
 }
 
@@ -166,7 +173,15 @@ function drawPlaceholderArt(ctx: Ctx, cx: number, cy: number, side: number) {
   ctx.restore();
 }
 
-function drawCover(ctx: Ctx, U: number, CX: number, s: Ourplaylist3Settings, img: HTMLImageElement | HTMLCanvasElement | null, t: number) {
+function drawCover(
+  ctx: Ctx,
+  U: number,
+  CX: number,
+  s: Ourplaylist3Settings,
+  img: { src: CanvasImageSource; w: number; h: number } | null,
+  video: HTMLVideoElement | null,
+  t: number
+) {
   const k = s.coverSize / 100;
   const side = OP3.coverSide * U * k;
   const cx = CX;
@@ -177,7 +192,8 @@ function drawCover(ctx: Ctx, U: number, CX: number, s: Ourplaylist3Settings, img
     ctx.save();
     rrPath(ctx, cx - side / 2, cy - side / 2, side, side, rad);
     ctx.clip();
-    if (img) drawCoverFit(ctx, img, img.width, img.height, cx - side / 2, cy - side / 2, side, side);
+    if (video) drawCoverFit(ctx, video, video.videoWidth, video.videoHeight, cx - side / 2, cy - side / 2, side, side);
+    else if (img) drawCoverFit(ctx, img.src, img.w, img.h, cx - side / 2, cy - side / 2, side, side);
     else drawPlaceholderArt(ctx, cx, cy, side);
     ctx.restore();
   }
@@ -364,7 +380,7 @@ function drawCard(ctx: Ctx, U: number, CX: number, s: Ourplaylist3Settings, t: n
   const iy0 = y0 + ins;
   const iy1 = y1 - ins;
   const ir = OP3.cardInnerRadius * U;
-  const bars = op3CardBars(s.cardBars, s.cardBarScale);
+  const bars = op3CardBars(s.cardBars, s.cardBarScale, s.cardBarWidth);
 
   // the grey gradient card (ring + interior) with its bars
   ctx.save();
@@ -530,12 +546,34 @@ export function renderOurplaylist3Frame(input: Ourplaylist3FrameInput): void {
   ctx.fillStyle = `rgb(${br},${bgc},${bb})`;
   ctx.fillRect(0, 0, W, H);
 
-  const img = videoReady(input.backdropVideo) ? null : imageReady(input.backdropImage) ? input.backdropImage : null;
+  // cover media: an uploaded video (loops with the timeline, muted) > an uploaded photo > the
+  // background photo (backdropImage / first prepared photo) > the dark vinyl placeholder.
+  const photos = input.backdropPhotos ?? [];
+  const ownPhoto = s.coverImageId ? photos.find((p) => p.id === s.coverImageId && p.sharp && p.width > 0) : null;
+  const firstPhoto = photos.find((p) => p.sharp && p.width > 0) ?? null;
+  const img: { src: CanvasImageSource; w: number; h: number } | null = ownPhoto
+    ? { src: ownPhoto.sharp, w: ownPhoto.width, h: ownPhoto.height }
+    : s.coverImageId
+      ? null
+      : imageReady(input.backdropImage)
+        ? { src: input.backdropImage, w: input.backdropImage.width, h: input.backdropImage.height }
+        : firstPhoto
+          ? { src: firstPhoto.sharp, w: firstPhoto.width, h: firstPhoto.height }
+          : null;
+  const coverVideo = s.coverVideoId
+    ? input.exporting
+      ? videoReady(input.backdropVideo)
+        ? input.backdropVideo
+        : null
+      : input.livePreview || input.isPlaying
+        ? previewVideoFor(s.coverVideoId, t, Boolean(input.isPlaying))
+        : null
+    : null;
 
   // the player
   if (s.playerOn) {
-    if (s.waveOn) drawWave(ctx, U, CX, op3WaveBars(s.waveBars, s.waveScale));
-    if (s.coverOn || s.coverOutlineOn || s.pauseGlyphOn) drawCover(ctx, U, CX, s, img, t);
+    if (s.waveOn) drawWave(ctx, U, CX, op3WaveBars(s.waveBars, s.waveScale, s.waveWidth));
+    if (s.coverOn || s.coverOutlineOn || s.pauseGlyphOn) drawCover(ctx, U, CX, s, img, coverVideo, t);
     drawTitleArtist(ctx, U, CX, W, s, input.title ?? '', input.artist ?? '', null);
     if (s.controlsOn) drawControls(ctx, U, CX, s);
     if (s.cardOn) drawCard(ctx, U, CX, s, t, D);

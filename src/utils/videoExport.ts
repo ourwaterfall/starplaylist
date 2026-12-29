@@ -27,6 +27,7 @@ import { preloadSirErokV2Art } from './sirErokV2Renderer';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
+import { op3CoverVideoId } from './ourplaylist3Style';
 import type { LyricProject } from '../types/studio';
 import type { PreparedPhoto } from './photoBackdrop';
 import {
@@ -738,7 +739,7 @@ async function exportWithWebCodecs(opts: VideoExportOptions, startMs: number, at
   // 4) Background video (if this style draws one).
   let backdrop: BackdropFrames | null = null;
   const ourBg = (await prepareOurplaylistExport(project, plan)) ?? (await prepareThunder2Export(project, plan)) ?? (await prepareThunder1Export(project, plan));
-  if (opts.backdropVideoBlob && styleUsesVideoBackdrop(project.style) && !ourBg) {
+  if (opts.backdropVideoBlob && (styleUsesVideoBackdrop(project.style) || op3CoverVideoId(project.style)) && !ourBg) {
     backdrop = (await mediabunnyBackdrop(opts.backdropVideoBlob, plan)) ?? (await seekingBackdrop(opts.backdropVideoBlob));
   }
 
@@ -1020,7 +1021,7 @@ async function exportRealtime(opts: VideoExportOptions, startMs: number): Promis
   // Background video for video-backdrop styles: a hidden <video> played in step with the audio.
   let bgVideo: HTMLVideoElement | null = null;
   let bgUrl = '';
-  if (opts.backdropVideoBlob && styleUsesVideoBackdrop(project.style)) {
+  if (opts.backdropVideoBlob && (styleUsesVideoBackdrop(project.style) || op3CoverVideoId(project.style))) {
     bgUrl = URL.createObjectURL(opts.backdropVideoBlob);
     bgVideo = document.createElement('video');
     bgVideo.muted = true;

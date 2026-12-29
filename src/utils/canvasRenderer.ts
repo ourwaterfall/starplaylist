@@ -948,6 +948,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       artist: opts.artist,
       backdropImage: opts.backdropImage ?? null,
       backdropVideo: opts.backdropVideo ?? null,
+      backdropPhotos: opts.backdropPhotos ?? null,
+      isPlaying: opts.isPlaying,
+      livePreview: opts.livePreview,
       exporting: opts.renderQuality === 'export',
     };
     drawWithDeepGlow((target) => renderOurplaylist3Frame({ ...op3Input, ctx: target }));
