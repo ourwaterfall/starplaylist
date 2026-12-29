@@ -24,7 +24,8 @@
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 
 export type EdFxSweep = 'off' | 'line' | 'word' | 'both' | 'read';
-export type EdFxCapFirst = 'off' | 'line' | 'every';
+/** Capital mode: off (as typed), first word of each line, every word, or all lowercase. */
+export type EdFxCapFirst = 'off' | 'line' | 'every' | 'lower';
 export type EdFxFillMode = 'fade' | 'wipe';
 
 export interface EditorialFxSettings {
@@ -143,7 +144,9 @@ export const RIRI4_FX_DEFAULTS: EditorialFxSettings = {
   fontA: 'Berkshire Swash',
   fontB: 'Mickten',
   fontSwitch: true,
-  capFirst: 'line',
+  // 2026-12-29 (the user: "when on Berkshire swash it should have all lowercase letters"): font A lines are
+  // all lowercase; the Mickten (font B) lines keep every word capitalised (capFontB 'every').
+  capFirst: 'lower',
   // the reference planet spins flat with its moon orbiting the ring (no edge-on 3D flip)
   symbol3d: false,
   symbolOutline: true,
@@ -209,7 +212,7 @@ export function editorialFxSettings(raw: unknown, styleId?: string): EditorialFx
     fontA: str(r.fontA, D.fontA),
     fontB: str(r.fontB, D.fontB),
     fontSwitch: bool(r.fontSwitch, D.fontSwitch),
-    capFirst: pick(r.capFirst, ['off', 'line', 'every'] as const, D.capFirst),
+    capFirst: pick(r.capFirst, ['off', 'line', 'every', 'lower'] as const, D.capFirst),
     symbol3d: bool(r.symbol3d, D.symbol3d),
     symbolOutline: bool(r.symbolOutline, D.symbolOutline),
     symbolY: num(r.symbolY, D.symbolY, R.symbolY),
@@ -357,6 +360,17 @@ export function readGlintU(t: number, plan: ReadGlintPlan): number | null {
 }
 
 /** Capital mode for a line: font B (inverted) lines may have their own. */
+/** The LINE's invert parity (0-based line index): even line = font A colours, odd line = font B. This is
+ *  the only thing the editorial face and letter case follow, never the per-word colour beat. */
+export function editorialLineInverted(lineIndex: number): boolean {
+  return lineIndex % 2 === 1;
+}
+
+/**
+ * Capital mode for a line: font B (inverted) lines may have their own.
+ * `inverted` is the LINE's invert parity (the line index), never the per-word colour beat: the face and
+ * letter case of a line stay fixed while the colours flip per word.
+ */
 export function lineCapMode(fx: Pick<EditorialFxSettings, 'capFirst' | 'capFontB' | 'fontSwitch' | 'fontB'>, inverted: boolean): EdFxCapFirst {
   if (inverted && fx.fontSwitch && fx.fontB && fx.capFontB !== 'same') return fx.capFontB;
   return fx.capFirst;
@@ -372,10 +386,13 @@ export function capitalizeWord(w: string): string {
 /** Applies Capital first letter to a line's words (after the style's letter case). */
 export function applyCapFirst(words: readonly string[], mode: EdFxCapFirst): string[] {
   if (mode === 'off') return [...words];
+  if (mode === 'lower') return words.map((w) => w.toLowerCase());
   return words.map((w, i) => (mode === 'every' || i === 0 ? capitalizeWord(w) : w));
 }
 
 /** The font a line uses: font A, or font B on inverted lines when Font switch is on. '' = the style's font. */
+/** The font a line uses: font A, or font B on inverted lines when Font switch is on. '' = the style's font.
+ *  `inverted` is the LINE's invert parity (line index), so the face never changes on a per-word colour beat. */
 export function editorialLineFont(fx: Pick<EditorialFxSettings, 'fontA' | 'fontB' | 'fontSwitch'>, inverted: boolean): string {
   if (fx.fontSwitch && inverted && fx.fontB) return fx.fontB;
   return fx.fontA;
@@ -416,3 +433,4 @@ export function editorialFontLoads(style: Pick<LyricStyleConfig, 'animationStyle
   }
   return [...out];
 }
+/** riri v4 defaults: outline -> fill in, embossed Berkshire Swash (all lowercase), font switch on invert. */

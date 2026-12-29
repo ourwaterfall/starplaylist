@@ -18,7 +18,7 @@ import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
-import { applyCapFirst, editorialLineFont, fadeInAlpha, glintProgress, isEditorialEngine, lineCapMode, lineFadeOut, mixHex, READ_GLINT_SLOPE, readGlintPlan, readGlintU, repeatGlintProgress, styleEditorialFx, symbolTurnScaleX, textFloat, wordInAt } from './editorialFx';
+import { applyCapFirst, editorialLineFont, editorialLineInverted, fadeInAlpha, glintProgress, isEditorialEngine, lineCapMode, lineFadeOut, mixHex, READ_GLINT_SLOPE, readGlintPlan, readGlintU, repeatGlintProgress, styleEditorialFx, symbolTurnScaleX, textFloat, wordInAt } from './editorialFx';
 import { drawRiriPlanet } from './ririPlanet';
 import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed, sanitizeMovingLine, type MovingLineSettings } from './movingLineFx';
@@ -1350,6 +1350,11 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       isInverted = active.lineIndex % 2 === 1;
     }
   }
+  // 2026-12-29 (the user: "when it inverts it moves the text and uncapitalizes the text ... make sure the
+  // text doesn't change and works normally without being moved around"): the editorial engine's font face
+  // and letter case follow the LINE's invert parity (line index) only. With per-word invert the colours
+  // still flip on every word beat, but the line keeps one face, one case, one wrap and one position.
+  const lineInverted = autoInvertOn && Boolean(active.line) && editorialLineInverted(active.lineIndex);
 
   const bgColor = isInverted ? colorB : colorA;
   const fgColor = isInverted ? colorA : colorB;
@@ -1750,7 +1755,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           ? Math.max(22, Math.round((normalSize / 66) * Math.min(height * 0.152, width * 0.114)))
           : Math.max(22, Math.round((normalSize / 1080) * baseScaleRef));
         // the line's face: riri v4 / Primo v1 font A, or font B on inverted lines (Font switch)
-        const edFont = edFx ? editorialLineFont(edFx, isInverted) : '';
+        const edFont = edFx ? editorialLineFont(edFx, lineInverted) : '';
         const lineFamily = edFont || fontFamily;
         const singleWeightFace = lineFamily === 'Berkshire Swash' || lineFamily === 'Mickten';
         const lineWeight = edFont ? (singleWeightFace ? 400 : classicFontWeight(lineFamily, style.fontWeight)) : singleWeightFace ? 400 : fontWeight;
@@ -1766,7 +1771,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
               ? 'none'
               : 'lower'
             : style.textCase;
-        const capMode = edFx ? lineCapMode(edFx, isInverted) : 'off';
+        const capMode = edFx ? lineCapMode(edFx, lineInverted) : 'off';
         const casedFull = applyTextCase(lineLayoutText(line), safeTextCase);
         const rawParts = applyCapFirst(casedFull.split(/\s+/).filter(Boolean), capMode);
         const parts = blurProfanity ? rawParts.map((p) => maskCurseWord(p)) : rawParts;

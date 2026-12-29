@@ -365,10 +365,10 @@ function editorialRows<S extends ClassicFx>(): FxRow<S>[] {
     {
       id: 'edCaps',
       label: 'Capital first word',
-      hint: 'The first word of each line starts with a capital letter (or every word does).',
+      hint: 'The letter case of the lines: first word of each line, every word, or all lowercase (riri v4: all lowercase on the Berkshire Swash lines, every word capitalised on the Mickten lines).',
       on: (s) => s.editorialFx.capFirst !== 'off',
       set: (s, x) => edPatch(s.editorialFx, { capFirst: x ? (s.editorialFx.capFirst === 'off' ? 'line' : s.editorialFx.capFirst) : 'off' }) as unknown as Partial<S>,
-      main: [{ t: 'seg', key: edKey('capFirst'), label: 'Capital', options: [['line', 'First word of each line'], ['every', 'Every word']], write: w('capFirst') }],
+      main: [{ t: 'seg', key: edKey('capFirst'), label: 'Capital', options: [['line', 'First word of each line'], ['every', 'Every word'], ['lower', 'All lowercase']], write: w('capFirst') }],
     },
     {
       id: 'edSymbol3d',
