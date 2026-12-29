@@ -47,7 +47,7 @@ function kick(font: string): void {
   );
 }
 
-function measuredCap(c: ScratchCtx, font: string, d: number): number {
+export function measuredCap(c: ScratchCtx, font: string, d: number): number {
   const hit = capCache.get(font);
   if (hit !== undefined) return hit;
   c.save();

@@ -142,7 +142,14 @@ export type LyricFontFamily =
   | 'Playfair Display'
   | 'Berkshire Swash'
   | 'Mickten'
-  | 'Vogue';
+  | 'Vogue'
+  // 2026-12-29 lyric font library (lyricFontLibrary.ts; Bebas Neue SIL OFL, the other five personal use)
+  | 'Bebas Neue'
+  | 'Victory Striker Sans'
+  | 'Might'
+  | 'Breaking'
+  | 'Marathon'
+  | 'Biscora';
 
 export interface LyricWord {
   text: string;
@@ -719,6 +726,14 @@ export interface LyricStyleConfig {
   wordFx?: Partial<import('../utils/wordFx').WordFxSettings>;
   /** 2026-12-29 Text size alternator (Primo v2; ourplaylist v2 keeps its own in ourplaylist2.sizeAlt; sizeAlternator.ts). */
   sizeAlt?: Partial<import('../utils/sizeAlternator').SizeAltSettings>;
+  /** 2026-12-29 Moving line (Primo v2; ourplaylist v2 keeps its own in ourplaylist2.movingLine; movingLineFx.ts). */
+  movingLine?: Partial<import('../utils/movingLineFx').MovingLineSettings>;
+  /**
+   * 2026-12-29 Primo v2 "Big words font": the big-word screens' face. 'same' / missing = the Normal
+   * words font (fontFamily + an uploaded font, the old single setting); a LyricFontFamily name; or
+   * 'custom:<uploaded family>'. See primoFonts.ts.
+   */
+  bigWordFont?: string;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
   ilhamFx?: Partial<IlhamFxSettings>;
   /** ourplaylist v1 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylistStyle.ts). */

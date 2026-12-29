@@ -1639,6 +1639,51 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
 }
 
 @font-face {
+  /* 2026-12-29 lyric font library (Primo v2 + ourplaylist v2 Normal / Big words font; free for personal use, see public/fonts/README-fonts.md) */
+  font-family: 'Victory Striker Sans';
+  src: url('/fonts/VictoryStrikerSansDemo.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* 2026-12-29 lyric font library (Primo v2 + ourplaylist v2 Normal / Big words font; free for personal use, see public/fonts/README-fonts.md) */
+  font-family: 'Might';
+  src: url('/fonts/Might-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* 2026-12-29 lyric font library (Primo v2 + ourplaylist v2 Normal / Big words font; free for personal use, see public/fonts/README-fonts.md) */
+  font-family: 'Breaking';
+  src: url('/fonts/Breaking-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* 2026-12-29 lyric font library (Primo v2 + ourplaylist v2 Normal / Big words font; free for personal use, see public/fonts/README-fonts.md) */
+  font-family: 'Marathon';
+  src: url('/fonts/Marathon-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* 2026-12-29 lyric font library (Primo v2 + ourplaylist v2 Normal / Big words font; free for personal use, see public/fonts/README-fonts.md) */
+  font-family: 'Biscora';
+  src: url('/fonts/Biscora-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* ourplaylist v1 / v2 big-word font choice (SIL OFL, Latin subset; see public/fonts/README-fonts.md) */
   font-family: 'OPB Oswald';
   src: url('/fonts/Oswald-Bold.woff2') format('woff2');

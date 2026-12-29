@@ -14,13 +14,13 @@ import { applyTextCase, splitKineticMatch, type ActiveLyricMatch } from './lyric
 import { copyDisplayChunkMeta, displayChunkMeta } from './displayLines';
 import { lineLayoutText } from './wordFinisher';
 import { maskProfanityInText } from './profanity';
-import { formatCanvasFontStack } from './fonts';
+import { primoBigFace, primoNormalFace } from './primoFonts';
 import { fitSingleRowFontPx } from './primoV2Layout';
 import { computeUniformBigWordPx } from './lyrics';
 import { shouldBlurLyricWord, maskCurseWord } from './profanity';
 import { explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, type BarsBox, type BarsLine, type ExplodeLine, type WordExplodeSettings } from './wordFx';
 import type { ExplodeWordItem } from './wordFxRender';
-import { sizeAltFinalScale, sizeAltFitDiv, sizeAltStepTimes, type SizeAltEvery, type SizeAltSettings } from './sizeAlternator';
+import { sizeAltFinalScale, sizeAltFitted, sizeAltStepTimes, type SizeAltEvery, type SizeAltSettings } from './sizeAlternator';
 
 // ---- 2026-12-29 Text size alternator (sizeAlternator.ts) -------------------------------------------------
 
@@ -44,14 +44,14 @@ export function primoV2AltTimes(line: LyricLine | null | undefined, every: SizeA
   return sizeAltStepTimes(steps, every);
 }
 
-const ALT_SONG = new WeakMap<readonly LyricLine[], { every: SizeAltEvery; big: boolean; times: number[] }>();
+const ALT_SONG = new WeakMap<readonly LyricLine[], { every: SizeAltEvery; big: boolean | 'both'; times: number[] }>();
 
-/** Every switch time of the video on one layer (big-word screens / verse rows), sorted (the pattern carrying on through the video). */
-export function primoV2AltSongTimes(lyrics: readonly LyricLine[], every: SizeAltEvery, big = false): number[] {
+/** Every switch time of the video on one layer (big-word screens / verse rows / 'both'), sorted (the pattern carrying on through the video). */
+export function primoV2AltSongTimes(lyrics: readonly LyricLine[], every: SizeAltEvery, big: boolean | 'both' = false): number[] {
   const hit = ALT_SONG.get(lyrics);
   if (hit && hit.every === every && hit.big === big) return hit.times;
   const times: number[] = [];
-  for (const seg of primoV2BarsLines(lyrics)) if (seg.big === big) times.push(...primoV2AltTimes(seg.line, every));
+  for (const seg of primoV2BarsLines(lyrics)) if (big === 'both' || seg.big === big) times.push(...primoV2AltTimes(seg.line, every));
   times.sort((a, b) => a - b);
   ALT_SONG.set(lyrics, { every, big, times });
   return times;
@@ -133,8 +133,10 @@ export function primoV2BarsLines(lyrics: readonly LyricLine[]): PrimoBarsSeg[] {
   const hit = BARS_CACHE.get(lyrics);
   if (hit) return hit;
   const out: PrimoBarsSeg[] = [];
+  // group = the source lyric line (a line cut into a verse row + big words is ONE line for Every N lines)
+  let group = 0;
   const push = (line: LyricLine, big: boolean) =>
-    out.push({ line, big, start: line.start, end: Math.max(line.start, line.end), wordStarts: (line.words ?? []).map((w) => w.start).filter((x) => Number.isFinite(x)) });
+    out.push({ line, big, group, start: line.start, end: Math.max(line.start, line.end), wordStarts: (line.words ?? []).map((w) => w.start).filter((x) => Number.isFinite(x)) });
   lyrics.forEach((line, i) => {
     if (!line || !Number.isFinite(line.start) || !Number.isFinite(line.end)) return;
     const a = splitKineticMatch(matchOf(line, i), line.start);
@@ -142,14 +144,31 @@ export function primoV2BarsLines(lyrics: readonly LyricLine[]): PrimoBarsSeg[] {
       push(a.match.line, false);
       const b = splitKineticMatch(matchOf(line, i), Math.max(line.start, line.end) + 1e-3);
       if (b && b.big && b.match.line) push(b.match.line, true);
+      group++;
       return;
     }
     const meta = displayChunkMeta(line);
     const big = meta ? (meta.chunks > 1 ? meta.chunk % 2 === 1 : meta.sourceIndex % 2 === 1) : i % 2 === 1;
     push(line, big);
+    group++;
   });
   out.sort((x, y) => x.start - y.start);
   BARS_CACHE.set(lyrics, out);
+  return out;
+}
+
+const ML_PLAN = new WeakMap<readonly LyricLine[], { lines: Array<{ start: number; big: boolean }> }>();
+
+/**
+ * 2026-12-29 Moving line (movingLineFx.ts) on Primo v2: the screens as the Moving line sees them (each
+ * verse row / big-word screen's start, and whether it is big), for its lyric-line passes and its
+ * 'Show line on' (Normal words / Big words / Both). Cached per lyrics array (stable identity).
+ */
+export function primoV2MlPlan(lyrics: readonly LyricLine[]): { lines: Array<{ start: number; big: boolean }> } {
+  const hit = ML_PLAN.get(lyrics);
+  if (hit) return hit;
+  const out = { lines: primoV2BarsLines(lyrics).map((x) => ({ start: x.start, big: x.big })) };
+  ML_PLAN.set(lyrics, out);
   return out;
 }
 
@@ -169,7 +188,8 @@ export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyl
     const cy = seg.big && hasSymbol ? Math.min(cy0, height * 0.47) : cy0;
     return b.map((x) => ({ x0: width / 2 + (x.x0 - width / 2) * grow, x1: width / 2 + (x.x1 - width / 2) * grow, y0: cy + (x.y0 - cy) * grow, y1: cy + (x.y1 - cy) * grow }));
   }
-  const { fontWeight, fontStack } = verseFace(style);
+  // the big-word screens are laid out in the Big words font (primoFonts.ts)
+  const { fontWeight, fontStack } = seg.big ? primoBigFace(style) : verseFace(style);
   const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
   const centerFrameY = height * (Math.max(22, Math.min(78, safeVertPos)) / 100);
   const blurProfanity = style.blurProfanity !== false;
@@ -237,11 +257,9 @@ function rowWords(line: LyricLine): string[] {
   return String(lineLayoutText(line) || '').split(/\s+/).filter(Boolean);
 }
 
-/** The renderer's verse font for this style (family / weight / stack). */
+/** The renderer's verse font for this style (family / weight / stack): the Normal words font (primoFonts.ts). */
 function verseFace(style: LyricStyleConfig) {
-  const fontFamily = style.fontFamily || 'Coolvetica';
-  const fontWeight = fontFamily === 'Coolvetica' ? 400 : fontFamily === 'Arial Narrow' ? style.fontWeight || 400 : Math.max(500, style.fontWeight || 600);
-  return { fontFamily, fontWeight, fontStack: formatCanvasFontStack(fontFamily, style.customFontFamily) };
+  return primoNormalFace(style);
 }
 
 function setLs(ctx: CanvasRenderingContext2D, v: string) {
@@ -291,7 +309,7 @@ export function primoV2VerseWordItems(ctx: CanvasRenderingContext2D, style: Lyri
   const rowLeft = drawX - m.width / 2;
   ctx.textAlign = 'left';
   // Text size alternator: the row ends at its last step's size, scaled about the frame's middle
-  const sc = alt?.s.on && alt.s.target !== 'big' ? sizeAltFinalScale(alt.s, primoV2AltTimes(seg.line, alt.s.every), alt.s.restart === 'never' ? alt.song : null) / sizeAltFitDiv(alt.s, m.width, width * PRIMO_V2_ALT_ROW_MAX_W) : 1;
+  const sc = alt?.s.on && alt.s.target !== 'big' ? sizeAltFitted(alt.s, sizeAltFinalScale(alt.s, primoV2AltTimes(seg.line, alt.s.every), alt.s.restart === 'never' ? alt.song : null), m.width, width * PRIMO_V2_ALT_ROW_MAX_W) : 1;
   const sx = (x: number) => width / 2 + (x - width / 2) * sc;
   const scFont = sc === 1 ? font : `${fontWeight} ${(rowPx * sc).toFixed(2)}px ${fontStack}`;
   const out: ExplodeWordItem[] = [];

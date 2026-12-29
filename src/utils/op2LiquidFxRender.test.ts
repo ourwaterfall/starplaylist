@@ -102,7 +102,9 @@ test('every effect changes the frame while it acts; preview == export; frames do
 
 test('a save with every effect off draws exactly what it drew before v19', (t) => {
   withNapi(t, (napi) => {
-    const allOff = { extendOn: false, popOn: false, liq2On: false, invertOff: false };
+    // later text effects that are on by default for new saves (light sweep, letter spacing) are effects
+    // too: an old save keeps them off (op2TextFx), so "every effect off" turns them off here as well
+    const allOff = { extendOn: false, popOn: false, liq2On: false, invertOff: false, sweepOn: false, spacingOn: false };
     for (const time of [0.9, 2.0, 3.4, 5.9, 7.5]) {
       const style = { ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: 18, wmShow: false } } as LyricStyleConfig;
       const cv = napi.createCanvas(W, H);

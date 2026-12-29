@@ -72,6 +72,7 @@ import {
   type Op2Line,
   type Op2Plan,
   type Ourplaylist2Settings,
+  OP2_BIG_FONT_SAME,
 } from './ourplaylist2Style';
 import { withResolvedWatermark } from './watermarkCreator';
 import { drawTikTokWatermark, noteTikTokAnchor } from './tiktokWatermark';
@@ -79,7 +80,8 @@ import { wordChunks } from './wordChunks';
 import { syllableTimingKey } from './syllableTiming';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
 import { opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, type OpRect } from './ourplaylistShared';
-import { OP_DECO_R, drawCornerDecos, opBigFace, opLineFace } from './ourplaylistDecor';
+import { OP_DECO_R, drawCornerDecos, measuredCap, opBigFace, opLineFace } from './ourplaylistDecor';
+import { LYRIC_LIB_WEIGHT, libFontById, libFontStack } from './lyricFontLibrary';
 import { drawOpSymbol } from './opSymbols';
 import { opApplyPose } from './opSymbolFlip';
 import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, resolveTextShadow, type ResolvedTextShadow } from './textShadow';
@@ -107,7 +109,7 @@ import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
 import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
 import { barsRects, clipOutRects, drawBars, drawWordExplosions, explodeHideRect, wordFxColor, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
-import { sizeAltFinalScale, sizeAltFitDiv, sizeAltKey, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
+import { sizeAltFinalScale, sizeAltFitted, sizeAltKey, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -178,6 +180,12 @@ interface LineFont {
 
 function lineFont(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, s: Ourplaylist2Settings): LineFont {
   const custom = (style.customFontFamily || '').replace(/"/g, '').trim();
+  // 2026-12-29 Normal words font from the lyric font library (single-weight caps faces, drawn at 400)
+  const lib = libFontById(s.lineFont);
+  if (lib) {
+    const stack = custom ? `"${custom}", ${libFontStack(lib)}` : libFontStack(lib);
+    return { stack, weight: LYRIC_LIB_WEIGHT, cap: measuredCap(ctx, `${LYRIC_LIB_WEIGHT} 100px ${stack}`, lib.capEm), squeeze: 1 };
+  }
   if (s.lineFont === 'condensed') {
     return { stack: custom ? `"${custom}", ${LINE_STACK}` : LINE_STACK, weight: LINE_WEIGHT, cap: LINE_CAP_EM, squeeze: CONDENSED_SQUEEZE };
   }
@@ -580,17 +588,16 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink, flipTimes);
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid, flipTimes);
   // Closing bars (wordFx.ts): one bar at the top + one at the bottom (or left + right) closing in on the
-  // text, kicked faster on every typed word. Both bars are solid in the bar colour (colour mode; Match =
+  // text: one lyric line in every N, smoothly closing / opening on a seeded track (v3). Both bars are solid in the bar colour (colour mode; Match =
   // the text colour); 'Invert colours' draws the content again inside them in the swapped colours
   // (2026-12-29: exact, no blend passes). Warped frames get them after the warp (barsJob).
   let barsJob: Op2BarsJob | null = null;
   if (s.wordFx.bars.on) {
     const segs = op2BarsLines(plan);
-    const si = barsLineAt(segs, t);
-    if (si >= 0) {
+    if (barsLineAt(segs, t) >= 0) {
       const bs = s.wordFx.bars;
-      const boxes = op2BarsBoxes(ctx, W, H, u, plan, segs[si].src, s, style);
-      const gap = barsGapAt(segs[si], segs[si + 1], boxes, t, bs, W, H);
+      // v3: one continuous seeded track over the whole video (one line in every N), wordFx.ts
+      const gap = barsGapAt(segs, (i) => op2BarsBoxes(ctx, W, H, u, plan, segs[i].src, s, style), t, bs, W, H);
       const bar = wordFxColor(bs.colors, op2DipColor(bs.color, dipF), fxScreen);
       // the content again, swapped: the text in the background colour on the bar
       const paintContent = (c: CanvasRenderingContext2D) => {
@@ -1056,7 +1063,7 @@ let framePlan: Op2Plan | null = null;
 // ---- 2026-12-29 Text size alternator (sizeAlternator.ts, like ilham v5) ---------------------------------
 
 const ALT_LINE_TIMES = new WeakMap<Op2Line, { every: SizeAltEvery; times: number[] }>();
-const ALT_SONG_TIMES = new WeakMap<Op2Plan, { every: SizeAltEvery; big: boolean; times: number[] }>();
+const ALT_SONG_TIMES = new WeakMap<Op2Plan, { every: SizeAltEvery; big: boolean | 'both'; times: number[] }>();
 /** While set (the closing bars' boxes), every size is the biggest one. */
 let altForceMax = false;
 
@@ -1069,12 +1076,12 @@ function op2AltLineTimes(line: Op2Line, every: SizeAltEvery): number[] {
 }
 
 /** Every switch time of the video on one layer (big screens / normal lines), sorted (pattern carrying on). */
-function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery, big: boolean): number[] | null {
+function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery, big: boolean | 'both'): number[] | null {
   if (!plan) return null;
   const hit = ALT_SONG_TIMES.get(plan);
   if (hit && hit.every === every && hit.big === big) return hit.times;
   const all: number[] = [];
-  for (const l of plan.lines) if (l.big === big) all.push(...op2AltLineTimes(l, every));
+  for (const l of plan.lines) if (big === 'both' || l.big === big) all.push(...op2AltLineTimes(l, every));
   all.sort((a, b) => a - b);
   ALT_SONG_TIMES.set(plan, { every, big, times: all });
   return all;
@@ -1084,17 +1091,18 @@ function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery, big: boolean
  * The text size alternator's size multiplier for a line / big screen: `at` = a time (the size then),
  * 'max' = the biggest size (what is placed round the text keeps clear of it), 'final' = the size
  * after its last step (the Word explode letters start from there). natW x natH is the text at its own
- * fitted size (the whole line / word); the big size is fitted into maxW x maxH (sizeAltFitDiv).
+ * fitted size (the whole line / word); v2: the normal steps stay exactly 1, only the big steps grow,
+ * capped to maxW x maxH (sizeAltFitted).
  */
 function op2AltMul(layer: 'normal' | 'big', line: Op2Line, s: Ourplaylist2Settings, at: number | 'max' | 'final', natW: number, maxW: number, natH: number, maxH: number): number {
   const a = s.sizeAlt;
   // Apply to: only the chosen layer (normal lines or big words); the other keeps its own size exactly
   if (!sizeAltOnLayer(a, layer === 'big')) return 1;
-  const div = sizeAltFitDiv(a, natW, maxW, natH, maxH);
-  if (at === 'max' || altForceMax || (typeof at === 'number' && !Number.isFinite(at))) return sizeAltMax(a) / div;
+  const fit = (raw: number) => sizeAltFitted(a, raw, natW, maxW, natH, maxH);
+  if (at === 'max' || altForceMax || (typeof at === 'number' && !Number.isFinite(at))) return fit(sizeAltMax(a));
   const lt = op2AltLineTimes(line, a.every);
-  const song = a.restart === 'never' ? op2AltSongTimes(framePlan, a.every, layer === 'big') : null;
-  return (at === 'final' ? sizeAltFinalScale(a, lt, song) : sizeAltScale(a, lt, song, at)) / div;
+  const song = a.restart === 'never' ? op2AltSongTimes(framePlan, a.every, a.target === 'both' ? 'both' : layer === 'big') : null;
+  return fit(at === 'final' ? sizeAltFinalScale(a, lt, song) : sizeAltScale(a, lt, song, at));
 }
 
 /** A big layout scaled about the frame's middle (font, sizes, ink box, spacing). */
@@ -1218,7 +1226,8 @@ function bigLayoutBase(ctx: CanvasRenderingContext2D, W: number, H: number, u: n
     const baseline = H / 2 + ((ink.asc - ink.desc) / 2) * px;
     return { font: fontAt(px), sq: 1, px, cap: ink.asc * px, baseline, top: baseline - ink.asc * px - px * 0.06, bottom: baseline + ink.desc * px + px * 0.06, padX: px * 0.22, full, part, caseOf, ls: emNow * px, elegant: true };
   }
-  const face = opBigFace(ctx, s.bigFont);
+  // 2026-12-29 Big words font 'Same as normal words': the big words in the Normal words font's face
+  const face = s.bigFont === OP2_BIG_FONT_SAME ? lineFont(ctx, style, s) : opBigFace(ctx, s.bigFont);
   let cap = OP2_BIG_CAP * u * (s.bigSize / 100);
   let px = cap / face.cap;
   const sq = face.squeeze * (s.bigSqueeze / 100);

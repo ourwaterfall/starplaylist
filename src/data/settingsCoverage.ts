@@ -52,7 +52,7 @@ const SHARED = ['deepGlow', 'raindrops', 'galaxy', 'blurProfanity', 'customFontF
 export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   classic: {
     styles: ['kinetic-flip', 'editorial', 'boxed-narrow'],
-    renderers: ['src/utils/canvasRenderer.ts', 'src/utils/watermark.ts'],
+    renderers: ['src/utils/canvasRenderer.ts', 'src/utils/watermark.ts', 'src/utils/primoFonts.ts'],
     ui: [INSPECTOR, 'src/components/LegacyStyleFxPanel.tsx', 'src/utils/styleFx/legacy.ts'],
     exposed: [
       ...SHARED,
@@ -66,6 +66,10 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
       'wordFx',
       // 2026-12-29 Text size alternator (Primo v2 effect picker, styleFx/legacy.ts)
       'sizeAlt',
+      // 2026-12-29 Moving line (Primo v2 effect picker, styleFx/legacy.ts; drawn by movingLineFx.ts)
+      'movingLine',
+      // 2026-12-29 Primo v2 Big words font (Style tab, primoFonts.ts)
+      'bigWordFont',
     ],
   },
   'ilham-v1': {

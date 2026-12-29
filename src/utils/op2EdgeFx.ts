@@ -937,7 +937,8 @@ export function edgeFxLineStart(plan: EdgeFxPlanLike | null, t: number): number 
 
 /** Minimal view of the style's plan the triggers read. */
 export interface EdgeFxPlanLike {
-  lines: ReadonlyArray<{ start: number }>;
+  /** `big` = a big-word screen (the Moving line's Apply to reads it; missing = a normal screen). */
+  lines: ReadonlyArray<{ start: number; big?: boolean }>;
   mirrors?: readonly number[];
 }
 

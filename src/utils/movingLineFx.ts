@@ -145,6 +145,14 @@ export const ML_EXITS: readonly MovingLineExit[] = ['random', 'slide', 'fade', '
 export const ML_EXIT_LABELS: Record<MovingLineExit, string> = { random: 'Random', slide: 'Slide off', fade: 'Fade along', dissolve: 'Dissolve', shrink: 'Shrink to a point', retract: 'Retract' };
 
 export type MovingLineTiming = 'interval' | 'line';
+/**
+ * Which screens a pass may start on (2026-12-29, Primo v2: "add the moving lines to primo v2 ... either
+ * for normal words, big words or both"): a pass only starts while a normal-words screen (a lyric line /
+ * verse row) or a big-word screen is on, or on any screen ('both', the default and the old behaviour).
+ * A pass that has started always finishes (never cut off when the screen changes).
+ */
+export type MovingLineApply = 'normal' | 'big' | 'both';
+export const ML_APPLY_LABELS: Record<MovingLineApply, string> = { normal: 'Normal words', big: 'Big words', both: 'Both' };
 export type MovingLineQuality = 'low' | 'medium' | 'high';
 
 export interface MovingLineSettings {
@@ -180,6 +188,8 @@ export interface MovingLineSettings {
   every: number;
   /** Shuffle: mixed into the per-video seed (the Shuffle button picks a new one). */
   seed: number;
+  /** Which screens it runs on: normal words, big words, or both (default). */
+  apply: MovingLineApply;
   /** Editor preview resolution (the export always renders sharp). */
   quality: MovingLineQuality;
 }
@@ -203,6 +213,7 @@ export const MOVING_LINE_DEFAULTS: MovingLineSettings = {
   timing: 'interval',
   every: 4,
   seed: 0,
+  apply: 'both',
   quality: 'medium',
 };
 
@@ -245,6 +256,7 @@ export function sanitizeMovingLine(raw: unknown): MovingLineSettings {
     timing: pick(r.timing, ['interval', 'line'] as const, D.timing),
     every: num(r.every, R.every, D.every),
     seed: Math.round(num(r.seed, R.seed, D.seed)),
+    apply: pick(r.apply, ['normal', 'big', 'both'] as const, D.apply),
     quality: pick(r.quality, ['low', 'medium', 'high'] as const, D.quality),
   };
 }
@@ -292,21 +304,40 @@ export interface MlPass {
 
 const passDur = (s: MovingLineSettings) => ML_PASS_SEC / Math.max(0.05, s.speed);
 
-let lineCache: { starts: ReadonlyArray<{ start: number }>; dur: number; kept: MlPass[] } | null = null;
+let lineCache: { starts: ReadonlyArray<{ start: number }>; dur: number; apply: MovingLineApply; kept: MlPass[] } | null = null;
 
-/** The line mode's passes: one per lyric line that starts while no pass is running (never two at once). */
-export function mlLinePasses(plan: EdgeFxPlanLike | null, dur: number): MlPass[] {
+/** True when a screen of this kind (`big` = a big-word screen) takes passes under Apply to. */
+const mlApplies = (apply: MovingLineApply, big: boolean | undefined) => apply === 'both' || (apply === 'big') === Boolean(big);
+
+/** The screen on at `t` in plan.lines (sorted by start), or -1. */
+function mlScreenAt(plan: EdgeFxPlanLike, t: number): number {
+  let a = 0;
+  let b = plan.lines.length;
+  while (a < b) {
+    const m = (a + b) >> 1;
+    if (plan.lines[m].start <= t) a = m + 1;
+    else b = m;
+  }
+  return a - 1;
+}
+
+/**
+ * The line mode's passes: one per lyric line (of the kind Apply to picks) that starts while no pass is
+ * running (never two at once).
+ */
+export function mlLinePasses(plan: EdgeFxPlanLike | null, dur: number, apply: MovingLineApply = 'both'): MlPass[] {
   if (!plan) return [];
-  if (lineCache && lineCache.starts === plan.lines && lineCache.dur === dur) return lineCache.kept;
+  if (lineCache && lineCache.starts === plan.lines && lineCache.dur === dur && lineCache.apply === apply) return lineCache.kept;
   const kept: MlPass[] = [];
   let end = -Infinity;
   plan.lines.forEach((l, i) => {
+    if (!mlApplies(apply, l.big)) return;
     if (l.start >= end + 0.1) {
       kept.push({ k: i, start: l.start, dur });
       end = l.start + dur;
     }
   });
-  lineCache = { starts: plan.lines, dur, kept };
+  lineCache = { starts: plan.lines, dur, apply, kept };
   return kept;
 }
 
@@ -314,7 +345,7 @@ export function mlLinePasses(plan: EdgeFxPlanLike | null, dur: number): MlPass[]
 export function mlPassAt(s: MovingLineSettings, plan: EdgeFxPlanLike | null, t: number): MlPass | null {
   const D = passDur(s);
   if (s.timing === 'line') {
-    const list = mlLinePasses(plan, D);
+    const list = mlLinePasses(plan, D, s.apply);
     let a = 0;
     let b = list.length;
     while (a < b) {
@@ -330,7 +361,14 @@ export function mlPassAt(s: MovingLineSettings, plan: EdgeFxPlanLike | null, t: 
   const k = Math.floor((t - ML_OFFSET) / every);
   if (k < 0) return null;
   const start = ML_OFFSET + k * every;
-  return t - start < dur ? { k, start, dur } : null;
+  if (t - start >= dur) return null;
+  // Apply to: the pass only runs when it starts on a screen of the chosen kind (it then finishes)
+  if (s.apply !== 'both') {
+    if (!plan || !plan.lines.length) return null;
+    const i = mlScreenAt(plan, start);
+    if (i < 0 || !mlApplies(s.apply, plan.lines[i].big)) return null;
+  }
+  return { k, start, dur };
 }
 
 // ---- path ----------------------------------------------------------------------------------------

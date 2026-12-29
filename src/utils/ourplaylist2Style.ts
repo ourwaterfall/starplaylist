@@ -263,7 +263,11 @@ export type Op2WmPlace = 'jump' | 'right' | 'centre' | 'left' | 'around';
 export const OP2_WM_PLACES: Op2WmPlace[] = ['jump', 'right', 'centre', 'left', 'around'];
 
 /** Face of the normal lines: Coolvetica Rg (Onest until it is installed / uploaded) or the reference condensed grotesk. */
-export type Op2LineFont = 'coolvetica' | 'condensed';
+export type Op2LineFont = 'coolvetica' | 'condensed' | 'bebas-neue' | 'victory-striker' | 'might' | 'breaking' | 'marathon' | 'biscora';
+/** 2026-12-29 Normal words font choices: the two style faces + the lyric font library (lyricFontLibrary.ts). */
+export const OP2_LINE_FONTS: readonly Op2LineFont[] = ['coolvetica', 'condensed', 'bebas-neue', 'victory-striker', 'might', 'breaking', 'marathon', 'biscora'];
+/** Big words font 'same' (2026-12-29): the big words draw in the Normal words font. */
+export const OP2_BIG_FONT_SAME = 'same';
 /** Letter case of the normal (small) lines: all lower case (default since v3, first letter too), CAPITALS, or the shared Letter case. */
 export type Op2LineCase = 'lower' | 'upper' | 'asis';
 export const OP2_LINE_CASES: readonly Op2LineCase[] = ['lower', 'upper', 'asis'];
@@ -993,12 +997,12 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     startDark: bool(r.startDark, D.startDark),
     lineSize: num(r.lineSize, 40, 250, D.lineSize),
     lineCase: pick(r.lineCase, OP2_LINE_CASES, D.lineCase),
-    lineFont: pick(r.lineFont, ['coolvetica', 'condensed'] as const, D.lineFont),
+    lineFont: pick(r.lineFont, OP2_LINE_FONTS, D.lineFont),
     lineSqueeze: num(r.lineSqueeze, 40, 200, D.lineSqueeze),
     wordSpace: num(r.wordSpace, 40, 300, D.wordSpace),
     bigSize: num(r.bigSize, 30, 150, D.bigSize),
     bigSqueeze: num(r.bigSqueeze, 40, 250, D.bigSqueeze),
-    bigFont: sanitizeBigFont(r.bigFont, D.bigFont),
+    bigFont: sanitizeBigFont(r.bigFont, D.bigFont, [OP2_BIG_FONT_SAME]),
     fillOn: bool(r.fillOn, D.fillOn),
     fillMode: pick(r.fillMode, ['syllable', 'smooth'] as const, D.fillMode),
     fillStyle: pick(r.fillStyle, OP_FILL_STYLES, D.fillStyle),

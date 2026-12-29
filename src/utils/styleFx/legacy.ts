@@ -17,6 +17,20 @@ import { rowKit, type FxCtl, type FxRow, type FxSettings, type StyleFxAdapter } 
 import { hasLyricIntro, lyricIntroSettings, LYRIC_INTRO_PICK_OPTIONS, type LyricIntroSettings } from '../lyricIntro';
 import { VIBEY_SYMBOLS } from '../vibeySymbols';
 import { SIZE_ALT_CTLS, SIZE_ALT_HINT, SIZE_ALT_NOTE, sizeAltSettings, sizeAltWith, type SizeAltCtl, type SizeAltSettings } from '../sizeAlternator';
+import {
+  ML_APPLY_LABELS,
+  ML_ENTRIES,
+  ML_ENTRY_LABELS,
+  ML_EXITS,
+  ML_EXIT_LABELS,
+  ML_MATERIALS,
+  ML_MATERIAL_LABELS,
+  ML_PATTERNS,
+  ML_PATTERN_LABELS,
+  MOVING_LINE_RANGES,
+  sanitizeMovingLine,
+  type MovingLineSettings,
+} from '../movingLineFx';
 import { VBARS_CTLS, WORD_EXPLODE_CTLS, wordFxCtlValue, wordFxPreview, wordFxSettings, wordFxToggle, wordFxWith, type WordFxCtl, type WordFxSettings } from '../wordFx';
 
 // ---- shared: top-level flash ---------------------------------------------------------------------------
@@ -65,6 +79,112 @@ export function classicFxSettings(style: LyricStyleConfig) {
     ...introFlat(lyricIntroSettings(style.lyricIntro)),
     ...wordFxFlat(wordFxSettings(style.wordFx)),
     ...sizeAltFlat(sizeAltSettings(style.sizeAlt)),
+    ...movingLineFlat(sanitizeMovingLine(style.movingLine)),
+  };
+}
+
+// ---- Moving line (Primo v2; style.movingLine, movingLineFx.ts - the same effect as ourplaylist v2's) -----
+
+const ML_FIELDS = ['material', 'pattern', 'apply', 'thickness', 'length', 'speed', 'glow', 'colors', 'color', 'timing', 'every', 'layer', 'entry', 'exit', 'smoothness', 'opacity', 'seed', 'quality'] as const;
+type MlField = (typeof ML_FIELDS)[number];
+const mlKey = (f: MlField) => `ml_${f}`;
+
+/** style.movingLine (normalised), with every control's value copied flat so the controls can show it. */
+function movingLineFlat(ml: MovingLineSettings) {
+  const flat: Record<string, unknown> = {};
+  for (const f of ML_FIELDS) flat[mlKey(f)] = ml[f];
+  return { movingLine: ml, ...flat };
+}
+
+/** A control on one Moving line setting writes the whole normalised `movingLine` object back. */
+function mlWrite<S extends { movingLine: MovingLineSettings }>(field: MlField) {
+  return ((v: never, s: S) => ({ movingLine: sanitizeMovingLine({ ...s.movingLine, [field]: v }) })) as never;
+}
+
+/**
+ * "Moving line" (2026-12-29, the user: "add the moving lines to primo v2"): ourplaylist v2's Moving line,
+ * drawn by the same code (movingLineFx.ts / movingLineGl.ts: one smooth ribbon crossing the video in a
+ * new pattern each pass, per-video seed, preview = export), with 'Show line on' = Normal words / Big
+ * words / Both (default Both): a pass only starts on a verse row or on a big-word screen.
+ */
+function movingLineRow<S extends ClassicFx>(): FxRow<S> {
+  const R = MOVING_LINE_RANGES;
+  const w = (f: MlField) => mlWrite<S>(f);
+  const sl = (f: MlField, label: string, min: number, max: number, step: number, unit = '', digits?: number, when?: (s: S) => boolean): FxCtl<S> => ({ t: 'slider', key: mlKey(f), label, min, max, step, unit, digits, write: w(f), when });
+  return {
+    id: 'movingLine',
+    label: 'Moving line',
+    hint: "One smooth line (glow, forcefield, fluid or plain) crossing the video in a new pattern each pass, like ourplaylist v2's. Show it on normal words, big words, or both.",
+    on: (s) => s.movingLine.on,
+    set: (s, on) => ({ movingLine: sanitizeMovingLine({ ...s.movingLine, on }) }) as unknown as Partial<S>,
+    preview: (s) => ({ movingLine: sanitizeMovingLine({ ...s.movingLine, on: true, apply: 'both', timing: 'interval', every: Math.min(s.movingLine.every, 4) }) }) as unknown as Partial<S>,
+    main: [
+      {
+        t: 'seg',
+        key: mlKey('apply'),
+        label: 'Show line on',
+        options: (['normal', 'big', 'both'] as const).map((x): [string, string] => [x, ML_APPLY_LABELS[x]]),
+        write: w('apply'),
+      },
+      { t: 'select', key: mlKey('material'), label: 'Line material', options: ML_MATERIALS.map((m): [string, string] => [m, ML_MATERIAL_LABELS[m]]), write: w('material') },
+      { t: 'select', key: mlKey('pattern'), label: 'Line pattern', options: (['random', ...ML_PATTERNS] as const).map((x): [string, string] => [x, x === 'random' ? 'Random' : ML_PATTERN_LABELS[x]]), write: w('pattern') },
+      sl('thickness', 'Line thickness', R.thickness[0], R.thickness[1], 0.5, ' px', 1),
+      sl('length', 'Line length', R.length[0], R.length[1], 0.05, '', 2),
+      sl('speed', 'Line speed', R.speed[0], R.speed[1], 0.05, '', 2),
+      sl('glow', 'Line glow', R.glow[0], R.glow[1], 0.05, '', 2, (s) => s.movingLine.material !== 'plain'),
+      {
+        t: 'seg',
+        key: mlKey('colors'),
+        label: 'Line colour',
+        options: [
+          ['match', 'Match invert colours'],
+          ['custom', 'Custom colours'],
+          ['customInvert', 'Custom, inverted with screen'],
+        ],
+        write: w('colors'),
+      },
+      { t: 'color', key: mlKey('color'), label: 'Custom line colour', write: w('color'), when: (s) => s.movingLine.colors !== 'match' },
+      {
+        t: 'seg',
+        key: mlKey('timing'),
+        label: 'A new line',
+        options: [
+          ['interval', 'Every few seconds'],
+          ['line', 'Each lyric line'],
+        ],
+        write: w('timing'),
+      },
+      sl('every', 'Every', R.every[0], R.every[1], 0.5, ' s', 1, (s) => s.movingLine.timing === 'interval'),
+    ],
+    more: [
+      {
+        t: 'seg',
+        key: mlKey('layer'),
+        label: 'Line layer',
+        options: [
+          ['over', 'Over everything'],
+          ['behind', 'Behind lyrics'],
+        ],
+        write: w('layer'),
+      },
+      { t: 'select', key: mlKey('entry'), label: 'Comes on by', options: ML_ENTRIES.map((x): [string, string] => [x, ML_ENTRY_LABELS[x]]), write: w('entry') },
+      { t: 'select', key: mlKey('exit'), label: 'Leaves by', options: ML_EXITS.map((x): [string, string] => [x, ML_EXIT_LABELS[x]]), write: w('exit') },
+      sl('smoothness', 'Smoothness', 0, 1, 0.05, '', 2),
+      sl('opacity', 'Line opacity', 0, 100, 1, '%'),
+      sl('seed', 'Shuffle line patterns', 0, 999, 1),
+      {
+        t: 'seg',
+        key: mlKey('quality'),
+        label: 'Line preview quality',
+        options: [
+          ['low', 'Low (fast)'],
+          ['medium', 'Medium'],
+          ['high', 'High'],
+        ],
+        write: w('quality'),
+      },
+      { t: 'note', text: 'Only one line is on screen at a time; each video gets its own patterns and directions from the song (Shuffle picks a new set). A pass that starts on the chosen words always finishes. Preview = export.' },
+    ],
   };
 }
 
@@ -130,7 +250,7 @@ function wordFxRow<S extends ClassicFx>(part: 'explode' | 'bars'): FxRow<S> {
     hint:
       part === 'explode'
         ? 'The letters of normal words fly apart to random spots as the line leaves (or burst out on a word ring); every other line by default, never big words or symbols.'
-        : 'One bar at the top and one at the bottom (or left and right) close in on the words each line, speeding up every time a word is typed; colours invert inside the bars.',
+        : 'One bar at the top and one at the bottom (or left and right) slide in on every other line (or every N lines) and smoothly close, open, close and open round the words in a varied rhythm; colours invert inside the bars.',
     on: (s) => s.wordFx[part].on,
     set: (s, on) => ({ wordFx: wordFxToggle(s.wordFx, part, on) }) as unknown as Partial<S>,
     preview: (s) => ({ wordFx: wordFxPreview(s.wordFx, part) }) as unknown as Partial<S>,
@@ -247,7 +367,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
   ];
   if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
   // 2026-12-28 Word explode + Closing bars (Primo v2)
-  if (styleId === 'kinetic-flip') rows.push(sizeAltRow<ClassicFx>(), wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
+  if (styleId === 'kinetic-flip') rows.push(sizeAltRow<ClassicFx>(), movingLineRow<ClassicFx>(), wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
   if (styleId === 'boxed-narrow') {
     rows.push(
       bool('blur', 'Motion blur', 'boxedNarrowMotionBlurEnabled', {
