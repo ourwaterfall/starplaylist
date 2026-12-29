@@ -18,7 +18,7 @@ import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
-import { applyCapFirst, editorialLineFont, fadeInAlpha, glintProgress, isEditorialEngine, lineCapMode, lineFadeOut, mixHex, readGlintAt, repeatGlintProgress, styleEditorialFx, symbolTurnScaleX, textFloat, wordInAt } from './editorialFx';
+import { applyCapFirst, editorialLineFont, fadeInAlpha, glintProgress, isEditorialEngine, lineCapMode, lineFadeOut, mixHex, READ_GLINT_SLOPE, readGlintPlan, readGlintU, repeatGlintProgress, styleEditorialFx, symbolTurnScaleX, textFloat, wordInAt } from './editorialFx';
 import { drawRiriPlanet } from './ririPlanet';
 import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed, sanitizeMovingLine, type MovingLineSettings } from './movingLineFx';
@@ -2043,52 +2043,61 @@ function renderStyleFrame(opts: RenderFrameOptions) {
               }
             }
             if (edFx.sweep === 'read') {
-              // riri v4 (1000039830, measured): one pure-white glint, near upright (leaning 78 degrees), about
-              // half a letter wide, runs through the words in reading order - along the first row, then the
-              // next - once a line, starting ~0.37 s in, at ~0.95 frame widths a second
-              const rowsY: number[] = [];
-              for (const tok of positioned) if (!rowsY.some((y) => Math.abs(y - tok.y) < lineFontPx * 0.3)) rowsY.push(tok.y);
-              rowsY.sort((a, b) => a - b);
-              const halfW = lineFontPx * 0.3 * wk;
-              const segsR = rowsY.map((y) => {
-                const ts = positioned.filter((tk) => Math.abs(tk.y - y) < lineFontPx * 0.3);
-                const l = Math.min(...ts.map((tk) => tk.x - tk.width / 2)) - halfW * 2;
-                const r = Math.max(...ts.map((tk) => tk.x + tk.width / 2)) + halfW * 2;
-                return { y, l, r };
-              });
-              const pathLen = segsR.reduce((a, g) => a + (g.r - g.l), 0);
-              const t0 = line.start + Math.min(0.37, lineDur * 0.3);
-              const sPos = readGlintAt(adjustedTime, t0, pathLen + halfW * 2, width / Math.max(0.2, edFx.sweepSec));
-              if (sPos !== null) {
-                const peak = clamp((edFx.sweepStrength / 100) * 0.96 * fadeOutTail, 0, 1);
-                const th = (78 * Math.PI) / 180;
-                // the band runs up-right; its gradient goes across it
-                const nx = Math.sin(th);
-                const ny = Math.cos(th);
-                let off = 0;
-                for (const g of segsR) {
-                  const len = g.r - g.l;
-                  const local = sPos - off;
-                  off += len;
-                  // a row shows the band while it crosses it (both rows briefly at a row change)
-                  if (local < -halfW * 2 || local > len + halfW * 2 || peak <= 0.01) continue;
-                  const cx = g.l + local;
-                  const cy = g.y;
+              // riri v4 (2026-12-29 v3, re-measured on 1000039829 at 1440x1080): ONE straight white band
+              // across the WHOLE block - the line x + 1.30 * y = u, leaning like "/" at 52.4 degrees from
+              // upright - with a soft ~40 px profile and a pure white core (the old glint was near upright
+              // at 78 degrees, dimmer, and drawn row by row). It crosses the block once at ~705 px/s
+              // (0.49 frame widths a second), starting ~0.75 s into the line, and readGlintPlan always
+              // finishes it before the line fades out / the next line arrives.
+              const slope = READ_GLINT_SLOPE;
+              const norm = Math.hypot(1, slope);
+              // half the band's width across it: 0.32 of the font size (about 48 px across at 1440x1080;
+              // measured on 1000039829: pure white core ~25 px wide, soft tail out to ~40 px)
+              const halfW = lineFontPx * 0.32 * wk;
+              const pad = halfW * norm; // the same width in u units (u = x + slope * y)
+              // the block's u extent from the words themselves (the rows are not a full rectangle)
+              const padY = lineFontPx * 0.6;
+              let uMin = Infinity;
+              let uMax = -Infinity;
+              for (const tok of positioned) {
+                uMin = Math.min(uMin, tok.x - tok.width / 2 + slope * (tok.y - padY));
+                uMax = Math.max(uMax, tok.x + tok.width / 2 + slope * (tok.y + padY));
+              }
+              if (uMax > uMin) {
+                const plan = readGlintPlan({
+                  lineStart: line.start,
+                  lineEnd: line.end,
+                  lineDur,
+                  fadeOutSec: edFx.fadeOutSec,
+                  sweepSec: edFx.sweepSec,
+                  width,
+                  uMin: uMin - pad,
+                  uMax: uMax + pad,
+                });
+                const u = plan ? readGlintU(adjustedTime, plan) : null;
+                const peak = clamp((edFx.sweepStrength / 100) * fadeOutTail, 0, 1);
+                if (u !== null && peak > 0.01) {
+                  // the gradient runs across the band; it is constant along it, so one full-frame rect
+                  // paints the whole band and 'source-atop' keeps it on the letters only
+                  const nx = 1 / norm;
+                  const ny = slope / norm;
+                  const cy = height / 2;
+                  const cx = u - slope * cy;
                   const gr = lc.createLinearGradient(cx - nx * halfW, cy - ny * halfW, cx + nx * halfW, cy + ny * halfW);
-                  gr.addColorStop(0, 'rgba(255,255,255,0)');
-                  gr.addColorStop(0.28, `rgba(255,255,255,${(peak * 0.4).toFixed(3)})`);
-                  gr.addColorStop(0.42, `rgba(255,255,255,${(peak * 0.92).toFixed(3)})`);
-                  gr.addColorStop(0.5, `rgba(255,255,255,${peak.toFixed(3)})`);
-                  gr.addColorStop(0.58, `rgba(255,255,255,${(peak * 0.92).toFixed(3)})`);
-                  gr.addColorStop(0.72, `rgba(255,255,255,${(peak * 0.4).toFixed(3)})`);
-                  gr.addColorStop(1, 'rgba(255,255,255,0)');
-                  lc.save();
-                  lc.beginPath();
-                  lc.rect(g.l, g.y - lineFontPx * 0.95, len, lineFontPx * 1.9);
-                  lc.clip();
+                  const a = (k: number) => `rgba(255,255,255,${(peak * k).toFixed(3)})`;
+                  gr.addColorStop(0, a(0));
+                  gr.addColorStop(0.1, a(0.05));
+                  gr.addColorStop(0.22, a(0.22));
+                  gr.addColorStop(0.34, a(0.55));
+                  gr.addColorStop(0.45, a(0.86));
+                  gr.addColorStop(0.5, a(1));
+                  gr.addColorStop(0.55, a(0.86));
+                  gr.addColorStop(0.66, a(0.55));
+                  gr.addColorStop(0.78, a(0.15));
+                  gr.addColorStop(0.9, a(0.03));
+                  gr.addColorStop(1, a(0));
                   lc.fillStyle = gr;
-                  lc.fillRect(cx - lineFontPx * 1.2, g.y - lineFontPx, lineFontPx * 2.4, lineFontPx * 2);
-                  lc.restore();
+                  lc.fillRect(-width, -height, width * 3, height * 3);
                 }
               }
             }

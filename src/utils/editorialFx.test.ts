@@ -10,6 +10,9 @@ import {
   fadeInAlpha,
   glintProgress,
   lineFadeOut,
+  READ_GLINT_SLOPE,
+  readGlintPlan,
+  readGlintU,
   RIRI4_FX_DEFAULTS,
   symbolTurnScaleX,
   wordInAt,
@@ -106,4 +109,48 @@ test('riri v4 (2026-12-29 notes): line glint repeats across the whole line, gent
   const d = presetDefaults('riri-v4') as unknown as { verticalPosition: number; tiktokWm: { place: string } };
   assert.equal(d.verticalPosition, 51);
   assert.equal(d.tiktokWm.place, 'below-left');
+});
+
+test('riri v4 light sweep (2026-12-29): one straight "/" band (slope 1.30, 52.4 deg), ~0.49 frame widths a second, finishes before the line fades out', () => {
+  assert.equal(READ_GLINT_SLOPE, 1.3);
+  assert.equal(RIRI4_FX_DEFAULTS.sweep, 'read');
+  assert.equal(RIRI4_FX_DEFAULTS.sweepSec, 2);
+  assert.equal(RIRI4_FX_DEFAULTS.sweepStrength, 100);
+  // a reference-length line (2.64 s, fade-out 0.2 s, 1440 wide, band travel 1080 u = 1.53 s at 705 px/s,
+  // measured on 1000039829): starts ~0.75 s in and crosses at the frame width / sweepSec
+  const long = readGlintPlan({ lineStart: 2.43, lineEnd: 5.07, lineDur: 2.64, fadeOutSec: 0.2, sweepSec: 2, width: 1440, uMin: 624, uMax: 1704 });
+  assert.ok(long);
+  assert.ok(long.t0 - 2.43 >= 0.6 && long.t0 - 2.43 <= 0.9, `starts ~0.75 s in, got ${long.t0 - 2.43}`);
+  assert.ok(long.t1 <= 5.07 - 0.2 - 0.04 + 1e-9, 'done before the line starts fading out');
+  assert.ok(Math.abs(long.uSpan / (long.t1 - long.t0) - 720) < 1, 'crosses at the frame width / sweepSec = 720 px/s');
+  // a shorter line (2.08 s): still finishes before the next line, never slower than sweepSec
+  const short = readGlintPlan({ lineStart: 0, lineEnd: 2.08, lineDur: 2.08, fadeOutSec: 0.2, sweepSec: 2, width: 1440, uMin: 500, uMax: 1700 });
+  assert.ok(short);
+  assert.ok(short.t0 >= 0.15 && short.t0 < 0.7, 'starts a little earlier on a short line');
+  assert.ok(short.t1 <= 2.08 - 0.2 - 0.04 + 1e-9, 'still done before the fade-out');
+  assert.ok(short.uSpan / (short.t1 - short.t0) >= 720, 'speeds up, never slows down, to fit');
+  // a very short line: no room, no glint (rather than one that runs into the next line)
+  assert.equal(readGlintPlan({ lineStart: 0, lineEnd: 0.3, lineDur: 0.3, fadeOutSec: 0.2, sweepSec: 2, width: 1440, uMin: 0, uMax: 1200 }), null);
+  // the band moves at a constant speed across the block and is null outside its window
+  assert.equal(readGlintU(long.t0 - 0.01, long), null);
+  assert.equal(readGlintU(long.t1 + 0.01, long), null);
+  assert.equal(readGlintU(long.t0, long), long.u0);
+  assert.ok(Math.abs(readGlintU((long.t0 + long.t1) / 2, long)! - (long.u0 + long.uSpan / 2)) < 1e-6);
+  assert.ok(Math.abs(readGlintU(long.t1, long)! - (long.u0 + long.uSpan)) < 1e-6);
+});
+
+test('riri v4 preset: fractal warp on by default, tuned values, and its own effects row', async () => {
+  const d = presetDefaults('riri-v4');
+  assert.equal(d.fractalWarpEnabled, true);
+  // calibrated against 1000039829: about 6 px typical / 12 px max bend on 1440x1080 (was 22 before tuning)
+  assert.ok((d.fractalWarpMagnitude ?? 0) >= 5 && (d.fractalWarpMagnitude ?? 0) <= 40);
+  assert.ok((d.fractalWarpDetail ?? 0) > 100, 'finer than the default 100 so single letters flex');
+  const { RIRI_V4_FX } = await import('./styleFx/legacy');
+  const warp = RIRI_V4_FX.groups[0].rows.find((r) => r.id === 'edWarp');
+  assert.ok(warp, 'riri v4 has a Fractal warp row in its Effects panel');
+  const s = RIRI_V4_FX.read(d);
+  assert.equal(warp!.on(s), true);
+  assert.equal(warp!.on(RIRI_V4_FX.read({ ...d, fractalWarpEnabled: false } as never)), false);
+  const keys = [...(warp!.main ?? []), ...(warp!.more ?? [])].map((c) => c.key).filter(Boolean);
+  assert.deepEqual(keys, ['fractalWarpMagnitude', 'fractalWarpDetail', 'fractalWarpParallaxY', 'fractalWarpParallaxYSpeed', 'fractalWarpOctaves']);
 });

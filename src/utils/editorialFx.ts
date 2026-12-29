@@ -10,10 +10,16 @@
  *    rows centred, row pitch 14.9 % of the frame height (the old size was about half of that).
  *  - riri v4 (1000039829 / 1000039830, 1440x1080 and 960x720 @ 30 fps): the whole line shows at once as
  *    an OUTLINE (the letters' edges only, in the text colour) and each word FILLS IN as it is sung
- *    (about 0.27 s); every letter has a soft drop shadow down-right (an embossed look); the glint runs
- *    across each word as it fills; the first word of a line starts with a capital ("When you", "Would
- *    your"), the rest lower case; Berkshire Swash; the line fades out over about 0.2 s and the next one
- *    lands on the swapped colours; an outlined symbol spins (3D turn) at the bottom middle.
+ *    (about 0.27 s); every letter has a soft drop shadow down-right (an embossed look); the first word of
+ *    a line starts with a capital ("When you", "Would your"), the rest lower case; Berkshire Swash; the
+ *    line fades out over about 0.2 s and the next one lands on the swapped colours; an outlined planet
+ *    spins at the bottom middle; the whole frame gently warps (fractal warp) and the block floats.
+ *  - riri v4 glint (2026-12-29, re-measured frame by frame on 1000039829 at 1440x1080): ONE straight
+ *    diagonal white band crosses the whole block, its line leaning like "/" at 52.4 degrees from upright
+ *    (x + 1.30 * y = const), about 40 px wide across the band (soft edges, pure white core), travelling
+ *    at ~705 px/s = 0.49 frame widths a second (sweepSec 2.0), starting 0.60 - 0.90 s after the line
+ *    appears and scheduled backward so it always leaves the block just before the line fades out (about
+ *    0.3 s before the next line arrives).
  */
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 
@@ -116,12 +122,16 @@ export const RIRI4_FX_DEFAULTS: EditorialFxSettings = {
   fadeOutSec: 0.2,
   // 2026-12-29 (the user: "it's only showing on each word and not sweeping across all the words"): one
   // diagonal glint crosses the whole block, again and again, as in 1000039830
-  // 2026-12-29 v2 (measured frame by frame on 1000039830): ONE pure-white, near-upright (78 degrees) glint
-  // about half a letter wide runs through the words in reading order, row after row, once a line,
-  // starting ~0.37 s after the line appears and moving ~1.3 frame widths a second (sweepSec = the time
-  // it takes to cross the frame width)
+  // 2026-12-29 v3 (the user: "the light sweep angle is still incorrectly and needs to be brighter ...
+  // and the light sweep should finish before it moves on to the next line"; re-measured on 1000039829):
+  // ONE straight white band across the whole block, leaning like "/" at 52.4 degrees from upright
+  // (x + 1.30 * y = const - the old 78 degree near-upright per-row glint was wrong), pure white core
+  // (sweepStrength 100 = full white over the cream letters), moving 0.49 frame widths a second
+  // (sweepSec 2.0 = the time it takes to cross one frame width, 705 px/s at 1440 wide). readGlintPlan
+  // schedules it backward from the fade-out, so it always finishes before the line moves on (0.60 - 0.90 s
+  // after the line appears on the reference lines).
   sweep: 'read',
-  sweepSec: 0.75,
+  sweepSec: 2,
   sweepEvery: 0,
   sweepWidth: 100,
   // the block rocks diagonally back and forth, ~1.5 times a second, ~0.35 % of the height
@@ -278,14 +288,72 @@ export function textFloat(t: number, amount: number, h: number): { dx: number; d
 export const FLOAT_HZ = 1.5;
 
 /**
- * Reading-order glint (riri v4): where the glint is on its path through the rows at `t`, px along the
- * path (row after row, each row's span laid end to end), or null before it starts / after it is through.
- * `speed` = px a second.
+ * riri v4 reading glint geometry (measured on 1000039829, 1440x1080): the band is the straight line
+ * x + READ_GLINT_SLOPE * y = u, leaning like "/" at 52.4 degrees from upright; u grows ~705 px/s.
  */
-export function readGlintAt(t: number, t0: number, pathLen: number, speed: number): number | null {
-  if (t < t0 || speed <= 0) return null;
-  const s = (t - t0) * speed;
-  return s > pathLen ? null : s;
+export const READ_GLINT_SLOPE = 1.3;
+/** The band never starts later than this after the line appears, s (1000039829 lines 3-6: 0.87 - 0.90 s in). */
+export const READ_GLINT_DELAY = 0.85;
+/** The band's trailing edge leaves the block this long before the fade-out starts, s (1000039829: ~0.3 s before the flip). */
+export const READ_GLINT_END_MARGIN = 0.12;
+/** The band never starts earlier than this after the line appears, s (1000039829: 0.60 - 0.77 s in on the longest lines). */
+export const READ_GLINT_EARLY_START = 0.35;
+
+export interface ReadGlintPlan {
+  /** The band's leading edge enters the block at t0 and its trailing edge leaves it at t1, s. */
+  t0: number;
+  t1: number;
+  /** u = x + SLOPE * y of the band when it starts, and the u it travels (px). */
+  u0: number;
+  uSpan: number;
+}
+
+/**
+ * Reading glint timing for one line (riri v4, 1000039829): one straight diagonal band crosses the whole
+ * block once at `width / sweepSec` px a second (sweepSec 2.0 = 0.49 frame widths a second = 720 px/s at
+ * 1440 wide). It is scheduled BACKWARD from the end of the line: the band leaves the block just before
+ * the fade-out (lineEnd - fade - READ_GLINT_END_MARGIN), so it always finishes before the line moves on
+ * and the crossing is as long as the block needs (measured on 1000039829: starts 0.60 - 0.90 s in, ends
+ * ~0.3 s before the flip). On a short line the start stops at READ_GLINT_DELAY (it just finishes early);
+ * on a very long block the start stops at READ_GLINT_EARLY_START and the band speeds up to fit.
+ * `uMin` / `uMax` are the block's u extent including the band's full width.
+ * null = the line is too short for a glint (less than 0.3 s of room before the fade-out).
+ */
+export function readGlintPlan(opts: {
+  lineStart: number;
+  lineEnd: number;
+  lineDur: number;
+  fadeOutSec: number;
+  sweepSec: number;
+  width: number;
+  uMin: number;
+  uMax: number;
+}): ReadGlintPlan | null {
+  const { lineStart, lineEnd, lineDur, fadeOutSec, sweepSec, width, uMin, uMax } = opts;
+  const uSpan = Math.max(1, uMax - uMin);
+  const speed = Math.max(1, width) / Math.max(0.2, sweepSec);
+  let dur = uSpan / speed;
+  // the same fade-out the line uses (lineFadeOut): the glint is done before it starts
+  const fadeSec = fadeOutSec > 0 ? Math.min(fadeOutSec, Math.max(0.04, lineDur * 0.3)) : 0;
+  const endBy = lineEnd - fadeSec - READ_GLINT_END_MARGIN;
+  const naturalStart = lineStart + Math.min(READ_GLINT_DELAY, lineDur * 0.32);
+  const earliestStart = lineStart + Math.min(READ_GLINT_EARLY_START, lineDur * 0.1);
+  // Backward from the fade: the band needs `dur` to cross the block, so start it that long before endBy.
+  let t0 = endBy - dur;
+  if (t0 > naturalStart) t0 = naturalStart; // short block: keep the natural start and finish early
+  if (t0 < earliestStart) {
+    t0 = earliestStart;
+    const avail = endBy - t0;
+    if (avail < 0.3) return null;
+    dur = Math.min(dur, avail);
+  }
+  return { t0, t1: t0 + dur, u0: uMin, uSpan };
+}
+
+/** u = x + SLOPE * y of the glint band at `t`, or null when no glint is crossing (constant speed). */
+export function readGlintU(t: number, plan: ReadGlintPlan): number | null {
+  if (t < plan.t0 || t > plan.t1) return null;
+  return plan.u0 + plan.uSpan * ((t - plan.t0) / Math.max(1e-6, plan.t1 - plan.t0));
 }
 
 /** Capital mode for a line: font B (inverted) lines may have their own. */

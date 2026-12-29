@@ -83,6 +83,13 @@ export function classicFxSettings(style: LyricStyleConfig) {
     ...sizeAltFlat(sizeAltSettings(style.sizeAlt)),
     ...movingLineFlat(sanitizeMovingLine(style.movingLine)),
     ...edFxFlat(editorialFxSettings(style.editorialFx, style.animationStyle)),
+    // riri v4: fractal warp (top-level style keys, drawn on the whole frame by fractalWarp.ts)
+    fractalWarpEnabled: Boolean(style.fractalWarpEnabled),
+    fractalWarpMagnitude: style.fractalWarpMagnitude ?? 24,
+    fractalWarpDetail: style.fractalWarpDetail ?? 100,
+    fractalWarpParallaxY: style.fractalWarpParallaxY ?? 22,
+    fractalWarpParallaxYSpeed: style.fractalWarpParallaxYSpeed ?? 100,
+    fractalWarpOctaves: style.fractalWarpOctaves ?? 3,
   };
 }
 
@@ -374,6 +381,40 @@ function editorialRows<S extends ClassicFx>(): FxRow<S>[] {
   ];
 }
 
+/**
+ * Fractal warp for riri v4 (2026-12-29, the user: "also add fractual warp for riri v4"): the whole frame
+ * bends and sways gently as in 1000039829, the letters flexing and the planet swaying with them. Top-level
+ * style keys (fractalWarpEnabled / Magnitude / Detail / ParallaxY / ParallaxYSpeed / Octaves), drawn on the
+ * whole frame by fractalWarp.ts, preview = export.
+ */
+/** riri v4 warp strength when the switch is turned on with the slider at 0 (the reference's own, 1000039829). */
+const RIRI4_WARP_STRENGTH = 9;
+function fractalWarpRow<S extends ClassicFx>(): FxRow<S> {
+  return {
+    id: 'edWarp',
+    label: 'Fractal warp',
+    hint: 'A gentle, continuous warp over the whole video: the letters bend and flex, the planet sways, like the riri v4 reference.',
+    on: (s) => Boolean(s.fractalWarpEnabled) && s.fractalWarpMagnitude > 0,
+    set: (s, x) =>
+      ({
+        fractalWarpEnabled: x,
+        ...(x && !(s.fractalWarpMagnitude > 0) ? { fractalWarpMagnitude: RIRI4_WARP_STRENGTH } : {}),
+      }) as unknown as Partial<S>,
+    preview: (s) =>
+      ({ fractalWarpEnabled: true, fractalWarpMagnitude: s.fractalWarpMagnitude > 0 ? s.fractalWarpMagnitude : RIRI4_WARP_STRENGTH }) as unknown as Partial<S>,
+    main: [
+      { t: 'slider', key: 'fractalWarpMagnitude', label: 'Warp strength', min: 0, max: 100, step: 1 },
+      { t: 'slider', key: 'fractalWarpDetail', label: 'Warp detail', min: 10, max: 400, step: 5 },
+    ],
+    more: [
+      { t: 'slider', key: 'fractalWarpParallaxY', label: 'Warp flow', min: 0, max: 200, step: 1 },
+      { t: 'slider', key: 'fractalWarpParallaxYSpeed', label: 'Flow speed', min: 0, max: 300, step: 5, unit: '%' },
+      { t: 'slider', key: 'fractalWarpOctaves', label: 'Warp octaves', min: 1, max: 9, step: 1 },
+      { t: 'note', text: 'Strength = how far the picture bends; detail = size of the bends (higher = smaller, finer waves); flow / speed = how far and how fast the warp drifts. Preview = export.' },
+    ],
+  };
+}
+
 /** The 'off' value of each switchable editorialFx field. */
 const EMPTY_ED: Partial<Record<EdField, unknown>> = { fadeIn: false, fill: false, fontSwitch: false, symbol3d: false };
 
@@ -485,6 +526,8 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
   ];
   // 2026-12-29 Primo v1 / riri v4: fade in, fill in, light sweep, emboss, font switch, capital first word, symbol 3D
   if (styleId === 'editorial' || styleId === 'riri-v4') rows.push(...editorialRows<ClassicFx>());
+  // 2026-12-29 riri v4: fractal warp (top-level style keys; on by default in the preset)
+  if (styleId === 'riri-v4') rows.push(fractalWarpRow<ClassicFx>());
   if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
   // 2026-12-28 Word explode + Closing bars (Primo v2)
   if (styleId === 'kinetic-flip') rows.push(sizeAltRow<ClassicFx>(), movingLineRow<ClassicFx>(), wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
