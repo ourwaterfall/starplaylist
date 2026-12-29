@@ -105,7 +105,7 @@ import { livePreviewFor } from './livePreview';
 import { drawOp2EdgeFx } from './op2EdgeFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
 import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
-import { drawBars, drawWordExplosions, type ExplodeWordItem } from './wordFxRender';
+import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 
 export interface Ourplaylist2FrameInput {
@@ -483,8 +483,10 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const movingLine = () =>
     drawMovingLine({ ctx, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
   if (s.movingLine.on && s.movingLine.layer === 'behind') movingLine();
-  // Word explode (wordFx.ts): the letters of the picked normal lines' normal words fly to random spots (or
-  // burst out on a ring) as the line leaves (behind the next lyric, so it stays readable)
+  // Word explode (wordFx.ts): the letters of the picked normal lines' normal words burst out (v3 default,
+  // or fly to random spots / a word ring) at the END of the line, gone exactly when the next screen
+  // appears (explodeWindow); while the line is still on, its exploding words are not drawn (explodeHide)
+  const explodeHide: Array<[number, number, number, number]> = [];
   if (s.wordFx.explode.on) {
     const ex = s.wordFx.explode;
     const normal = op2NormalLines(plan);
@@ -493,7 +495,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
       const items: ExplodeWordItem[] = [];
       for (const li of new Set(hits.map((h) => h.line))) {
         const hs = hits.filter((h) => h.line === li);
-        items.push(...op2NormalWordItems(ctx, W, H, u, normal.src[li], s, style, hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed)));
+        const its = op2NormalWordItems(ctx, W, H, u, normal.src[li], s, style, hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed), hs[0].dur);
+        if (hs[0].lineOn && line && line.index === normal.src[li].index) for (const it of its) explodeHide.push(explodeHideRect(it));
+        items.push(...its);
       }
       drawWordExplosions(ctx, W, H, items, ex, ex.colors === 'custom' ? op2DipColor(ex.color, dipF) : ink);
     }
@@ -501,7 +505,12 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
   if (line) {
     // v16 Script overlay colour: the text colour, or the own colour (inverting only with 'Follow invert')
+    if (explodeHide.length) {
+      ctx.save();
+      clipOutRects(ctx, W, H, explodeHide);
+    }
     drawLine(ctx, W, H, u, k, t, line, s, style, ink, op2ScriptColor(s, ink, inverted));
+    if (explodeHide.length) ctx.restore();
     drawWatermarks(ctx, W, H, u, t, plan, line, s, style, ink, bg);
     if (op2Visible(line, t).text) {
       // TikTok watermark: under the line (big screens: under the big word), on its left edge
@@ -632,7 +641,18 @@ function op2NormalLines(plan: Op2Plan): { lines: ExplodeLine[]; src: Op2Line[] }
   let hit = NORMAL_CACHE.get(plan);
   if (!hit) {
     const src = plan.lines.filter((l) => !l.big).sort((a, b) => a.end - b.end);
-    hit = { src, lines: src.map((l) => ({ end: l.end, words: op2FinalWords(l) })) };
+    // v3: when each line's last word appears and the next screen comes (the explosion is gone by then)
+    const starts = plan.lines.map((l) => l.start);
+    const nextOf = (l: Op2Line) => {
+      let n = Infinity;
+      for (const st of starts) if (st > l.start + 1e-6 && st < n) n = st;
+      return n;
+    };
+    const lastWord = (l: Op2Line) => {
+      const ws = [...l.wordTimes.map((w) => w.start), ...l.steps.map((x) => x.t)].filter((x) => Number.isFinite(x));
+      return ws.length ? Math.max(l.start, Math.max(...ws)) : l.start;
+    };
+    hit = { src, lines: src.map((l) => ({ start: l.start, end: l.end, lastWordStart: Math.min(l.end, lastWord(l)), nextStart: nextOf(l), words: op2FinalWords(l) })) };
     NORMAL_CACHE.set(plan, hit);
   }
   return hit;
@@ -657,7 +677,7 @@ function op2FinalWords(line: Op2Line): string[] {
 }
 
 /** A complete normal line's words as drawNormalLine draws them (font, squeeze, each word's left edge / width). */
-function op2NormalWordItems(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig, which: readonly number[], age: number, seeds: readonly number[]): ExplodeWordItem[] {
+function op2NormalWordItems(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig, which: readonly number[], age: number, seeds: readonly number[], dur?: number): ExplodeWordItem[] {
   const lf = lineFont(ctx, style, s);
   const mode = s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
   const words = op2FinalWords(line).map((w) => shown(w, mode, style));
@@ -691,7 +711,7 @@ function op2NormalWordItems(ctx: CanvasRenderingContext2D, W: number, H: number,
   const out: ExplodeWordItem[] = [];
   which.forEach((wi, q) => {
     if (wi < 0 || wi >= words.length) return;
-    out.push({ text: words[wi], font, fontPx: px, ls: 0, sq, x: xs[wi], baseline, w: measure(ctx, font, words[wi]) * sq, age, seed: seeds[q] ?? wi });
+    out.push({ text: words[wi], font, fontPx: px, ls: 0, sq, x: xs[wi], baseline, w: measure(ctx, font, words[wi]) * sq, age, dur, seed: seeds[q] ?? wi });
   });
   return out;
 }
