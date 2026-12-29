@@ -8,6 +8,7 @@ import type { LyricLine } from '../types/studio';
 import type { Ourplaylist2Settings } from './ourplaylist2Style';
 import { op2TextFxPreviewPatch } from './op2TextFx';
 import { applyTextShadowPreset } from './textShadow';
+import { wordFxPreview } from './wordFx';
 
 export const OP2_PREVIEW_SCOPE = 'ourplaylist-v2';
 
@@ -38,6 +39,8 @@ export type Op2EffectId =
   | 'lightning'
   | 'metallic'
   | 'movingLine'
+  | 'explode'
+  | 'vbars'
   | 'deco'
   | 'symbol';
 
@@ -84,6 +87,10 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
     case 'movingLine':
       // a pass every 2 s so the few preview seconds always show one
       return { patch: { movingLine: { ...s.movingLine, on: true, timing: 'interval', every: Math.min(s.movingLine.every, 2.6), speed: Math.max(s.movingLine.speed, 1.1) } } };
+    case 'explode':
+      return { patch: { wordFx: wordFxPreview(s.wordFx, 'explode') } };
+    case 'vbars':
+      return { patch: { wordFx: wordFxPreview(s.wordFx, 'bars') } };
     case 'deco':
       return { patch: { decoOn: true } };
     case 'symbol':
@@ -107,6 +114,7 @@ export function op2ThumbFocus(id: Op2EffectId): Partial<Ourplaylist2Settings> {
       return { bigRule: 'all' };
     case 'fade':
     case 'stretch':
+    case 'explode':
       return { bigRule: 'none' };
     default:
       return {};

@@ -16,6 +16,7 @@ import { RIRI_MEASURED_RPM, ririSettings } from '../ririStyle';
 import { rowKit, type FxCtl, type FxRow, type FxSettings, type StyleFxAdapter } from './types';
 import { hasLyricIntro, lyricIntroSettings, LYRIC_INTRO_PICK_OPTIONS, type LyricIntroSettings } from '../lyricIntro';
 import { VIBEY_SYMBOLS } from '../vibeySymbols';
+import { VBARS_CTLS, WORD_EXPLODE_CTLS, wordFxCtlValue, wordFxPreview, wordFxSettings, wordFxToggle, wordFxWith, type WordFxCtl, type WordFxSettings } from '../wordFx';
 
 // ---- shared: top-level flash ---------------------------------------------------------------------------
 
@@ -61,6 +62,46 @@ export function classicFxSettings(style: LyricStyleConfig) {
     boxedNarrowMotionBlurDirection: style.boxedNarrowMotionBlurDirection ?? 'backward',
     boxedNarrowMotionBlurSamples: style.boxedNarrowMotionBlurSamples ?? 4,
     ...introFlat(lyricIntroSettings(style.lyricIntro)),
+    ...wordFxFlat(wordFxSettings(style.wordFx)),
+  };
+}
+
+// ---- Word explode + Vertical bars (Primo v2; style.wordFx, wordFx.ts) ------------------------------------
+
+const wxKey = (c: WordFxCtl) => `wx_${c.group}_${c.field}`;
+
+/** style.wordFx (normalised), with every control's value copied flat so the controls can show it. */
+function wordFxFlat(fx: WordFxSettings) {
+  const flat: Record<string, unknown> = {};
+  for (const c of [...WORD_EXPLODE_CTLS, ...VBARS_CTLS]) flat[wxKey(c)] = wordFxCtlValue(fx, c);
+  return { wordFx: fx, ...flat };
+}
+
+/** A shared word-fx control as an effect-picker control (writes the whole normalised style.wordFx back). */
+function wordFxCtl<S extends ClassicFx>(c: WordFxCtl): FxCtl<S> {
+  const write = ((v: never, s: S) => ({ wordFx: wordFxWith(s.wordFx, c, v) })) as never;
+  const when = c.when ? (s: S) => c.when!(s.wordFx) : undefined;
+  const base = { key: wxKey(c), label: c.label, write, when };
+  if (c.t === 'slider') return { ...base, t: 'slider', min: c.min ?? 0, max: c.max ?? 100, step: c.step, unit: c.unit, digits: c.digits };
+  if (c.t === 'seg') return { ...base, t: 'seg', options: c.options ?? [] };
+  if (c.t === 'color') return { ...base, t: 'color' };
+  return { ...base, t: 'toggle' };
+}
+
+function wordFxRow<S extends ClassicFx>(part: 'explode' | 'bars'): FxRow<S> {
+  const ctls = part === 'explode' ? WORD_EXPLODE_CTLS : VBARS_CTLS;
+  return {
+    id: part === 'explode' ? 'wordExplode' : 'vbars',
+    label: part === 'explode' ? 'Word explode' : 'Vertical bars',
+    hint:
+      part === 'explode'
+        ? 'Normal words shatter into pieces of their letters as the line leaves (every other line by default; never big words or symbols).'
+        : 'Bars grow in from the top and bottom on every line, then keep getting smaller, speeding up each time a word is typed.',
+    on: (s) => s.wordFx[part].on,
+    set: (s, on) => ({ wordFx: wordFxToggle(s.wordFx, part, on) }) as unknown as Partial<S>,
+    preview: (s) => ({ wordFx: wordFxPreview(s.wordFx, part) }) as unknown as Partial<S>,
+    main: ctls.filter((c) => !c.adv).map((c) => wordFxCtl<S>(c)),
+    more: [...ctls.filter((c) => c.adv).map((c) => wordFxCtl<S>(c)), { t: 'note', text: 'Symbols come back when both Word explode and Vertical bars are off, or when "Hide symbols while these effects are on" is off. Preview = export.' }],
   };
 }
 
@@ -171,6 +212,8 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
     },
   ];
   if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
+  // 2026-12-28 Word explode + Vertical bars (Primo v2)
+  if (styleId === 'kinetic-flip') rows.push(wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
   if (styleId === 'boxed-narrow') {
     rows.push(
       bool('blur', 'Motion blur', 'boxedNarrowMotionBlurEnabled', {
@@ -191,7 +234,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
     styleId,
     field: null,
     read: classicFxSettings,
-    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur intro symbol intro title card opening',
+    keywords: 'auto invert invert colours flash strobe bottom symbol star spin bounce mirror motion blur intro symbol intro title card opening' + (styleId === 'kinetic-flip' ? ' word explode shatter shards particles vertical bars hide symbols' : ''),
     groups: [{ id: 'fx', label: 'Effects', mode: 'multi', rows }],
   };
 }

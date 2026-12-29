@@ -715,6 +715,8 @@ export interface LyricStyleConfig {
   tiktokWm?: Partial<import('../utils/tiktokWatermark').TikTokWmSettings>;
   /** Lyric intro before the first line (Primo v1 / v2; lyricIntro.ts). */
   lyricIntro?: Partial<import('../utils/lyricIntro').LyricIntroSettings>;
+  /** Word explode + Vertical bars + 'Hide symbols while on' (Primo v2; ourplaylist v2 keeps its own in ourplaylist2.wordFx; wordFx.ts). */
+  wordFx?: Partial<import('../utils/wordFx').WordFxSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
   ilhamFx?: Partial<IlhamFxSettings>;
   /** ourplaylist v1 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylistStyle.ts). */

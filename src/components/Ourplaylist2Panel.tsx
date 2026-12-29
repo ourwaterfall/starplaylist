@@ -27,6 +27,8 @@ import { thumbSize } from '../utils/effectPicker';
 import { applyTextShadowPreset } from '../utils/textShadow';
 import { EffectPicker, type PickerRow } from './EffectPicker';
 import { Op2FontPicker } from './Op2FontPicker';
+import { WordFxControls } from './WordFxControls';
+import { wordFxToggle } from '../utils/wordFx';
 import { ElectricBorderControls, ElectricControls, FireControls, FluidGlassControls, LightningControls, MetallicControls, MovingLineControls, StarBorderControls } from './Op2EdgeFxControls';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
@@ -44,7 +46,7 @@ const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
 ];
 
 /** The effect rows, top to bottom (the four v20 type effects first). */
-export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'movingLine', 'deco', 'symbol'];
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'movingLine', 'explode', 'vbars', 'deco', 'symbol'];
 
 /** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
 function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
@@ -616,6 +618,20 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       on: s.movingLine.on,
       toggle: () => set({ movingLine: { ...s.movingLine, on: !s.movingLine.on } }),
       settings: () => <MovingLineControls value={s.movingLine} onChange={(v) => set({ movingLine: v })} />,
+    },
+    explode: {
+      label: 'Word explode',
+      hint: 'Normal words shatter into pieces of their letters as the line leaves (every other line by default; never big words or symbols).',
+      on: s.wordFx.explode.on,
+      toggle: () => set({ wordFx: wordFxToggle(s.wordFx, 'explode', !s.wordFx.explode.on) }),
+      settings: () => <WordFxControls part="explode" value={s.wordFx} onChange={(v) => set({ wordFx: v })} />,
+    },
+    vbars: {
+      label: 'Vertical bars',
+      hint: 'Bars grow in from the top and bottom on every line, then keep getting smaller, speeding up each time a word is typed.',
+      on: s.wordFx.bars.on,
+      toggle: () => set({ wordFx: wordFxToggle(s.wordFx, 'bars', !s.wordFx.bars.on) }),
+      settings: () => <WordFxControls part="bars" value={s.wordFx} onChange={(v) => set({ wordFx: v })} />,
     },
     deco: {
       label: 'Side & corner symbols',

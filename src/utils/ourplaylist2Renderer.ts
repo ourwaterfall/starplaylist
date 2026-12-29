@@ -104,6 +104,8 @@ import {
 import { livePreviewFor } from './livePreview';
 import { drawOp2EdgeFx } from './op2EdgeFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
+import { explodeHitsAt, vbarsAt, wordFxHidesSymbols, type BarsLine, type ExplodeLine } from './wordFx';
+import { drawVBars, drawWordExplosions, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 
 export interface Ourplaylist2FrameInput {
@@ -440,6 +442,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   // a Style-panel "Preview" (live player only, never the export) or a thumbnail's own settings
   if (op2PreviewApplies(input)) s = op2PreviewSettings(s, livePreviewFor<Op2PreviewSpec>(OP2_PREVIEW_SCOPE)?.data);
   if (input.settingsPatch) s = { ...s, ...input.settingsPatch };
+  // 2026-12-28 'Hide symbols while these effects are on' (Word explode / Vertical bars, default on):
+  // the star and the side / corner symbols are hidden for now, their settings kept
+  if (wordFxHidesSymbols(s.wordFx)) s = { ...s, symbol: false, decoOn: false };
   const col = op2Colors(s);
   const dur = input.durationSec ?? 0;
   const fs = wordFinisherSettings(style);
@@ -478,6 +483,23 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const movingLine = () =>
     drawMovingLine({ ctx, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
   if (s.movingLine.on && s.movingLine.layer === 'behind') movingLine();
+  // Vertical bars (wordFx.ts): behind the lyrics, from the top and bottom edges
+  if (s.wordFx.bars.on) drawVBars(ctx, W, H, vbarsAt(op2BarsLines(plan), t, s.wordFx.bars), s.wordFx.bars, s.wordFx.bars.colors === 'custom' ? op2DipColor(s.wordFx.bars.color, dipF) : ink, { lowBudget: Boolean(input.fastSample) && !input.exporting });
+  // Word explode (wordFx.ts): the picked normal lines' normal words shatter as the line leaves (behind the
+  // next lyric, so it stays readable)
+  if (s.wordFx.explode.on) {
+    const ex = s.wordFx.explode;
+    const normal = op2NormalLines(plan);
+    const hits = explodeHitsAt(normal.lines, t, ex);
+    if (hits.length) {
+      const items: ExplodeWordItem[] = [];
+      for (const li of new Set(hits.map((h) => h.line))) {
+        const hs = hits.filter((h) => h.line === li);
+        items.push(...op2NormalWordItems(ctx, W, H, u, normal.src[li], s, style, hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed)));
+      }
+      drawWordExplosions(ctx, W, H, items, ex, ex.colors === 'custom' ? op2DipColor(ex.color, dipF) : ink, { lowBudget: Boolean(input.fastSample) && !input.exporting });
+    }
+  }
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
   if (line) {
     // v16 Script overlay colour: the text colour, or the own colour (inverting only with 'Follow invert')
@@ -562,6 +584,80 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     ctx.fillRect(0, 0, W, H);
   }
   ctx.restore();
+}
+
+// ---- 2026-12-28 Word explode / Vertical bars (wordFx.ts) --------------------------------------------
+
+const NORMAL_CACHE = new WeakMap<Op2Plan, { lines: ExplodeLine[]; src: Op2Line[] }>();
+const BARS_CACHE = new WeakMap<Op2Plan, BarsLine[]>();
+
+/** The normal (not big-word) lines in order, with the time each leaves the screen and its words. */
+function op2NormalLines(plan: Op2Plan): { lines: ExplodeLine[]; src: Op2Line[] } {
+  let hit = NORMAL_CACHE.get(plan);
+  if (!hit) {
+    const src = plan.lines.filter((l) => !l.big).sort((a, b) => a.end - b.end);
+    hit = { src, lines: src.map((l) => ({ end: l.end, words: op2FinalWords(l) })) };
+    NORMAL_CACHE.set(plan, hit);
+  }
+  return hit;
+}
+
+/** Every line for the bars: on screen from its start, a typed word at each word's start. */
+function op2BarsLines(plan: Op2Plan): BarsLine[] {
+  let hit = BARS_CACHE.get(plan);
+  if (!hit) {
+    hit = plan.lines.map((l) => ({ start: l.start, end: l.end, wordStarts: l.wordTimes.map((w) => w.start) })).sort((a, b) => a.start - b.start);
+    BARS_CACHE.set(plan, hit);
+  }
+  return hit;
+}
+
+/** The words of a line as they stand once complete (the last reveal step's part for its word). */
+function op2FinalWords(line: Op2Line): string[] {
+  const words = [...line.words];
+  const last = line.steps[line.steps.length - 1];
+  if (last) words[last.w] = last.part;
+  return words;
+}
+
+/** A complete normal line's words as drawNormalLine draws them (font, squeeze, each word's left edge / width). */
+function op2NormalWordItems(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig, which: readonly number[], age: number, seeds: readonly number[]): ExplodeWordItem[] {
+  const lf = lineFont(ctx, style, s);
+  const mode = s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
+  const words = op2FinalWords(line).map((w) => shown(w, mode, style));
+  let cap = OP2_LINE_CAP * u * (s.lineSize / 100);
+  let px = cap / lf.cap;
+  const sq = lf.squeeze * (s.lineSqueeze / 100);
+  let font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
+  const spaceOf = (f: string, p: number) => op2WordGap(measure(ctx, f, ' '), p, s.wordSpace);
+  const widthOf = (f: string, p: number) => {
+    let w = 0;
+    words.forEach((x, i) => (w += measure(ctx, f, x) + (i ? spaceOf(f, p) : 0)));
+    return w * sq;
+  };
+  const fullW = widthOf(font, px);
+  if (fullW > W * OP2_LINE_MAX_W) {
+    const f = (W * OP2_LINE_MAX_W) / fullW;
+    px *= f;
+    cap *= f;
+    font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
+  }
+  const visW = widthOf(font, px);
+  const baseline = H / 2 + cap / 2;
+  const sp = spaceOf(font, px) * sq;
+  const xs: number[] = [];
+  let x = W / 2 - visW / 2;
+  words.forEach((w, i) => {
+    if (i) x += sp;
+    xs.push(x);
+    x += measure(ctx, font, w) * sq;
+  });
+  const out: ExplodeWordItem[] = [];
+  which.forEach((wi, q) => {
+    if (wi < 0 || wi >= words.length) return;
+    out.push({ text: words[wi], font, fontPx: px, ls: 0, sq, x: xs[wi], baseline, w: measure(ctx, font, words[wi]) * sq, age, seed: seeds[q] ?? wi });
+  });
+  return out;
 }
 
 /**
