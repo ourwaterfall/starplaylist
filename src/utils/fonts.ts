@@ -93,6 +93,28 @@ export const KENN_GIANT_STACK = '"League Gothic", "Bebas Neue", "Oswald", Impact
  * after opening a project) are of the fallback face, so callers must not cache them. Always true
  * outside a browser (node harnesses register their fonts up front).
  */
+let fontEpochN = 0;
+let fontEpochHooked = false;
+/** Bumped whenever a font face finishes loading or is added (uploaded fonts): measurement caches key on it. */
+export function fontEpoch(): number {
+  if (!fontEpochHooked && typeof document !== 'undefined') {
+    fontEpochHooked = true;
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+    try {
+      fonts?.addEventListener?.('loadingdone', () => {
+        fontEpochN++;
+      });
+    } catch {
+      // older browsers: the epoch only moves with bumpFontEpoch()
+    }
+  }
+  return fontEpochN;
+}
+/** A font face was added by hand (document.fonts.add): cached measurements are stale. */
+export function bumpFontEpoch(): void {
+  fontEpochN++;
+}
+
 export function canvasFontReady(font: string): boolean {
   if (typeof document === 'undefined') return true;
   const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;

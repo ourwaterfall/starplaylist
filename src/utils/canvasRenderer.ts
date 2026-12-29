@@ -36,7 +36,7 @@ import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
 import { applyWordFinisher, finisherSlotGlyphs, finisherStepTimes, invertBeatIndex, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
-import { classicFontWeight, formatCanvasFontStack } from './fonts';
+import { canvasFontReady, classicFontWeight, fontEpoch, formatCanvasFontStack } from './fonts';
 import { libFontByName } from './lyricFontLibrary';
 import { primoBigFace } from './primoFonts';
 import { drawStyleWatermark } from './watermark';
@@ -2113,7 +2113,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             ? primoV2VisibleRow(parts, parts.map((_, i) => words[i]?.start), adjustedTime)
             : fullText;
         const singleRowMaxW = width * 0.86;
-        const fullKey = `${width}x${height}|${fontFamily}|${fontWeight}|${lineFontPx}|${fullText}`;
+        const fullKey = `${fontEpoch()}|${width}x${height}|${fontFamily}|${fontWeight}|${lineFontPx}|${fullText}`;
         let rowFontPx = PRIMO_V2_ROW_PX_CACHE.get(fullKey);
         if (rowFontPx === undefined) {
           drawCtx.save();
@@ -2128,7 +2128,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             singleRowMaxW
           );
           drawCtx.restore();
-          setBoundedCache(PRIMO_V2_ROW_PX_CACHE, fullKey, rowFontPx);
+          // never keep a size measured with the fallback face (the font file still loading)
+          if (canvasFontReady(`${fontWeight} ${lineFontPx}px ${fontStack}`)) setBoundedCache(PRIMO_V2_ROW_PX_CACHE, fullKey, rowFontPx);
         }
 
         const enterT = Math.min(1, Math.max(0, adjustedTime - line.start) / 0.16);
@@ -2157,7 +2158,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           if (sizeAltOnLayer(altS, false)) enterScale *= sizeAltScaleCapped(altS, stepTimes, altSong, adjustedTime, (j) => cs[Math.min(j, cs.length - 1)] ?? 1);
         }
 
-        const verseCacheKey = `${width}x${height}|${fontFamily}|${fontWeight}|${rowFontPx}|${centerFrameY.toFixed(1)}|${visibleText}`;
+        const verseCacheKey = `${fontEpoch()}|${width}x${height}|${fontFamily}|${fontWeight}|${rowFontPx}|${centerFrameY.toFixed(1)}|${visibleText}`;
         let cachedVerse = VERSE_MEASURE_CACHE.get(verseCacheKey);
         if (!cachedVerse) {
           drawCtx.save();
@@ -2200,7 +2201,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           drawCtx.restore();
 
           cachedVerse = { drawSpecs, minX, maxX, minY, maxY };
-          setBoundedCache(VERSE_MEASURE_CACHE, verseCacheKey, cachedVerse);
+          if (canvasFontReady(`${fontWeight} ${rowFontPx}px ${fontStack}`)) setBoundedCache(VERSE_MEASURE_CACHE, verseCacheKey, cachedVerse);
         }
 
         if (cachedVerse.maxX > cachedVerse.minX && cachedVerse.maxY > cachedVerse.minY) {
@@ -2323,7 +2324,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         // Single uniform font size for ALL big words — never shrink long words or inflate short ones
         const drawFontPx = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
         const layoutBigWord = (wordText: string) => {
-        const bigWordCacheKey = `${bigFace.fontFamily}|${bigFace.fontStack}|${bigFace.fontWeight}|${drawFontPx}|${wordText}`;
+        const bigWordCacheKey = `${fontEpoch()}|${bigFace.fontFamily}|${bigFace.fontStack}|${bigFace.fontWeight}|${drawFontPx}|${wordText}`;
         let finalLayout = BIG_WORD_LAYOUT_CACHE.get(bigWordCacheKey);
 
         if (!finalLayout) {
@@ -2384,7 +2385,11 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             maxAscent,
             maxDescent,
           };
-          setBoundedCache(BIG_WORD_LAYOUT_CACHE, bigWordCacheKey, finalLayout);
+          // 2026-12-29 (the user's PROMISE screenshot: letters spread a word apart): the letter positions were
+          // measured once with the FALLBACK face while the chosen big-word font was still loading, cached,
+          // and then drawn with the real narrow font - wide gaps between every letter until a reload. A
+          // layout is only kept once the font's real faces are in; until then it is measured every frame.
+          if (canvasFontReady(`${bigFace.fontWeight} ${drawFontPx}px ${bigFace.fontStack}`)) setBoundedCache(BIG_WORD_LAYOUT_CACHE, bigWordCacheKey, finalLayout);
         }
         return finalLayout;
         };

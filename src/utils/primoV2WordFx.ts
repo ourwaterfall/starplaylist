@@ -17,6 +17,7 @@ import { maskProfanityInText } from './profanity';
 import { primoBigFace, primoNormalFace } from './primoFonts';
 import { fitSingleRowFontPx } from './primoV2Layout';
 import { computeUniformBigWordPx } from './lyrics';
+import { canvasFontReady, fontEpoch } from './fonts';
 import { shouldBlurLyricWord, maskCurseWord } from './profanity';
 import { explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, type BarsBox, type BarsLine, type ExplodeLine, type WordExplodeSettings } from './wordFx';
 import type { ExplodeWordItem } from './wordFxRender';
@@ -193,7 +194,7 @@ export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyl
   const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
   const centerFrameY = height * (Math.max(22, Math.min(78, safeVertPos)) / 100);
   const blurProfanity = style.blurProfanity !== false;
-  const key = [seg.line.id, seg.big ? 'b' : 'v', seg.line.text, width, height, fontWeight, fontStack, style.normalTextSize ?? style.fontSize ?? 110, style.bigWordSize ?? 74, safeVertPos, style.textCase, hasSymbol ? 1 : 0, blurProfanity ? 1 : 0].join('|');
+  const key = [fontEpoch(), seg.line.id, seg.big ? 'b' : 'v', seg.line.text, width, height, fontWeight, fontStack, style.normalTextSize ?? style.fontSize ?? 110, style.bigWordSize ?? 74, safeVertPos, style.textCase, hasSymbol ? 1 : 0, blurProfanity ? 1 : 0].join('|');
   const hit = BOX_CACHE.get(key);
   if (hit) return hit;
   const out: BarsBox[] = [];
@@ -242,6 +243,8 @@ export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyl
     }
   }
   ctx.restore();
+  // a box measured with the fallback face (the font still loading) is not kept
+  if (!canvasFontReady(`${fontWeight} 48px ${fontStack}`)) return out;
   BOX_CACHE.set(key, out);
   while (BOX_CACHE.size > 64) BOX_CACHE.delete(BOX_CACHE.keys().next().value as string);
   return out;
