@@ -22,6 +22,9 @@ import {
   sizeAltFinalScale,
   sizeAltFitDiv,
   sizeAltMax,
+  sizeAltKey,
+  sizeAltOnLayer,
+  setSizeAltProbe,
   sizeAltPhase,
   sizeAltReset,
   sizeAltScale,
@@ -151,10 +154,23 @@ test('fit: the big size always fits; no shrink when it already does; the same fa
 });
 
 test('settings: bad values clamp / fall back; controls write the field the renderer reads; reset keeps on', () => {
-  const s = sizeAltSettings({ on: true, small: 10, big: 999, start: 'x', restart: 'never', every: 'word', sec: -1, pop: '40' });
-  assert.deepEqual([s.small, s.big, s.start, s.restart, s.every, s.sec, s.pop], [50, 200, 'big', 'never', 'word', 0, 40]);
+  const s = sizeAltSettings({ on: true, target: 'both', small: 10, big: 999, start: 'x', restart: 'never', every: 'word', sec: -1, pop: '40' });
+  assert.deepEqual([s.target, s.small, s.big, s.start, s.restart, s.every, s.sec, s.pop], ['normal', 50, 200, 'big', 'never', 'word', 0, 40]);
+  // Apply to: normal words by default (old saves without it too), big words when picked; only that layer
+  assert.equal(SIZE_ALT_DEFAULTS.target, 'normal');
+  assert.equal(sizeAltSettings({ on: true }).target, 'normal');
+  const sb = sizeAltWith(s, 'target', 'big');
+  assert.equal(sb.target, 'big');
+  assert.deepEqual([sizeAltOnLayer(s, false), sizeAltOnLayer(s, true), sizeAltOnLayer(sb, false), sizeAltOnLayer(sb, true)], [true, false, false, true]);
+  assert.equal(sizeAltOnLayer(sizeAltSettings({ on: false, target: 'big' }), true), false);
+  assert.notEqual(sizeAltKey(s), sizeAltKey(sb));
+  assert.equal(sizeAltReset(sb).target, 'big', 'reset keeps Apply to');
   for (const c of SIZE_ALT_CTLS) assert.ok(c.field in SIZE_ALT_DEFAULTS, c.field);
-  assert.deepEqual(SIZE_ALT_CTLS.filter((c) => !c.adv).map((c) => c.field), ['big']);
+  assert.deepEqual(SIZE_ALT_CTLS.filter((c) => !c.adv).map((c) => c.field), ['target', 'big']);
+  assert.deepEqual(SIZE_ALT_CTLS[0].options, [
+    ['normal', 'Normal words'],
+    ['big', 'Big words'],
+  ]);
   assert.deepEqual(SIZE_ALT_CTLS.filter((c) => c.adv).map((c) => c.field), ['small', 'start', 'restart', 'every', 'sec', 'pop']);
   assert.equal(sizeAltWith(s, 'big', 140).big, 140);
   const r = sizeAltReset(s);
@@ -210,7 +226,7 @@ async function realLyrics() {
 }
 
 /** The style as the panel's own update functions leave it (Primo v2: the effect picker; ourplaylist v2: SizeAltControls -> set). */
-function withPanel(styleId: 'kinetic-flip' | 'ourplaylist-v2', big?: number): LyricStyleConfig {
+function withPanel(styleId: 'kinetic-flip' | 'ourplaylist-v2', big?: number, target?: 'normal' | 'big'): LyricStyleConfig {
   let style = { ...presetDefaults(styleId), tiktokWm: { enabled: false }, lyricIntro: { enabled: false } } as LyricStyleConfig;
   if (styleId === 'kinetic-flip') {
     const row = KINETIC_FLIP_FX.groups[0].rows.find((r) => r.id === 'sizeAlt')!;
@@ -219,11 +235,16 @@ function withPanel(styleId: 'kinetic-flip' | 'ourplaylist-v2', big?: number): Ly
       const c = [...(row.main ?? []), ...(row.more ?? [])].find((x) => x.key === 'sa_big')!;
       style = { ...style, ...fxCtlPatch(KINETIC_FLIP_FX, style, c, big) };
     }
+    if (target !== undefined) {
+      const c = [...(row.main ?? []), ...(row.more ?? [])].find((x) => x.key === 'sa_target')!;
+      style = { ...style, ...fxCtlPatch(KINETIC_FLIP_FX, style, c, target) };
+    }
   } else {
     const s0 = ourplaylist2Settings(style);
     // Ourplaylist2Panel: toggle -> set({ sizeAlt: { ...s.sizeAlt, on } }); gear -> sizeAltWith -> set({ sizeAlt })
     let sa = { ...s0.sizeAlt, on: true };
     if (big !== undefined) sa = sizeAltWith(sa, 'big', big);
+    if (target !== undefined) sa = sizeAltWith(sa, 'target', target);
     style = { ...style, ourplaylist2: { ...s0, sizeAlt: sa } } as LyricStyleConfig;
   }
   return style;
@@ -308,5 +329,52 @@ for (const styleId of ['kinetic-flip', 'ourplaylist-v2'] as const) {
     const f1 = frame(on, 7.2);
     frame(on, 12.1);
     assert.deepEqual(Buffer.from(frame(on, 7.2)), Buffer.from(f1));
+  });
+}
+
+// ---- Apply to (2026-12-29): only the normal words or only the big words; the other layer untouched ---------
+
+for (const styleId of ['kinetic-flip', 'ourplaylist-v2'] as const) {
+  const name = styleId === 'kinetic-flip' ? 'Primo v2' : 'ourplaylist v2';
+  test(`${name} (real LRC): Apply to Normal words / Big words -> only that layer changes, the other is pixel-identical to off`, async (t) => {
+    const napi = loadNapi(t);
+    if (!napi) return;
+    const lyrics = await realLyrics();
+    const { renderLyricFrame } = await import('./canvasRenderer');
+    const frame = (style: LyricStyleConfig, at: number) => {
+      const applied = new Set<string>();
+      setSizeAltProbe((layer, yes) => {
+        if (yes) applied.add(layer);
+      });
+      const cv = napi.createCanvas(W, H);
+      const ctx = cv.getContext('2d');
+      renderLyricFrame({ ctx, width: W, height: H, currentTimeSec: at, durationSec: DUR, title: '', artist: '', lyrics, style, timingOffsetMs: 0, renderQuality: 'export' } as never);
+      setSizeAltProbe(null);
+      return { px: Buffer.from(ctx.getImageData(0, 0, W, H).data), applied };
+    };
+    const off = plain(styleId);
+    const nrm = withPanel(styleId, undefined, 'normal');
+    const big = withPanel(styleId, undefined, 'big');
+    let byNormal = 0;
+    let byBig = 0;
+    for (let at = 6.2; at < DUR; at += 0.1) {
+      const o = frame(off, at).px;
+      const n = frame(nrm, at);
+      const b = frame(big, at);
+      const dn = !n.px.equals(o);
+      const db = !b.px.equals(o);
+      // one layer on screen at a time: a frame never changes for both choices
+      assert.ok(!(dn && db), `both changed at ${at.toFixed(2)}`);
+      // a changed frame is one where the renderer sized the chosen layer (and only it)
+      if (dn) {
+        byNormal++;
+        assert.ok(n.applied.has('normal') && !n.applied.has('big'), `normal at ${at.toFixed(2)}`);
+      }
+      if (db) {
+        byBig++;
+        assert.ok(b.applied.has('big') && !b.applied.has('normal'), `big at ${at.toFixed(2)}`);
+      }
+    }
+    assert.ok(byNormal > 10 && byBig > 10, `both layers alternate when picked (${byNormal} / ${byBig})`);
   });
 }

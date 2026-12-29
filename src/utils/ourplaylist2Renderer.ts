@@ -105,9 +105,9 @@ import { livePreviewFor } from './livePreview';
 import { drawOp2EdgeFx } from './op2EdgeFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
 import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
-import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect, type ExplodeWordItem } from './wordFxRender';
+import { barsRects, clipOutRects, drawBars, drawWordExplosions, explodeHideRect, wordFxColor, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
-import { sizeAltFinalScale, sizeAltFitDiv, sizeAltKey, sizeAltMax, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
+import { sizeAltFinalScale, sizeAltFitDiv, sizeAltKey, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -135,6 +135,25 @@ export interface Ourplaylist2FrameInput {
   fastSample?: boolean;
   /** The video's key for the Moving line's per-video seed (title | artist); falls back to the first lyric lines. */
   videoKey?: string;
+  /**
+   * The frame is Fractal-warped afterwards (2026-12-29): the Closing bars are not drawn into it but
+   * returned as an Op2BarsJob, so the caller lays them on the WARPED frame and their edges stay straight.
+   */
+  barsAfterWarp?: boolean;
+}
+
+/**
+ * Closing bars to lay on the frame after its Fractal warp (renderOurplaylist2Frame with barsAfterWarp).
+ * `paintSwapped` paints a whole frame in the bars' colours: the bar colour everywhere, the content in
+ * the swapped colours and what goes over everything (moving line, grain, dim strobe, end fade); the
+ * caller warps it like the frame and shows it inside `rects` only.
+ */
+export interface Op2BarsJob {
+  rects: Array<[number, number, number, number]>;
+  invert: boolean;
+  bar: string;
+  opacity: number;
+  paintSwapped: (c: CanvasRenderingContext2D) => void;
 }
 
 /**
@@ -437,7 +456,7 @@ function measure(ctx: CanvasRenderingContext2D, font: string, text: string): num
   return w;
 }
 
-export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
+export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJob | null {
   const { ctx, width: W, height: H, timeSec: t, style } = input;
   let s = withResolvedWatermark(ourplaylist2Settings(style), style);
   // a Style-panel "Preview" (live player only, never the export) or a thumbnail's own settings
@@ -487,10 +506,41 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const movingLine = () =>
     drawMovingLine({ ctx, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
   if (s.movingLine.on && s.movingLine.layer === 'behind') movingLine();
+  // what goes over everything at the very end: grain, the dim-mode strobe, the end fade (also over the
+  // Closing bars when they are laid on after a warp)
+  const paintTail = (c: CanvasRenderingContext2D) => {
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    if (s.grain > 0) drawGrain(c, W, H, u, t, s.grain, s.seed);
+    // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything
+    // (swap mode inverted the two colours above instead)
+    const black = s.blackMode === 'dim' ? op2BlackAlpha(plan, t, s, strobeFps) : 0;
+    if (black > 0.003) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalAlpha = black;
+      c.fillStyle = '#000';
+      c.fillRect(0, 0, W, H);
+      c.globalAlpha = 1;
+    }
+    // v10: the end fades into the pair's dark colour (no black: only the two colours)
+    const fade = op2EndFade(t, dur, s.endFade);
+    if (fade < 1) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalAlpha = 1 - fade;
+      c.fillStyle = col.bgDark;
+      c.fillRect(0, 0, W, H);
+    }
+    c.restore();
+  };
   // Word explode (wordFx.ts): the letters of the picked normal lines' normal words burst out (v3 default,
   // or fly to random spots / a word ring) at the END of the line, gone exactly when the next screen
   // appears (explodeWindow); while the line is still on, its exploding words are not drawn (explodeHide)
   const explodeHide: Array<[number, number, number, number]> = [];
+  const explodeItems: ExplodeWordItem[] = [];
+  // the effects' colour modes (Match / Custom / Custom inverted with screen), as the edge effects
+  const fxScreen = { ink, inverted };
+  const swappedScreen = { ink: bg, inverted: !inverted };
+  const explodeColor = (scr: { ink: string; inverted: boolean }) => wordFxColor(s.wordFx.explode.colors, op2DipColor(s.wordFx.explode.color, dipF), scr);
   if (s.wordFx.explode.on) {
     const ex = s.wordFx.explode;
     const normal = op2NormalLines(plan);
@@ -503,7 +553,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
         if (hs[0].lineOn && line && line.index === normal.src[li].index) for (const it of its) explodeHide.push(explodeHideRect(it));
         items.push(...its);
       }
-      drawWordExplosions(ctx, W, H, items, ex, ex.colors === 'custom' ? op2DipColor(ex.color, dipF) : ink);
+      explodeItems.push(...items);
+      drawWordExplosions(ctx, W, H, items, ex, explodeColor(fxScreen));
     }
   }
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
@@ -529,15 +580,59 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink, flipTimes);
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid, flipTimes);
   // Closing bars (wordFx.ts): one bar at the top + one at the bottom (or left + right) closing in on the
-  // text, kicked faster on every typed word; 'Invert colours' swaps the two colours inside them (over the
-  // lyrics and symbols just drawn)
+  // text, kicked faster on every typed word. Both bars are solid in the bar colour (colour mode; Match =
+  // the text colour); 'Invert colours' draws the content again inside them in the swapped colours
+  // (2026-12-29: exact, no blend passes). Warped frames get them after the warp (barsJob).
+  let barsJob: Op2BarsJob | null = null;
   if (s.wordFx.bars.on) {
     const segs = op2BarsLines(plan);
     const si = barsLineAt(segs, t);
     if (si >= 0) {
+      const bs = s.wordFx.bars;
       const boxes = op2BarsBoxes(ctx, W, H, u, plan, segs[si].src, s, style);
-      const gap = barsGapAt(segs[si], segs[si + 1], boxes, t, s.wordFx.bars, W, H);
-      drawBars(ctx, W, H, gap, s.wordFx.bars, { bg, ink, bar: s.wordFx.bars.colors === 'custom' ? op2DipColor(s.wordFx.bars.color, dipF) : ink });
+      const gap = barsGapAt(segs[si], segs[si + 1], boxes, t, bs, W, H);
+      const bar = wordFxColor(bs.colors, op2DipColor(bs.color, dipF), fxScreen);
+      // the content again, swapped: the text in the background colour on the bar
+      const paintContent = (c: CanvasRenderingContext2D) => {
+        if (s.movingLine.on && s.movingLine.layer === 'behind')
+          drawMovingLine({ ctx: c, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink: bg, bg: bar, inverted: !inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
+        if (explodeItems.length) drawWordExplosions(c, W, H, explodeItems, s.wordFx.explode, explodeColor(swappedScreen));
+        if (line) {
+          if (explodeHide.length) {
+            c.save();
+            clipOutRects(c, W, H, explodeHide);
+          }
+          drawLine(c, W, H, u, k, t, line, s, style, bg, op2ScriptColor(s, bg, !inverted));
+          if (explodeHide.length) c.restore();
+          drawWatermarks(c, W, H, u, t, plan, line, s, style, bg, bar);
+        }
+        if (s.symbol) drawStar(c, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : bg, flipTimes);
+        if (s.decoOn) drawCornerDecos(c, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : bg, decoIdx, 1, bar, avoid, flipTimes);
+      };
+      if (input.barsAfterWarp && gap) {
+        const rects = barsRects(gap, bs.dir, W, H);
+        if (rects.length)
+          barsJob = {
+            rects,
+            invert: bs.invert,
+            bar,
+            opacity: bs.opacity,
+            paintSwapped: (c) => {
+              c.save();
+              c.setTransform(1, 0, 0, 1, 0, 0);
+              c.globalAlpha = 1;
+              c.globalCompositeOperation = 'source-over';
+              c.fillStyle = bar;
+              c.fillRect(0, 0, W, H);
+              paintContent(c);
+              c.restore();
+              // what goes over everything on the frame goes over the bars too
+              if (s.movingLine.on && s.movingLine.layer === 'over')
+                drawMovingLine({ ctx: c, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
+              paintTail(c);
+            },
+          };
+      } else drawBars(ctx, W, H, gap, bs, { bar }, paintContent);
     }
   }
 
@@ -585,28 +680,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     }
     movingLine();
   }
-  if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
-
-  // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything
-  // (swap mode inverted the two colours above instead)
-  const black = s.blackMode === 'dim' ? op2BlackAlpha(plan, t, s, strobeFps) : 0;
-  if (black > 0.003) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = black;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, H);
-    ctx.globalAlpha = 1;
-  }
-
-  // v10: the end fades into the pair's dark colour (no black: only the two colours)
-  const fade = op2EndFade(t, dur, s.endFade);
-  if (fade < 1) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1 - fade;
-    ctx.fillStyle = col.bgDark;
-    ctx.fillRect(0, 0, W, H);
-  }
+  paintTail(ctx);
   ctx.restore();
+  return barsJob;
 }
 
 // ---- 2026-12-28 Word explode / Vertical bars (wordFx.ts) --------------------------------------------
@@ -734,7 +810,7 @@ function op2NormalWordItems(ctx: CanvasRenderingContext2D, W: number, H: number,
     font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   }
   // Text size alternator: the letters burst from the size the line ends at
-  const am = op2AltMul(line, s, 'final', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  const am = op2AltMul('normal', line, s, 'final', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
   if (am !== 1) {
     px *= am;
     cap *= am;
@@ -801,7 +877,7 @@ function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
     w = lineMaxW;
   }
   // Text size alternator: the size at t, else the biggest (what sits round the line keeps clear of it)
-  const am = op2AltMul(line, s, t ?? 'max', w, W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  const am = op2AltMul('normal', line, s, t ?? 'max', w, W * OP2_MAX_W, cap * 1.4, H * 0.9);
   if (am !== 1) {
     px *= am;
     cap *= am;
@@ -980,7 +1056,7 @@ let framePlan: Op2Plan | null = null;
 // ---- 2026-12-29 Text size alternator (sizeAlternator.ts, like ilham v5) ---------------------------------
 
 const ALT_LINE_TIMES = new WeakMap<Op2Line, { every: SizeAltEvery; times: number[] }>();
-const ALT_SONG_TIMES = new WeakMap<Op2Plan, { every: SizeAltEvery; times: number[] }>();
+const ALT_SONG_TIMES = new WeakMap<Op2Plan, { every: SizeAltEvery; big: boolean; times: number[] }>();
 /** While set (the closing bars' boxes), every size is the biggest one. */
 let altForceMax = false;
 
@@ -992,14 +1068,15 @@ function op2AltLineTimes(line: Op2Line, every: SizeAltEvery): number[] {
   return times;
 }
 
-function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery): number[] | null {
+/** Every switch time of the video on one layer (big screens / normal lines), sorted (pattern carrying on). */
+function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery, big: boolean): number[] | null {
   if (!plan) return null;
   const hit = ALT_SONG_TIMES.get(plan);
-  if (hit && hit.every === every) return hit.times;
+  if (hit && hit.every === every && hit.big === big) return hit.times;
   const all: number[] = [];
-  for (const l of plan.lines) all.push(...op2AltLineTimes(l, every));
+  for (const l of plan.lines) if (l.big === big) all.push(...op2AltLineTimes(l, every));
   all.sort((a, b) => a - b);
-  ALT_SONG_TIMES.set(plan, { every, times: all });
+  ALT_SONG_TIMES.set(plan, { every, big, times: all });
   return all;
 }
 
@@ -1009,13 +1086,14 @@ function op2AltSongTimes(plan: Op2Plan | null, every: SizeAltEvery): number[] | 
  * after its last step (the Word explode letters start from there). natW x natH is the text at its own
  * fitted size (the whole line / word); the big size is fitted into maxW x maxH (sizeAltFitDiv).
  */
-function op2AltMul(line: Op2Line, s: Ourplaylist2Settings, at: number | 'max' | 'final', natW: number, maxW: number, natH: number, maxH: number): number {
+function op2AltMul(layer: 'normal' | 'big', line: Op2Line, s: Ourplaylist2Settings, at: number | 'max' | 'final', natW: number, maxW: number, natH: number, maxH: number): number {
   const a = s.sizeAlt;
-  if (!a?.on) return 1;
+  // Apply to: only the chosen layer (normal lines or big words); the other keeps its own size exactly
+  if (!sizeAltOnLayer(a, layer === 'big')) return 1;
   const div = sizeAltFitDiv(a, natW, maxW, natH, maxH);
   if (at === 'max' || altForceMax || (typeof at === 'number' && !Number.isFinite(at))) return sizeAltMax(a) / div;
   const lt = op2AltLineTimes(line, a.every);
-  const song = a.restart === 'never' ? op2AltSongTimes(framePlan, a.every) : null;
+  const song = a.restart === 'never' ? op2AltSongTimes(framePlan, a.every, layer === 'big') : null;
   return (at === 'final' ? sizeAltFinalScale(a, lt, song) : sizeAltScale(a, lt, song, at)) / div;
 }
 
@@ -1106,9 +1184,9 @@ interface BigLayout {
  */
 function bigLayout(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, w: number, s: Ourplaylist2Settings, style: LyricStyleConfig, t: number | 'peak', partRaw?: string): BigLayout {
   const L = bigLayoutBase(ctx, W, H, u, line, w, s, style, t, partRaw);
-  if (!s.sizeAlt?.on) return L;
+  if (!sizeAltOnLayer(s.sizeAlt, true)) return L;
   // Text size alternator: the big word small / big on each typed step, its big size fitted in the frame
-  const m = op2AltMul(line, s, t === 'peak' ? 'max' : t, spacedWidth(ctx, L, L.full) + L.padX * 1.2, W * 0.96, L.bottom - L.top, H * 0.9);
+  const m = op2AltMul('big', line, s, t === 'peak' ? 'max' : t, spacedWidth(ctx, L, L.full) + L.padX * 1.2, W * 0.96, L.bottom - L.top, H * 0.9);
   return m === 1 ? L : scaleBigLayout(L, m, H);
 }
 
@@ -1403,7 +1481,7 @@ function drawNormalLine(
   }
   // Text size alternator: the whole line small / big on each typed step (about the frame's middle, like
   // ilham v5's block), its big size fitted in the frame
-  const am = op2AltMul(line, s, t, Math.min(fullW, lineMaxW), W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  const am = op2AltMul('normal', line, s, t, Math.min(fullW, lineMaxW), W * OP2_MAX_W, cap * 1.4, H * 0.9);
   if (am !== 1) {
     px *= am;
     cap *= am;
@@ -1541,7 +1619,7 @@ function normalLineGeom(ctx: CanvasRenderingContext2D, W: number, H: number, u: 
     font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   }
   // Text size alternator: watermarks keep clear of the biggest size
-  const am = op2AltMul(line, s, 'max', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
+  const am = op2AltMul('normal', line, s, 'max', Math.min(fullW, W * OP2_LINE_MAX_W), W * OP2_MAX_W, cap * 1.4, H * 0.9);
   if (am !== 1) {
     px *= am;
     cap *= am;

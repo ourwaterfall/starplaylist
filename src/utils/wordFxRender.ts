@@ -4,14 +4,12 @@
  * Raw Canvas2D, no new dependencies, no offscreen layers:
  *  - the explode draws each letter (whole glyph) with one fillText under its own transform, or the
  *    word ring's copies;
- *  - the bars are two rectangles. 'Invert colours' swaps the screen's two colours A and B inside them
- *    exactly (p -> A + B - p per channel, so the text and any blend between the two colours swap too):
- *    a 'difference' with white (255 - p), then 'lighter' adds (A + B - 255) where positive and a
- *    difference / lighter / difference sandwich takes it off where negative. 3 to 5 fills of two
- *    rectangles, cheap on a phone.
+ *  - the bars are two solid rectangles in one colour; 'Invert colours' draws the frame's content again
+ *    inside them in the swapped colours (2026-12-29: no blend-mode passes, see drawBars).
  */
-import { setLetterSpacing } from './scratchCanvas';
-import { burstPose, letterPose, ringPose, RING_COPIES, type BarsGap, type BarsSettings, type WordExplodeSettings } from './wordFx';
+import { scratchCanvas, setLetterSpacing } from './scratchCanvas';
+import { edgeFxColor } from './op2EdgeFx';
+import { burstPose, letterPose, ringPose, RING_COPIES, type BarsGap, type BarsSettings, type WordExplodeSettings, type WordFxColors } from './wordFx';
 
 /** One word to explode, as the style drew it when its line left the screen. */
 export interface ExplodeWordItem {
@@ -215,57 +213,121 @@ export function barsRects(gap: BarsGap, dir: BarsSettings['dir'], W: number, H: 
   return out;
 }
 
+/** The screen an effect colour is picked on: its text colour now and whether it is inverted. */
+export interface WordFxScreen {
+  ink: string;
+  inverted: boolean;
+}
+
 /**
- * Swaps colours A and B inside the rectangles (p -> A + B - p per channel): the background turns into
- * the text colour and the text into the background colour, blends in between swap too.
+ * An effect's colour (letters / bars) by its colour mode, like the other effects (edgeFxColor):
+ * Match = the screen's text colour now, Custom = the own colour, Custom inverted = its RGB inverse on
+ * the inverted screens.
  */
-export function swapColorsIn(ctx: CanvasRenderingContext2D, rects: ReadonlyArray<readonly [number, number, number, number]>, A: string, B: string): void {
-  if (!rects.length) return;
-  const a = parseRgb(A) ?? [0, 0, 0];
-  const b = parseRgb(B) ?? [255, 255, 255];
-  const sum = [a[0] + b[0] - 255, a[1] + b[1] - 255, a[2] + b[2] - 255];
-  const pos = sum.map((v) => Math.max(0, v));
-  const neg = sum.map((v) => Math.max(0, -v));
-  // in the caller's transform (a scaled scene canvas stays right)
-  ctx.save();
-  ctx.globalAlpha = 1;
-  ctx.filter = 'none';
+export function wordFxColor(mode: WordFxColors, own: string, scr: WordFxScreen): string {
+  return edgeFxColor(mode, own, { ink: scr.ink, bg: scr.ink, inverted: scr.inverted });
+}
+
+/** Whole-pixel copies of the rectangles (bars edges on pixel boundaries: no half-covered rows). */
+function snapRects(rects: ReadonlyArray<readonly [number, number, number, number]>): Array<[number, number, number, number]> {
+  return rects.map(([x, y, w, h]) => {
+    const x0 = Math.round(x);
+    const y0 = Math.round(y);
+    return [x0, y0, Math.round(x + w) - x0, Math.round(y + h) - y0] as [number, number, number, number];
+  });
+}
+
+/** Clips everything drawn after it (until the caller's restore) to inside the rectangles. */
+export function clipToRects(ctx: CanvasRenderingContext2D, rects: ReadonlyArray<readonly [number, number, number, number]>): void {
   ctx.beginPath();
   for (const [x, y, w, h] of rects) ctx.rect(x, y, w, h);
   ctx.clip();
-  const fill = (op: GlobalCompositeOperation, rgb: number[]) => {
-    ctx.globalCompositeOperation = op;
-    ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+}
+
+/** A clean drawing state: plain source-over, no alpha / filter / shadow left over from earlier drawing. */
+function plainState(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): void {
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.filter = 'none';
+  ctx.shadowColor = 'rgba(0,0,0,0)';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+}
+
+/**
+ * Draws the two Closing bars (2026-12-29 rewrite). Both bars are the same solid colour `bar` (the colour
+ * mode's colour: Match = the screen's text colour). With 'Invert colours' on, `paintInside` then draws
+ * the frame's content again inside the bars in the swapped colours (the text in the screen's background
+ * colour), so the inside is inverted exactly - only plain source-over fills, no 'difference' / 'lighter'
+ * blend passes (those stacked passes read the frame back and came out wrong on phones: one bar dark, the
+ * other light grey, colours tinted). Off = solid bars at the set opacity over what is under them.
+ * Rectangles are in the caller's transform; edges snapped to whole pixels when the transform is 1:1.
+ */
+export function drawBars(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  gap: BarsGap | null,
+  bs: BarsSettings,
+  colors: { bar: string },
+  paintInside?: (c: CanvasRenderingContext2D) => void
+): Array<[number, number, number, number]> {
+  if (!gap) return [];
+  const raw = barsRects(gap, bs.dir, W, H);
+  if (!raw.length) return [];
+  const rects = snapRects(raw);
+  ctx.save();
+  plainState(ctx);
+  if (bs.invert) {
+    clipToRects(ctx, rects);
+    ctx.fillStyle = colors.bar;
     for (const [x, y, w, h] of rects) ctx.fillRect(x, y, w, h);
-  };
-  const W255 = [255, 255, 255];
-  fill('difference', W255);
-  if (pos.some((v) => v > 0)) fill('lighter', pos);
-  if (neg.some((v) => v > 0)) {
-    fill('difference', W255);
-    fill('lighter', neg);
-    fill('difference', W255);
+    if (paintInside) {
+      ctx.save();
+      paintInside(ctx);
+      ctx.restore();
+    }
+  } else {
+    ctx.globalAlpha = bs.opacity / 100;
+    ctx.fillStyle = colors.bar;
+    for (const [x, y, w, h] of rects) ctx.fillRect(x, y, w, h);
   }
+  ctx.restore();
+  return rects;
+}
+
+/**
+ * Draws `src` (a frame-sized canvas: the swapped-colour copy of the frame) into `ctx` inside the bars
+ * only - used after a Fractal warp, where the bars go on the warped frame so their edges stay straight.
+ */
+export function drawImageInRects(ctx: CanvasRenderingContext2D, src: CanvasImageSource, W: number, H: number, rects: ReadonlyArray<readonly [number, number, number, number]>): void {
+  if (!rects.length) return;
+  ctx.save();
+  plainState(ctx);
+  clipToRects(ctx, rects);
+  ctx.drawImage(src, 0, 0, W, H);
   ctx.restore();
 }
 
 /**
- * Draws the two bars: with 'Invert colours' the screen's two colours (bg, ink) swap inside them (call
- * it after the lyrics are drawn); otherwise solid bars in `color` at the set opacity.
+ * `layer` (transparent, the content drawn in one colour) recoloured to `color` into the scratch canvas
+ * `key`, for drawing the content again inside the bars (Primo v2: its lyrics only ever use the text colour).
+ * Porter-Duff source-in only.
  */
-export function drawBars(ctx: CanvasRenderingContext2D, W: number, H: number, gap: BarsGap | null, bs: BarsSettings, colors: { bg: string; ink: string; bar: string }): void {
-  if (!gap) return;
-  const rects = barsRects(gap, bs.dir, W, H);
-  if (!rects.length) return;
-  if (bs.invert) {
-    swapColorsIn(ctx, rects, colors.bg, colors.ink);
-    return;
-  }
-  ctx.save();
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.filter = 'none';
-  ctx.globalAlpha = bs.opacity / 100;
-  ctx.fillStyle = colors.bar;
-  for (const [x, y, w, h] of rects) ctx.fillRect(x, y, w, h);
-  ctx.restore();
+export function tintedLayer(key: string, layer: CanvasImageSource & { width: number; height: number }, color: string): HTMLCanvasElement | null {
+  const sc = scratchCanvas(key, layer.width, layer.height);
+  if (!sc) return null;
+  const c = sc.canvas;
+  const x = sc.ctx as CanvasRenderingContext2D;
+  x.save();
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  plainState(x);
+  x.clearRect(0, 0, c.width, c.height);
+  x.drawImage(layer, 0, 0);
+  x.globalCompositeOperation = 'source-in';
+  x.fillStyle = color;
+  x.fillRect(0, 0, c.width, c.height);
+  x.restore();
+  return c as HTMLCanvasElement;
 }
