@@ -118,6 +118,40 @@ export interface BarsSettings {
   color: string;
   /** Solid bars only. */
   opacity: number;
+  /**
+   * Bar edges (2026-12-29, ref 1000033565): 'wavy' = each bar's inner edge slightly tilted and gently
+   * waving, drifting smoothly all the time (never towards the text: the closed edge stays where it was);
+   * 'straight' = ruler-straight edges (v3).
+   */
+  edge: BarsEdge;
+  /** Wavy edges: how far the edges tilt, % (100 = up to ~1.2 degrees, as in the reference). */
+  tilt: number;
+  /** Wavy edges: how much the edges wave, % (100 = ~0.5 % of the frame's short side). */
+  wave: number;
+}
+
+export type BarsEdge = 'straight' | 'wavy';
+
+/**
+ * Split big word (2026-12-29, ref 1000039822): on a normal line that comes straight after a big word,
+ * that big word stays up HUGE behind it (filling the frame) with a horizontal cut through its middle,
+ * and the normal line types into the cut.
+ */
+export interface SplitSettings {
+  on: boolean;
+  /** On every N-th big word -> normal line change (1 = every one). */
+  every: number;
+  /** Height of the cut, % of the frame height (at least the line's own height + room). */
+  gap: number;
+  /** Room left and right of the line inside the cut, % of the frame width. */
+  margin: number;
+  /** How much of the frame width the big word fills, %. */
+  size: number;
+  /** How far the big word may stretch up to fill the height, % (100 = never stretched). */
+  stretch: number;
+  /** The big word's colour (Match = the screen's text colour). */
+  colors: WordFxColors;
+  color: string;
 }
 
 /** v1 name kept for imports. */
@@ -127,6 +161,7 @@ export interface WordFxSettings {
   v: number;
   explode: WordExplodeSettings;
   bars: BarsSettings;
+  split: SplitSettings;
   /** Hide the bottom / corner symbols while Word explode or Closing bars is on. */
   hideSymbols: boolean;
 }
@@ -158,10 +193,24 @@ export const BARS_DEFAULTS: BarsSettings = {
   opacity: 100,
   every: 2,
   seed: 7,
+  edge: 'wavy',
+  tilt: 100,
+  wave: 100,
 };
 export const VBARS_DEFAULTS = BARS_DEFAULTS;
 
-export const WORD_FX_DEFAULTS: WordFxSettings = { v: WORD_FX_VERSION, explode: { ...WORD_EXPLODE_DEFAULTS }, bars: { ...BARS_DEFAULTS }, hideSymbols: true };
+export const SPLIT_DEFAULTS: SplitSettings = {
+  on: false,
+  every: 1,
+  gap: 13,
+  margin: 6,
+  size: 96,
+  stretch: 230,
+  colors: 'match',
+  color: '#ffffff',
+};
+
+export const WORD_FX_DEFAULTS: WordFxSettings = { v: WORD_FX_VERSION, explode: { ...WORD_EXPLODE_DEFAULTS }, bars: { ...BARS_DEFAULTS }, split: { ...SPLIT_DEFAULTS }, hideSymbols: true };
 
 /** [min, max, step] of every number setting (the controls and the sanitiser read these). */
 export const WORD_EXPLODE_RANGES = {
@@ -180,8 +229,18 @@ export const BARS_RANGES = {
   opacity: [10, 100, 1],
   every: [1, 6, 1],
   seed: [0, 999, 1],
+  tilt: [0, 300, 5],
+  wave: [0, 300, 5],
 } as const;
 export const VBARS_RANGES = BARS_RANGES;
+
+export const SPLIT_RANGES = {
+  every: [1, 4, 1],
+  gap: [6, 30, 0.5],
+  margin: [0, 20, 0.5],
+  size: [60, 100, 1],
+  stretch: [100, 300, 5],
+} as const;
 
 const num = (v: unknown, r: readonly [number, number, number], d: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
@@ -242,6 +301,25 @@ export function sanitizeBars(raw: unknown, v1 = false): BarsSettings {
     opacity: v1 ? D.opacity : num(r.opacity, R.opacity, D.opacity),
     every: Math.round(num(r.every, R.every, D.every)),
     seed: Math.round(num(r.seed, R.seed, D.seed)),
+    edge: pick(r.edge, ['straight', 'wavy'] as const, D.edge),
+    tilt: num(r.tilt, R.tilt, D.tilt),
+    wave: num(r.wave, R.wave, D.wave),
+  };
+}
+
+export function sanitizeSplit(raw: unknown): SplitSettings {
+  const r = obj(raw);
+  const D = SPLIT_DEFAULTS;
+  const R = SPLIT_RANGES;
+  return {
+    on: typeof r.on === 'boolean' ? r.on : D.on,
+    every: Math.round(num(r.every, R.every, D.every)),
+    gap: num(r.gap, R.gap, D.gap),
+    margin: num(r.margin, R.margin, D.margin),
+    size: num(r.size, R.size, D.size),
+    stretch: num(r.stretch, R.stretch, D.stretch),
+    colors: pick(r.colors, WORD_FX_COLOR_MODES, D.colors),
+    color: hex(r.color, D.color),
   };
 }
 export const sanitizeVBars = (raw: unknown) => sanitizeBars(raw);
@@ -258,6 +336,7 @@ export function wordFxSettings(raw: unknown): WordFxSettings {
     v: WORD_FX_VERSION,
     explode: sanitizeWordExplode(r.explode, v1, v === 2),
     bars: sanitizeBars(r.bars, v1),
+    split: sanitizeSplit(r.split),
     hideSymbols: typeof r.hideSymbols === 'boolean' ? r.hideSymbols : WORD_FX_DEFAULTS.hideSymbols,
   };
 }
@@ -1014,7 +1093,7 @@ export function barsGapAt(
 
 export interface WordFxCtl {
   /** Which part of the settings it writes ('root' = WordFxSettings itself). */
-  group: 'explode' | 'bars' | 'root';
+  group: 'explode' | 'bars' | 'split' | 'root';
   field: string;
   label: string;
   t: 'slider' | 'seg' | 'toggle' | 'color';
@@ -1101,6 +1180,18 @@ export const VBARS_CTLS: WordFxCtl[] = [
   { group: 'bars', field: 'every', label: 'Bars every N lines', t: 'slider', ...rng(BR.every) },
   { group: 'bars', field: 'speed', label: 'Closing speed', t: 'slider', ...rng(BR.speed), unit: '%' },
   { group: 'bars', field: 'kick', label: 'Snap on each word', t: 'slider', ...rng(BR.kick), unit: '%' },
+  {
+    group: 'bars',
+    field: 'edge',
+    label: 'Bar edges',
+    t: 'seg',
+    options: [
+      ['wavy', 'Wavy & tilted'],
+      ['straight', 'Straight'],
+    ],
+  },
+  { group: 'bars', field: 'tilt', label: 'Edge tilt', t: 'slider', ...rng(BR.tilt), unit: '%', when: (fx) => fx.bars.edge === 'wavy' },
+  { group: 'bars', field: 'wave', label: 'Edge wave', t: 'slider', ...rng(BR.wave), unit: '%', when: (fx) => fx.bars.edge === 'wavy' },
   { group: 'bars', field: 'seed', label: 'Bars random variation', t: 'slider', ...rng(BR.seed), adv: true },
   // 2026-12-29: the bar colour shows with 'Invert colours' on too (the bars are solid in it, the text
   // inside them takes the screen's background colour)
@@ -1110,6 +1201,17 @@ export const VBARS_CTLS: WordFxCtl[] = [
   { group: 'bars', field: 'opacity', label: 'Opacity', t: 'slider', ...rng(BR.opacity), unit: '%', adv: true, when: (fx) => !fx.bars.invert },
 ];
 export const BARS_CTLS = VBARS_CTLS;
+
+const SR = SPLIT_RANGES;
+export const SPLIT_CTLS: WordFxCtl[] = [
+  { group: 'split', field: 'every', label: 'Split every N big words', t: 'slider', ...rng(SR.every) },
+  { group: 'split', field: 'gap', label: 'Cut height', t: 'slider', ...rng(SR.gap), unit: '%', digits: 1 },
+  { group: 'split', field: 'margin', label: 'Room beside the line', t: 'slider', ...rng(SR.margin), unit: '%', digits: 1 },
+  { group: 'split', field: 'size', label: 'Big word width', t: 'slider', ...rng(SR.size), unit: '%' },
+  { group: 'split', field: 'stretch', label: 'Stretch to fill the height', t: 'slider', ...rng(SR.stretch), unit: '%', adv: true },
+  { group: 'split', field: 'colors', label: 'Big word colour', t: 'seg', options: COLOUR_OPTS, adv: true },
+  { group: 'split', field: 'color', label: 'Custom colour', t: 'color', adv: true, when: (fx) => fx.split.colors !== 'match' },
+];
 
 /** A control's current value. */
 export function wordFxCtlValue(fx: WordFxSettings, c: WordFxCtl): unknown {
@@ -1123,12 +1225,82 @@ export function wordFxWith(fx: WordFxSettings, c: WordFxCtl, v: unknown): WordFx
 }
 
 /** Switches one effect on / off (the other part and the hide-symbols choice kept). */
-export function wordFxToggle(fx: WordFxSettings, part: 'explode' | 'bars', on: boolean): WordFxSettings {
+export function wordFxToggle(fx: WordFxSettings, part: 'explode' | 'bars' | 'split', on: boolean): WordFxSettings {
   return wordFxSettings({ ...fx, [part]: { ...fx[part], on } });
 }
 
 /** What an effect row's preview shows: that effect on (the explode on every line, all words). */
-export function wordFxPreview(fx: WordFxSettings, part: 'explode' | 'bars'): WordFxSettings {
+export function wordFxPreview(fx: WordFxSettings, part: 'explode' | 'bars' | 'split'): WordFxSettings {
+  if (part === 'split') return wordFxSettings({ ...fx, split: { ...fx.split, on: true, every: 1 } });
   if (part === 'explode') return wordFxSettings({ ...fx, explode: { ...fx.explode, on: true, freq: 'every', words: 'all' }, bars: { ...fx.bars, on: false } });
   return wordFxSettings({ ...fx, bars: { ...fx.bars, on: true }, explode: { ...fx.explode, on: false } });
+}
+
+// ---- 2026-12-29 wavy bar edges + Split big word (pure) ----------------------------------------------------
+
+const hash1 = (n: number, seed: number) => {
+  const x = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+};
+/** Smooth value noise in [-1, 1] (smootherstep between seeded lattice values): C2-smooth in x. */
+export function smoothNoise(x: number, seed: number): number {
+  const i = Math.floor(x);
+  const f = x - i;
+  const q = f * f * f * (f * (f * 6 - 15) + 10);
+  return hash1(i, seed) * (1 - q) + hash1(i + 1, seed) * q;
+}
+
+/**
+ * One wavy bar edge at time `t` across a span `len` px long (the frame width for top / bottom bars):
+ * its offset at each of `n + 1` evenly spaced points (px, + = down / right), a slight tilt that drifts
+ * smoothly plus a gentle travelling wave. `which` = 0 for the first bar (top / left), 1 for the second.
+ * Pure in time and seeded, so the preview and the export match.
+ */
+export function barsEdgeOffsets(bs: Pick<BarsSettings, 'tilt' | 'wave' | 'seed'>, t: number, which: 0 | 1, len: number, short: number, n = 48): number[] {
+  const seed = bs.seed * 7.31 + which * 19.7;
+  const maxSlope = Math.tan(((1.2 * bs.tilt) / 100) * (Math.PI / 180));
+  // tilt: drifts to a new angle about every 1.6 s, smoothly (both bars tilt on their own)
+  const slope = maxSlope * smoothNoise(t * 0.62 + which * 3.1, seed);
+  const amp = short * 0.005 * (bs.wave / 100);
+  const TAU = Math.PI * 2;
+  const p1 = t * 0.45 + seed;
+  const p2 = -t * 0.31 + seed * 0.5;
+  const out: number[] = [];
+  for (let k = 0; k <= n; k++) {
+    const u = k / n;
+    const x = u * len;
+    const w = amp * (0.62 * Math.sin(TAU * 1.15 * u + p1) + 0.38 * Math.sin(TAU * 2.6 * u + p2));
+    out.push(slope * (x - len / 2) + w);
+  }
+  return out;
+}
+
+/** A screen for Split big word: big screens show one huge word, normal screens a line of words. */
+export interface SplitSeg {
+  big: boolean;
+  start: number;
+  end: number;
+}
+
+/**
+ * The split screen at `t`: the index of the normal screen on now when it comes straight after a big
+ * screen and is one of every `every` such changes (counted from the start), with the big screen it
+ * splits. null otherwise.
+ */
+export function splitScreenAt(segs: readonly SplitSeg[], t: number, ss: Pick<SplitSettings, 'on' | 'every'>): { i: number; from: number } | null {
+  if (!ss.on || !segs.length) return null;
+  let i = -1;
+  for (let k = 0; k < segs.length; k++) {
+    if (segs[k].start <= t + 1e-9) i = k;
+    else break;
+  }
+  if (i <= 0) return null;
+  const cur = segs[i];
+  const next = segs[i + 1];
+  if (cur.big || !segs[i - 1].big) return null;
+  if (t > Math.max(cur.end, cur.start) && (!next || t >= next.start)) return null;
+  // which big -> normal change this is (0-based)
+  let n = 0;
+  for (let k = 1; k < i; k++) if (!segs[k].big && segs[k - 1].big) n++;
+  return n % Math.max(1, ss.every) === 0 ? { i, from: i - 1 } : null;
 }

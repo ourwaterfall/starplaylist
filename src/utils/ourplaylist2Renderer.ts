@@ -106,8 +106,8 @@ import {
 import { livePreviewFor } from './livePreview';
 import { drawOp2EdgeFx } from './op2EdgeFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
-import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
-import { barsRects, clipOutRects, drawBars, drawWordExplosions, explodeHideRect, wordFxColor, type ExplodeWordItem } from './wordFxRender';
+import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, splitScreenAt, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine, type SplitSeg } from './wordFx';
+import { barsPolys, barsRects, clipOutRects, drawBars, drawSplitBigWord, drawWordExplosions, explodeHideRect, wordFxColor, type BarsPoly, type ExplodeWordItem, type SplitWordJob } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 import { sizeAltFinalScale, sizeAltFitted, sizeAltKey, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
 
@@ -152,6 +152,8 @@ export interface Ourplaylist2FrameInput {
  */
 export interface Op2BarsJob {
   rects: Array<[number, number, number, number]>;
+  /** Wavy bar edges (2026-12-29): the bars as polygons (else the rectangles). */
+  polys?: BarsPoly[] | null;
   invert: boolean;
   bar: string;
   opacity: number;
@@ -566,6 +568,17 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
     }
   }
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
+  // Split big word (wordFx.ts, 2026-12-29 ref 1000039822): straight after a big word, that word stays up
+  // HUGE behind the normal line with a cut through its middle, and the line types into the cut
+  const split = s.wordFx.split.on ? op2SplitJob(ctx, W, H, u, plan, t, s, style) : null;
+  const drawSplit = (c: CanvasRenderingContext2D, scr: { ink: string; inverted: boolean }) => {
+    if (split) drawSplitBigWord(c, { ...split, color: wordFxColor(s.wordFx.split.colors, op2DipColor(s.wordFx.split.color, dipF), scr) }, s.wordFx.split, W, H);
+  };
+  if (split) {
+    drawSplit(ctx, fxScreen);
+    // the star and the corner symbols step aside while the split word fills the frame
+    s = { ...s, symbol: false, decoOn: false };
+  }
   if (line) {
     // v16 Script overlay colour: the text colour, or the own colour (inverting only with 'Follow invert')
     if (explodeHide.length) {
@@ -604,6 +617,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
         if (s.movingLine.on && s.movingLine.layer === 'behind')
           drawMovingLine({ ctx: c, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink: bg, bg: bar, inverted: !inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
         if (explodeItems.length) drawWordExplosions(c, W, H, explodeItems, s.wordFx.explode, explodeColor(swappedScreen));
+        drawSplit(c, swappedScreen);
         if (line) {
           if (explodeHide.length) {
             c.save();
@@ -621,6 +635,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
         if (rects.length)
           barsJob = {
             rects,
+            polys: bs.edge === 'wavy' ? barsPolys(gap, bs, W, H, t) : null,
             invert: bs.invert,
             bar,
             opacity: bs.opacity,
@@ -639,7 +654,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
               paintTail(c);
             },
           };
-      } else drawBars(ctx, W, H, gap, bs, { bar }, paintContent);
+      } else drawBars(ctx, W, H, gap, bs, { bar }, paintContent, t);
     }
   }
 
@@ -693,6 +708,27 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
 }
 
 // ---- 2026-12-28 Word explode / Vertical bars (wordFx.ts) --------------------------------------------
+
+const SPLIT_SEGS = new WeakMap<Op2Plan, SplitSeg[]>();
+/** The split big word on screen at `t` (its text, face and the normal line's box), or null. */
+function op2SplitJob(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, plan: Op2Plan, t: number, s: Ourplaylist2Settings, style: LyricStyleConfig): Omit<SplitWordJob, 'color'> | null {
+  let segs = SPLIT_SEGS.get(plan);
+  if (!segs) {
+    segs = plan.lines.map((l) => ({ big: l.big, start: l.start, end: l.end }));
+    SPLIT_SEGS.set(plan, segs);
+  }
+  const hit = splitScreenAt(segs, t, s.wordFx.split);
+  if (!hit) return null;
+  const from = plan.lines[hit.from];
+  const cur = plan.lines[hit.i];
+  if (!from?.words.length || !cur) return null;
+  const L = bigLayout(ctx, W, H, u, from, from.words.length - 1, s, style, 'peak');
+  const boxes = op2BarsBoxes(ctx, W, H, u, plan, cur, s, style);
+  const lb = boxes[boxes.length - 1];
+  if (!lb || !L.full) return null;
+  const font = L.font;
+  return { text: L.full, fontAt: (px) => font.replace(/[0-9.]+px/, `${px.toFixed(2)}px`), sq: L.sq, line: lb };
+}
 
 const NORMAL_CACHE = new WeakMap<Op2Plan, { lines: ExplodeLine[]; src: Op2Line[] }>();
 type Op2BarsLine = BarsLine & { src: Op2Line };

@@ -107,7 +107,7 @@ test('migration v1 -> v3: shards become the burst, the many vertical bars become
   const m = wordFxSettings(v1);
   assert.equal(m.v, 3);
   assert.deepEqual(m.explode, { on: true, freq: 'everyN', everyN: 4, words: 'one', pattern: 'burst', distance: 150, spin: 40, duration: WORD_EXPLODE_DEFAULTS.duration, room: WORD_EXPLODE_DEFAULTS.room, colors: 'custom', color: '#ff0000', seed: 123 });
-  assert.deepEqual(m.bars, { on: true, dir: 'horizontal', invert: true, space: BARS_DEFAULTS.space, speed: 150, kick: 180, colors: 'custom', color: '#00ff00', opacity: 100, every: BARS_DEFAULTS.every, seed: 9 });
+  assert.deepEqual(m.bars, { on: true, dir: 'horizontal', invert: true, space: BARS_DEFAULTS.space, speed: 150, kick: 180, colors: 'custom', color: '#00ff00', opacity: 100, every: BARS_DEFAULTS.every, seed: 9, edge: BARS_DEFAULTS.edge, tilt: BARS_DEFAULTS.tilt, wave: BARS_DEFAULTS.wave });
   assert.equal(m.hideSymbols, false);
   // no v at all = a v1 save
   assert.equal(wordFxSettings({ bars: { on: true, count: 7 } }).bars.on, true);

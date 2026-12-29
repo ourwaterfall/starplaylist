@@ -10,6 +10,7 @@
 import { scratchCanvas, setLetterSpacing } from './scratchCanvas';
 import { edgeFxColor } from './op2EdgeFx';
 import { burstPose, letterPose, ringPose, RING_COPIES, type BarsGap, type BarsSettings, type WordExplodeSettings, type WordFxColors } from './wordFx';
+import { barsEdgeOffsets } from './wordFx';
 
 /** One word to explode, as the style drew it when its line left the screen. */
 export interface ExplodeWordItem {
@@ -200,6 +201,52 @@ export function drawWordExplosions(ctx: CanvasRenderingContext2D, W: number, H: 
   return drawn;
 }
 
+/** A closed polygon, frame px. */
+export type BarsPoly = Array<[number, number]>;
+
+/**
+ * The bars as polygons at time `t` (2026-12-29): straight edges give the two rectangles; 'wavy' edges
+ * (ref 1000033565) give each bar an inner edge that tilts slightly and gently waves. The wave is
+ * shifted AWAY from the text by its largest bulge, so the edge never comes closer to the text than the
+ * straight edge would (never touches the words).
+ */
+export function barsPolys(gap: BarsGap | null, bs: BarsSettings, W: number, H: number, t: number): BarsPoly[] {
+  if (!gap) return [];
+  if (bs.edge !== 'wavy' || (bs.tilt <= 0 && bs.wave <= 0)) return barsRects(gap, bs.dir, W, H).map(([x, y, w, h]) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+  const vertical = bs.dir === 'vertical';
+  const len = vertical ? H : W;
+  const axis = vertical ? W : H;
+  const short = Math.min(W, H);
+  const n = 48;
+  const out: BarsPoly[] = [];
+  const pt = (along: number, across: number): [number, number] => (vertical ? [across, along] : [along, across]);
+  if (gap.a > 1.5) {
+    const e = barsEdgeOffsets(bs, t, 0, len, short, n);
+    const mx = Math.max(...e);
+    const poly: BarsPoly = [pt(0, 0), pt(len, 0)];
+    for (let k = n; k >= 0; k--) poly.push(pt((k / n) * len, Math.max(0, gap.a + e[k] - mx)));
+    out.push(poly);
+  }
+  if (axis - gap.b > 1.5) {
+    const e = barsEdgeOffsets(bs, t, 1, len, short, n);
+    const mn = Math.min(...e);
+    const poly: BarsPoly = [pt(0, axis), pt(len, axis)];
+    for (let k = n; k >= 0; k--) poly.push(pt((k / n) * len, Math.min(axis, gap.b + e[k] - mn)));
+    out.push(poly);
+  }
+  return out;
+}
+
+/** Adds the polygons to the current path. */
+export function tracePolys(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, polys: readonly BarsPoly[]): void {
+  for (const p of polys) {
+    if (!p.length) continue;
+    ctx.moveTo(p[0][0], p[0][1]);
+    for (let k = 1; k < p.length; k++) ctx.lineTo(p[k][0], p[k][1]);
+    ctx.closePath();
+  }
+}
+
 /** The bars' rectangles [x, y, w, h], frame px. */
 export function barsRects(gap: BarsGap, dir: BarsSettings['dir'], W: number, H: number): Array<[number, number, number, number]> {
   const out: Array<[number, number, number, number]> = [];
@@ -272,18 +319,32 @@ export function drawBars(
   gap: BarsGap | null,
   bs: BarsSettings,
   colors: { bar: string },
-  paintInside?: (c: CanvasRenderingContext2D) => void
+  paintInside?: (c: CanvasRenderingContext2D) => void,
+  t = 0
 ): Array<[number, number, number, number]> {
   if (!gap) return [];
   const raw = barsRects(gap, bs.dir, W, H);
   if (!raw.length) return [];
   const rects = snapRects(raw);
+  // wavy edges (2026-12-29): the same, through the bars' polygons (anti-aliased, smooth edges)
+  const polys = bs.edge === 'wavy' ? barsPolys(gap, bs, W, H, t) : null;
   ctx.save();
   plainState(ctx);
+  const fillShape = () => {
+    if (polys) {
+      ctx.beginPath();
+      tracePolys(ctx, polys);
+      ctx.fill();
+    } else for (const [x, y, w, h] of rects) ctx.fillRect(x, y, w, h);
+  };
   if (bs.invert) {
-    clipToRects(ctx, rects);
+    if (polys) {
+      ctx.beginPath();
+      tracePolys(ctx, polys);
+      ctx.clip();
+    } else clipToRects(ctx, rects);
     ctx.fillStyle = colors.bar;
-    for (const [x, y, w, h] of rects) ctx.fillRect(x, y, w, h);
+    fillShape();
     if (paintInside) {
       ctx.save();
       paintInside(ctx);
@@ -292,7 +353,7 @@ export function drawBars(
   } else {
     ctx.globalAlpha = bs.opacity / 100;
     ctx.fillStyle = colors.bar;
-    for (const [x, y, w, h] of rects) ctx.fillRect(x, y, w, h);
+    fillShape();
   }
   ctx.restore();
   return rects;
@@ -302,11 +363,15 @@ export function drawBars(
  * Draws `src` (a frame-sized canvas: the swapped-colour copy of the frame) into `ctx` inside the bars
  * only - used after a Fractal warp, where the bars go on the warped frame so their edges stay straight.
  */
-export function drawImageInRects(ctx: CanvasRenderingContext2D, src: CanvasImageSource, W: number, H: number, rects: ReadonlyArray<readonly [number, number, number, number]>): void {
+export function drawImageInRects(ctx: CanvasRenderingContext2D, src: CanvasImageSource, W: number, H: number, rects: ReadonlyArray<readonly [number, number, number, number]>, polys?: readonly BarsPoly[] | null): void {
   if (!rects.length) return;
   ctx.save();
   plainState(ctx);
-  clipToRects(ctx, rects);
+  if (polys && polys.length) {
+    ctx.beginPath();
+    tracePolys(ctx, polys);
+    ctx.clip();
+  } else clipToRects(ctx, rects);
   ctx.drawImage(src, 0, 0, W, H);
   ctx.restore();
 }
@@ -331,4 +396,82 @@ export function tintedLayer(key: string, layer: CanvasImageSource & { width: num
   x.fillRect(0, 0, c.width, c.height);
   x.restore();
   return c as HTMLCanvasElement;
+}
+
+// ---- Split big word (2026-12-29, ref 1000039822) -------------------------------------------------------
+
+export interface SplitWordJob {
+  /** The big word as shown (cased, masked). */
+  text: string;
+  /** Canvas font string at `px` px. */
+  fontAt: (px: number) => string;
+  /** Horizontal squeeze of the face (1 = none). */
+  sq?: number;
+  color: string;
+  /** The normal line's full box (the cut is opened round it). */
+  line: { x0: number; x1: number; y0: number; y1: number };
+}
+
+/** Geometry of a split: the big word's size / stretch and the cut, frame px (pure apart from measuring). */
+export function splitLayout(
+  measure: (font: string, text: string) => { w: number; asc: number; desc: number },
+  job: SplitWordJob,
+  ss: { gap: number; margin: number; size: number; stretch: number },
+  W: number,
+  H: number
+): { px: number; sx: number; sy: number; baselineOff: number; cut: { x0: number; x1: number; y0: number; y1: number } } {
+  const m = measure(job.fontAt(100), job.text);
+  const sq = job.sq ?? 1;
+  const w100 = Math.max(1, m.w * sq);
+  // as wide as Big word width, but never taller than 88 % of the frame (a short word like ME)
+  const ink100 = Math.max(1, m.asc + m.desc);
+  const px = Math.min(((W * ss.size) / 100 / w100) * 100, ((H * 0.88) / ink100) * 100);
+  const inkH = Math.max(1, (ink100 * px) / 100);
+  const sy = Math.max(1, Math.min(ss.stretch / 100, (H * 0.88) / inkH));
+  // the ink's vertical middle on the frame's middle
+  const baselineOff = (((m.asc - m.desc) / 2) * px) / 100;
+  const lineH = job.line.y1 - job.line.y0;
+  const cy = (job.line.y0 + job.line.y1) / 2;
+  const half = Math.max((H * ss.gap) / 200, lineH / 2 + H * 0.02);
+  const mx = (W * ss.margin) / 100;
+  const cut = { x0: Math.max(0, job.line.x0 - mx), x1: Math.min(W, job.line.x1 + mx), y0: cy - half, y1: cy + half };
+  return { px, sx: sq, sy, baselineOff, cut };
+}
+
+/**
+ * Draws the huge big word with the cut through it (everything inside the cut left as it is under it),
+ * before the normal line is drawn on top. Returns the cut.
+ */
+export function drawSplitBigWord(ctx: CanvasRenderingContext2D, job: SplitWordJob, ss: { gap: number; margin: number; size: number; stretch: number }, W: number, H: number): { x0: number; x1: number; y0: number; y1: number } | null {
+  if (!job.text) return null;
+  const L = splitLayout(
+    (font, text) => {
+      ctx.save();
+      ctx.font = font;
+      setLetterSpacing(ctx, 0);
+      const m = ctx.measureText(text);
+      ctx.restore();
+      return { w: m.width, asc: m.actualBoundingBoxAscent ?? 70, desc: m.actualBoundingBoxDescent ?? 0 };
+    },
+    job,
+    ss,
+    W,
+    H
+  );
+  ctx.save();
+  plainState(ctx);
+  ctx.beginPath();
+  ctx.rect(0, 0, W, H);
+  ctx.rect(L.cut.x0, L.cut.y0, L.cut.x1 - L.cut.x0, L.cut.y1 - L.cut.y0);
+  ctx.clip('evenodd');
+  ctx.translate(W / 2, H / 2);
+  ctx.scale(L.sx, L.sy);
+  ctx.font = job.fontAt(L.px);
+  setLetterSpacing(ctx, 0);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = job.color;
+  ctx.fillText(job.text, 0, L.baselineOff);
+  ctx.restore();
+  return L.cut;
 }

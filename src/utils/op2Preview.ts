@@ -42,6 +42,7 @@ export type Op2EffectId =
   | 'movingLine'
   | 'explode'
   | 'vbars'
+  | 'split'
   | 'deco'
   | 'symbol';
 
@@ -94,6 +95,8 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
       return { patch: { wordFx: wordFxPreview(s.wordFx, 'explode') } };
     case 'vbars':
       return { patch: { wordFx: wordFxPreview(s.wordFx, 'bars') } };
+    case 'split':
+      return { patch: { wordFx: wordFxPreview(s.wordFx, 'split') } };
     case 'deco':
       return { patch: { decoOn: true } };
     case 'symbol':
