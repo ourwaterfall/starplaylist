@@ -233,7 +233,30 @@ export const ANIMATION_STYLES: StylePreset[] = [
       symbolBeatBounce: true,
       watermarkText: '',
       aspectRatio: '4:3',
-      fractalWarpEnabled: false,
+      // Fractal warp (2026-12-29, the user: "also add fractual warp for riri v4"): the whole frame bends
+      // gently and continuously as in 1000039829 - the letters flex and the planet sways with them. Tuned
+      // against the reference's letter shapes frame by frame (strength 9 = about 6 px typical, 12 px max
+      // bend on 1440x1080; detail 120 = about 420 px waves, one bend per word; flow 22 / speed 100 = the
+      // shape drifts a wave every ~5 s, the reference's own pace). Editable in the riri v4 Effects panel
+      // (Fractal warp row: strength, detail, flow, speed, octaves).
+      fractalWarpEnabled: true,
+      fractalWarpPosXEnabled: false,
+      fractalWarpPosYEnabled: false,
+      fractalWarpParallaxXEnabled: false,
+      fractalWarpParallaxYEnabled: true,
+      fractalWarpPosX: 0,
+      fractalWarpPosY: 0,
+      fractalWarpPosXSpeed: 0,
+      fractalWarpPosYSpeed: 0,
+      fractalWarpParallaxX: 0,
+      fractalWarpParallaxY: 22,
+      fractalWarpParallaxXSpeed: 100,
+      fractalWarpParallaxYSpeed: 100,
+      fractalWarpMagnitude: 9,
+      fractalWarpDetail: 120,
+      fractalWarpLacunarity: 200,
+      fractalWarpOctaves: 3,
+      fractalWarpScreenSpace: false,
       textSheen: true,
       // the style's own effects (fill in, emboss, fonts A / B, capital first word, symbol 3D) in ONE field
       editorialFx: { v: 1 },
