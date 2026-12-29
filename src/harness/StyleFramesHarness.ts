@@ -10,7 +10,7 @@
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { presetDefaults } from '../utils/styleSettings';
 import { line, lyricSet } from '../../scripts/style-frames/lyrics';
-import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
+import type { LyricAnimationStyle, LyricLine, LyricStyleConfig } from '../types/studio';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
 
 interface FrameRequest {
@@ -38,6 +38,8 @@ interface FrameRequest {
   artist?: string;
   /** Explicit lyric lines (overrides `lyrics`). */
   lines?: Array<{ text: string; start: number; per?: number }>;
+  /** Real lyric lines with their own word times (e.g. an LRCLIB song), overriding `lines` / `lyrics`. */
+  lyricLines?: LyricLine[];
 }
 
 const bgImages = new Map<string, HTMLImageElement>();
@@ -72,7 +74,7 @@ async function render(req: FrameRequest): Promise<string> {
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const lyrics = req.lines ? req.lines.map((l) => line(l.text, l.start, l.per ?? 0.32)) : lyricSet(req.lyrics);
+  const lyrics = req.lyricLines ?? (req.lines ? req.lines.map((l) => line(l.text, l.start, l.per ?? 0.32)) : lyricSet(req.lyrics));
   const img = await bgImage(req.bg);
   const photos = req.photo ? photoFrom(img) : null;
   const frame = (t: number) =>

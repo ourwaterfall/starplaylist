@@ -18,7 +18,7 @@ import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
-import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect } from './wordFxRender';
+import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
 import { PRIMO_V2_ALT_ROW_MAX_W, primoV2AltSongTimes, primoV2AltTimes, primoV2BarsBoxes, primoV2BarsLines, primoV2RoomLyrics, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
 import { sizeAltFitDiv, sizeAltMax, sizeAltScale, sizeAltSettings } from './sizeAlternator';
 import {
@@ -188,6 +188,60 @@ function getTextLayerCanvas(width: number, height: number): HTMLCanvasElement | 
     cachedTextLayerCanvas.height = height;
   }
   return cachedTextLayerCanvas;
+}
+
+/**
+ * Closing bars on an already Fractal-warped frame (2026-12-29: they used to be drawn into the frame
+ * before the warp, so their edges wobbled with it). Solid bars: filled straight onto the frame. Invert:
+ * a frame-sized copy in the bars' colours (`paintSwapped`, srcW x srcH like the scene) is warped by the
+ * same field and shown inside the bars only, so what is inside them lines up with the frame around them.
+ */
+function layBarsAfterWarp(
+  target: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  job: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number },
+  srcW: number,
+  srcH: number,
+  paintSwapped: (c: CanvasRenderingContext2D) => void,
+  warp: (dst: CanvasRenderingContext2D, src: HTMLCanvasElement) => void
+): void {
+  if (!job.rects.length) return;
+  if (!job.invert) {
+    target.save();
+    target.setTransform(1, 0, 0, 1, 0, 0);
+    target.globalCompositeOperation = 'source-over';
+    target.filter = 'none';
+    target.globalAlpha = job.opacity / 100;
+    target.fillStyle = job.bar;
+    for (const [x, y, w, h] of job.rects) target.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
+    target.restore();
+    return;
+  }
+  const sw = scratchCanvas('closing-bars-swapped', srcW, srcH);
+  const ww = scratchCanvas('closing-bars-warped', width, height);
+  if (!sw || !ww) return;
+  const sc = sw.ctx as CanvasRenderingContext2D;
+  sc.save();
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.clearRect(0, 0, srcW, srcH);
+  if (srcW !== width || srcH !== height) sc.scale(srcW / width, srcH / height);
+  paintSwapped(sc);
+  sc.restore();
+  const wc = ww.ctx as CanvasRenderingContext2D;
+  wc.save();
+  wc.setTransform(1, 0, 0, 1, 0, 0);
+  wc.clearRect(0, 0, width, height);
+  warp(wc, sw.canvas as HTMLCanvasElement);
+  wc.restore();
+  target.save();
+  target.setTransform(1, 0, 0, 1, 0, 0);
+  drawImageInRects(target, ww.canvas as HTMLCanvasElement, width, height, job.rects.map(([x, y, w, h]) => {
+    const x0 = Math.round(x);
+    const y0 = Math.round(y);
+    return [x0, y0, Math.round(x + w) - x0, Math.round(y + h) - y0] as [number, number, number, number];
+  }));
+  target.restore();
 }
 
 function isLightHexColor(hex: string): boolean {
@@ -605,24 +659,22 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
       const sceneCtx = offscreen ? offscreen.getContext('2d') : null;
-      if (offscreen && sceneCtx) {
+      if (!offscreen || !sceneCtx) renderOurplaylist2Frame({ ...op2Input, ctx: target });
+      else {
         sceneCtx.save();
         sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
         sceneCtx.clearRect(0, 0, width, height);
-        renderOurplaylist2Frame({ ...op2Input, ctx: sceneCtx });
+        // 2026-12-29: the Closing bars go on AFTER the warp (straight edges, not wobbling with the frame)
+        const barsJob = renderOurplaylist2Frame({ ...op2Input, ctx: sceneCtx, barsAfterWarp: true });
         // Watermark v3 (the TikTok stamp) bends with the frame ("Warp the watermark too"); renderLyricFrame then skips it
         if (tiktokWarpsWithFrame(style)) drawTikTokWatermark(sceneCtx, width, height, op2Input.timeSec, style);
         sceneCtx.restore();
-        renderWarpedFullFrame(
-          target,
-          width,
-          height,
-          offscreen,
-          { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: op2Input.timeSec },
-          warpParams,
-          { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
-        );
-      } else renderOurplaylist2Frame({ ...op2Input, ctx: target });
+        const op2Field = { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: op2Input.timeSec };
+        const op2WarpOpts = { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' } as const;
+        renderWarpedFullFrame(target, width, height, offscreen, op2Field, warpParams, op2WarpOpts);
+        if (barsJob)
+          layBarsAfterWarp(target, width, height, barsJob, width, height, (c) => barsJob.paintSwapped(c), (dst, src) => renderWarpedFullFrame(dst, width, height, src, op2Field, warpParams, op2WarpOpts));
+      }
     });
     ctx.restore();
     return;
@@ -1316,7 +1368,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   // When Fractal Warp or Deep Glow is active, render background + lyrics + watermark + symbol
   // into a single unified scene buffer so the ENTIRE video processes together in 100% sync.
   const sceneCanvas = shouldWarp || deepGlowActive ? getSceneCanvas(sceneW, sceneH) : null;
-  const drawCtx = sceneCanvas ? sceneCanvas.getContext('2d') || ctx : ctx;
+  // `let`: while Primo v2's Closing bars invert, the content goes into its own layer (below)
+  let drawCtx = sceneCanvas ? sceneCanvas.getContext('2d') || ctx : ctx;
   const isCompositingOffscreen = drawCtx !== ctx;
 
   if (isCompositingOffscreen) {
@@ -1329,6 +1382,29 @@ function renderStyleFrame(opts: RenderFrameOptions) {
 
   drawCtx.fillStyle = bgColor;
   drawCtx.fillRect(0, 0, width, height);
+
+  // 2026-12-29 Closing bars 'Invert colours' (Primo v2): everything drawn on the background from here
+  // (explosions, lyrics, watermark, symbol - all in the text colour) goes into a transparent layer, laid
+  // on the frame afterwards; inside the bars the same layer is drawn again in the background colour on
+  // the solid bar. Exact, plain source-over (the old blend-mode passes came out wrong on phones).
+  const frameCtx = drawCtx;
+  let barsContent: ScratchCanvas | null = null;
+  let barsContentCtx: CanvasRenderingContext2D | null = null;
+  if (wfx?.bars.on && wfx.bars.invert) {
+    const fc = frameCtx.canvas as HTMLCanvasElement;
+    const lay = scratchCanvas('primo-bars-content', fc.width, fc.height);
+    if (lay) {
+      const lc = lay.ctx as CanvasRenderingContext2D;
+      lc.save();
+      lc.setTransform(1, 0, 0, 1, 0, 0);
+      lc.clearRect(0, 0, lay.canvas.width, lay.canvas.height);
+      lc.setTransform(frameCtx.getTransform());
+      barsContent = lay.canvas;
+      barsContentCtx = lc;
+      drawCtx = lc;
+    }
+  }
+  let primoBarsGap: ReturnType<typeof barsGapAt> = null;
 
   // Word explode (Primo v2): the letters of the picked verse rows' normal words burst out (v3 default,
   // or fly to random spots / a word ring) at the END of the row, gone exactly when the next screen
@@ -1345,7 +1421,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         if (hs[0].lineOn && active.line && active.line.id === segs[seg].line.id) for (const it of its) explodeHide.push(explodeHideRect(it));
         items.push(...its);
       }
-      drawWordExplosions(drawCtx, width, height, items, wfx.explode, wfx.explode.colors === 'custom' ? wfx.explode.color : fgColor);
+      drawWordExplosions(drawCtx, width, height, items, wfx.explode, wordFxColor(wfx.explode.colors, wfx.explode.color, { ink: fgColor, inverted: isInverted }));
     }
   }
 
@@ -2235,18 +2311,62 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     renderSymbol(fgColor);
 
     // Closing bars (Primo v2, wordFx.ts): one bar at the top + one at the bottom (or left + right)
-    // closing in on the text, kicked faster on every typed word; 'Invert colours' swaps the screen's two
-    // colours inside them, so it goes over the lyrics and the symbol just drawn
+    // closing in on the text, kicked faster on every typed word (drawn below, over the lyrics and symbol)
     if (wfx?.bars.on) {
       const segs = primoV2BarsLines(lyrics);
       const si = barsLineAt(segs, adjustedTime);
       if (si >= 0) {
         const seg = segs[si];
         const boxes = primoV2BarsBoxes(drawCtx, style, width, height, seg, hasSymbol, altS && altOn ? sizeAltMax(altS) : 1);
-        const gap = barsGapAt(seg, segs[si + 1], boxes, adjustedTime, wfx.bars, width, height);
-        drawBars(drawCtx, width, height, gap, wfx.bars, { bg: bgColor, ink: fgColor, bar: wfx.bars.colors === 'custom' ? wfx.bars.color : fgColor });
+        primoBarsGap = barsGapAt(seg, segs[si + 1], boxes, adjustedTime, wfx.bars, width, height);
       }
     }
+  }
+
+  // the content layer back onto the frame, then the bars: both the same solid colour (colour mode;
+  // Match = the text colour), the content again inside them in the background colour. A warped frame
+  // gets them after the warp (straight edges): primoBarsJob.
+  if (barsContent && barsContentCtx) {
+    barsContentCtx.restore();
+    drawCtx = frameCtx;
+    frameCtx.save();
+    frameCtx.setTransform(1, 0, 0, 1, 0, 0);
+    frameCtx.globalAlpha = 1;
+    frameCtx.globalCompositeOperation = 'source-over';
+    frameCtx.filter = 'none';
+    frameCtx.drawImage(barsContent as HTMLCanvasElement, 0, 0);
+    frameCtx.restore();
+  }
+  let primoBarsJob: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number; paint: (c: CanvasRenderingContext2D) => void } | null = null;
+  if (wfx && primoBarsGap) {
+    const bs = wfx.bars;
+    const bar = wordFxColor(bs.colors, bs.color, { ink: fgColor, inverted: isInverted });
+    const tint = barsContent ? tintedLayer('primo-bars-tint', barsContent as HTMLCanvasElement, bgColor) : null;
+    const paintInside = tint
+      ? (c: CanvasRenderingContext2D) => {
+          c.save();
+          c.setTransform(1, 0, 0, 1, 0, 0);
+          c.drawImage(tint, 0, 0);
+          c.restore();
+        }
+      : undefined;
+    if (shouldWarp && isCompositingOffscreen) {
+      const rects = barsRects(primoBarsGap, bs.dir, width, height);
+      if (rects.length)
+        primoBarsJob = {
+          rects,
+          invert: bs.invert,
+          bar,
+          opacity: bs.opacity,
+          paint: (c) => {
+            c.save();
+            c.fillStyle = bar;
+            c.fillRect(0, 0, width, height);
+            c.restore();
+            paintInside?.(c);
+          },
+        };
+    } else drawBars(frameCtx, width, height, primoBarsGap, bs, { bar }, paintInside);
   }
 
   // Continuous dark strobe Flash (cleanly named "Flash" in studio)
@@ -2277,6 +2397,12 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           blackFlashAlpha: 0,
           quality: opts.renderQuality ?? 'preview',
         });
+        if (primoBarsJob) {
+          const job = primoBarsJob;
+          layBarsAfterWarp(pwCtx, width, height, job, sceneW, sceneH, job.paint, (dst, src) =>
+            renderWarpedFullFrame(dst, width, height, src, scaledFieldCtx, warpParams, { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' })
+          );
+        }
         applyDeepGlowToCanvas(ctx, width, height, postWarpCanvas, deepGlowSettings, {
           blackFlashAlpha: flashAlpha,
         });
@@ -2299,6 +2425,12 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         blackFlashAlpha: flashAlpha,
         quality: opts.renderQuality ?? 'preview',
       });
+      if (primoBarsJob) {
+        const job = primoBarsJob;
+        layBarsAfterWarp(ctx, width, height, job, sceneW, sceneH, job.paint, (dst, src) =>
+          renderWarpedFullFrame(dst, width, height, src, scaledFieldCtx, warpParams, { fastSample: opts.fastSample, blackFlashAlpha: flashAlpha, quality: opts.renderQuality ?? 'preview' })
+        );
+      }
     } else if (deepGlowActive) {
       applyDeepGlowToCanvas(ctx, width, height, sceneCanvas, deepGlowSettings, {
         blackFlashAlpha: flashAlpha,
