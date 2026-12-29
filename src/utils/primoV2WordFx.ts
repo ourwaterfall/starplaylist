@@ -11,14 +11,14 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase, splitKineticMatch, type ActiveLyricMatch } from './lyrics';
-import { displayChunkMeta } from './displayLines';
+import { copyDisplayChunkMeta, displayChunkMeta } from './displayLines';
 import { lineLayoutText } from './wordFinisher';
 import { maskProfanityInText } from './profanity';
 import { formatCanvasFontStack } from './fonts';
 import { fitSingleRowFontPx } from './primoV2Layout';
 import { computeUniformBigWordPx } from './lyrics';
 import { shouldBlurLyricWord, maskCurseWord } from './profanity';
-import type { BarsBox, BarsLine, ExplodeLine } from './wordFx';
+import { explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, type BarsBox, type BarsLine, type ExplodeLine, type WordExplodeSettings } from './wordFx';
 import type { ExplodeWordItem } from './wordFxRender';
 
 export interface PrimoVerseSeg extends ExplodeLine {
@@ -61,6 +61,24 @@ export function primoV2VerseSegments(lyrics: readonly LyricLine[]): PrimoVerseSe
   }
   out.sort((a, b) => a.end - b.end);
   SEG_CACHE.set(lyrics, out);
+  return out;
+}
+
+const ROOM_CACHE = new WeakMap<readonly LyricLine[], { key: string; out: LyricLine[] }>();
+
+/**
+ * 'Make room for explosion' (v4, 2026-12-28): the display lyrics with the screen after each exploding
+ * verse row delayed just enough for its explosion (wordFx explodeRoomFreezes), so the row holds a moment
+ * longer and the next screen (usually the same line's big words) waits. Same array when nothing waits.
+ */
+export function primoV2RoomLyrics(lyrics: LyricLine[], ex: WordExplodeSettings): LyricLine[] {
+  if (!ex.on || !(ex.room > 0) || !lyrics.length) return lyrics;
+  const key = explodeTimingKey(ex);
+  const hit = ROOM_CACHE.get(lyrics);
+  if (hit && hit.key === key) return hit.out;
+  const fr = explodeRoomFreezes(primoV2VerseSegments(lyrics), ex);
+  const out = lyricsThroughFreezes(lyrics, fr, copyDisplayChunkMeta);
+  ROOM_CACHE.set(lyrics, { key, out });
   return out;
 }
 

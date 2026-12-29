@@ -27,6 +27,12 @@ export function displayChunkMeta(line: LyricLine | null | undefined): DisplayChu
   return line ? META.get(line) ?? null : null;
 }
 
+/** A derived copy of a display line (same words, other times) keeps where it came from. */
+export function copyDisplayChunkMeta(from: LyricLine, to: LyricLine): void {
+  const m = META.get(from);
+  if (m) META.set(to, m);
+}
+
 const BREAK_AFTER = /[,;:!?.\u2014\u2013)]["'\u201d\u2019]?$/;
 const STARTS_CLAUSE = /^(and|but|or|so|cause|'cause|cuz|because|when|while|if|that|then|til|till|until|like|just)$/i;
 

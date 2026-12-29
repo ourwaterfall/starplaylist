@@ -38,6 +38,16 @@ import { hash3 } from './textSpriteCache';
  * (explodeWindow): a long gap = it starts as the line ends; a short gap = it starts earlier (once the last
  * word has been seen briefly) and is compressed, never overlapping the next line. v2 saves on the old
  * defaults (letters, 0.9 s) move to the new ones; a chosen 'ring' is kept.
+ *
+ * v4 timing (2026-12-28 22:05, "the settings don't work, it only happens once in the whole video"): on
+ * real songs lines are sung back to back (last word -> next screen is ~0.12-0.37 s), and v3 skipped any
+ * line with less than ~0.42 s there, so nearly every line was skipped whatever the frequency. Now a picked
+ * line always explodes: the last word is seen >= 0.15 s, the burst lasts >= 0.35 s, and when that does not
+ * fit, the next screen waits up to 'Make room for explosion' (room, default 0.3 s, exploding lines only;
+ * the words after it catch up over ~1.2 s, none skipped: explodeRoomFreezes / lyricsThroughFreezes, applied
+ * to the display lyrics by each renderer). Still no room: the 0.35 s burst runs into the next screen's first
+ * moments, its letters already far out. 'Once every N' is now exactly every N-th line. The video's last
+ * line explodes before the clip ends. New field `room` has a default, so the settings version stays 3.
  */
 export const WORD_FX_VERSION = 3;
 
@@ -62,6 +72,13 @@ export interface WordExplodeSettings {
   spin: number;
   /** How long the letters live, s. */
   duration: number;
+  /**
+   * 'Make room for explosion', s (0-0.6): when the next screen comes too soon after the last word for
+   * an explosion to play (most lines of a real song are sung back to back), the next screen waits up
+   * to this long - only after exploding lines. 0 = never wait (the explosion then runs into the next
+   * screen's first moments instead).
+   */
+  room: number;
   colors: WordFxColors;
   color: string;
   /** Which lines / words / spots (0-99999; Shuffle). */
@@ -106,6 +123,7 @@ export const WORD_EXPLODE_DEFAULTS: WordExplodeSettings = {
   distance: 100,
   spin: 100,
   duration: 1.4,
+  room: 0.3,
   colors: 'match',
   color: '#ffffff',
   seed: 7,
@@ -132,6 +150,7 @@ export const WORD_EXPLODE_RANGES = {
   distance: [10, 200, 5],
   spin: [0, 250, 5],
   duration: [0.3, 2.5, 0.05],
+  room: [0, 0.6, 0.05],
   seed: [0, 99999, 1],
 } as const;
 
@@ -178,6 +197,7 @@ export function sanitizeWordExplode(raw: unknown, v1 = false, v2 = false): WordE
     distance: num(v1 ? r.strength : r.distance, R.distance, D.distance),
     spin: num(r.spin, R.spin, D.spin),
     duration: v1 ? D.duration : num(r.duration, R.duration, D.duration),
+    room: num(r.room, R.room, D.room),
     colors: pick(r.colors, ['match', 'custom'] as const, D.colors),
     color: hex(r.color, D.color),
     seed: Math.round(num(r.seed, R.seed, D.seed)),
@@ -245,9 +265,10 @@ export function explodeLinePicked(k: number, ex: Pick<WordExplodeSettings, 'freq
   if (ex.freq === 'other') return k % 2 === 0;
   const n = Math.max(1, Math.min(6, Math.round(ex.everyN)));
   if (n === 1) return true;
-  const block = Math.floor(k / n);
-  const at = Math.floor(hash3(ex.seed, 7001, block) * n) % n;
-  return k % n === at;
+  // v4 (2026-12-28): a steady beat - exactly every N-th line (which one of the first N by Random
+  // variation). v3 picked a random line inside each block of N, so two lines in a row could explode and
+  // then none for up to 2N-2 lines, which read as the setting not working.
+  return k % n === Math.floor(hash3(ex.seed, 7001, 0) * n) % n;
 }
 
 /** The word indices that explode on the k-th normal line (normal words only; none when not picked). */
@@ -273,53 +294,149 @@ export interface ExplodeLine {
   nextStart?: number;
 }
 
-/** The last word is seen at least this long (or 45 % of the time left) before a compressed explosion, s. */
+/** The last word is seen this long (or 45 % of the time left) before a compressed explosion when there is room, s. */
 export const EXPLODE_HOLD = 0.3;
+/** Shortest the last word is seen before its explosion when the next screen is close, s (2026-12-28 v4). */
+export const EXPLODE_SEEN = 0.15;
 /**
- * Shortest explosion, s: a window that cannot fit this (the next screen comes right after the last word)
- * gets no explosion - a 3-frame burst reads as a glitch, not an explosion. The last word may then shrink
- * its hold to EXPLODE_HOLD_MIN to make room.
+ * Shortest explosion that still reads as one, s. When even this does not fit before the next screen
+ * (after 'Make room for explosion'), the explosion still plays (v4: the chosen frequency is always
+ * kept), lasting this long and running over the next screen's first moments, when its letters are
+ * already far from the text.
  */
-export const EXPLODE_MIN = 0.3;
-export const EXPLODE_HOLD_MIN = 0.12;
+export const EXPLODE_MIN = 0.35;
+/** v3 name kept for imports: the old shortest hold. */
+export const EXPLODE_HOLD_MIN = EXPLODE_SEEN;
 /** The letters are gone this long before the next screen appears (ref: 2 frames at 30 fps), s; less when the window is short. */
 export const EXPLODE_END_PAD = 2 / 30;
 
-/** When a line's explosion plays: [start, end) s; `end` never after the next screen's start. */
+/** When a line's explosion plays: [start, end) s. */
 export interface ExplodeWindow {
   start: number;
-  /** Always <= the next screen's start (EXPLODE_END_PAD before it when there is room). */
+  /** <= the next screen's start (EXPLODE_END_PAD before it when there is room), except an overrun (see EXPLODE_MIN). */
   end: number;
+}
+
+const finiteOr = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+
+/** A line's times as the explode reads them: start, end, last word (inside the line) and next screen. */
+function lineTimes(L: ExplodeLine) {
+  const end = L.end;
+  const next = finiteOr(L.nextStart, Infinity);
+  const start = Number.isFinite(finiteOr(L.start, NaN)) ? Math.min(L.start as number, end) : -Infinity;
+  const lw0 = finiteOr(L.lastWordStart, Number.isFinite(start) ? start : end);
+  const lw = Math.max(start, Math.min(lw0, end, next));
+  return { start, end, next, lw };
 }
 
 /**
  * When the line's words explode (the reference: the word holds, explodes for 1.4 s, and the next text
  * comes 2 frames after the letters are gone). Long gap before the next screen (>= Duration): from the
  * line's end, full Duration. Short gap - the usual case, since every style holds a line on screen until
- * the next one starts (displayHold.ts): it must be gone when the next screen appears, so it starts
- * earlier, at `next - pad - Duration`, but not before the last word has been on screen for EXPLODE_HOLD s (or 45 % of the
- * time from it to the next screen), never after the line's end: the explosion is compressed to fit. Less
- * than EXPLODE_MIN (0.3 s) left even with a 0.12 s hold on the last word: that line does not explode.
+ * the next one starts (displayHold.ts): it starts earlier, at `next - pad - Duration`, but not before
+ * the last word has been on screen for EXPLODE_HOLD s (or 45 % of the time to the next screen), and is
+ * compressed to end as the next screen comes. Too tight for that: the last word is seen only
+ * EXPLODE_SEEN s and the explosion lasts at least EXPLODE_MIN s. Still too tight (the renderers first
+ * delay the next screen by up to 'Make room for explosion', explodeRoomFreezes): it plays anyway for
+ * EXPLODE_MIN s and runs into the next screen. Never null for a finite line (v4, 2026-12-28: v3 skipped
+ * every line with less than ~0.42 s after its last word, which on real songs was nearly all of them).
  */
 export function explodeWindow(L: ExplodeLine, ex: Pick<WordExplodeSettings, 'duration'>): ExplodeWindow | null {
   const D = Math.max(0.05, ex.duration);
-  const lineEnd = L.end;
-  if (!Number.isFinite(lineEnd)) return null;
-  const next0 = typeof L.nextStart === 'number' && Number.isFinite(L.nextStart) ? L.nextStart : Infinity;
+  if (!Number.isFinite(L.end)) return null;
+  const { start: lineStart, end: lineEnd, next: next0, lw } = lineTimes(L);
   if (next0 - lineEnd >= D + EXPLODE_END_PAD) return { start: lineEnd, end: lineEnd + D };
-  const lineStart = typeof L.start === 'number' && Number.isFinite(L.start) ? Math.min(L.start, lineEnd) : -Infinity;
-  const lw0 = typeof L.lastWordStart === 'number' && Number.isFinite(L.lastWordStart) ? L.lastWordStart : Number.isFinite(lineStart) ? lineStart : lineEnd;
-  const lw = Math.max(lineStart, Math.min(lw0, lineEnd, next0));
   // gone a moment before the next screen (the ref's 2 frames; at most 10 % of a short window)
   const next = next0 - Math.min(EXPLODE_END_PAD, 0.1 * Math.max(0, next0 - lw));
   const avail = next - lw;
-  const fit = (hold: number) => Math.max(lineStart, Math.min(lineEnd, Math.max(next - D, lw + hold)));
-  let start = fit(Math.min(EXPLODE_HOLD, 0.45 * Math.max(0, avail)));
-  // too short to read as an explosion: shorten the last word's hold, and failing that, none
-  if (next - start < Math.min(EXPLODE_MIN, D)) start = Math.max(lineStart, Math.min(lineEnd, Math.max(lw + EXPLODE_HOLD_MIN, next - Math.min(EXPLODE_MIN, D))));
-  if (!(next - start >= Math.min(EXPLODE_MIN, D) - 1e-9)) return null;
-  return { start, end: next };
+  const minD = Math.min(EXPLODE_MIN, D);
+  const clampLine = (v: number) => Math.max(lineStart, Math.min(lineEnd, v));
+  let start = clampLine(Math.max(next - D, lw + Math.min(EXPLODE_HOLD, 0.45 * Math.max(0, avail))));
+  if (next - start >= minD - 1e-9) return { start, end: next };
+  start = clampLine(Math.max(lw + EXPLODE_SEEN, next - minD));
+  if (next - start >= minD - 1e-9) return { start, end: next };
+  // no room even so: explode anyway (the frequency the user picked is kept), into the next screen
+  start = clampLine(lw + EXPLODE_SEEN);
+  return { start, end: start + minD };
 }
+
+/**
+ * How long the next screen should wait for this line's explosion to fit (last word seen EXPLODE_SEEN s,
+ * EXPLODE_MIN s of explosion, the end pad), capped by 'Make room for explosion'; 0 when it fits.
+ */
+export function explodeRoomNeeded(L: ExplodeLine, ex: Pick<WordExplodeSettings, 'duration' | 'room'>): number {
+  const cap = Number.isFinite(ex.room) ? Math.max(0, ex.room) : 0;
+  if (!(cap > 0) || !Number.isFinite(L.end)) return 0;
+  const D = Math.max(0.05, ex.duration);
+  const { end, next, lw } = lineTimes(L);
+  if (!Number.isFinite(next) || next - end >= D + EXPLODE_END_PAD) return 0;
+  const need = lw + EXPLODE_SEEN + Math.min(EXPLODE_MIN, D) + EXPLODE_END_PAD - next;
+  return need > 1e-3 ? Math.min(cap, need) : 0;
+}
+
+/**
+ * A display-time wait: the next screen at `at` comes `d` s later, and the lyric times after it catch up
+ * over the next `span` s (times in [at, at + span) are squeezed into [at + d, at + span)), so no word is
+ * skipped - each one in the catch-up shows a little shorter (x (span - d) / span; 3/4 by default).
+ */
+export interface ExplodeFreeze {
+  at: number;
+  d: number;
+  span: number;
+}
+
+/** How long the words after a wait take to catch up, s: 4 x the wait, at least 0.8 s. */
+export const ROOM_CATCH_UP = (d: number) => Math.max(0.8, 4 * d);
+
+/** A time through the waits (applied in order). */
+export function freezeTime(x: number, fr: readonly ExplodeFreeze[]): number {
+  if (!Number.isFinite(x)) return x;
+  for (const f of fr) if (x >= f.at - 1e-9 && x < f.at + f.span) x = f.at + f.d + Math.max(0, x - f.at) * ((f.span - f.d) / f.span);
+  return x;
+}
+
+/**
+ * 'Make room for explosion': for each exploding line (in the order the renderers count them, the same
+ * frequency pick) whose next screen comes too soon, a wait that holds the line and delays the next
+ * screen by explodeRoomNeeded; the words after it catch up within ROOM_CATCH_UP (no word skipped), so
+ * the lyrics are back in sync about a second later. Lines that need no room add nothing.
+ */
+export function explodeRoomFreezes(lines: readonly ExplodeLine[], ex: Pick<WordExplodeSettings, 'on' | 'freq' | 'everyN' | 'seed' | 'words' | 'duration' | 'room'>): ExplodeFreeze[] {
+  if (!ex.on || !(ex.room > 0)) return [];
+  const order = lines.map((_, i) => i).filter((i) => Number.isFinite(finiteOr(lines[i].nextStart, NaN)));
+  order.sort((a, b) => (lines[a].nextStart as number) - (lines[b].nextStart as number));
+  const fr: ExplodeFreeze[] = [];
+  for (const i of order) {
+    const L = lines[i];
+    if (!explodeWordsFor(L.words, i, ex).length) continue;
+    const m = (v: number | undefined) => (typeof v === 'number' ? freezeTime(v, fr) : v);
+    const Lm: ExplodeLine = { ...L, start: m(L.start), end: freezeTime(L.end, fr), lastWordStart: m(L.lastWordStart), nextStart: m(L.nextStart) };
+    const d = explodeRoomNeeded(Lm, ex);
+    if (d > 0) fr.push({ at: Lm.nextStart as number, d, span: ROOM_CATCH_UP(d) });
+  }
+  return fr;
+}
+
+/** Lyric lines with every time passed through the freezes (new line / word objects; `onLine` copies any per-line side data). */
+export function lyricsThroughFreezes<T extends { start: number; end: number; words?: Array<{ start: number; end: number; sungEnd?: number }> }>(lines: readonly T[], fr: readonly ExplodeFreeze[], onLine?: (from: T, to: T) => void): T[] {
+  if (!fr.length) return lines as T[];
+  return lines.map((l) => {
+    const words = Array.isArray(l.words)
+      ? l.words.map((w) => {
+          const start = freezeTime(w.start, fr);
+          const end = Math.max(start, freezeTime(w.end, fr));
+          return { ...w, start, end, ...(typeof w.sungEnd === 'number' ? { sungEnd: Math.max(start, Math.min(end, freezeTime(w.sungEnd, fr))) } : {}) };
+        })
+      : l.words;
+    const start = freezeTime(l.start, fr);
+    const out = { ...l, start, end: Math.max(start, freezeTime(l.end, fr)), ...(words ? { words } : {}) } as T;
+    onLine?.(l, out);
+    return out;
+  });
+}
+
+/** Settings that change which lines explode / when (cache keys). */
+export const explodeTimingKey = (ex: WordExplodeSettings) => [ex.on ? 1 : 0, ex.freq, ex.everyN, ex.words, ex.seed, ex.duration, ex.room].join('|');
 
 export interface ExplodeHit {
   /** Index into the lines passed in. */
@@ -347,15 +464,36 @@ export const EXPLODE_STAGGER = 0.05;
  * The words exploding at `t` (lines sorted by time): start <= t < end of their line's window, and also
  * afterwards while the line is still on screen (age >= dur: nothing to draw, the words stay hidden).
  */
-export function explodeHitsAt(lines: readonly ExplodeLine[], t: number, ex: WordExplodeSettings): ExplodeHit[] {
+export function explodeHitsAt(lines: readonly ExplodeLine[], t: number, ex: WordExplodeSettings, clipEnd?: number): ExplodeHit[] {
   if (!ex.on) return [];
+  const out = explodeHitsRaw(lines, t, ex, clipEnd);
+  if (explodeProbe) explodeProbe(out, lines, t);
+  return out;
+}
+
+/** Dev / test hook: sees every frame's explosion hits as the renderers ask for them (counting harness). */
+let explodeProbe: ((hits: ExplodeHit[], lines: readonly ExplodeLine[], t: number) => void) | null = null;
+export function setExplodeProbe(fn: typeof explodeProbe): void {
+  explodeProbe = fn;
+}
+
+/**
+ * The video's last line is held to the end of the clip (displayHold.ts): with nothing after it, it would
+ * explode only once the video is over, so the clip's end counts as its next screen (v4).
+ */
+function withClipEnd(L: ExplodeLine, clipEnd: number | undefined): ExplodeLine {
+  if (typeof clipEnd !== 'number' || !Number.isFinite(clipEnd) || Number.isFinite(finiteOr(L.nextStart, NaN))) return L;
+  return L.end >= clipEnd - 0.05 ? { ...L, nextStart: Math.max(clipEnd, finiteOr(L.lastWordStart, L.end)) } : L;
+}
+
+function explodeHitsRaw(lines: readonly ExplodeLine[], t: number, ex: WordExplodeSettings, clipEnd?: number): ExplodeHit[] {
   const out: ExplodeHit[] = [];
   for (let i = 0; i < lines.length; i++) {
     const L = lines[i];
     // windows sit between a line's last word and the next screen: skip quickly what cannot hold t
     if (L.end < t - ex.duration - 1e-9) continue;
     if (typeof L.start === 'number' && L.start > t) continue;
-    const win = explodeWindow(L, ex);
+    const win = explodeWindow(withClipEnd(L, clipEnd), ex);
     // after the letters are gone (the short pad before the next screen) the words stay hidden while
     // their line is still held on screen: a hit with age >= dur draws nothing but keeps them hidden
     if (!win || t < win.start || t >= Math.max(win.end, L.end)) continue;
@@ -672,6 +810,7 @@ export const WORD_EXPLODE_CTLS: WordFxCtl[] = [
   },
   { group: 'explode', field: 'distance', label: 'Distance', t: 'slider', ...rng(ER.distance), unit: '%' },
   { group: 'explode', field: 'duration', label: 'Duration', t: 'slider', ...rng(ER.duration), unit: ' s', digits: 2 },
+  { group: 'explode', field: 'room', label: 'Make room for explosion', t: 'slider', ...rng(ER.room), unit: ' s', digits: 2, adv: true },
   { group: 'explode', field: 'colors', label: 'Letter colour', t: 'seg', options: COLOUR_OPTS },
   { group: 'explode', field: 'color', label: 'Custom colour', t: 'color', when: (fx) => fx.explode.colors === 'custom' },
   HIDE_SYMBOLS_CTL,

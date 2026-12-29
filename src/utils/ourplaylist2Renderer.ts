@@ -104,7 +104,7 @@ import {
 import { livePreviewFor } from './livePreview';
 import { drawOp2EdgeFx } from './op2EdgeFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
-import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
+import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
 import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 
@@ -169,7 +169,7 @@ function lineFont(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, s: Our
 
 // a few plans (the live player's and the Style panel thumbnails' sample) so they never evict each other
 const planCache: Array<{ key: string; plan: Op2Plan }> = [];
-const PLAN_CACHE_MAX = 4;
+const PLAN_CACHE_MAX = 6;
 
 function beatsSig(b: number[] | null): string {
   if (!b || !b.length) return 'grid';
@@ -448,7 +448,10 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const col = op2Colors(s);
   const dur = input.durationSec ?? 0;
   const fs = wordFinisherSettings(style);
-  const plan = ourplaylist2Plan(input.lyrics, s, dur, { mode: fs.mode, sym: finisherText(fs), keepMark: fs.keepMark === true }, input.beats ?? null);
+  const fin: Op2Finisher = { mode: fs.mode, sym: finisherText(fs), keepMark: fs.keepMark === true };
+  // Word explode 'Make room for explosion': the screen after an exploding line waits a moment when the
+  // explosion would not fit (op2RoomLyrics; display only)
+  const plan = ourplaylist2Plan(op2RoomLyrics(input.lyrics, s, dur, fin, input.beats ?? null), s, dur, fin, input.beats ?? null);
   framePlan = plan;
   frameFonts = op2FontChoices(plan, s, s.seed);
   const u = op2Unit(W, H);
@@ -490,7 +493,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   if (s.wordFx.explode.on) {
     const ex = s.wordFx.explode;
     const normal = op2NormalLines(plan);
-    const hits = explodeHitsAt(normal.lines, t, ex);
+    const hits = explodeHitsAt(normal.lines, t, ex, dur > 0 ? dur : undefined);
     if (hits.length) {
       const items: ExplodeWordItem[] = [];
       for (const li of new Set(hits.map((h) => h.line))) {
@@ -656,6 +659,25 @@ function op2NormalLines(plan: Op2Plan): { lines: ExplodeLine[]; src: Op2Line[] }
     NORMAL_CACHE.set(plan, hit);
   }
   return hit;
+}
+
+const ROOM_CACHE = new WeakMap<LyricLine[], { key: string; out: LyricLine[] }>();
+
+/**
+ * 'Make room for explosion' (v4, 2026-12-28): the lyrics with the screen after each exploding normal
+ * line delayed just enough for its explosion (wordFx explodeRoomFreezes on this style's own screens);
+ * the same array when nothing waits.
+ */
+export function op2RoomLyrics(lyrics: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin: Op2Finisher, beats: number[] | null): LyricLine[] {
+  const ex = s.wordFx.explode;
+  if (!ex.on || !(ex.room > 0) || !Array.isArray(lyrics) || !lyrics.length) return lyrics;
+  const key = [explodeTimingKey(ex), s.bigRule, s.bigEvery, s.bigMaxWords, s.reveal, s.holdSec, s.normalMaxWords, Math.round(durationSec * 10), fin.mode, fin.sym, fin.keepMark].join('/');
+  const hit = ROOM_CACHE.get(lyrics);
+  if (hit && hit.key === key) return hit.out;
+  const fr = explodeRoomFreezes(op2NormalLines(ourplaylist2Plan(lyrics, s, durationSec, fin, beats)).lines, ex);
+  const out = lyricsThroughFreezes(lyrics, fr);
+  ROOM_CACHE.set(lyrics, { key, out });
+  return out;
 }
 
 /** Every line for the bars: on screen from its start, a typed word at each word's start. */
