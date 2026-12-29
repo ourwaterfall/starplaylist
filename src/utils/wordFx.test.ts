@@ -1,6 +1,7 @@
 /**
- * Word explode (letters / word ring) + Closing bars + 'Hide symbols while these effects are on'
- * (2026-12-28, settings v2; Primo v2 and ourplaylist v2). Pure logic (settings / v1 migration,
+ * Word explode (burst / letters / word ring) + Closing bars + 'Hide symbols while these effects are on'
+ * (2026-12-28, settings v3; Primo v2 and ourplaylist v2). v3: burst measured from ref 1000039781 and the
+ * timing rule (at the end of the line, gone before the next screen). Pure logic (settings / v1 migration,
  * frequency, normal-word filter, Primo v2 verse rows, letter + ring motion, bars motion) and, with
  * @napi-rs/canvas (CANVAS_MOD), real frames: off = unchanged, the same frame twice = identical, the
  * colour swap inside the bars is exact, symbols hidden while on.
@@ -14,7 +15,14 @@ import {
   WORD_EXPLODE_DEFAULTS,
   WORD_FX_VERSION,
   barsGapAt,
+  BURST_K,
+  EXPLODE_END_PAD,
+  EXPLODE_MIN,
+  burstAlpha,
+  burstEase,
+  burstPose,
   explodeHitsAt,
+  explodeWindow,
   explodeLinePicked,
   explodeSpan,
   explodeWordsFor,
@@ -46,15 +54,16 @@ const SONG: LyricLine[] = [ln('a', 'late night drive with you', 0.2, 0.22), ln('
 
 // ---- settings --------------------------------------------------------------------------------------
 
-test('settings v2: off by default, hide symbols on by default, clamped, junk ignored, idempotent', () => {
+test('settings v3: off by default, burst + 1.4 s by default, hide symbols on by default, clamped, junk ignored, idempotent', () => {
   const d = wordFxSettings(undefined);
   assert.equal(d.v, WORD_FX_VERSION);
-  assert.equal(WORD_FX_VERSION, 2);
+  assert.equal(WORD_FX_VERSION, 3);
   assert.equal(d.explode.on, false);
   assert.equal(d.bars.on, false);
   assert.equal(d.hideSymbols, true);
   assert.equal(d.explode.freq, 'other');
-  assert.equal(d.explode.pattern, 'letters');
+  assert.equal(d.explode.pattern, 'burst');
+  assert.equal(d.explode.duration, 1.4);
   assert.equal(d.bars.dir, 'horizontal');
   assert.equal(d.bars.invert, true);
   assert.equal(wordFxHidesSymbols(d), false, 'nothing hidden while both effects are off');
@@ -74,7 +83,7 @@ test('settings v2: off by default, hide symbols on by default, clamped, junk ign
   assert.deepEqual(wordFxSettings(wordFxSettings({ v: 2, explode: { on: true, pattern: 'ring' } })), wordFxSettings({ v: 2, explode: { on: true, pattern: 'ring' } }), 'idempotent');
 });
 
-test('migration v1 -> v2: shards become letters, the many vertical bars become one top + one bottom bar', () => {
+test('migration v1 -> v3: shards become the burst, the many vertical bars become one top + one bottom bar', () => {
   const v1 = {
     v: 1,
     explode: { on: true, freq: 'everyN', everyN: 4, words: 'one', strength: 150, shards: 80, spread: 200, spin: 40, gravity: 0, duration: 2.2, glow: 90, blur: 10, sparks: 0, colors: 'custom', color: '#ff0000', seed: 123 },
@@ -82,13 +91,27 @@ test('migration v1 -> v2: shards become letters, the many vertical bars become o
     hideSymbols: false,
   };
   const m = wordFxSettings(v1);
-  assert.equal(m.v, 2);
-  assert.deepEqual(m.explode, { on: true, freq: 'everyN', everyN: 4, words: 'one', pattern: 'letters', distance: 150, spin: 40, duration: WORD_EXPLODE_DEFAULTS.duration, colors: 'custom', color: '#ff0000', seed: 123 });
+  assert.equal(m.v, 3);
+  assert.deepEqual(m.explode, { on: true, freq: 'everyN', everyN: 4, words: 'one', pattern: 'burst', distance: 150, spin: 40, duration: WORD_EXPLODE_DEFAULTS.duration, colors: 'custom', color: '#ff0000', seed: 123 });
   assert.deepEqual(m.bars, { on: true, dir: 'horizontal', invert: true, space: BARS_DEFAULTS.space, speed: 150, kick: 180, colors: 'custom', color: '#00ff00', opacity: 100 });
   assert.equal(m.hideSymbols, false);
   // no v at all = a v1 save
   assert.equal(wordFxSettings({ bars: { on: true, count: 7 } }).bars.on, true);
   assert.equal((wordFxSettings({ bars: { on: true, count: 7 } }).bars as unknown as Record<string, unknown>).count, undefined, 'multi-bar keys dropped');
+});
+
+test('migration v2 -> v3: the old defaults (letters, 0.9 s) become burst + 1.4 s; a chosen ring / duration is kept', () => {
+  const a = wordFxSettings({ v: 2, explode: { on: true, pattern: 'letters', duration: 0.9, freq: 'every', distance: 80 } });
+  assert.equal(a.explode.pattern, 'burst');
+  assert.equal(a.explode.duration, 1.4);
+  assert.equal(a.explode.freq, 'every');
+  assert.equal(a.explode.distance, 80);
+  const b = wordFxSettings({ v: 2, explode: { on: true, pattern: 'ring', duration: 1.1 } });
+  assert.equal(b.explode.pattern, 'ring');
+  assert.equal(b.explode.duration, 1.1);
+  const c = wordFxSettings({ v: 3, explode: { pattern: 'letters', duration: 0.9 } });
+  assert.equal(c.explode.pattern, 'letters', 'a v3 choice of letters is kept');
+  assert.equal(c.explode.duration, 0.9);
 });
 
 test('settings per style: Primo v2 in style.wordFx, ourplaylist v2 in ourplaylist2.wordFx (older op2 saves read as off)', () => {
@@ -155,32 +178,150 @@ test('normal words only: symbols, marks and dashes never explode; one / all', ()
   assert.deepEqual(explodeWordsFor(['hey'], 1, { ...ex, freq: 'other' }), [], 'not a picked line');
 });
 
-test('Primo v2: only verse rows explode (big-word lines never), each from the moment it leaves', () => {
+test('Primo v2: only verse rows explode (big-word lines never), at the END of the row, gone before the next screen', () => {
   const segs = primoV2VerseSegments(SONG);
   assert.deepEqual(segs.map((s) => s.lineIndex), [0, 2, 4]);
   assert.deepEqual(segs.map((s) => s.end), [SONG[0].end, SONG[2].end, SONG[4].end]);
+  assert.deepEqual(segs.map((s) => s.nextStart), [SONG[1].start, SONG[3].start, Infinity], 'the next screen = the next lyric line (big or not)');
   const ex = { ...WORD_EXPLODE_DEFAULTS, on: true, freq: 'every' as const };
-  assert.equal(explodeHitsAt(segs, SONG[0].end - 0.01, ex).length, 0, 'nothing before the row leaves');
-  const hits = explodeHitsAt(segs, SONG[0].end + 0.2, ex);
+  // row 0: last word 'you' at 1.08, next screen 1.75 (gap 0.1 s after the row's end): compressed into the
+  // end of the row, the last word seen for min(0.3 s, 45 % of the time left), gone EXPLODE_END_PAD before 'stay'
+  const w0 = explodeWindow(segs[0], ex)!;
+  assert.ok(Math.abs(w0.start - (1.08 + Math.min(0.3, 0.45 * (1.75 - EXPLODE_END_PAD - 1.08)))) < 1e-9, `${w0.start}`);
+  assert.ok(Math.abs(w0.end - (1.75 - EXPLODE_END_PAD)) < 1e-9);
+  assert.equal(explodeHitsAt(segs, w0.start - 0.01, ex).length, 0, 'nothing before');
+  const hits = explodeHitsAt(segs, w0.start + 0.1, ex);
   assert.deepEqual(hits.map((h) => h.word), [0, 1, 2, 3, 4]);
-  assert.ok(hits.every((h) => Math.abs(h.age - 0.2) < 1e-9));
-  assert.equal(explodeHitsAt(segs, SONG[0].end + explodeSpan(ex) + 0.01, ex).filter((h) => h.line === 0).length, 0, 'gone after its span');
-  assert.equal(explodeHitsAt(segs, SONG[0].end + 0.2, { ...ex, on: false }).length, 0, 'off');
+  assert.ok(hits.every((h) => Math.abs(h.age - 0.1) < 1e-9 && Math.abs(h.dur - (w0.end - w0.start)) < 1e-9 && h.lineOn));
+  // after the letters are gone (the pad) the row stays hidden until it leaves; after it, nothing at all
+  // (renderers get lines held on screen until the next one starts, displayHold.ts: end = next start)
+  const held = [{ ...segs[0], end: SONG[1].start }];
+  const tail = explodeHitsAt(held, (w0.end + SONG[1].start) / 2, ex);
+  assert.ok(tail.length === 5 && tail.every((h) => h.age >= h.dur), 'hidden, nothing drawn');
+  assert.equal(explodeHitsAt(segs, SONG[1].start, ex).filter((h) => h.line === 0).length, 0, 'gone when the next line shows');
+  assert.equal(explodeHitsAt(segs, w0.start + 0.1, { ...ex, on: false }).length, 0, 'off');
   // default 'every other line': rows 0 and 2 of the verse rows (lines 0 and 4), not row 1
   const d = { ...WORD_EXPLODE_DEFAULTS, on: true };
-  assert.ok(explodeHitsAt(segs, SONG[0].end + 0.1, d).length > 0);
-  assert.equal(explodeHitsAt(segs, SONG[2].end + 0.1, d).length, 0);
+  assert.ok(explodeHitsAt(segs, w0.start + 0.05, d).length > 0);
+  const w1 = explodeWindow(segs[1], d)!;
+  assert.equal(explodeHitsAt(segs, w1.start + 0.05, d).length, 0);
+  // the last row (nothing after it): from its end, the full Duration
+  const w2 = explodeWindow(segs[2], d)!;
+  assert.deepEqual(w2, { start: SONG[4].end, end: SONG[4].end + d.duration });
   assert.ok(explodeHitsAt(segs, SONG[4].end + 0.1, d).length > 0);
-  // a line too long for one row is cut: its first half is a verse row, the rest big words
+  // a line too long for one row is cut: its first half is a verse row, the rest big words, which start
+  // right as the row ends: the row's explosion must be over by then
   const long = [ln('x', 'when the night falls down on me and i cannot find a single reason to stay here', 0.5, 0.18)];
   const cut = primoV2VerseSegments(long);
-  if (cut.length) assert.ok(cut[0].words.length < 17 && cut[0].end < long[0].end);
+  if (cut.length) {
+    assert.ok(cut[0].words.length < 17 && cut[0].end < long[0].end);
+    assert.ok(Math.abs((cut[0].nextStart ?? 0) - cut[0].end) < 1e-6, 'the big half starts as the row ends');
+    const wc = explodeWindow(cut[0], ex);
+    if (wc) assert.ok(wc.end <= cut[0].end + 1e-9);
+  }
+});
+
+test('timing: every explosion ends at or before the next screen, never overlaps it; full Duration with room; too short = none', () => {
+  const ex = { ...WORD_EXPLODE_DEFAULTS, on: true, freq: 'every' as const };
+  // the reference: word held 1.0 s, next text at 2.467 s -> explodes 1.0 -> 2.4 (1.4 s), 2 frames before
+  const ref = explodeWindow({ start: 0, end: 2.4667, lastWordStart: 0, nextStart: 2.4667, words: ['TEXT'] }, ex)!;
+  assert.ok(Math.abs(ref.start - 1.0) < 1e-3 && Math.abs(ref.end - 2.4) < 1e-3, JSON.stringify(ref));
+  // long gap (a long instrumental after the line's hold): from the line's end, full Duration
+  assert.deepEqual(explodeWindow({ start: 0, end: 3, lastWordStart: 2, nextStart: 9, words: ['a'] }, ex), { start: 3, end: 4.4 });
+  // short window: compressed, ends before the next screen
+  const c = explodeWindow({ start: 0, end: 1.2, lastWordStart: 0.5, nextStart: 1.2, words: ['a'] }, ex)!;
+  assert.ok(c.start >= 0.5 + 0.12 && c.end <= 1.2 && c.end - c.start >= EXPLODE_MIN - 1e-9 && c.end - c.start < ex.duration);
+  // no room even with the shortest hold: no explosion (a 3-frame burst looks like a glitch)
+  assert.equal(explodeWindow({ start: 0, end: 1, lastWordStart: 0.8, nextStart: 1, words: ['a'] }, ex), null);
+  // random songs: for every line and frame time, nothing draws at or after the next screen's start
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let song = 0; song < 40; song++) {
+    const lines = [];
+    let t = rnd();
+    for (let i = 0; i < 12; i++) {
+      const start = t;
+      const n = 1 + Math.floor(rnd() * 6);
+      const lw = start + rnd() * 2;
+      const end = lw + 0.05 + rnd() * 2;
+      t = end + (rnd() < 0.5 ? 0 : rnd() * 3);
+      lines.push({ start, end, lastWordStart: lw, nextStart: t, words: Array.from({ length: n }, (_, k) => `w${k}`) });
+    }
+    const dur = 0.3 + rnd() * 2;
+    const e2 = { ...ex, duration: dur };
+    lines.forEach((L, i) => {
+      const win = explodeWindow(L, e2);
+      if (!win) return;
+      assert.ok(win.end <= L.nextStart + 1e-9, `song ${song} line ${i}: ends ${win.end} > next ${L.nextStart}`);
+      assert.ok(win.start >= L.start - 1e-9 && win.start <= L.end + 1e-9, 'starts while the line is on, or as it leaves');
+      assert.ok(win.start >= Math.min(L.end, L.lastWordStart + 0.12) - 1e-9, 'the last word is seen first');
+      assert.ok(win.end - win.start <= dur + 1e-9);
+    });
+    for (let f = 0; f < 60 * 30; f++) {
+      const tt = f / 60;
+      for (const h of explodeHitsAt(lines, tt, e2)) {
+        const L = lines[h.line];
+        if (tt >= L.nextStart - 1e-9) assert.ok(h.age >= h.dur, `song ${song} t ${tt}: still drawing on the next line`);
+        assert.ok(h.dur > 0 && h.age >= 0);
+      }
+    }
+  }
+});
+
+test('burst (ref 1000039781): straight flight, spin ~1 turn, shrink, one log curve, fade over the last 24 %, deterministic', () => {
+  const ex = { ...WORD_EXPLODE_DEFAULTS, on: true };
+  const D = 1.4;
+  const cap = 24;
+  // the reference curve (share of the final distance): 0.31 after 3 of 42 frames, 0.56 at 10, 0.75 at 19
+  assert.ok(Math.abs(burstEase(3 / 42) - 0.31) < 0.04, `${burstEase(3 / 42)}`);
+  assert.ok(Math.abs(burstEase(10 / 42) - 0.56) < 0.03, `${burstEase(10 / 42)}`);
+  assert.ok(Math.abs(burstEase(19 / 42) - 0.75) < 0.03);
+  assert.equal(burstEase(1), 1);
+  assert.equal(burstEase(0), 0);
+  assert.ok(BURST_K > 15 && BURST_K < 25);
+  assert.equal(burstAlpha(0.5), 1);
+  assert.ok(Math.abs(burstAlpha(0.88) - 0.6) < 0.08, `${burstAlpha(0.88)}`);
+  assert.equal(burstAlpha(1), 0);
+  const p0 = burstPose(0, 4, 100, 200, 0, D, cap, ex, 11);
+  assert.deepEqual([p0.x, p0.y, p0.rot, p0.scale, p0.alpha], [100, 200, 0, 1, 1]);
+  const ends = [0, 1, 2, 3].map((i) => burstPose(i, 4, 100, 200, D * 0.999, D, cap, ex, 11));
+  const dists = ends.map((p) => Math.hypot(p.x - 100, p.y - 200) / cap);
+  for (const d of dists) assert.ok(d > 4.1 && d < 7, `distance ${d} caps (ref 4.2-6.9)`);
+  assert.ok(Math.max(...dists) - Math.min(...dists) > 0.8, 'near and far letters');
+  const angs = ends.map((p) => Math.atan2(p.y - 200, p.x - 100)).sort((a, b) => a - b);
+  const gaps = angs.map((a, i) => (i ? a - angs[i - 1] : a + Math.PI * 2 - angs[angs.length - 1]));
+  assert.ok(Math.min(...gaps) > 0.35, 'directions spread round the circle');
+  for (const p of ends) {
+    assert.ok(Math.abs(p.rot) > Math.PI * 2 * 1.0 && Math.abs(p.rot) < Math.PI * 2 * 1.15, `spin ${p.rot}`);
+    assert.ok(p.scale > 0.29 && p.scale < 0.45);
+  }
+  // straight line: the mid point lies on the start -> end segment
+  const mid = burstPose(2, 4, 100, 200, D * 0.3, D, cap, ex, 11);
+  const e = ends[2];
+  const cross = (mid.x - 100) * (e.y - 200) - (mid.y - 200) * (e.x - 100);
+  assert.ok(Math.abs(cross) < 1e-6 * Math.hypot(e.x - 100, e.y - 200) ** 2 + 1e-6);
+  assert.deepEqual(burstPose(1, 4, 100, 200, 0.5, D, cap, ex, 11), burstPose(1, 4, 100, 200, 0.5, D, cap, ex, 11));
+  assert.equal(burstPose(1, 4, 100, 200, D, D, cap, ex, 11).alpha, 0);
+  // Distance / Turn scale it; compressed (shorter dur) = the same path, faster
+  const half = burstPose(1, 4, 100, 200, 0.7, D, cap, { ...ex, distance: 50 }, 11);
+  const full = burstPose(1, 4, 100, 200, 0.7, D, cap, ex, 11);
+  assert.ok(Math.abs(half.x - (100 + (full.x - 100) / 2)) < 1e-9);
+  const fast = burstPose(1, 4, 100, 200, 0.35, 0.7, cap, ex, 11);
+  assert.ok(Math.abs(fast.x - full.x) < 1e-9 && Math.abs(fast.rot - full.rot) < 1e-9);
+  // smooth at 60 fps: no step bigger than the first one
+  let prev = burstPose(3, 4, 100, 200, 0, D, cap, ex, 5);
+  const first = Math.hypot(burstPose(3, 4, 100, 200, 1 / 60, D, cap, ex, 5).x - 100, burstPose(3, 4, 100, 200, 1 / 60, D, cap, ex, 5).y - 200);
+  for (let f = 1; f <= 84; f++) {
+    const p = burstPose(3, 4, 100, 200, f / 60, D, cap, ex, 5);
+    assert.ok(Math.hypot(p.x - prev.x, p.y - prev.y) <= first + 1e-9);
+    prev = p;
+  }
 });
 
 // ---- letters / ring / bars motion -----------------------------------------------------------------
 
 test('letters: each starts at its place, flies smoothly to its own random spot on screen, fades by its lifetime', () => {
-  const ex = { ...WORD_EXPLODE_DEFAULTS, on: true };
+  const ex = { ...WORD_EXPLODE_DEFAULTS, on: true, pattern: 'letters' as const, duration: 0.9 };
   const p0 = letterPose(2, 180, 320, 0, W, H, ex, 77);
   assert.equal(p0.x, 180);
   assert.equal(p0.y, 320);
@@ -340,6 +481,38 @@ for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
       assert.equal(diff(a, await frame(napi, ex, tt)), 0, `deterministic t=${tt}`);
       assert.ok(diff(a, await frame(napi, off, tt)) > 300, `drawn t=${tt}`);
     }
+  });
+
+  test(`${anim}: v3 explosion at the END of the line - the line's words are hidden from its start, nothing left when the letters are gone`, async (t) => {
+    const napi = loadNapi(t);
+    if (!napi) return;
+    // symbols shown in both (the explode alone would hide them: 'Hide symbols' is tested below)
+    const off = withFx({ v: 3, explode: { on: false }, hideSymbols: false });
+    const on = withFx({ v: 3, explode: { on: true, freq: 'every' }, hideSymbols: false });
+    const ink = (px: Uint8ClampedArray) => {
+      // pixels of the middle band that are not the background (taken at the band's left edge)
+      let n = 0;
+      for (let y = Math.round(H * 0.3); y < Math.round(H * 0.7); y++) {
+        const r = (y * W + 2) * 4;
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          if (Math.abs(px[i] - px[r]) + Math.abs(px[i + 1] - px[r + 1]) + Math.abs(px[i + 2] - px[r + 2]) > 30) n++;
+        }
+      }
+      return n;
+    };
+    // a normal line held until the next screen (Primo: verse row 'under neon skies we fall' before 'glow' at
+    // 3.95; op2: 'stay' before 'UNDER' at 2.6): just before the next screen the letters are gone and the
+    // line is hidden (only the faint handle stays)
+    const next = anim === 'kinetic-flip' ? 3.95 : 2.6;
+    const a = await frame(napi, on, next - 0.03);
+    const b = await frame(napi, off, next - 0.03);
+    assert.ok(ink(b) > 300, `the line is on screen without the effect (${ink(b)})`);
+    assert.ok(ink(a) < ink(b) * 0.2, `nothing left of it just before the next screen (${ink(a)} vs ${ink(b)})`);
+    // mid-explosion: letters drawn, different from the plain line
+    assert.ok(diff(await frame(napi, on, next - 0.2), await frame(napi, off, next - 0.2)) > 150, 'exploding');
+    // the next screen itself: identical with and without the effect (no overlap)
+    for (const tt of [next, next + 0.01, next + 0.05]) assert.equal(diff(await frame(napi, on, tt), await frame(napi, off, tt)), 0, `no overlap t=${tt}`);
   });
 
   test(`${anim}: symbols hidden while an effect is on ('Hide symbols' default on), back when it is off`, async (t) => {

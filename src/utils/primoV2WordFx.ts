@@ -6,7 +6,8 @@
  *    row, the rest big words; otherwise verse / big alternate by source line or display chunk).
  *    Big-word screens never explode.
  *  - Each verse word's place on its row when the row leaves (same font, size fit, letter spacing
- *    and centring as the renderer's single row), so the shards are cut from the word as it was drawn.
+ *    and centring as the renderer's single row), so the letters start exactly where they were drawn.
+ *  - v3: each row's start, last word and the next screen's start (explodeWindow: gone before the next line).
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase, splitKineticMatch, type ActiveLyricMatch } from './lyrics';
@@ -42,14 +43,22 @@ export function primoV2VerseSegments(lyrics: readonly LyricLine[]): PrimoVerseSe
     if (split) {
       if (split.big || !split.match.line) return;
       const sub = split.match.line;
-      out.push({ line: sub, lineIndex: i, end: Math.max(sub.start, sub.end), words: rowWords(sub) });
+      out.push({ line: sub, lineIndex: i, start: sub.start, end: Math.max(sub.start, sub.end), lastWordStart: lastWordStart(sub), words: rowWords(sub) });
       return;
     }
     const meta = displayChunkMeta(line);
     const big = meta ? (meta.chunks > 1 ? meta.chunk % 2 === 1 : meta.sourceIndex % 2 === 1) : i % 2 === 1;
     if (big) return;
-    out.push({ line, lineIndex: i, end: Math.max(line.start, line.end), words: rowWords(line) });
+    out.push({ line, lineIndex: i, start: line.start, end: Math.max(line.start, line.end), lastWordStart: lastWordStart(line), words: rowWords(line) });
   });
+  // v3: when the next screen (a verse row, a line's big words, the next line) appears - the explosion is
+  // gone by then
+  const screens = primoV2BarsLines(lyrics).map((x) => x.start);
+  for (const seg of out) {
+    let next = Infinity;
+    for (const st of screens) if (st > seg.line.start + 1e-6 && st < next) next = st;
+    seg.nextStart = next;
+  }
   out.sort((a, b) => a.end - b.end);
   SEG_CACHE.set(lyrics, out);
   return out;
@@ -155,6 +164,12 @@ export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyl
   return out;
 }
 
+/** When the row's last word appears (the row's start without word times). */
+function lastWordStart(line: LyricLine): number {
+  const ws = (line.words ?? []).map((w) => w?.start).filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+  return ws.length ? Math.max(line.start, Math.max(...ws)) : line.start;
+}
+
 function rowWords(line: LyricLine): string[] {
   return String(lineLayoutText(line) || '').split(/\s+/).filter(Boolean);
 }
@@ -174,7 +189,7 @@ function setLs(ctx: CanvasRenderingContext2D, v: string) {
  * The verse row's words as drawn when it leaves the screen: font, size and each word's left edge /
  * width / baseline (only the words in `which`).
  */
-export function primoV2VerseWordItems(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, width: number, height: number, seg: PrimoVerseSeg, which: readonly number[], age: number, seeds: readonly number[]): ExplodeWordItem[] {
+export function primoV2VerseWordItems(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, width: number, height: number, seg: PrimoVerseSeg, which: readonly number[], age: number, seeds: readonly number[], dur?: number): ExplodeWordItem[] {
   if (!which.length) return [];
   const { fontWeight, fontStack } = verseFace(style);
   const blurProfanity = style.blurProfanity !== false;
@@ -218,7 +233,7 @@ export function primoV2VerseWordItems(ctx: CanvasRenderingContext2D, style: Lyri
     const prefix = wi > 0 ? `${parts.slice(0, wi).join(' ')} ` : '';
     const x = rowLeft + (prefix ? ctx.measureText(prefix).width : 0);
     const w = ctx.measureText(parts[wi]).width;
-    out.push({ text: parts[wi], font, fontPx: rowPx, ls: -0.02 * rowPx, sq: 1, x, baseline: drawY, w, age, seed: seeds[q] ?? wi });
+    out.push({ text: parts[wi], font, fontPx: rowPx, ls: -0.02 * rowPx, sq: 1, x, baseline: drawY, w, age, dur, seed: seeds[q] ?? wi });
   });
   ctx.restore();
   return out;

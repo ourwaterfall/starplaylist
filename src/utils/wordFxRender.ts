@@ -11,7 +11,7 @@
  *    rectangles, cheap on a phone.
  */
 import { setLetterSpacing } from './scratchCanvas';
-import { letterPose, ringPose, RING_COPIES, type BarsGap, type BarsSettings, type WordExplodeSettings } from './wordFx';
+import { burstPose, letterPose, ringPose, RING_COPIES, type BarsGap, type BarsSettings, type WordExplodeSettings } from './wordFx';
 
 /** One word to explode, as the style drew it when its line left the screen. */
 export interface ExplodeWordItem {
@@ -29,9 +29,36 @@ export interface ExplodeWordItem {
   baseline: number;
   /** Drawn width, px. */
   w: number;
-  /** Seconds since its line left. */
+  /** Seconds since its explosion started. */
   age: number;
+  /** The explosion's length, s (v3: Duration, or shorter so it is gone when the next line appears). */
+  dur?: number;
   seed: number;
+}
+
+/** Where an exploding word sits on its line, frame px: its words are not drawn there while it explodes. */
+export function explodeHideRect(it: ExplodeWordItem): [number, number, number, number] {
+  const pad = it.fontPx * 0.09;
+  return [it.x - pad, it.baseline - it.fontPx * 1.15, it.w + pad * 2, it.fontPx * 1.5];
+}
+
+/**
+ * Clips everything drawn after it (until the caller's restore) to outside the rectangles: the line's
+ * exploding words disappear the moment their letters burst out, the other words stay.
+ */
+export function clipOutRects(ctx: CanvasRenderingContext2D, W: number, H: number, rects: ReadonlyArray<readonly [number, number, number, number]>): void {
+  if (!rects.length) return;
+  ctx.beginPath();
+  ctx.rect(-W, -H, W * 3, H * 3);
+  for (const [x, y, w, h] of rects) {
+    // the inner rectangles wound the other way: 'evenodd' and 'nonzero' both cut them out
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + h);
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x + w, y);
+    ctx.closePath();
+  }
+  ctx.clip('evenodd');
 }
 
 /** [r, g, b] 0-255 of a #rgb / #rrggbb / rgb(a)() colour (null when it cannot be read). */
@@ -54,6 +81,22 @@ export function colorLuma(c: string): number {
 }
 
 const LETTER_CACHE = new Map<string, Array<{ ch: string; cx: number; w: number }>>();
+const CAP_CACHE = new Map<string, number>();
+
+/** The font's cap height, px ('H' ink ascent; 0.7 em when the canvas cannot say) - cached per font. */
+function capHeightOf(ctx: CanvasRenderingContext2D, font: string, fontPx: number): number {
+  const hit = CAP_CACHE.get(font);
+  if (hit !== undefined) return hit;
+  ctx.save();
+  ctx.font = font;
+  const m = ctx.measureText('H');
+  ctx.restore();
+  const a = typeof m.actualBoundingBoxAscent === 'number' && m.actualBoundingBoxAscent > 0 ? m.actualBoundingBoxAscent : fontPx * 0.7;
+  const cap = Math.min(fontPx * 1.2, Math.max(fontPx * 0.4, a));
+  CAP_CACHE.set(font, cap);
+  while (CAP_CACHE.size > 64) CAP_CACHE.delete(CAP_CACHE.keys().next().value as string);
+  return cap;
+}
 
 /** The word's letters (graphemes) and each one's centre x from the word's left edge, px (cached). */
 function lettersOf(ctx: CanvasRenderingContext2D, it: ExplodeWordItem): Array<{ ch: string; cx: number; w: number }> {
@@ -104,7 +147,7 @@ export function drawWordExplosions(ctx: CanvasRenderingContext2D, W: number, H: 
     }
     for (const g of groups.values()) {
       const it0 = g[0];
-      const p = ringPose(it0.age, u, ex);
+      const p = ringPose(it0.age, u, { ...ex, duration: it0.dur ?? ex.duration });
       if (p.alpha <= 0.004) continue;
       const cx = (Math.min(...g.map((q) => q.x)) + Math.max(...g.map((q) => q.x + q.w))) / 2;
       const midY = it0.baseline - it0.fontPx * 0.36;
@@ -134,9 +177,16 @@ export function drawWordExplosions(ctx: CanvasRenderingContext2D, W: number, H: 
     // the glyph's optical middle sits ~0.36 em above the baseline
     const midY = it.baseline - it.fontPx * 0.36;
     setLetterSpacing(ctx, 0);
-    lettersOf(ctx, it).forEach((g, i) => {
+    const dur = it.dur ?? ex.duration;
+    const exD = { ...ex, duration: dur };
+    const letters = lettersOf(ctx, it);
+    const n = letters.filter((g) => g.ch.trim()).length;
+    const cap = ex.pattern === 'burst' ? capHeightOf(ctx, it.font, it.fontPx) : 0;
+    let li = -1;
+    letters.forEach((g, i) => {
       if (!g.ch.trim()) return;
-      const p = letterPose(i, it.x + g.cx, midY, it.age, W, H, ex, it.seed);
+      li++;
+      const p = ex.pattern === 'burst' ? burstPose(li, n, it.x + g.cx, midY, it.age, dur, cap, ex, it.seed) : letterPose(i, it.x + g.cx, midY, it.age, W, H, exD, it.seed);
       if (p.alpha <= 0.004) return;
       ctx.globalAlpha = p.alpha;
       ctx.save();

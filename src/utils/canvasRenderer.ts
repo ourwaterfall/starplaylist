@@ -18,7 +18,7 @@ import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
-import { drawBars, drawWordExplosions } from './wordFxRender';
+import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect } from './wordFxRender';
 import { primoV2BarsBoxes, primoV2BarsLines, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
 import {
   isWebGLWarpAvailable,
@@ -1319,8 +1319,10 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   drawCtx.fillStyle = bgColor;
   drawCtx.fillRect(0, 0, width, height);
 
-  // Word explode (Primo v2): the letters of the picked verse rows' normal words fly to random spots
-  // (or burst out on a ring) as the row leaves, behind the next lyric so it stays readable
+  // Word explode (Primo v2): the letters of the picked verse rows' normal words burst out (v3 default,
+  // or fly to random spots / a word ring) at the END of the row, gone exactly when the next screen
+  // appears (explodeWindow); while the row is still on, its exploding words are not drawn (explodeHide)
+  const explodeHide: Array<[number, number, number, number]> = [];
   if (wfx?.explode.on) {
     const segs = primoV2VerseSegments(lyrics);
     const hits = explodeHitsAt(segs, adjustedTime, wfx.explode);
@@ -1328,7 +1330,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       const items = [];
       for (const seg of new Set(hits.map((h) => h.line))) {
         const hs = hits.filter((h) => h.line === seg);
-        items.push(...primoV2VerseWordItems(drawCtx, style, width, height, segs[seg], hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed)));
+        const its = primoV2VerseWordItems(drawCtx, style, width, height, segs[seg], hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed), hs[0].dur);
+        if (hs[0].lineOn && active.line && active.line.id === segs[seg].line.id) for (const it of its) explodeHide.push(explodeHideRect(it));
+        items.push(...its);
       }
       drawWordExplosions(drawCtx, width, height, items, wfx.explode, wfx.explode.colors === 'custom' ? wfx.explode.color : fgColor);
     }
@@ -1923,6 +1927,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         }
 
         drawCtx.save();
+        // Word explode v3: the words bursting out right now are not drawn on the row
+        clipOutRects(drawCtx, width, height, explodeHide);
         drawCtx.textAlign = 'center';
         drawCtx.textBaseline = 'alphabetic';
         drawCtx.fillStyle = fgColor;
