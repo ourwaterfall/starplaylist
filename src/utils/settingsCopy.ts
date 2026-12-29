@@ -38,7 +38,7 @@ type StyleKey = keyof LyricStyleConfig;
 const LOOK_KEYS: StyleKey[] = ['riri', 'riri3', 'vibeyV1', 'rincvzV1', 'ezretV1', 'sirErokV1', 'sirErokV2', 'rainLyricsV1', 'ilhamV5', 'typographyEditV1', 'typographyEditV2', 'typographyEditV3', 'typographyEditV4', 'typographyEditV5', 'ilhamFx', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'thunder1'];
 const TEXT_KEYS: StyleKey[] = [
   'fontFamily', 'fontSize', 'fontWeight', 'textAlign', 'textCase', 'lineSpacing', 'verticalPosition', 'customFontFamily',
-  'textWidthPct', 'normalTextSize', 'bigWordSize', 'finisher', 'showContextLines', 'blurInactive', 'blurProfanity',
+  'textWidthPct', 'normalTextSize', 'bigWordSize', 'bigWordFont', 'finisher', 'showContextLines', 'blurInactive', 'blurProfanity',
 ];
 const COLOUR_KEYS: StyleKey[] = ['activeColor', 'inactiveColor', 'accentColor', 'glowIntensity', 'shadowStrength', 'deepGlow', 'textSheen', 'autoInvertEnabled', 'invertMode'];
 const BACKGROUND_KEYS: StyleKey[] = [

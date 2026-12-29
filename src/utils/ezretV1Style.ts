@@ -23,6 +23,7 @@
  * Everything in this file is pure (no DOM, no canvas): settings, colour pairs, fonts, the syllable
  * chunker, the plan (states, cuts, timings) and the small motion curves. ezretV1Renderer.ts draws it.
  */
+import { displayBigFontEntries } from './bigWordDisplayFonts';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { estimateSyllables } from './syncCore';
 import { syllableSteps, syllableTimingKey } from './syllableTiming';
@@ -88,6 +89,8 @@ export interface EzretBigFont {
   /** Horizontal squeeze that gives the reference letter width (1 = natural width). */
   squeeze: number;
   load: string;
+  /** Picker note ("personal" = free for personal use only). */
+  note?: string;
 }
 
 /** Serif italic faces for the typed line. All bundled (SIL OFL); the italic files are their own family. */
@@ -113,6 +116,8 @@ export const EZRET_BIG_FONTS: readonly EzretBigFont[] = [
   { id: 'teko', label: 'Teko', family: '"OPB Teko", "Arial Narrow", Impact, sans-serif', weight: 700, squeeze: 0.58, load: '700 96px "OPB Teko"' },
   { id: 'archivo', label: 'Archivo Black', family: '"OPB Archivo Black", "Arial Narrow", Impact, sans-serif', weight: 400, squeeze: 0.62, load: '400 96px "OPB Archivo Black"' },
   { id: 'sixcaps', label: 'Six Caps', family: '"OPB Six Caps", "Arial Narrow", Impact, sans-serif', weight: 400, squeeze: 0.9, load: '400 96px "OPB Six Caps"' },
+  // 2026-12-29 display faces (1001fonts.com, personal use only), squeezed to Bebas Neue's tuned width here
+  ...displayBigFontEntries(0.6, '"Arial Narrow", Impact, sans-serif'),
 ];
 
 const LINE_FONT_IDS = EZRET_LINE_FONTS.map((f) => f.id) as readonly string[];

@@ -26,6 +26,7 @@
  * Which line gets which effect is decided here (planRain), deterministically from the lyrics, the
  * weights and the seed, so the preview and the export match frame for frame.
  */
+import { displayBigFontEntries } from './bigWordDisplayFonts';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3 } from './textSpriteCache';
 import { wordChunks } from './wordChunks';
@@ -234,7 +235,9 @@ export const RAIN_BIG_FONTS = [
   { id: 'league', label: 'League Gothic', family: '"League Gothic", "OPB Bebas Neue", Impact, sans-serif', weight: 400, squeeze: 1, load: '400 96px "League Gothic"' },
   { id: 'anton', label: 'Anton (closest to the reference)', family: '"Op2 Big", "OPB Bebas Neue", Impact, sans-serif', weight: 400, squeeze: 0.95, load: '400 96px "Op2 Big"' },
   { id: 'oswald', label: 'Oswald', family: '"OPB Oswald", "OPB Bebas Neue", Impact, sans-serif', weight: 700, squeeze: 0.85, load: '700 96px "OPB Oswald"' },
-] as const;
+  // 2026-12-29 display faces (1001fonts.com, personal use only); Bebas Neue is drawn unsqueezed here, so are these
+  ...displayBigFontEntries(1, '"OPB Bebas Neue", Impact, sans-serif'),
+];
 export const RAIN_SMALL_FONTS = [
   { id: 'coolvetica', label: 'Coolvetica Rg (reference; Onest until uploaded)', family: '"Coolvetica", "Coolvetica Rg", "Onest", "Cadence Arial", sans-serif', weight: 700, load: '400 48px "Coolvetica"' },
   { id: 'onest', label: 'Onest', family: '"Onest", "Cadence Arial", sans-serif', weight: 600, load: '600 48px "Onest"' },

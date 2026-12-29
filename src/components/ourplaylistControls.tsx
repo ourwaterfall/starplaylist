@@ -1,5 +1,5 @@
 /**
- * Controls shared by the ourplaylist v1 and v2 panels: the big-word font picker (12 bundled faces +
+ * Controls shared by the ourplaylist v1 and v2 panels (and Primo v2): the big-word font picker (bundled faces +
  * uploaded fonts), the Coolvetica Rg line-font note and the corner decorations.
  */
 import React, { useEffect, useRef } from 'react';
@@ -8,9 +8,7 @@ import type { UserFont } from '../utils/fontStore';
 import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_DECO_OFFSET_MAX, OP_DECO_PEEK_INSET_MAX, OP_SYMBOL_MAX_SIZE, type OpDecoMode, type OpDecoPair, type OpDecoPlacement, type OpDecoSettings, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
 import { OP_SYMBOLS, drawOpSymbol, opSymbolInfo, type OpSymbolPaintMode } from '../utils/opSymbols';
 import { PColor, PSeg, PSlider, PToggle, panelBtn, panelHint, usePick } from './styleControls';
-
-const selectCls =
-  'flex-1 min-w-0 h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]';
+import { FontTileGrid, tileStack, type FontTileOption } from './FontTiles';
 
 function UploadFontButton(p: { onUploadFont?: (file: File) => void; ariaLabel: string }) {
   if (!p.onUploadFont) return null;
@@ -32,50 +30,47 @@ function UploadFontButton(p: { onUploadFont?: (file: File) => void; ariaLabel: s
   );
 }
 
-/** Big-word font: the 12 bundled faces, `extra` style-specific options first, then uploaded fonts. */
+/**
+ * Big-word font: `extra` style-specific options first, the bundled faces (each name drawn in its own
+ * face, a native select can not show that on Android), then uploaded fonts. The faces marked "personal"
+ * are the 1001fonts.com display faces that are free for personal use only.
+ */
 export function BigFontPicker(p: {
   id: string;
   value: string;
   onChange: (v: string) => void;
   userFonts?: UserFont[];
   onUploadFont?: (file: File) => void;
-  extra?: Array<[string, string]>;
+  /** [value, label, face to draw the label in (optional): a family name, or a full CSS stack when it has a comma] */
+  extra?: Array<[string, string] | [string, string, string]>;
   label?: string;
 }) {
   const fonts = p.userFonts ?? [];
   const userVal = p.value.startsWith(OP_BIG_FONT_USER) ? p.value : '';
-  const pick = usePick(p.label ?? 'Big word font');
+  const label = p.label ?? 'Big word font';
+  const pick = usePick(label);
   if (pick.hidden) return null;
+  const known = (p.extra ?? []).some(([v]) => v === p.value) || OP_BIG_FONTS.some((f) => f.id === p.value) || fonts.some((f) => OP_BIG_FONT_USER + f.family === p.value);
   return (
     <div className="space-y-1 min-w-0" {...pick.attrs}>
-      <label htmlFor={p.id} className="text-[11px] font-medium text-[var(--text-secondary)]">
-        {p.label ?? 'Big word font'}
-      </label>
-      <div className="flex gap-1.5">
-        <select id={p.id} aria-label={p.label ?? 'Big word font'} value={p.value} onChange={(e) => p.onChange(e.target.value)} className={selectCls}>
-          {(p.extra ?? []).map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-          {OP_BIG_FONTS.map((f) => (
-            <option key={f.id} value={f.id} style={{ fontFamily: `"${f.family}"` }}>
-              {f.label}
-            </option>
-          ))}
-          {fonts.length > 0 && (
-            <optgroup label="Your fonts">
-              {fonts.map((f) => (
-                <option key={f.id} value={OP_BIG_FONT_USER + f.family}>
-                  {f.label} (uploaded)
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {userVal && !fonts.some((f) => OP_BIG_FONT_USER + f.family === userVal) && <option value={userVal}>Uploaded font (not on this device)</option>}
-        </select>
+      <div className="flex items-center justify-between gap-2">
+        <span id={`${p.id}-label`} className="text-[11px] font-medium text-[var(--text-secondary)]">
+          {label}
+        </span>
         <UploadFontButton onUploadFont={p.onUploadFont} ariaLabel="Upload a big word font" />
       </div>
+      <FontTileGrid
+        id={p.id}
+        labelledBy={`${p.id}-label`}
+        value={p.value}
+        onChange={p.onChange}
+        options={[
+          ...(p.extra ?? []).map(([v, l, fam]): FontTileOption => ({ value: v, label: l, stack: fam ? (fam.includes(',') ? fam : tileStack(fam)) : undefined })),
+          ...OP_BIG_FONTS.map((f): FontTileOption => ({ value: f.id, label: f.label, stack: tileStack(f.family), weight: f.weight, note: f.personalUse ? 'personal' : undefined })),
+          ...fonts.map((f): FontTileOption => ({ value: OP_BIG_FONT_USER + f.family, label: `${f.label} (uploaded)`, stack: tileStack(f.family) })),
+          ...(userVal && !known ? [{ value: userVal, label: 'Uploaded font (not on this device)' }] : []),
+        ]}
+      />
     </div>
   );
 }

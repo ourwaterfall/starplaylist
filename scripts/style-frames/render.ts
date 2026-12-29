@@ -38,6 +38,11 @@ GlobalFonts.registerFromPath(F + 'Teko-Bold.woff2', 'OPB Teko');
 GlobalFonts.registerFromPath(F + 'ArchivoBlack-Regular.woff2', 'OPB Archivo Black');
 GlobalFonts.registerFromPath(F + 'BowlbyOne-Regular.woff2', 'OPB Bowlby One');
 GlobalFonts.registerFromPath(F + 'AlfaSlabOne-Regular.woff2', 'OPB Alfa Slab One');
+GlobalFonts.registerFromPath(F + 'VictoryStrikerSansDemo-Regular.woff2', 'OPB Victory Striker');
+GlobalFonts.registerFromPath(F + 'Might-Regular.woff2', 'OPB Might');
+GlobalFonts.registerFromPath(F + 'Marathon-Regular.woff2', 'OPB Marathon');
+GlobalFonts.registerFromPath(F + 'Breaking-Regular.woff2', 'OPB Breaking');
+GlobalFonts.registerFromPath(F + 'Biscora-Regular.woff2', 'OPB Biscora');
 GlobalFonts.registerFromPath(F + 'DelaGothicOne-Regular.woff2', 'OPB Dela Gothic One');
 GlobalFonts.registerFromPath(F + 'RubikMonoOne-Regular.woff2', 'OPB Rubik Mono One');
 // thunderclouds v2

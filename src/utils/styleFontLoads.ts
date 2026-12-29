@@ -17,6 +17,7 @@ import { typographyEditV2FontLoads } from './typographyEditV2Style';
 import { typographyEditV3FontLoads } from './typographyEditV3Style';
 import { typographyEditV4FontLoads } from './typographyEditV4Style';
 import { typographyEditV5FontLoads } from './typographyEditV5Style';
+import { primoV2BigFontLoads } from './primoV2BigFont';
 
 export type FontLoadMode = 'preview' | 'export';
 
@@ -149,6 +150,7 @@ export function fontsForAnimationStyle(
     ...typographyEditV3FontLoads(typedStyle),
     ...typographyEditV4FontLoads(typedStyle),
     ...typographyEditV5FontLoads(typedStyle),
+    ...primoV2BigFontLoads(typedStyle),
   ];
 
   return dedupe([...base, ...perStyle, ...custom]);

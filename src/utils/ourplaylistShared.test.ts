@@ -38,19 +38,21 @@ import type { LyricLine } from '../types/studio';
 
 const root = new URL('../../', import.meta.url);
 
-test('12 big-word fonts, each bundled (file + OFL licence), registered in index.css and the frame harness', () => {
-  assert.equal(OP_BIG_FONTS.length, 12);
-  assert.equal(new Set(OP_BIG_FONTS.map((f) => f.id)).size, 12);
+test('17 big-word fonts (12 OFL + 5 personal-use display faces, 2026-12-29), each bundled with its licence, registered in index.css and the frame harness', () => {
+  assert.equal(OP_BIG_FONTS.length, 17);
+  assert.equal(new Set(OP_BIG_FONTS.map((f) => f.id)).size, 17);
+  assert.equal(OP_BIG_FONTS.filter((f) => f.personalUse).length, 5);
   assert.equal(OP_BIG_FONTS[0].id, 'anton', 'the reference face stays first');
   const css = readFileSync(new URL('src/index.css', root), 'utf8');
   const harness = readFileSync(new URL('scripts/style-frames/render.ts', root), 'utf8');
   for (const f of OP_BIG_FONTS) {
     assert.ok(existsSync(new URL(`public/fonts/${f.file}`, root)), `${f.file} missing`);
-    const lic = f.file.replace(/-[A-Za-z]+\.woff2?$/, '-OFL.txt');
+    const lic = f.file.replace(/-[A-Za-z]+\.woff2?$/, f.personalUse ? '-README.txt' : '-OFL.txt');
     assert.ok(existsSync(new URL(`public/fonts/${lic}`, root)), `${lic} missing`);
     assert.ok(css.includes(`font-family: '${f.family}'`), `${f.family} has no @font-face`);
     assert.ok(harness.includes(`'${f.family}'`), `${f.family} not registered in the frame harness`);
-    assert.ok(f.squeeze > 0.3 && f.squeeze <= 1 && f.capEm > 0.5 && f.capEm < 1);
+    // (Victory Striker's capitals are 1.12 em tall)
+    assert.ok(f.squeeze > 0.3 && f.squeeze <= 1 && f.capEm > 0.5 && f.capEm < 1.2);
   }
 });
 

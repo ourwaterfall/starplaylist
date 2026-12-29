@@ -11,6 +11,7 @@ import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { StyleFxSection } from './StyleFxSection';
+import { FacePicker } from './FacePicker';
 import { RINCVZ_FX } from '../utils/styleFx/rincvz';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
@@ -125,7 +126,7 @@ export const RincvzV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
       {/* ---------------- text ---------------- */}
       <PSection group="text" testId="rincvzv1-text" keywords="font upload league gothic onest condensed">
         <FontPick id="rincvzv1-small-font" label="Line font" value={s.smallFont} options={RINC_SMALL_FONTS} userFonts={userFonts} onChange={(v) => set({ smallFont: v })} onUploadFont={onUploadFont} />
-        <FontPick id="rincvzv1-big-font" label="Giant word font" value={s.bigFont} options={RINC_BIG_FONTS} userFonts={userFonts} onChange={(v) => set({ bigFont: v })} onUploadFont={onUploadFont} />
+        <FacePicker tiles id="rincvzv1-big-font" label="Giant word font" value={s.bigFont} options={RINC_BIG_FONTS} userFonts={userFonts} onChange={(v) => set({ bigFont: v })} onUploadFont={onUploadFont} />
         <span className="text-[11px] text-[var(--text-muted)]">Lines</span>
         <PSeg<RincLineCase>
           label="Line letter case"

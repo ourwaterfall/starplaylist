@@ -1,4 +1,5 @@
 import { isFontFamilyAvailable } from '../utils/fonts';
+import { PrimoBigFontControl } from './PrimoBigFontControl';
 import { SyllableTimingControls } from './SyllableTimingControls';
 import React, { useMemo, useState } from 'react';
 import {
@@ -2602,6 +2603,11 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                     className="w-full studio-slider"
                   />
                 </div>
+                )}
+                {style.animationStyle === 'kinetic-flip' && (
+                  <div className="col-span-full">
+                    <PrimoBigFontControl style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />
+                  </div>
                 )}
               </div>
 

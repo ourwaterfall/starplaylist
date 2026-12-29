@@ -10,6 +10,7 @@ import { syllableStepAt, syllableSteps } from './syllableTiming';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { OP2_TEXTFX_DEFAULTS, sanitizeFontList } from './op2TextFx';
 import { OP2_FONTS_V20, op2FontLoadsFor } from './op2Fonts';
+import { DISPLAY_BIG_FONTS } from './bigWordDisplayFonts';
 
 // ---- Big-word fonts --------------------------------------------------------------------------------
 
@@ -25,6 +26,11 @@ export interface OpBigFont {
   squeeze: number;
   /** File in public/fonts. */
   file: string;
+  /**
+   * Licence beside the file. Set for the 2026-12-29 display faces from 1001fonts.com that are free for
+   * PERSONAL use only (their readme is kept beside each file); the rest are SIL OFL.
+   */
+  personalUse?: boolean;
 }
 
 /** The 12 big-word faces, best first. Anton (squeezed) is the ourplaylist v2 reference. */
@@ -41,6 +47,8 @@ export const OP_BIG_FONTS: OpBigFont[] = [
   { id: 'alfa-slab', label: 'Alfa Slab One', family: 'OPB Alfa Slab One', weight: 400, capEm: 0.78, squeeze: 1, file: 'AlfaSlabOne-Regular.woff2' },
   { id: 'dela-gothic', label: 'Dela Gothic One', family: 'OPB Dela Gothic One', weight: 400, capEm: 0.74, squeeze: 1, file: 'DelaGothicOne-Regular.woff2' },
   { id: 'rubik-mono', label: 'Rubik Mono One', family: 'OPB Rubik Mono One', weight: 400, capEm: 0.7, squeeze: 1, file: 'RubikMonoOne-Regular.woff2' },
+  // 2026-12-29 ("add these fonts for the big words"): bigWordDisplayFonts.ts (personal use only)
+  ...DISPLAY_BIG_FONTS,
 ];
 
 /** ourplaylist v1's own reference face for the huge first word (the line font, Arial Narrow). */

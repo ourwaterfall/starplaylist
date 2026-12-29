@@ -123,6 +123,27 @@ shear over the upright face. The handle:
 - Coolvetica Rg (the ourplaylist line font) is **not** bundled (its licence does not allow it): it is
   used when the device has it or the user uploads their copy, with the bundled Onest as the fallback.
 
+## Big-word display faces from 1001fonts.com (added 2026-12-29) - PERSONAL USE ONLY
+
+Added at the user's request for the big words of ourplaylist v1 / v2, Primo v2, ezret v1, rincvz v1 and
+rain lyrics v1. **These five faces are free for personal use only** (their own readme files, kept
+unchanged beside each font, say so and link the commercial licence). This repository is public, so the
+files are redistributed here; buy a commercial licence before any commercial use, or remove them.
+
+| Family (CSS) | File | Designer | 1001fonts page | Licence file |
+| --- | --- | --- | --- | --- |
+| `OPB Victory Striker` | `VictoryStrikerSansDemo-Regular.woff2` | Ahweproject | https://www.1001fonts.com/victory-striker-sans-demo-font.html | `VictoryStrikerSansDemo-README.txt` (personal use; commercial: https://ahweproject.com/product/victory-striker/) |
+| `OPB Might` | `Might-Regular.woff2` | Funtype Co. | https://www.1001fonts.com/might-font.html | `Might-README.txt` (personal use; commercial: https://funtypefonts.com) |
+| `OPB Marathon` | `Marathon-Regular.woff2` | Almairatype | https://www.1001fonts.com/marathon-font.html | `Marathon-README.txt` (personal use; commercial: https://payhip.com/Almairatype) |
+| `OPB Breaking` | `Breaking-Regular.woff2` | Funtype Co. | https://www.1001fonts.com/breaking-font.html | `Breaking-README.txt` (personal use; commercial: https://funtypefonts.com) |
+| `OPB Biscora` | `Biscora-Regular.woff2` | Almairatype | https://www.1001fonts.com/biscora-font.html | `Biscora-README.txt` (personal use; commercial: https://payhip.com/Almairatype) |
+
+Each was downloaded from `https://www.1001fonts.com/download/<slug>.zip`, subset to Basic Latin, Latin-1,
+general punctuation, euro and trademark (pyftsubset, layout features kept) and wrapped as WOFF2; no glyph
+or name changes. The sixth requested face, Bebas Neue (Dharma Type, SIL OFL), was already bundled
+(`BebasNeue-Regular.woff2`). Note: these demos have no right single quote (U+2019), so a curly
+apostrophe falls back to the next face in the stack.
+
 ## App interface fonts (UI only, never used inside rendered videos)
 
 Files in `ui/`, Latin subsets as served by Google Fonts, unmodified. Registered under their own
