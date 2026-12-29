@@ -17,6 +17,7 @@ import { maskProfanityInText } from './profanity';
 import { formatCanvasFontStack } from './fonts';
 import { fitSingleRowFontPx } from './primoV2Layout';
 import { computeUniformBigWordPx } from './lyrics';
+import { primoV2BigFace, primoV2BigWordPx } from './primoV2BigFont';
 import { shouldBlurLyricWord, maskCurseWord } from './profanity';
 import { explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, type BarsBox, type BarsLine, type ExplodeLine, type WordExplodeSettings } from './wordFx';
 import type { ExplodeWordItem } from './wordFxRender';
@@ -173,20 +174,26 @@ export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyl
   const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
   const centerFrameY = height * (Math.max(22, Math.min(78, safeVertPos)) / 100);
   const blurProfanity = style.blurProfanity !== false;
-  const key = [seg.line.id, seg.big ? 'b' : 'v', seg.line.text, width, height, fontWeight, fontStack, style.normalTextSize ?? style.fontSize ?? 110, style.bigWordSize ?? 74, safeVertPos, style.textCase, hasSymbol ? 1 : 0, blurProfanity ? 1 : 0].join('|');
+  const bigFace = primoV2BigFace(style, { fontWeight, fontStack });
+  const key = [seg.line.id, seg.big ? 'b' : 'v', seg.line.text, width, height, fontWeight, fontStack, style.normalTextSize ?? style.fontSize ?? 110, style.bigWordSize ?? 74, safeVertPos, style.textCase, hasSymbol ? 1 : 0, blurProfanity ? 1 : 0, bigFace.line ? '' : bigFace.stack].join('|');
   const hit = BOX_CACHE.get(key);
   if (hit) return hit;
   const out: BarsBox[] = [];
   ctx.save();
   if (seg.big) {
-    const px = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
+    const uniformPx = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
     const y = !hasSymbol ? centerFrameY : Math.min(centerFrameY, height * 0.47);
-    ctx.font = `${fontWeight} ${px}px ${fontStack}`;
     setLs(ctx, '0px');
     const words = (seg.line.words?.length ? seg.line.words.map((w) => w.text) : String(lineLayoutText(seg.line) || '').split(/\s+/)).filter(Boolean);
     for (const w of words.length ? words : ['']) {
       const raw = String(w).replace(/[^a-zA-Z0-9'\u00C0-\u024F-]/g, '').toUpperCase() || String(w).toUpperCase();
       const text = shouldBlurLyricWord(w, blurProfanity) || shouldBlurLyricWord(raw, blurProfanity) ? maskCurseWord(raw) : raw;
+      // the big-word face (style font, or Big word font at the style font's cap height, fitted to 92 % W)
+      const px = primoV2BigWordPx(bigFace, uniformPx, width, (p) => {
+        ctx.font = `${bigFace.weight} ${p}px ${bigFace.stack}`;
+        return ctx.measureText(text).width;
+      });
+      ctx.font = `${bigFace.weight} ${px}px ${bigFace.stack}`;
       const m = ctx.measureText(text);
       const asc = typeof m.actualBoundingBoxAscent === 'number' ? m.actualBoundingBoxAscent : px * 0.74;
       const desc = typeof m.actualBoundingBoxDescent === 'number' ? m.actualBoundingBoxDescent : 0;

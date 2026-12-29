@@ -1720,6 +1720,51 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
 }
 
 @font-face {
+  /* big-word font choice (1001fonts.com, FREE FOR PERSONAL USE ONLY; readme beside the file, see public/fonts/README-fonts.md) */
+  font-family: 'OPB Victory Striker';
+  src: url('/fonts/VictoryStrikerSansDemo-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* big-word font choice (1001fonts.com, FREE FOR PERSONAL USE ONLY; readme beside the file, see public/fonts/README-fonts.md) */
+  font-family: 'OPB Might';
+  src: url('/fonts/Might-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* big-word font choice (1001fonts.com, FREE FOR PERSONAL USE ONLY; readme beside the file, see public/fonts/README-fonts.md) */
+  font-family: 'OPB Marathon';
+  src: url('/fonts/Marathon-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* big-word font choice (1001fonts.com, FREE FOR PERSONAL USE ONLY; readme beside the file, see public/fonts/README-fonts.md) */
+  font-family: 'OPB Breaking';
+  src: url('/fonts/Breaking-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* big-word font choice (1001fonts.com, FREE FOR PERSONAL USE ONLY; readme beside the file, see public/fonts/README-fonts.md) */
+  font-family: 'OPB Biscora';
+  src: url('/fonts/Biscora-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* thunderclouds v2 lines: Italianno (SIL OFL), Latin subset */
   font-family: 'Thunder Script';
   src: url('/fonts/Italianno-Regular.woff2') format('woff2');

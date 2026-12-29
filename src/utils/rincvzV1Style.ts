@@ -29,6 +29,7 @@
  * Which line gets which effect is decided here (planRincvz), deterministically from the lyrics, the
  * weights and the seed, so the preview and the export match frame for frame.
  */
+import { displayBigFontEntries } from './bigWordDisplayFonts';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
@@ -77,7 +78,9 @@ export const RINC_BIG_FONTS = [
   { id: 'bebas', label: 'Bebas Neue', family: '"OPB Bebas Neue", "League Gothic", Impact, sans-serif', weight: 400, squeeze: 0.45, load: '400 96px "OPB Bebas Neue"' },
   { id: 'anton', label: 'Anton', family: '"Op2 Big", "League Gothic", Impact, sans-serif', weight: 400, squeeze: 0.47, load: '400 96px "Op2 Big"' },
   { id: 'oswald', label: 'Oswald', family: '"OPB Oswald", "League Gothic", Impact, sans-serif', weight: 700, squeeze: 0.39, load: '700 96px "OPB Oswald"' },
-] as const;
+  // 2026-12-29 display faces (1001fonts.com, personal use only), squeezed to Bebas Neue's tuned width here
+  ...displayBigFontEntries(0.45, '"League Gothic", Impact, sans-serif'),
+];
 export const RINC_SMALL_FONTS = [
   { id: 'onest', label: 'Onest (reference)', family: '"Onest", "Cadence Arial", Arial, sans-serif', weight: 800, tracking: -0.055, load: '800 48px "Onest"' },
   { id: 'arial', label: 'Arial / Liberation Sans', family: '"Cadence Arial", Arial, sans-serif', weight: 700, tracking: -0.035, load: '700 48px "Cadence Arial"' },

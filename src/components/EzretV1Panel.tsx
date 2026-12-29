@@ -23,6 +23,7 @@ import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PSection, CensorToggle } from './styleControls';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { StyleFxSection } from './StyleFxSection';
+import { FacePicker } from './FacePicker';
 import { EZRET_FX } from '../utils/styleFx/ezret';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
@@ -138,7 +139,7 @@ export const EzretV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
       {/* ---------------- text ---------------- */}
       <PSection group="text" testId="ezretv1-text" keywords="font upload instrument serif italic oswald condensed anton bebas">
         <FontPick id="ezretv1-line-font" label="Typed line font (italic serif)" value={s.lineFont} options={EZRET_LINE_FONTS} userFonts={userFonts} onChange={(v) => set({ lineFont: v })} onUploadFont={onUploadFont} />
-        <FontPick id="ezretv1-big-font" label="Giant word font (condensed capitals)" value={s.bigFont} options={EZRET_BIG_FONTS} userFonts={userFonts} onChange={(v) => set({ bigFont: v })} onUploadFont={onUploadFont} />
+        <FacePicker tiles id="ezretv1-big-font" label="Giant word font (condensed capitals)" value={s.bigFont} options={EZRET_BIG_FONTS} userFonts={userFonts} onChange={(v) => set({ bigFont: v })} onUploadFont={onUploadFont} />
         <PSeg<EzretLineCase>
           label="Line letter case"
           value={s.lineCase}

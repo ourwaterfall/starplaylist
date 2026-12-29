@@ -20,6 +20,7 @@ import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
 import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
 import { PRIMO_V2_ALT_ROW_MAX_W, primoV2AltSongTimes, primoV2AltTimes, primoV2BarsBoxes, primoV2BarsLines, primoV2RoomLyrics, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
+import { primoV2BigFace, primoV2BigWordPx } from './primoV2BigFont';
 import { sizeAltFitDiv, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltSettings } from './sizeAlternator';
 import {
   isWebGLWarpAvailable,
@@ -2133,10 +2134,13 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         spawnStartSec = activeWord?.start ?? line.start;
         spawnEndSec = activeWord?.end ?? line.end;
 
-        // Single uniform font size for ALL big words — never shrink long words or inflate short ones
-        const drawFontPx = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
-        const layoutBigWord = (wordText: string) => {
-        const bigWordCacheKey = `${fontFamily}|${fontWeight}|${drawFontPx}|${wordText}`;
+        // Single uniform font size for ALL big words — never shrink long words or inflate short ones.
+        // Big word font (2026-12-29, primoV2BigFont.ts): another face drawn at the style font's cap
+        // height, a word wider than 92 % of the frame shrunk to fit; the style font ('line') unchanged.
+        const bigFace = primoV2BigFace(style, { fontWeight, fontStack });
+        const uniformBigPx = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
+        const layoutBigWord = (wordText: string, drawFontPx: number) => {
+        const bigWordCacheKey = `${bigFace.line ? fontFamily : bigFace.stack}|${bigFace.weight}|${drawFontPx}|${wordText}`;
         let finalLayout = BIG_WORD_LAYOUT_CACHE.get(bigWordCacheKey);
 
         if (!finalLayout) {
@@ -2144,7 +2148,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           const trackingEm = -0.01;
 
           drawCtx.save();
-          drawCtx.font = `${fontWeight} ${drawFontPx}px ${fontStack}`;
+          drawCtx.font = `${bigFace.weight} ${drawFontPx}px ${bigFace.stack}`;
           setLetterSpacing(drawCtx, '0px');
           drawCtx.textAlign = 'left';
           drawCtx.textBaseline = 'alphabetic';
@@ -2194,7 +2198,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         }
         return finalLayout;
         };
-        const finalLayout = layoutBigWord(rawWord);
+        const drawFontPx = primoV2BigWordPx(bigFace, uniformBigPx, width, (px) => layoutBigWord(rawWord, px).inkW);
+        const finalLayout = layoutBigWord(rawWord, drawFontPx);
         // Text size alternator: each big word small / big in turn, its big size kept in the frame (never
         // wider than the frame's 92 % unless the word already was)
         if (altOn && altBig) popScale *= altMulFor(true, line, finalLayout.inkW, Math.max(width * 0.92, finalLayout.inkW), finalLayout.inkH, height * 0.8);
@@ -2214,7 +2219,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           bottom: bigWordY + scaledHalfH,
         };
 
-        const bigFont = `${fontWeight} ${drawFontPx}px ${fontStack}`;
+        const bigFont = `${bigFace.weight} ${drawFontPx}px ${bigFace.stack}`;
 
         drawCtx.save();
         drawCtx.font = bigFont;
@@ -2230,7 +2235,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         const prevBig = wordIdx > 0 && bigIn < 0.999 ? cleanBigWord(words[wordIdx - 1]) : '';
         const prevOut = prevBig ? 1 - Math.min(1, Math.max(0, wordElapsed / 0.07)) : 0;
         if (prevBig && prevOut > 0.003 && prevBig !== rawWord) {
-          const pl = layoutBigWord(prevBig);
+          const pl = layoutBigWord(prevBig, primoV2BigWordPx(bigFace, uniformBigPx, width, (px) => layoutBigWord(prevBig, px).inkW));
           const pox = -(pl.minLeft + pl.maxRight) / 2;
           const poy = (pl.maxAscent - pl.maxDescent) / 2;
           drawCtx.globalAlpha = prevOut * prevOut * (3 - 2 * prevOut);

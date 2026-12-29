@@ -620,6 +620,8 @@ export interface LyricStyleConfig {
   blackFlashSpeed?: number; // 10 - 100
   normalTextSize?: number; // 24 - 110
   bigWordSize?: number; // 35 - 100 (% max frame fit)
+  /** Primo v2 big-word face: 'line' (the style font, default), an OP_BIG_FONTS id or "user:<family>" (primoV2BigFont.ts). */
+  bigWordFont?: string;
   /** The user's own watermark text. Blank / unset = the style's creator handle (see watermarkCreator.ts). */
   watermarkText?: string;
   /**
