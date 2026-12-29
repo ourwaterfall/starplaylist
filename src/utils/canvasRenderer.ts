@@ -86,6 +86,8 @@ import { renderTypographyEditV3Frame } from './typographyEditV3Renderer';
 import { renderTypographyEditV4Frame } from './typographyEditV4Renderer';
 import { renderTypographyEditV5Frame } from './typographyEditV5Renderer';
 import { ilhamV5Settings } from './ilhamV5Style';
+import { ilhamV3Settings } from './ilhamV3Style';
+import { ourplaylist4Settings } from './ourplaylist4Style';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
 import { prepareMotionBlurReference, renderMotionBlurGpu } from './motionBlurGl';
@@ -854,40 +856,89 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   if (style.animationStyle === 'ourplaylist-v4') {
     // ourplaylist v4: self-contained (white squeezed Inter words fading in word by word on a dark
     // black & white night video, hard line cuts, a handle that types itself on). Deep glow is laid
-    // over the frame like on every other style.
+    // over the frame like on every other style. It takes the app's Fractal warp (Effects) on the
+    // lyrics only, like the reference clip: the words wobble, the video and the handle stay still.
+    const op4T = Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000);
     const op4Input = {
       width,
       height,
-      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      lyrics: heldLyrics,
+      timeSec: op4T,
+      // at most `maxWords` words per screen line: a long lyric line is cut into short chunks
+      lyrics: splitDisplayLyrics(heldLyrics, ourplaylist4Settings(style).maxWords),
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',
       backdropVideo: opts.backdropVideo ?? null,
       backdropImage: opts.backdropImage ?? null,
     };
-    drawWithDeepGlow((target) => renderOurplaylist4Frame({ ...op4Input, ctx: target }));
+    drawWithDeepGlow((target) => {
+      const layer = shouldWarp ? getSceneCanvas(width, height) : null;
+      const lc = layer ? layer.getContext('2d') : null;
+      if (!layer || !lc) {
+        renderOurplaylist4Frame({ ...op4Input, ctx: target });
+        return;
+      }
+      lc.save();
+      lc.setTransform(1, 0, 0, 1, 0, 0);
+      lc.clearRect(0, 0, width, height);
+      // background and handle go straight onto the frame, the lyrics onto the layer that is warped
+      renderOurplaylist4Frame({ ...op4Input, ctx: target, textCtx: lc });
+      lc.restore();
+      renderWarpedFullFrame(
+        target,
+        width,
+        height,
+        layer,
+        { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: op4T },
+        warpParams,
+        { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+      );
+    });
     ctx.restore();
     return;
   }
 
   if (style.animationStyle === 'ilham-v3') {
     // ilham v3: self-contained (night-drive video graded dark blue-grey, centred Arial Narrow words
-    // typing in light cyan then settling to white, per-line float, soft glow, small grey handle)
-    drawWithDeepGlow((target) =>
-      renderIlhamV3Frame({
-        ctx: target,
+    // typing in light cyan then settling to white, per-line float, soft glow, small grey handle).
+    // It takes the app's Fractal warp (Effects) on the lyrics only, like the reference clip: the
+    // words bend and wobble, the video and the handle stay still.
+    const v3T = Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000);
+    const v3Input = {
+      width,
+      height,
+      timeSec: v3T,
+      // at most `maxWords` words per screen line: a long lyric line is cut into short chunks
+      lyrics: splitDisplayLyrics(heldLyrics, ilhamV3Settings(style).maxWords),
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+      backdropVideo: opts.backdropVideo ?? null,
+      backdropImage: opts.backdropImage ?? null,
+    };
+    drawWithDeepGlow((target) => {
+      const layer = shouldWarp ? getSceneCanvas(width, height) : null;
+      const lc = layer ? layer.getContext('2d') : null;
+      if (!layer || !lc) {
+        renderIlhamV3Frame({ ...v3Input, ctx: target });
+        return;
+      }
+      lc.save();
+      lc.setTransform(1, 0, 0, 1, 0, 0);
+      lc.clearRect(0, 0, width, height);
+      // background and handle go straight onto the frame, the lyrics onto the layer that is warped
+      renderIlhamV3Frame({ ...v3Input, ctx: target, textCtx: lc });
+      lc.restore();
+      renderWarpedFullFrame(
+        target,
         width,
         height,
-        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-        lyrics: heldLyrics,
-        style,
-        durationSec,
-        exporting: opts.renderQuality === 'export',
-        backdropVideo: opts.backdropVideo ?? null,
-        backdropImage: opts.backdropImage ?? null,
-      })
-    );
+        layer,
+        { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: v3T },
+        warpParams,
+        { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
+      );
+    });
     ctx.restore();
     return;
   }

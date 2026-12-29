@@ -32,7 +32,7 @@ export const OURPLAYLIST4_FX: StyleFxAdapter<Ourplaylist4Settings> = {
   styleId: 'ourplaylist-v4',
   field: 'ourplaylist4',
   read: ourplaylist4Settings,
-  keywords: 'fade in word by word hard cut glow halo black white grey night video dim contrast soften blur bloom vignette handle watermark typewriter cursor bar loop wipe',
+  keywords: 'fade in word by word hard cut glow halo black white grey night video dim contrast soften blur bloom vignette handle watermark typewriter cursor bar loop wipe words per line split chunks',
   groups: [
     {
       id: 'words',
@@ -62,6 +62,7 @@ export const OURPLAYLIST4_FX: StyleFxAdapter<Ourplaylist4Settings> = {
           main: [sl('lineFadeSec', 'Line fade time', ' s', 2)],
         }),
       ],
+      more: [sl('maxWords', 'Most words per line')],
     },
     {
       id: 'glow',

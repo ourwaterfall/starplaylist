@@ -30,6 +30,9 @@ import {
 
 export interface Ourplaylist4FrameInput {
   ctx: CanvasRenderingContext2D;
+  /** When set, the lyrics are drawn on this (transparent) canvas instead of `ctx`: the background and
+   *  the handle stay on `ctx`, so the caller can warp the lyrics layer alone (Fractal warp). */
+  textCtx?: CanvasRenderingContext2D | null;
   width: number;
   height: number;
   /** Lyric clock (timing offset applied). */
@@ -323,6 +326,7 @@ export function renderOurplaylist4Frame(o: Ourplaylist4FrameInput): void {
 
   drawBackground(ctx, W, H, s, o, unit);
 
+  const textOut = (o.textCtx ?? ctx) as Ctx;
   const segs = planFor(o.lyrics || [], o.durationSec);
   const si = ourplaylist4SegAt(segs, t);
   const endA = ourplaylist4EndFade(t, o.durationSec, s);
@@ -331,9 +335,9 @@ export function renderOurplaylist4Frame(o: Ourplaylist4FrameInput): void {
     if (s.lineChange === 'fade' && si > 0) {
       const prev = segs[si - 1];
       const a = 1 - (t - prev.until) / Math.max(0.02, s.lineFadeSec);
-      if (a > 0) drawLine(ctx, prev, t, s, o.style, W, H, unit, Math.max(0, Math.min(1, a)) * endA);
+      if (a > 0) drawLine(textOut, prev, t, s, o.style, W, H, unit, Math.max(0, Math.min(1, a)) * endA);
     }
-    drawLine(ctx, segs[si], t, s, o.style, W, H, unit, endA);
+    drawLine(textOut, segs[si], t, s, o.style, W, H, unit, endA);
   }
 
   drawWatermark(ctx, t, W, H, s, unit);

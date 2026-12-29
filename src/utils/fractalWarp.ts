@@ -426,7 +426,9 @@ void main() {
     float d2 = fract(sin(dot(gl_FragCoord.yx + 17.0, vec2(12.9898, 78.233))) * 43758.5453);
     rgb += (d1 + d2 - 1.0) / 255.0 * sampled.a;
   }
-  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), sampled.a);
+  // the texture holds straight (un-premultiplied) colour and the GL canvas is premultiplied: output
+  // premultiplied colour so a transparent layer (the lyrics alone, see textCtx) composites cleanly
+  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * sampled.a, sampled.a);
 }
 `;
 
@@ -727,7 +729,7 @@ function renderWarpedFrameCPUFallback(
       dstData[di] = (srcData[p00] * w00 + srcData[p10] * w10 + srcData[p01] * w01 + srcData[p11] * w11) | 0;
       dstData[di + 1] = (srcData[p00 + 1] * w00 + srcData[p10 + 1] * w10 + srcData[p01 + 1] * w01 + srcData[p11 + 1] * w11) | 0;
       dstData[di + 2] = (srcData[p00 + 2] * w00 + srcData[p10 + 2] * w10 + srcData[p01 + 2] * w01 + srcData[p11 + 2] * w11) | 0;
-      dstData[di + 3] = 255;
+      dstData[di + 3] = (srcData[p00 + 3] * w00 + srcData[p10 + 3] * w10 + srcData[p01 + 3] * w01 + srcData[p11 + 3] * w11) | 0;
     }
   }
 

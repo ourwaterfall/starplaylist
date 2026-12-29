@@ -64,14 +64,15 @@ export const IlhamV3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
       </PSection>
 
       {/* ---------------- layout ---------------- */}
-      <PSection group="layout" testId="ilhamv3-layout" keywords="size spacing position across height">
+      <PSection group="layout" testId="ilhamv3-layout" keywords="size spacing position across height words per line split chunks">
         <Grid>
           {sl('textSize', 'Text size', '%')}
           {sl('letterSpacing', 'Letter spacing', '%')}
           {sl('textX', 'Across', '%')}
           {sl('textY', 'Height on screen', '%')}
+          {sl('maxWords', 'Most words per line')}
         </Grid>
-        <p className={panelHint}>One centred line per lyric line (the reference never wraps); a line wider than the frame shrinks to fit.</p>
+        <p className={panelHint}>Long lyric lines are cut into short lines of at most Most words per line (6, like the reference). One centred line is on screen at a time (it never wraps); a line wider than the frame shrinks to fit.</p>
       </PSection>
 
       {/* ---------------- background ---------------- */}

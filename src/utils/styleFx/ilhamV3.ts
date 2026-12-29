@@ -7,7 +7,7 @@ export const ILHAM_V3_FX: StyleFxAdapter<IlhamV3Settings> = {
   styleId: 'ilham-v3',
   field: 'ilhamV3',
   read: ilhamV3Settings,
-  keywords: 'type typing word by word cyan light blue active colour settle white glow halo float swing drift line shadow dark grade night blue grey tint desaturate contrast blur vignette fade black hold out watermark handle',
+  keywords: 'type typing word by word cyan light blue active colour settle white glow halo float swing drift line shadow dark grade night blue grey tint desaturate contrast blur vignette fade black hold out watermark handle words per line split chunks',
   thumbBase: () => ({ wmShow: false }),
   groups: [
     {
@@ -39,7 +39,7 @@ export const ILHAM_V3_FX: StyleFxAdapter<IlhamV3Settings> = {
           more: [sl('floatDecay', 'Settle time', ' s', 1)],
         }),
       ],
-      more: [sl('holdSec', 'Stay after last word', ' s', 2), sl('fadeOutSec', 'Fade out', ' s', 2)],
+      more: [sl('maxWords', 'Most words per line'), sl('holdSec', 'Stay after last word', ' s', 2), sl('fadeOutSec', 'Fade out', ' s', 2)],
     },
     {
       id: 'look',

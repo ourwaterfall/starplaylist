@@ -124,12 +124,12 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   'typography-edit-v4': { styles: ['typography-edit-v4'], renderers: ['src/utils/typographyEditV4Renderer.ts'], ui: ['src/components/TypographyEditV4Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'typographyEditV4'] },
   // typography edit v5: self-contained (its own panel; no shared warp)
   'typography-edit-v5': { styles: ['typography-edit-v5'], renderers: ['src/utils/typographyEditV5Renderer.ts'], ui: ['src/components/TypographyEditV5Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'typographyEditV5'] },
-  'ilham-v3': { styles: ['ilham-v3'], renderers: ['src/utils/ilhamV3Renderer.ts'], ui: ['src/components/IlhamV3Panel.tsx', 'src/utils/styleFx/ilhamV3.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ilhamV3'] },
+  'ilham-v3': { styles: ['ilham-v3'], renderers: ['src/utils/ilhamV3Renderer.ts'], ui: ['src/components/IlhamV3Panel.tsx', 'src/utils/styleFx/ilhamV3.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ilhamV3', ...WARP_KEYS] },
   'ilham-v5': { styles: ['ilham-v5'], renderers: ['src/utils/ilhamV5Renderer.ts'], ui: ['src/components/IlhamV5Panel.tsx', 'src/utils/styleFx/ilhamV5.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ilhamV5', ...WARP_KEYS] },
   // ourplaylist v3: self-contained black music-player screen (its own panel; no shared warp)
   'ourplaylist-v3': { styles: ['ourplaylist-v3'], renderers: ['src/utils/ourplaylist3Renderer.ts'], ui: ['src/components/Ourplaylist3Panel.tsx', 'src/utils/styleFx/ourplaylist3.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ourplaylist3'] },
-  // ourplaylist v4: self-contained (its own panel; no shared warp)
-  'ourplaylist-v4': { styles: ['ourplaylist-v4'], renderers: ['src/utils/ourplaylist4Renderer.ts'], ui: ['src/components/Ourplaylist4Panel.tsx', 'src/utils/styleFx/ourplaylist4.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ourplaylist4'] },
+  // ourplaylist v4: self-contained (its own panel; takes the shared warp on the lyrics)
+  'ourplaylist-v4': { styles: ['ourplaylist-v4'], renderers: ['src/utils/ourplaylist4Renderer.ts'], ui: ['src/components/Ourplaylist4Panel.tsx', 'src/utils/styleFx/ourplaylist4.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ourplaylist4', ...WARP_KEYS] },
   'sir-erok-v1': { styles: ['sir-erok-v1'], renderers: ['src/utils/sirErokV1Renderer.ts'], ui: ['src/components/SirErokV1Panel.tsx', 'src/utils/styleFx/sirErok.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'sirErokV1'] },
   'sir-erok-v2': { styles: ['sir-erok-v2'], renderers: ['src/utils/sirErokV2Renderer.ts'], ui: ['src/components/SirErokV2Panel.tsx', 'src/utils/styleFx/sirErokV2.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'sirErokV2'] },
   'rain-lyrics-v1': { styles: ['rain-lyrics-v1'], renderers: ['src/utils/rainLyricsV1Renderer.ts'], ui: ['src/components/RainLyricsV1Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'rainLyricsV1'] },

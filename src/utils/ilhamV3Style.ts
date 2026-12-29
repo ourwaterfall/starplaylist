@@ -66,6 +66,8 @@ export interface IlhamV3Settings {
   /** Centre of the text block, % of the frame. */
   textX: number;
   textY: number;
+  /** Most words on one screen line: a longer lyric line is cut into short balanced chunks (reference ~6). */
+  maxWords: number;
 
   /** Words appear one by one (reference) or the whole line at once. */
   typeOn: boolean;
@@ -145,6 +147,7 @@ export const ILHAM_V3_DEFAULTS: IlhamV3Settings = {
   textCase: 'asis',
   textX: 50,
   textY: 49.4,
+  maxWords: 6,
   typeOn: true,
   wordFade: 0.04,
   activeColor: '#8FD8EE',
@@ -186,6 +189,7 @@ export const ILHAM_V3_SPEC = {
   letterSpacing: { min: -10, max: 30, step: 1 },
   textX: { min: 10, max: 90, step: 1 },
   textY: { min: 15, max: 85, step: 1 },
+  maxWords: { min: 2, max: 12, step: 1 },
   wordFade: { min: 0, max: 0.3, step: 0.01 },
   settleSec: { min: 0, max: 2, step: 0.01 },
   settleFade: { min: 0, max: 0.5, step: 0.01 },
@@ -236,6 +240,7 @@ export function ilhamV3Settings(style: Pick<LyricStyleConfig, 'ilhamV3'> | null 
     textCase: oneOf(r.textCase, ['asis', 'lower', 'upper'] as const, D.textCase),
     textX: n('textX'),
     textY: n('textY'),
+    maxWords: Math.round(n('maxWords')),
     typeOn: bool(r.typeOn, D.typeOn),
     wordFade: n('wordFade'),
     activeColor: hex(r.activeColor, D.activeColor),

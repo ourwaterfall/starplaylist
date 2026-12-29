@@ -98,3 +98,29 @@ test('matches quick warp presets and enforces <= 80 Firestore style keys WITH De
     assert.ok(cloud.style.deepGlow, `sanitizeProjectForCloud(${styleDef.id}) dropped deepGlow`);
   }
 });
+test('ourplaylist v4 and ilham v3 presets enable the Fractal warp on the lyrics, tuned to the reference clips', () => {
+  const v4 = presetDefaults('ourplaylist-v4') as unknown as Record<string, unknown>;
+  assert.equal(v4.fractalWarpEnabled, true);
+  assert.equal(v4.fractalWarpPosXEnabled, true);
+  assert.equal(v4.fractalWarpPosYEnabled, false);
+  assert.equal(v4.fractalWarpParallaxXEnabled, false);
+  assert.equal(v4.fractalWarpParallaxYEnabled, false);
+  assert.equal(v4.fractalWarpMagnitude, 7);
+  assert.equal(v4.fractalWarpDetail, 100);
+  assert.equal(v4.fractalWarpOctaves, 3);
+  assert.equal(v4.fractalWarpPosXSpeed, 90);
+  assert.equal(v4.fractalWarpLacunarity, 200);
+  assert.equal(v4.fractalWarpScreenSpace, false);
+  const il3 = presetDefaults('ilham-v3') as unknown as Record<string, unknown>;
+  assert.equal(il3.fractalWarpEnabled, true);
+  assert.equal(il3.fractalWarpPosXEnabled, true);
+  assert.equal(il3.fractalWarpPosYEnabled, false);
+  assert.equal(il3.fractalWarpParallaxXEnabled, false);
+  assert.equal(il3.fractalWarpParallaxYEnabled, false);
+  assert.equal(il3.fractalWarpMagnitude, 12);
+  assert.equal(il3.fractalWarpDetail, 130);
+  assert.equal(il3.fractalWarpOctaves, 3);
+  assert.equal(il3.fractalWarpPosXSpeed, 170);
+  assert.equal(il3.fractalWarpLacunarity, 200);
+  assert.equal(il3.fractalWarpScreenSpace, false);
+});
