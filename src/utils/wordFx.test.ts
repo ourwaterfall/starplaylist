@@ -26,6 +26,7 @@ import {
   lyricsThroughFreezes,
   setExplodeProbe,
   WORD_EXPLODE_CTLS,
+  VBARS_CTLS,
   burstAlpha,
   burstEase,
   burstPose,
@@ -45,7 +46,7 @@ import {
   type BarsLine,
 } from './wordFx';
 import { primoV2BarsLines, primoV2VerseSegments } from './primoV2WordFx';
-import { swapColorsIn } from './wordFxRender';
+import { drawBars, wordFxColor } from './wordFxRender';
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { presetDefaults } from './styleSettings';
 import { setScratchCanvasFactory } from './scratchCanvas';
@@ -565,36 +566,173 @@ for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
   });
 }
 
-test('colour swap inside the bars is exact: background -> text colour and text -> background (blends too)', (t) => {
+// ---- 2026-12-29 Closing bars fix: one solid colour for both bars, exact invert without blend passes,
+// colour modes like the other effects, straight edges on a warped frame -------------------------------
+
+test('bars: both the same solid colour; inside, the content drawn again in the background colour (exact, no blend passes); no shadow / alpha leak', (t) => {
   const napi = loadNapi(t);
   if (!napi) return;
   for (const [A, B] of [
     ['#330704', '#f8db9b'],
-    ['#0a0a52', '#eadbc0'],
-    ['#ffffff', '#000000'],
-    ['#12345a', '#a0e0ff'],
+    ['#8aa6be', '#1d1d1d'],
+    ['#00314d', '#a6d8fa'],
   ] as const) {
-    const cv = napi.createCanvas(40, 10);
-    const ctx = cv.getContext('2d');
+    const cv = napi.createCanvas(60, 40);
+    const ctx = cv.getContext('2d') as unknown as CanvasRenderingContext2D;
     const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-    const a = hex(A);
-    const b = hex(B);
+    const text = (c: CanvasRenderingContext2D, col: string) => {
+      c.fillStyle = col;
+      c.fillRect(20, 0, 10, 40); // a "glyph" running through both bars and the middle
+    };
     ctx.fillStyle = A;
-    ctx.fillRect(0, 0, 40, 10);
-    ctx.fillStyle = B;
-    ctx.fillRect(10, 0, 10, 10);
-    // a 50 % blend
-    ctx.fillStyle = `rgb(${a.map((v, i) => Math.round((v + b[i]) / 2)).join(',')})`;
-    ctx.fillRect(20, 0, 10, 10);
-    swapColorsIn(ctx, [[0, 0, 30, 10]], A, B);
-    const px = (x: number) => Array.from(ctx.getImageData(x, 5, 1, 1).data.slice(0, 3));
-    const close = (p: number[], q: number[]) => p.every((v, i) => Math.abs(v - q[i]) <= 2);
-    assert.ok(close(px(5), b), `${A}/${B} bg -> text colour ${px(5)}`);
-    assert.ok(close(px(15), a), `${A}/${B} text -> bg ${px(15)}`);
-    assert.ok(close(px(25), a.map((v, i) => Math.round((v + b[i]) / 2))), 'a blend stays a blend');
-    assert.ok(close(px(35), a), 'outside the bars untouched');
+    ctx.fillRect(0, 0, 60, 40);
+    text(ctx, B);
+    // state left over from earlier drawing must not leak into the bars
+    ctx.shadowColor = '#ff0000';
+    ctx.shadowOffsetY = 6;
+    ctx.globalAlpha = 0.4;
+    ctx.globalCompositeOperation = 'multiply';
+    const rects = drawBars(ctx, 60, 40, { a: 10.4, b: 29.6 }, { ...BARS_DEFAULTS, on: true, invert: true }, { bar: B }, (c) => text(c, A));
+    const px = (x: number, y: number) => Array.from(ctx.getImageData(x, y, 1, 1).data.slice(0, 3));
+    const same = (p: number[], q: number[]) => p.every((v, i) => Math.abs(v - q[i]) <= 1);
+    assert.deepEqual(rects, [
+      [0, 0, 60, 10],
+      [0, 30, 60, 10],
+    ], 'edges on whole pixels');
+    assert.ok(same(px(5, 3), hex(B)) && same(px(5, 36), hex(B)), `${A}/${B}: top and bottom bar both the text colour ${px(5, 3)} ${px(5, 36)}`);
+    assert.ok(same(px(25, 3), hex(A)) && same(px(25, 36), hex(A)), 'the text inside both bars in the background colour');
+    assert.ok(same(px(5, 20), hex(A)) && same(px(25, 20), hex(B)), 'between the bars untouched');
+    assert.ok(same(px(5, 9), hex(B)) && same(px(5, 10), hex(A)) && same(px(5, 29), hex(A)) && same(px(5, 30), hex(B)), 'hard edges, no half-covered rows');
   }
+  // solid bars (invert off): the bar colour at the set opacity over what is under
+  const cv = napi.createCanvas(20, 20);
+  const ctx = cv.getContext('2d') as unknown as CanvasRenderingContext2D;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 20, 20);
+  drawBars(ctx, 20, 20, { a: 5, b: 15 }, { ...BARS_DEFAULTS, on: true, invert: false, opacity: 50 }, { bar: '#ffffff' });
+  const v = ctx.getImageData(2, 2, 1, 1).data[0];
+  assert.ok(Math.abs(v - 128) <= 2, `50 % solid bar ${v}`);
 });
+
+test('bar / letter colour modes like the other effects: Match = the text colour now, Custom as it is, Custom inverted flips on the inverted screens', () => {
+  assert.equal(wordFxColor('match', '#ff0000', { ink: '#112233', inverted: false }), '#112233');
+  assert.equal(wordFxColor('match', '#ff0000', { ink: '#a6d8fa', inverted: true }), '#a6d8fa');
+  assert.equal(wordFxColor('custom', '#ff0000', { ink: '#112233', inverted: true }), '#ff0000');
+  assert.equal(wordFxColor('customInvert', '#ff0000', { ink: '#112233', inverted: false }), '#ff0000');
+  assert.equal(wordFxColor('customInvert', '#ff0000', { ink: '#112233', inverted: true }), '#00ffff');
+  const fx = wordFxSettings({ v: 3, bars: { on: true, colors: 'customInvert', color: '#AA0000' }, explode: { colors: 'customInvert' } });
+  assert.equal(fx.bars.colors, 'customInvert');
+  assert.equal(fx.explode.colors, 'customInvert');
+  assert.equal(fx.bars.color, '#aa0000');
+  assert.equal(wordFxSettings({ v: 3, bars: { colors: 'rainbow' } }).bars.colors, 'match', 'junk -> Match');
+  // the bar colour can be picked with 'Invert colours' on too; opacity only for solid bars
+  const ctl = (f: string) => VBARS_CTLS.find((c) => c.field === f)!;
+  const inv = wordFxSettings({ v: 3, bars: { on: true, invert: true, colors: 'custom' } });
+  assert.ok(!ctl('colors').when || ctl('colors').when!(inv), 'Bar colour shown with invert on');
+  assert.ok(ctl('color').when!(inv), 'Custom colour shown');
+  assert.ok(!ctl('color').when!(wordFxSettings({ v: 3, bars: { on: true, colors: 'match' } })), 'no picker on Match');
+  assert.ok(!ctl('opacity').when!(inv), 'opacity only for solid bars');
+  assert.deepEqual(ctl('colors').options!.map((o) => o[0]), ['match', 'custom', 'customInvert']);
+});
+
+/** The first lyric lines of "I LOVE YOU HOE" (Odetari, LRCLIB 8806761), from 24 s, as word-timed lines. */
+const ILY: LyricLine[] = [
+  ln('i0', "Ain't nobody takin' you away from me, baby, I promise", 0.8, 0.3, 0.2),
+  ln('i1', "Ain't nobody in here that can say that I did you wrong", 4.57, 0.28, 0.2),
+];
+
+for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
+  for (const [fw, fh] of [
+    [640, 360],
+    [360, 640],
+  ] as const) {
+    test(`${anim} ${fw}x${fh}: Closing bars on a real song - both bars one solid colour (the text colour), same as each other, on plain and Fractal-warped frames (straight edges)`, async (t) => {
+      const napi = loadNapi(t);
+      if (!napi) return;
+      const { renderLyricFrame } = await import('./canvasRenderer');
+      const mk = (warp: boolean, bars: Record<string, unknown> = {}): LyricStyleConfig => {
+        const base = { ...presetDefaults(anim), tiktokWm: { enabled: false }, lyricIntro: { enabled: false }, fractalWarpEnabled: warp, fractalWarpMagnitude: 40 } as LyricStyleConfig & { ourplaylist2?: Record<string, unknown> };
+        const fx = { v: 3, hideSymbols: true, bars: { on: true, ...bars } };
+        if (anim === 'kinetic-flip') return { ...base, wordFx: fx } as LyricStyleConfig;
+        return { ...base, ourplaylist2: { ...(base.ourplaylist2 ?? {}), v: 21, palette: 'custom', bgLight: '#8AA6BE', bgDark: '#1D1D1D', wordFx: fx } } as unknown as LyricStyleConfig;
+      };
+      const shot = (style: LyricStyleConfig, tt: number) => {
+        const cv = napi.createCanvas(fw, fh);
+        const ctx = cv.getContext('2d');
+        renderLyricFrame({ ctx, width: fw, height: fh, currentTimeSec: tt, durationSec: 9, title: '', artist: '', lyrics: ILY, style, timingOffsetMs: 0, renderQuality: 'export' } as never);
+        const d = ctx.getImageData(0, 0, fw, fh).data;
+        return (x: number, y: number) => Array.from(d.slice((y * fw + x) * 4, (y * fw + x) * 4 + 3));
+      };
+      const eq = (p: number[], q: number[]) => p.every((v, i) => Math.abs(v - q[i]) <= 2);
+      for (const warp of [false, true]) {
+        let checked = 0;
+        for (const tt of [1.6, 2.4, 3.1, 5.2, 6.4]) {
+          const px = shot(mk(warp), tt);
+          const top = px(4, 2);
+          const bottom = px(4, fh - 3);
+          // the screen's background, left of the text in the middle
+          const mid = px(4, Math.round(fh / 2));
+          if (eq(top, mid)) continue; // bars not in yet
+          checked++;
+          assert.ok(eq(top, bottom), `${warp ? 'warp' : 'plain'} t=${tt}: top ${top} = bottom ${bottom}`);
+          // the bars are exactly one colour across their whole width (no tint / gradient / edge line)
+          for (const x of [0, 1, Math.round(fw / 2), fw - 2, fw - 1]) {
+            assert.ok(eq(px(x, 2), top) && eq(px(x, fh - 3), top) && eq(px(x, 0), top) && eq(px(x, fh - 1), top), `${warp ? 'warp' : 'plain'} t=${tt}: bar colour at x=${x}`);
+          }
+          // straight inner edge: the first row that is not bar colour is the same in every column
+          const edgeAt = (x: number) => {
+            let y = 0;
+            while (y < fh / 2 && eq(px(x, y), top)) y++;
+            return y;
+          };
+          const ys = [2, Math.round(fw * 0.25), Math.round(fw * 0.5), Math.round(fw * 0.75), fw - 3].map(edgeAt);
+          assert.ok(Math.max(...ys) - Math.min(...ys) <= 1, `${warp ? 'warp' : 'plain'} t=${tt}: straight top edge ${ys}`);
+        }
+        assert.ok(checked >= 2, `${warp ? 'warp' : 'plain'}: bars seen on ${checked} frames`);
+      }
+    });
+  }
+}
+
+for (const styleId of ['kinetic-flip', 'ourplaylist-v2'] as const) {
+  test(`${styleId === 'kinetic-flip' ? 'Primo v2' : 'ourplaylist v2'}: the panel's Closing bars switch + Bar colour reach the renderer (Match = text colour, Custom = its colour, both bars)`, async (t) => {
+    const napi = loadNapi(t);
+    if (!napi) return;
+    const { renderLyricFrame } = await import('./canvasRenderer');
+    const { fxCtlPatch, fxStylePatch } = await import('./styleFx/types');
+    const { wordFxWith } = await import('./wordFx');
+    const set = (colors: string, color?: string): LyricStyleConfig => {
+      let style = { ...presetDefaults(styleId), tiktokWm: { enabled: false }, lyricIntro: { enabled: false } } as LyricStyleConfig;
+      if (styleId === 'kinetic-flip') {
+        const row = KINETIC_FLIP_FX.groups[0].rows.find((r) => r.id === 'vbars')!;
+        style = { ...style, ...fxStylePatch(KINETIC_FLIP_FX, style, row.set(KINETIC_FLIP_FX.read(style), true) as never) };
+        const ctls = [...(row.main ?? []), ...(row.more ?? [])];
+        style = { ...style, ...fxCtlPatch(KINETIC_FLIP_FX, style, ctls.find((c) => c.key === 'wx_bars_colors')!, colors) };
+        if (color) style = { ...style, ...fxCtlPatch(KINETIC_FLIP_FX, style, ctls.find((c) => c.key === 'wx_bars_color')!, color) };
+      } else {
+        const s0 = ourplaylist2Settings(style);
+        let fx = wordFxToggle(s0.wordFx, 'bars', true);
+        fx = wordFxWith(fx, VBARS_CTLS.find((c) => c.field === 'colors')!, colors);
+        if (color) fx = wordFxWith(fx, VBARS_CTLS.find((c) => c.field === 'color')!, color);
+        style = { ...style, ourplaylist2: { ...s0, wordFx: fx } } as LyricStyleConfig;
+      }
+      return style;
+    };
+    const px = (style: LyricStyleConfig, tt: number) => {
+      const cv = napi.createCanvas(320, 180);
+      const ctx = cv.getContext('2d');
+      renderLyricFrame({ ctx, width: 320, height: 180, currentTimeSec: tt, durationSec: 9, title: '', artist: '', lyrics: ILY, style, timingOffsetMs: 0, renderQuality: 'export' } as never);
+      return [Array.from(ctx.getImageData(3, 1, 1, 1).data.slice(0, 3)), Array.from(ctx.getImageData(3, 178, 1, 1).data.slice(0, 3)), Array.from(ctx.getImageData(3, 90, 1, 1).data.slice(0, 3))];
+    };
+    const eq = (p: number[], q: number[]) => p.every((v, i) => Math.abs(v - q[i]) <= 2);
+    const tt = 3.1;
+    const [top, bottom, mid] = px(set('custom', '#ff2200'), tt);
+    assert.ok(eq(top, [255, 34, 0]) && eq(bottom, [255, 34, 0]), `Custom: both bars #ff2200 (${top} / ${bottom})`);
+    assert.ok(!eq(mid, [255, 34, 0]), 'between the bars: the screen');
+    const [mt, mb, mm] = px(set('match'), tt);
+    assert.ok(eq(mt, mb) && !eq(mt, mm), `Match: both bars one colour (${mt} / ${mb}), not the background ${mm}`);
+  });
+}
 
 // ---- v4 (2026-12-28): real songs - the chosen frequency is honoured, 'Make room for explosion' ---------
 
