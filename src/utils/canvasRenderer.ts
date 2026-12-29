@@ -17,10 +17,10 @@ import { classicBottomSymbolShown, classicIntroFrame } from './lyricIntroClassic
 import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
-import { barsGapAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
+import { barsGapAt, explodeHitsAt, splitScreenAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
 import { applyCapFirst, editorialLineFont, fadeInAlpha, glintProgress, isEditorialEngine, lineCapMode, lineFadeOut, mixHex, repeatGlintProgress, styleEditorialFx, symbolTurnScaleX, textFloat, wordInAt } from './editorialFx';
 import { drawRiriPlanet } from './ririPlanet';
-import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
+import { barsPolys, barsRects, clipOutRects, drawBars, drawImageInRects, drawSplitBigWord, drawWordExplosions, explodeHideRect, tintedLayer, tracePolys, wordFxColor, type BarsPoly } from './wordFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed, sanitizeMovingLine, type MovingLineSettings } from './movingLineFx';
 import type { EdgeFxScreen } from './op2EdgeFx';
 import { PRIMO_V2_ALT_ROW_MAX_W, primoV2MlPlan, primoV2AltSongTimes, primoV2AltTimes, primoV2BarsBoxes, primoV2BarsLines, primoV2RoomLyrics, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
@@ -208,7 +208,7 @@ function layBarsAfterWarp(
   target: CanvasRenderingContext2D,
   width: number,
   height: number,
-  job: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number },
+  job: { rects: Array<[number, number, number, number]>; polys?: BarsPoly[] | null; invert: boolean; bar: string; opacity: number },
   srcW: number,
   srcH: number,
   paintSwapped: (c: CanvasRenderingContext2D) => void,
@@ -222,7 +222,11 @@ function layBarsAfterWarp(
     target.filter = 'none';
     target.globalAlpha = job.opacity / 100;
     target.fillStyle = job.bar;
-    for (const [x, y, w, h] of job.rects) target.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
+    if (job.polys && job.polys.length) {
+      target.beginPath();
+      tracePolys(target, job.polys);
+      target.fill();
+    } else for (const [x, y, w, h] of job.rects) target.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
     target.restore();
     return;
   }
@@ -248,7 +252,7 @@ function layBarsAfterWarp(
     const x0 = Math.round(x);
     const y0 = Math.round(y);
     return [x0, y0, Math.round(x + w) - x0, Math.round(y + h) - y0] as [number, number, number, number];
-  }));
+  }), job.polys);
   target.restore();
 }
 
@@ -1486,6 +1490,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     fg: colorB,
   });
 
+  let splitShowing = false;
   const renderSymbol = (symbolColor: string, entrance?: { scale: number; alpha: number } | null) => {
     if (!hasSymbol) return;
     if (entrance === null) return;
@@ -2150,6 +2155,31 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           currentTimeSec: adjustedTime,
         };
       } else if (!isBigWordLine) {
+        // Split big word (wordFx.ts, 2026-12-29 ref 1000039822): straight after a big word, that word stays up
+        // HUGE behind this verse line with a cut through its middle, and the line types into the cut
+        if (wfx?.split.on) {
+          const segs = primoV2BarsLines(lyrics);
+          const hit = splitScreenAt(segs, adjustedTime, wfx.split);
+          if (hit) {
+            const src = segs[hit.from].line;
+            const lastRaw = (src.words?.length ? src.words[src.words.length - 1].text : String(src.text || '').trim().split(/\s+/).pop()) || '';
+            const up = lastRaw.replace(/[^a-zA-Z0-9'\u00C0-\u024F-]/g, '').toUpperCase() || lastRaw.toUpperCase();
+            const text = shouldBlurLyricWord(lastRaw, blurProfanity) || shouldBlurLyricWord(up, blurProfanity) ? maskCurseWord(up) : up;
+            const boxes = primoV2BarsBoxes(drawCtx, style, width, height, segs[hit.i], hasSymbol);
+            const lb = boxes[boxes.length - 1];
+            if (lb && text) {
+              splitShowing = true;
+              const bf = primoBigFace(style);
+              drawSplitBigWord(
+                drawCtx,
+                { text, fontAt: (px) => `${bf.fontWeight} ${px}px ${bf.fontStack}`, color: wordFxColor(wfx.split.colors, wfx.split.color, { ink: fgColor, inverted: isInverted }), line: lb },
+                wfx.split,
+                width,
+                height
+              );
+            }
+          }
+        }
         // Kinetic-Flip Verse line: crisp Coolvetica Rg phrase building word-by-word
         const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
         const lineFontPx = Math.max(
@@ -2570,7 +2600,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       drawCtx.restore();
     }
 
-    renderSymbol(fgColor);
+    // the bottom symbol steps aside while a split big word fills the frame (ref 1000039822 has none)
+    if (!splitShowing) renderSymbol(fgColor);
 
     // Closing bars (Primo v2, wordFx.ts v3): one bar at the top + one at the bottom (or left + right)
     // sliding in on one lyric line in every N, then smoothly closing / opening round the text on one
@@ -2596,7 +2627,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     frameCtx.drawImage(barsContent as HTMLCanvasElement, 0, 0);
     frameCtx.restore();
   }
-  let primoBarsJob: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number; paint: (c: CanvasRenderingContext2D) => void } | null = null;
+  let primoBarsJob: { rects: Array<[number, number, number, number]>; polys?: BarsPoly[] | null; invert: boolean; bar: string; opacity: number; paint: (c: CanvasRenderingContext2D) => void } | null = null;
   if (wfx && primoBarsGap) {
     const bs = wfx.bars;
     const bar = wordFxColor(bs.colors, bs.color, { ink: fgColor, inverted: isInverted });
@@ -2614,6 +2645,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       if (rects.length)
         primoBarsJob = {
           rects,
+          polys: bs.edge === 'wavy' ? barsPolys(primoBarsGap, bs, width, height, adjustedTime) : null,
           invert: bs.invert,
           bar,
           opacity: bs.opacity,
@@ -2625,7 +2657,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             paintInside?.(c);
           },
         };
-    } else drawBars(frameCtx, width, height, primoBarsGap, bs, { bar }, paintInside);
+    } else drawBars(frameCtx, width, height, primoBarsGap, bs, { bar }, paintInside, adjustedTime);
   }
   // Moving line 'Over everything' (default): over the lyrics, symbol and the Closing bars
   if (mlOn && mlS?.layer === 'over') drawPrimoMovingLine(frameCtx, { ink: fgColor, bg: bgColor, inverted: isInverted });

@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { PColor, PSeg, PSlider, PToggle, panelHint } from './styleControls';
-import { VBARS_CTLS, VBARS_DEFAULTS, WORD_EXPLODE_CTLS, WORD_EXPLODE_DEFAULTS, wordFxCtlValue, wordFxSettings, wordFxWith, type WordFxCtl, type WordFxSettings } from '../utils/wordFx';
+import { SPLIT_CTLS, SPLIT_DEFAULTS, VBARS_CTLS, VBARS_DEFAULTS, WORD_EXPLODE_CTLS, WORD_EXPLODE_DEFAULTS, wordFxCtlValue, wordFxSettings, wordFxWith, type WordFxCtl, type WordFxSettings } from '../utils/wordFx';
 
 function Ctl(p: { fx: WordFxSettings; c: WordFxCtl; onChange: (v: WordFxSettings) => void }) {
   const { fx, c } = p;
@@ -34,11 +34,19 @@ function Advanced(p: { children: React.ReactNode; testId: string }) {
   );
 }
 
-export function WordFxControls(p: { part: 'explode' | 'bars'; value: WordFxSettings; onChange: (v: WordFxSettings) => void }) {
-  const ctls = p.part === 'explode' ? WORD_EXPLODE_CTLS : VBARS_CTLS;
+export function WordFxControls(p: { part: 'explode' | 'bars' | 'split'; value: WordFxSettings; onChange: (v: WordFxSettings) => void }) {
+  const ctls = p.part === 'explode' ? WORD_EXPLODE_CTLS : p.part === 'split' ? SPLIT_CTLS : VBARS_CTLS;
   const fx = p.value;
   const reset = () =>
-    p.onChange(wordFxSettings(p.part === 'explode' ? { ...fx, explode: { ...WORD_EXPLODE_DEFAULTS, on: fx.explode.on } } : { ...fx, bars: { ...VBARS_DEFAULTS, on: fx.bars.on } }));
+    p.onChange(
+      wordFxSettings(
+        p.part === 'explode'
+          ? { ...fx, explode: { ...WORD_EXPLODE_DEFAULTS, on: fx.explode.on } }
+          : p.part === 'split'
+            ? { ...fx, split: { ...SPLIT_DEFAULTS, on: fx.split.on } }
+            : { ...fx, bars: { ...VBARS_DEFAULTS, on: fx.bars.on } }
+      )
+    );
   return (
     <div data-testid={`op2-wordfx-${p.part}`} className="space-y-3">
       {ctls.filter((c) => !c.adv).map((c) => (
@@ -49,7 +57,7 @@ export function WordFxControls(p: { part: 'explode' | 'bars'; value: WordFxSetti
           <Ctl key={`${c.group}.${c.field}`} fx={fx} c={c} onChange={p.onChange} />
         ))}
         <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={reset}>
-          Reset {p.part === 'explode' ? 'Word explode' : 'Closing bars'} settings
+          Reset {p.part === 'explode' ? 'Word explode' : p.part === 'split' ? 'Split big word' : 'Closing bars'} settings
         </button>
         <p className={panelHint}>Symbols come back when both Word explode and Closing bars are off, or when "Hide symbols while these effects are on" is off. Preview = export.</p>
       </Advanced>

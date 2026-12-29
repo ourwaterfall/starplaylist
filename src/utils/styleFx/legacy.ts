@@ -33,7 +33,7 @@ import {
 } from '../movingLineFx';
 import { EDFX_RANGES, editorialFxSettings, type EditorialFxSettings } from '../editorialFx';
 import { FONT_OPTIONS } from '../../data/presets';
-import { VBARS_CTLS, WORD_EXPLODE_CTLS, wordFxCtlValue, wordFxPreview, wordFxSettings, wordFxToggle, wordFxWith, type WordFxCtl, type WordFxSettings } from '../wordFx';
+import { SPLIT_CTLS, VBARS_CTLS, WORD_EXPLODE_CTLS, wordFxCtlValue, wordFxPreview, wordFxSettings, wordFxToggle, wordFxWith, type WordFxCtl, type WordFxSettings } from '../wordFx';
 
 // ---- shared: top-level flash ---------------------------------------------------------------------------
 
@@ -230,7 +230,7 @@ const wxKey = (c: WordFxCtl) => `wx_${c.group}_${c.field}`;
 /** style.wordFx (normalised), with every control's value copied flat so the controls can show it. */
 function wordFxFlat(fx: WordFxSettings) {
   const flat: Record<string, unknown> = {};
-  for (const c of [...WORD_EXPLODE_CTLS, ...VBARS_CTLS]) flat[wxKey(c)] = wordFxCtlValue(fx, c);
+  for (const c of [...WORD_EXPLODE_CTLS, ...VBARS_CTLS, ...SPLIT_CTLS]) flat[wxKey(c)] = wordFxCtlValue(fx, c);
   return { wordFx: fx, ...flat };
 }
 
@@ -245,15 +245,19 @@ function wordFxCtl<S extends ClassicFx>(c: WordFxCtl): FxCtl<S> {
   return { ...base, t: 'toggle' };
 }
 
-function wordFxRow<S extends ClassicFx>(part: 'explode' | 'bars'): FxRow<S> {
-  const ctls = part === 'explode' ? WORD_EXPLODE_CTLS : VBARS_CTLS;
+export const SPLIT_HINT = 'Straight after a big word, that word stays up huge behind the next line with a cut through its middle, and the line types into the cut.';
+
+function wordFxRow<S extends ClassicFx>(part: 'explode' | 'bars' | 'split'): FxRow<S> {
+  const ctls = part === 'explode' ? WORD_EXPLODE_CTLS : part === 'split' ? SPLIT_CTLS : VBARS_CTLS;
   return {
-    id: part === 'explode' ? 'wordExplode' : 'vbars',
-    label: part === 'explode' ? 'Word explode' : 'Closing bars',
+    id: part === 'explode' ? 'wordExplode' : part === 'split' ? 'splitWord' : 'vbars',
+    label: part === 'explode' ? 'Word explode' : part === 'split' ? 'Split big word' : 'Closing bars',
     hint:
       part === 'explode'
         ? 'The letters of normal words fly apart to random spots as the line leaves (or burst out on a word ring); every other line by default, never big words or symbols.'
-        : 'One bar at the top and one at the bottom (or left and right) slide in on every other line (or every N lines) and smoothly close, open, close and open round the words in a varied rhythm; colours invert inside the bars.',
+        : part === 'split'
+          ? SPLIT_HINT
+          : 'One bar at the top and one at the bottom (or left and right) slide in on every other line (or every N lines) and smoothly close, open, close and open round the words in a varied rhythm, their edges gently tilted and waving; colours invert inside the bars.',
     on: (s) => s.wordFx[part].on,
     set: (s, on) => ({ wordFx: wordFxToggle(s.wordFx, part, on) }) as unknown as Partial<S>,
     preview: (s) => ({ wordFx: wordFxPreview(s.wordFx, part) }) as unknown as Partial<S>,
@@ -479,7 +483,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
   if (styleId === 'editorial' || styleId === 'riri-v4') rows.push(...editorialRows<ClassicFx>());
   if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
   // 2026-12-28 Word explode + Closing bars (Primo v2)
-  if (styleId === 'kinetic-flip') rows.push(sizeAltRow<ClassicFx>(), movingLineRow<ClassicFx>(), wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
+  if (styleId === 'kinetic-flip') rows.push(sizeAltRow<ClassicFx>(), movingLineRow<ClassicFx>(), wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'), wordFxRow<ClassicFx>('split'));
   if (styleId === 'boxed-narrow') {
     rows.push(
       bool('blur', 'Motion blur', 'boxedNarrowMotionBlurEnabled', {

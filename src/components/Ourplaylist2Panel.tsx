@@ -48,7 +48,7 @@ const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
 ];
 
 /** The effect rows, top to bottom (the four v20 type effects first). */
-export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'sizeAlt', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'movingLine', 'explode', 'vbars', 'deco', 'symbol'];
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'sizeAlt', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'movingLine', 'explode', 'vbars', 'split', 'deco', 'symbol'];
 
 /** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
 function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
@@ -640,6 +640,13 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       on: s.wordFx.bars.on,
       toggle: () => set({ wordFx: wordFxToggle(s.wordFx, 'bars', !s.wordFx.bars.on) }),
       settings: () => <WordFxControls part="bars" value={s.wordFx} onChange={(v) => set({ wordFx: v })} />,
+    },
+    split: {
+      label: 'Split big word',
+      hint: 'Straight after a big word, that word stays up huge behind the next line with a cut through its middle, and the line types into the cut.',
+      on: s.wordFx.split.on,
+      toggle: () => set({ wordFx: wordFxToggle(s.wordFx, 'split', !s.wordFx.split.on) }),
+      settings: () => <WordFxControls part="split" value={s.wordFx} onChange={(v) => set({ wordFx: v })} />,
     },
     deco: {
       label: 'Side & corner symbols',
