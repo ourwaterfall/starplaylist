@@ -183,7 +183,7 @@ test('network down: windows are skipped with a message, the run still reports', 
     (e) => events.push(e)
   );
   assert.ok(report);
-  assert.ok(events.some((e) => e.type === 'log' && /^Skipped .*Could not reach Gemini/.test((e as { text: string }).text)));
+  assert.ok(events.some((e) => e.type === 'log' && /^Skipped .*Could not reach the AI/.test((e as { text: string }).text)));
   assert.equal(report!.ok, false);
 });
 

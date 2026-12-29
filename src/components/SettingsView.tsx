@@ -8,6 +8,7 @@ import { SongProviderPicker } from './SongProviderPicker';
 import { IceStarButton } from './ui/IceEffects';
 import { Crystal } from './ui';
 import { ApiKeysSection } from './ApiKeysSection';
+import { AiProvidersSection } from './AiProvidersSection';
 import { getAmbientPref, setAmbientPref } from '../utils/ambientField';
 import { getMotionPref, isCalmMotion, setMotionPref, type MotionPref } from '../utils/motionPref';
 import { readIntroSetting, writeIntroSetting, type IntroSetting } from '../utils/introTiming';
@@ -307,6 +308,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onApiKeysChanged?.(k);
           }}
         />
+
+        <AiProvidersSection refreshKey={keys} />
 
         {/* Keyboard shortcuts */}
         <section className="space-y-3">

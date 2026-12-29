@@ -54,6 +54,8 @@ export interface RunOutput {
   lineCount?: number;
   wordCount?: number;
   durationSec?: number;
+  /** Which AI provider made the lyrics (shown on the row: "Done · Transcribed with …"). */
+  transcribedWith?: string;
 }
 
 /** Does the work for one item: the file in, a saved project out. Throws on failure. */
@@ -426,7 +428,7 @@ export class BatchQueue {
         this.update(item.id, {
           status: 'done',
           progress: 100,
-          stage: 'Done',
+          stage: out.transcribedWith ? `Done · Transcribed with ${out.transcribedWith}` : 'Done',
           error: null,
           projectId: out.projectId,
           title: out.title,

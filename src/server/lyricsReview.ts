@@ -252,11 +252,11 @@ export async function runLyricsReview(input: ReviewInput, deps: ReviewDeps, emit
           if (!deps.listen) return null;
           return await deps.listen({ start: win.start, end: win.end, expected: win.expected, context, round });
         } catch (err) {
-          const h = humanizeAiError(err, 'Gemini');
+          const h = humanizeAiError(err, 'The AI');
           if (PERMANENT.has(h.code)) throw new FatalReviewError(h);
           if (h.code === 'rate_limit' && attempt < 3) {
             const wait = Math.min(30, h.retryAfterSec ?? 5 * 2 ** attempt);
-            log(`Gemini is at its free-tier rate limit: waiting ${wait} s, then trying again…`, 'warn');
+            log(`The AI is at its free-tier rate limit: waiting ${wait} s, then trying again…`, 'warn');
             await sleep(wait * 1000);
             continue;
           }
@@ -274,7 +274,7 @@ export async function runLyricsReview(input: ReviewInput, deps: ReviewDeps, emit
 
     step('relisten', 'active', 'Re-listening to the parts that need it…');
     if (!deps.listen) {
-      log('AI listening is not set up on this server (GEMINI_API_KEY is missing): the review can only use the official lyrics and the audio analysis. Add the key in AI Studio > Secrets for the full review.', 'warn');
+      log('AI listening is not set up on this server (no Cloudflare / Groq / Gemini key): the review can only use the official lyrics and the audio analysis. Add a free Cloudflare Workers AI or Groq key in Settings → API keys for the full review.', 'warn');
     }
     for (let round = 1; round <= maxRounds && deps.listen; round++) {
       if (aborted() || outOfTime()) break;
@@ -305,7 +305,7 @@ export async function runLyricsReview(input: ReviewInput, deps: ReviewDeps, emit
       log(describeVerify(lastVerify), lastVerify.ok ? 'ok' : 'warn');
       if (lastVerify.ok) break;
     }
-    if (!deps.listen) step('relisten', 'failed', 'Re-listening needs the Gemini key on the server (GEMINI_API_KEY)');
+    if (!deps.listen) step('relisten', 'failed', 'Re-listening needs an AI key (free Cloudflare Workers AI / Groq, or Gemini)');
     else step('relisten', rounds ? 'done' : 'skipped', rounds ? `${windowsHeard} ${windowsHeard === 1 ? 'part' : 'parts'} re-heard in ${rounds} ${rounds === 1 ? 'round' : 'rounds'}` : 'Nothing needed re-listening');
 
     // official words no re-listen heard: only into anchored slots that have singing
@@ -351,7 +351,7 @@ export async function runLyricsReview(input: ReviewInput, deps: ReviewDeps, emit
           step('final', 'done', `The AI flagged ${finalInfo.issues.length} ${finalInfo.issues.length === 1 ? 'spot' : 'spots'}${checkWins.length ? ', re-heard' : ''}`);
         }
       } catch (err) {
-        const h = humanizeAiError(err, 'Gemini');
+        const h = humanizeAiError(err, 'The AI');
         if (PERMANENT.has(h.code)) throw new FatalReviewError(h);
         finalInfo.note = h.message;
         step('final', 'failed', `Final check could not run: ${h.message}`);

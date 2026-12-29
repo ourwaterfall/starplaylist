@@ -120,3 +120,61 @@ export function isSilentSegment(s: { no_speech_prob?: unknown; avg_logprob?: unk
   if (Number.isFinite(ns) && ns > 0.6 && (!Number.isFinite(lp) || lp < -0.8)) return true;
   return isHallucinationText(String(s.text || ''));
 }
+
+/**
+ * Whisper's repetition loop on music (Dec 2026, free providers): when it loses the vocal it writes
+ * the same word or phrase over and over ("yeah yeah yeah …" twenty times, often squeezed into a few
+ * seconds). Songs repeat too, so a run is only cut when it repeats more often than the official
+ * lyrics ever repeat that phrase (or `maxRepeats` without lyrics) — or when its words are squeezed
+ * into impossibly short times. The first copies are kept.
+ */
+export function dropRepeatLoops<W extends { text: string; start: number; end: number }>(
+  words: ReadonlyArray<W>,
+  opts: { officialLyrics?: string; maxRepeats?: number; maxN?: number } = {}
+): W[] {
+  const maxRepeats = opts.maxRepeats ?? 6;
+  const maxN = opts.maxN ?? 6;
+  const toks = words.map((w) => norm(w.text));
+  const official = norm(opts.officialLyrics || '').split(' ').filter(Boolean);
+  /** Most consecutive repeats of this n-gram anywhere in the official lyrics. */
+  const officialMax = (gram: string[]): number => {
+    if (!official.length) return 0;
+    let best = 0;
+    for (let i = 0; i + gram.length <= official.length; i++) {
+      let r = 0;
+      let j = i;
+      while (j + gram.length <= official.length && gram.every((g, k) => official[j + k] === g)) {
+        r++;
+        j += gram.length;
+      }
+      if (r > best) best = r;
+    }
+    return best;
+  };
+  const drop = new Array<boolean>(words.length).fill(false);
+  let i = 0;
+  while (i < words.length) {
+    let cut = false;
+    for (let n = 1; n <= maxN && i + n <= words.length; n++) {
+      const gram = toks.slice(i, i + n);
+      if (gram.some((g) => !g)) break;
+      let reps = 1;
+      while (i + (reps + 1) * n <= words.length && gram.every((g, k) => toks[i + reps * n + k] === g)) reps++;
+      if (reps < 3) continue;
+      const runEnd = i + reps * n;
+      const span = Math.max(0.001, words[runEnd - 1].end - words[i].start);
+      const squeezed = span / (reps * n) < 0.09; // < 90 ms a word is not singing
+      // a little slack over the official count: ad-libs repeat a word or two more than the sheet
+      const allowed = official.length ? Math.max(officialMax(gram) + 2, 4) : maxRepeats;
+      if (squeezed || reps > allowed) {
+        const keep = squeezed ? 1 : allowed;
+        for (let x = i + keep * n; x < runEnd; x++) drop[x] = true;
+        i = runEnd;
+        cut = true;
+        break;
+      }
+    }
+    if (!cut) i++;
+  }
+  return words.filter((_, k) => !drop[k]);
+}

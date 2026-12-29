@@ -42,9 +42,9 @@ test('prefs: defaults, cleaning, and Auto orders (identify: Shazam first; lyrics
   assert.ok(normalizeProviderPrefs({ enabled: { shazam: false, genius: false, lrclib: false, gemini: false } }).enabled.shazam);
 });
 
-test('transcription model falls back to Gemini when its key is missing', () => {
+test('transcription model falls back to the free Auto chain when its key is missing', () => {
   const p = { ...DEFAULT_SONG_PROVIDER_PREFS, transcription: 'whisperx' as const };
-  assert.equal(effectiveTranscriptionModel(p, {}), 'gemini');
+  assert.equal(effectiveTranscriptionModel(p, {}), 'auto');
   assert.equal(effectiveTranscriptionModel(p, { replicate: true }), 'whisperx');
   assert.equal(effectiveTranscriptionModel({ ...p, transcription: 'gemini-transcribe-1' }, {}), 'gemini-transcribe-1');
 });
@@ -152,4 +152,15 @@ test('lyrics version pick follows the order and skips lyrics that do not match w
   assert.equal(pickLyricsVersion([v('genius', 0.9), v('lrclib', 0.2, true)], ['lrclib', 'genius'])?.provider, 'genius');
   assert.equal(pickLyricsVersion([v('shazam', null)], ['lrclib', 'shazam'])?.provider, 'shazam');
   assert.equal(pickLyricsVersion([v('genius', 0.1)], ['genius']), null);
+});
+
+test('free providers (Dec 2026): Auto is the default; an old plain "gemini" save becomes Auto, a pinned one stays', () => {
+  assert.equal(DEFAULT_SONG_PROVIDER_PREFS.transcription, 'auto');
+  assert.equal(normalizeProviderPrefs({ transcription: 'gemini' }).transcription, 'auto');
+  const pinned = normalizeProviderPrefs({ transcription: 'gemini', transcriptionPinned: true });
+  assert.equal(pinned.transcription, 'gemini');
+  assert.equal(pinned.transcriptionPinned, true);
+  assert.equal(normalizeProviderPrefs({ transcription: 'cloudflare-whisper' }).transcription, 'cloudflare-whisper');
+  assert.equal(effectiveTranscriptionModel({ ...DEFAULT_SONG_PROVIDER_PREFS, transcription: 'cloudflare-whisper' }, {}), 'auto');
+  assert.equal(effectiveTranscriptionModel({ ...DEFAULT_SONG_PROVIDER_PREFS, transcription: 'cloudflare-whisper' }, { cloudflare: true }), 'cloudflare-whisper');
 });

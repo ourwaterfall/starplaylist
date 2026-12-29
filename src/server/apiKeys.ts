@@ -9,7 +9,7 @@ import express from 'express';
 import type { Queryable } from './presetDb.ts';
 import { API_KEY_ENV, type ApiKeyProvider } from '../utils/songProviders.ts';
 
-export const API_KEY_PROVIDERS: ApiKeyProvider[] = ['groq', 'replicate', 'genius', 'openrouter', 'sambanova', 'deepgram', 'assemblyai', 'elevenlabs'];
+export const API_KEY_PROVIDERS: ApiKeyProvider[] = ['cloudflare', 'cloudflare-account', 'groq', 'replicate', 'genius', 'openrouter', 'sambanova', 'deepgram', 'assemblyai', 'elevenlabs'];
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS user_api_keys (
   owner_id TEXT NOT NULL,
@@ -52,6 +52,9 @@ export function decryptSecret(stored: string): string | null {
 }
 
 const KEY_SHAPE: Record<ApiKeyProvider, RegExp> = {
+  cloudflare: /^[A-Za-z0-9_\-]{20,200}$/,
+  // the 32-character hex Account ID from the Cloudflare dashboard
+  'cloudflare-account': /^[a-f0-9]{32}$/i,
   groq: /^[A-Za-z0-9_\-]{20,200}$/,
   replicate: /^[A-Za-z0-9_\-]{20,200}$/,
   genius: /^[A-Za-z0-9_\-]{20,200}$/,
@@ -107,6 +110,8 @@ export function createApiKeyStore(db: Queryable | null) {
         const saved = rows.find((r) => r.provider === p);
         out[p] = env ? { available: true, source: 'env' } : saved ? { available: true, source: 'saved', preview: String(saved.preview) } : { available: false, source: null };
       }
+      // Cloudflare Workers AI needs both its API token and its account id
+      out.cloudflare = { ...out.cloudflare, available: out.cloudflare.available && out['cloudflare-account'].available };
       return out;
     },
     async save(uid: string, provider: ApiKeyProvider, key: string) {

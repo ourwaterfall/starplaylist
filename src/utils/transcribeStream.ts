@@ -48,6 +48,8 @@ export interface StreamResultEnvelope {
   sources?: SearchSourceItem[];
   stageUsed?: string;
   thoughtSummary?: string;
+  /** Who made the lyrics ("Cloudflare Whisper (free)"), when the server said. */
+  transcribedWith?: string;
 }
 
 /**

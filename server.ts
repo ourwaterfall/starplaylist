@@ -85,8 +85,9 @@ import { sungPartOfLyrics } from './src/utils/sungSection.ts';
 import { cleanLyricsText, cleanTimedLines, isPlaceholderLyrics } from './src/utils/lyricQuality.ts';
 import { geminiWordPasses } from './src/server/wordPasses.ts';
 import { createLyricsReviewRouter } from './src/server/lyricsReviewRoute.ts';
-import type { ReviewDeps } from './src/server/lyricsReview.ts';
-import { buildCheckPrompt, buildListenPrompt, CHECK_SCHEMA, CHECK_SYSTEM, checkPieces, LISTEN_SCHEMA, LISTEN_SYSTEM, parseCheckAnswer, parseListenAnswer } from './src/server/lyricsReviewPrompts.ts';
+import type { FinalCheckIssue, ReviewDeps } from './src/server/lyricsReview.ts';
+import type { ReviewWord } from './src/utils/lyricsReview.ts';
+import { buildCheckPrompt, buildListenPrompt, buildTextCheckPrompt, CHECK_SCHEMA, CHECK_SYSTEM, checkPieces, LISTEN_SCHEMA, LISTEN_SYSTEM, parseCheckAnswer, parseListenAnswer, TEXT_CHECK_SYSTEM } from './src/server/lyricsReviewPrompts.ts';
 import { lrcToPlainText } from './src/utils/lyricsAgent.ts';
 import {
   cleanShazamSamples,
@@ -98,6 +99,26 @@ import {
   shazamRecognize,
 } from './src/server/songProviders.ts';
 import { createApiKeyRoutes, createApiKeyStore } from './src/server/apiKeys.ts';
+import {
+  AllProvidersFailedError,
+  classifyProviderError,
+  cloudflareConfigured,
+  describeSkip,
+  geminiUsable,
+  guardGeminiClient,
+  keyTag,
+  providerHealth,
+  providerStatusRows,
+  runChain,
+  testSampleWav,
+  textWithFallback,
+  transcribeCloudflareWhisper,
+  transcribeGroqChain,
+  type ChainAttempt,
+  type ChainStep,
+  type CloudflareCreds,
+} from './src/server/aiProviders.ts';
+import { FREE_FIRST_TRANSCRIPTION, TRANSCRIBED_WITH_LABEL } from './src/utils/songProviders.ts';
 import { transcribeAssemblyAi, transcribeDeepgram, transcribeElevenLabs, transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeOpenRouterWhisper, transcribeOvhWhisper, transcribeWhisperx } from './src/server/transcriptionModels.ts';
 
 dotenv.config();
@@ -163,6 +184,10 @@ const audioAi = new GoogleGenAI({
 
 disableInteractionsSdkRetries(ai);
 disableInteractionsSdkRetries(audioAi);
+// Free providers (Dec 2026): a "prepayment credits are depleted" / refused-key answer is remembered,
+// so later calls skip Gemini at once and the free providers take over (src/server/aiProviders.ts).
+guardGeminiClient(ai);
+guardGeminiClient(audioAi);
 
 // Model chains for lyrics work: primary model first, fast Gemini 3.5 Flash Lite immediately on
 // 404/429/500/503/timeout, then Gemini 3.8 Flash as the last resort. Stage 1 transcribe only tries gemini-3.5-transcribe so any timeout
@@ -1312,10 +1337,70 @@ async function uploadAudioForTranscribe(buf: Buffer, mime: string): Promise<{ ur
   throw new Error('Could not upload the audio for Gemini Transcribe 1.');
 }
 
+/** Cloudflare Workers AI credentials: env (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_AI_TOKEN) or the user's saved ones. */
+async function cloudflareCreds(uid: string | null | undefined): Promise<CloudflareCreds | null> {
+  const [accountId, token] = await Promise.all([
+    apiKeyStore.resolve('cloudflare-account', uid).catch(() => undefined),
+    apiKeyStore.resolve('cloudflare', uid).catch(() => undefined),
+  ]);
+  return accountId && token ? { accountId, token } : null;
+}
+
+type PickedResult = { parsed: ReturnType<typeof transcriptToParsed>; transcript: ModelTranscript; usedModel: TranscriptionModelId; usedLabel: string; attempts?: ChainAttempt[] };
+
+/** The key a model needs (null = not set). Cloudflare's "key" is its account id + token. */
+async function transcriptionKey(model: TranscriptionModelId, uid: string | null): Promise<{ key: string | null; creds?: CloudflareCreds | null }> {
+  if (model === 'cloudflare-whisper') {
+    const creds = await cloudflareCreds(uid);
+    return { key: creds ? creds.token : null, creds };
+  }
+  const info = TRANSCRIPTION_MODELS.find((m) => m.id === model);
+  if (!info) return { key: null };
+  if (info.needsKey) return { key: (await apiKeyStore.resolve(info.needsKey, uid)) || null };
+  if (info.id === 'ovh-whisper') return { key: 'anonymous' };
+  return { key: process.env.GEMINI_API_KEY || null };
+}
+
+/** One model, no fallback: timed words or a throw (the chain decides what happens next). */
+async function transcribeWithModel(
+  model: TranscriptionModelId,
+  key: { key: string | null; creds?: CloudflareCreds | null },
+  common: { audio: Buffer; mimeType: string; fileName: string; title: string; artist: string; officialLyrics: string; language: string }
+): Promise<ModelTranscript> {
+  const apiKey = key.key || '';
+  switch (model) {
+    case 'cloudflare-whisper':
+      return transcribeCloudflareWhisper({ ...common, creds: key.creds! });
+    case 'groq-whisper':
+      return transcribeGroqChain({ ...common, apiKey });
+    case 'gemini-transcribe-1':
+      if (!geminiUsable(Boolean(apiKey))) throw Object.assign(new Error(`Gemini skipped: ${providerHealth.isExhausted('gemini')?.message || 'no key'}`), { status: 402 });
+      return transcribeGeminiTranscribe1({ ...common, apiKey, uploadLarge: uploadAudioForTranscribe });
+    case 'openrouter-whisper':
+      return transcribeOpenRouterWhisper({ ...common, apiKey });
+    case 'deepgram':
+      return transcribeDeepgram({ ...common, apiKey });
+    case 'assemblyai':
+      return transcribeAssemblyAi({ ...common, apiKey });
+    case 'elevenlabs-scribe':
+      return transcribeElevenLabs({ ...common, apiKey });
+    case 'ovh-whisper':
+      return transcribeOvhWhisper({ ...common, apiKey: '' });
+    case 'whisperx':
+      return transcribeWhisperx({ ...common, apiKey });
+    default:
+      throw new Error(`${model} is not a server transcription model.`);
+  }
+}
+
+const usedLabelOf = (m: TranscriptionModelId) => TRANSCRIBED_WITH_LABEL[m] || TRANSCRIPTION_MODELS.find((x) => x.id === m)?.label || m;
+
 /**
  * Lyrics transcription with the model the user picked (not the default Gemini): its timed words
  * are cut into the official song's lines (only what is sung) in the shape the sync pipeline uses.
- * Returns null (→ the default Gemini path) when the model is "gemini", its key is missing, or it fails.
+ * 'auto' runs the free providers first (Cloudflare → Groq, each only with its key, skipping one
+ * that is remembered as out of quota). Returns null (→ the default Gemini path) when the model is
+ * "gemini", or { error } when it (or every free provider) could not run.
  */
 async function runPickedTranscription(params: {
   model: TranscriptionModelId;
@@ -1328,11 +1413,10 @@ async function runPickedTranscription(params: {
   officialLyrics: string;
   language: string;
   onStage: (label: string) => void;
-}): Promise<{ parsed: ReturnType<typeof transcriptToParsed>; transcript: ModelTranscript } | { error: string } | null> {
-  const info = TRANSCRIPTION_MODELS.find((m) => m.id === params.model);
-  if (!info || info.id === 'gemini' || info.id === 'local-whisper') return null;
-  const key = info.needsKey ? await apiKeyStore.resolve(info.needsKey, params.uid) : info.id === 'ovh-whisper' ? 'anonymous' : process.env.GEMINI_API_KEY;
-  if (!key) return { error: `${info.label} needs ${info.needsKey ? API_KEY_ENV[info.needsKey] : 'a key'} — using the default Gemini transcription instead.` };
+  /** Models for 'auto' (default: the free ones before Gemini). */
+  autoModels?: TranscriptionModelId[];
+}): Promise<PickedResult | { error: string; attempts?: ChainAttempt[] } | null> {
+  if (params.model === 'gemini' || params.model === 'local-whisper') return null;
   const common = {
     audio: params.audio,
     mimeType: params.mimeType,
@@ -1341,58 +1425,59 @@ async function runPickedTranscription(params: {
     artist: params.artist,
     officialLyrics: params.officialLyrics,
     language: params.language,
-    apiKey: key,
   };
+  const models = params.model === 'auto' ? params.autoModels || FREE_FIRST_TRANSCRIPTION : [params.model];
+  const steps: ChainStep<PickedResult>[] = [];
+  for (const m of models) {
+    const info = TRANSCRIPTION_MODELS.find((x) => x.id === m);
+    if (!info) continue;
+    const key = await transcriptionKey(m, params.uid);
+    steps.push({
+      id: m,
+      label: usedLabelOf(m),
+      healthKey: `${m}:${keyTag(key.key)}`,
+      configured: Boolean(key.key),
+      run: async () => {
+        const transcript = await transcribeWithModel(m, key, common);
+        const parsed = transcriptToParsed(transcript, { officialLyrics: params.officialLyrics, title: params.title, artist: params.artist });
+        if (parsed.lines.length === 0) throw Object.assign(new Error(`${info.label} heard no sung words.`), { status: 422 });
+        return { parsed, transcript, usedModel: m, usedLabel: usedLabelOf(m) };
+      },
+    });
+  }
   try {
-    params.onStage(`Transcribing the vocals with ${info.label}…`);
-    const transcript =
-      info.id === 'gemini-transcribe-1'
-        ? await transcribeGeminiTranscribe1({ ...common, uploadLarge: uploadAudioForTranscribe })
-        : info.id === 'groq-whisper'
-          ? await transcribeGroqWhisper(common)
-          : info.id === 'openrouter-whisper'
-            ? await transcribeOpenRouterWhisper(common)
-            : info.id === 'deepgram'
-              ? await transcribeDeepgram(common)
-              : info.id === 'assemblyai'
-                ? await transcribeAssemblyAi(common)
-                : info.id === 'elevenlabs-scribe'
-                  ? await transcribeElevenLabs(common)
-                  : info.id === 'ovh-whisper'
-                    ? await transcribeOvhWhisper({ ...common, apiKey: '' })
-                    : await transcribeWhisperx(common);
-    const parsed = transcriptToParsed(transcript, { officialLyrics: params.officialLyrics, title: params.title, artist: params.artist });
-    if (parsed.lines.length === 0) return { error: `${info.label} heard no sung words — using the default Gemini transcription instead.` };
-    return { parsed, transcript };
+    const r = await runChain(steps, {
+      onStart: (s) => params.onStage(`Transcribing the vocals with ${s.label}…`),
+      onAttempt: (a) => {
+        if (a.outcome !== 'ok') {
+          params.onStage(`${a.label}: ${a.reason} — trying the next provider…`);
+          if (a.outcome === 'failed' && !['quota', 'rate_limit', 'billing', 'no_words', 'missing_key'].includes(a.kind || '')) console.warn(`${a.label} failed: ${a.reason}`);
+        }
+      },
+    });
+    return { ...r.value, attempts: r.attempts };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    const status = (err as { status?: number } | null)?.status;
-    const isExpectedLimit =
-      status === 402 ||
-      status === 429 ||
-      /insufficient credit|rate limit|throttled|skipped — account has insufficient credit|returned no word timestamps|heard no sung words/i.test(msg);
-    if (!isExpectedLimit) {
-      console.warn(`${info.label} failed:`, msg);
+    if (err instanceof AllProvidersFailedError) {
+      const what = err.attempts.map((a) => `${a.label}: ${a.reason}`).join('; ');
+      return { error: `${what || 'no free provider set up'} — using the next option instead.`, attempts: err.attempts };
     }
-    const friendly =
-      status === 402 || /insufficient credit/i.test(msg)
-        ? `${info.label} has no Replicate credit left — using default transcription instead.`
-        : status === 429 || /throttled|rate limit/i.test(msg)
-          ? `${info.label} is temporarily rate-limited — using default transcription instead.`
-          : /returned no word timestamps|heard no sung words/i.test(msg)
-            ? `${info.label} found no timed sung words — using default transcription instead.`
-            : `${info.label} failed (${msg.slice(0, 140)}) — using the default Gemini transcription instead.`;
-    return { error: friendly };
+    const k = classifyProviderError(err).kind;
+    return { error: `${usedLabelOf(params.model)} ${describeSkip(k)} — using the next option instead.` };
   }
 }
 
 /**
- * Backup lyrics when the default Gemini transcription can't run (no key, quota, rate limit, an
- * outage): Groq Whisper, then OpenRouter Whisper, each only when its key is set (2026-12-23,
- * "make sure it always works"). Returns the parsed result in the shape the sync pipeline uses, or
- * null when no backup is set up or every backup failed too.
+ * Backup lyrics when the default Gemini transcription can't run (no key, credits depleted, quota,
+ * rate limit, an outage): Cloudflare Whisper, Groq Whisper, then the other keyed providers, each
+ * only when its key is set and it is not remembered as exhausted. Returns the parsed result in the
+ * shape the sync pipeline uses, or null when no backup is set up or every backup failed too (the
+ * browser then uses on-device Whisper).
  */
-async function transcriptionBackup(req: express.Request, onStage?: (label: string) => void): Promise<{ result: unknown; model: TranscriptionModelId } | null> {
+async function transcriptionBackup(
+  req: express.Request,
+  onStage?: (label: string) => void,
+  opts: { models?: TranscriptionModelId[]; reason?: string } = {}
+): Promise<{ result: unknown; model: TranscriptionModelId; label: string } | null> {
   const file = req.file;
   if (!file?.buffer?.length) return null;
   const fileName = String(req.body?.fileName || file.originalname || 'track').slice(0, 200);
@@ -1400,27 +1485,27 @@ async function transcriptionBackup(req: express.Request, onStage?: (label: strin
   const durationSec = Math.max(1, Math.min(7200, Number(req.body?.durationSec) || 180));
   const uid = await optionalUid(req).catch(() => null);
   const picked = String(req.body?.transcriptionModel || 'gemini');
-  for (const model of TRANSCRIPTION_FALLBACKS) {
-    if (model === picked) continue;
-    const info = TRANSCRIPTION_MODELS.find((m) => m.id === model);
-    if (!info?.needsKey || !(await apiKeyStore.resolve(info.needsKey, uid))) continue;
-    onStage?.(`Gemini is unavailable - making the lyrics with ${info.label}…`);
-    const out = await runPickedTranscription({
-      model,
-      uid,
-      audio: file.buffer,
-      mimeType,
-      fileName,
-      title: String(req.body?.titleHint || '').slice(0, 160),
-      artist: String(req.body?.artistHint || '').slice(0, 160),
-      officialLyrics: String(req.body?.existingLyrics || '').slice(0, 15000),
-      language: String(req.body?.languageHint || '').slice(0, 40),
-      onStage: (l) => onStage?.(l),
-    }).catch(() => null);
-    if (out && 'parsed' in out) {
-      const parsed = postProcessAlignedResult(out.parsed, durationSec) as { syncMeta?: object };
-      return { result: { ...parsed, syncMeta: { ...(parsed.syncMeta || {}), transcriptionModel: model, backupFor: 'gemini' } }, model };
-    }
+  const models = (opts.models || TRANSCRIPTION_FALLBACKS).filter((m) => m !== picked);
+  if (!models.length) return null;
+  if (opts.reason !== '') onStage?.(opts.reason || 'Gemini is unavailable - making the lyrics with the free providers…');
+  const out = await runPickedTranscription({
+    model: 'auto',
+    autoModels: models,
+    uid,
+    audio: file.buffer,
+    mimeType,
+    fileName,
+    title: String(req.body?.titleHint || '').slice(0, 160),
+    artist: String(req.body?.artistHint || '').slice(0, 160),
+    officialLyrics: String(req.body?.existingLyrics || '').slice(0, 15000),
+    language: String(req.body?.languageHint || '').slice(0, 40),
+    onStage: (l) => onStage?.(l),
+  }).catch(() => null);
+  if (out && 'parsed' in out) {
+    const parsed = postProcessAlignedResult(out.parsed, durationSec) as { syncMeta?: object };
+    const label = `Transcribed with ${out.usedLabel}`;
+    onStage?.(label);
+    return { result: { ...parsed, syncMeta: { ...(parsed.syncMeta || {}), transcriptionModel: out.usedModel, transcribedWith: out.usedLabel, backupFor: 'gemini' } }, model: out.usedModel, label };
   }
   return null;
 }
@@ -1482,6 +1567,81 @@ app.use(
     },
   })
 );
+
+// ---- AI providers: which are set up, what is left of their free quota, a 2 s test ------------
+// Order (Dec 2026, Gemini credits depleted): transcription Cloudflare Whisper → Groq Whisper →
+// Gemini → other keyed backups → on-device Whisper; text Cloudflare LLM → Groq LLM → Gemini.
+app.get('/api/ai-providers', async (req, res) => {
+  try {
+    const uid = await optionalUid(req).catch(() => null);
+    const [cf, groq] = await Promise.all([cloudflareCreds(uid), apiKeyStore.resolve('groq', uid).catch(() => undefined)]);
+    res.json({
+      order: {
+        transcription: ['Cloudflare Whisper large-v3 turbo', 'Groq Whisper large-v3 → large-v3-turbo', 'Gemini', 'other keyed backups', 'On-device Whisper (in the browser)'],
+        text: ['Cloudflare gpt-oss-120b', 'Groq gpt-oss-120b', 'Gemini'],
+      },
+      providers: providerStatusRows({
+        cloudflare: Boolean(cf),
+        cloudflareTag: keyTag(cf?.token),
+        groq: Boolean(groq),
+        groqTag: keyTag(groq),
+        gemini: Boolean(process.env.GEMINI_API_KEY),
+      }),
+      now: Date.now(),
+    });
+  } catch (e) {
+    res.status(500).json({ error: e instanceof Error ? e.message : 'Could not read the AI providers.' });
+  }
+});
+
+app.post('/api/ai-providers/test', async (req, res) => {
+  const provider = String((req.body as { provider?: unknown })?.provider || '');
+  const uid = await optionalUid(req).catch(() => null);
+  const sample = testSampleWav(2);
+  const common = { audio: sample, mimeType: 'audio/wav', fileName: 'test.wav', title: '', artist: '', officialLyrics: '', language: 'en' };
+  const t0 = Date.now();
+  const ok = (note: string) => res.json({ ok: true, provider, ms: Date.now() - t0, note });
+  try {
+    if (provider === 'cloudflare') {
+      const creds = await cloudflareCreds(uid);
+      if (!creds) return res.status(400).json({ ok: false, error: 'Cloudflare needs both CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_TOKEN (or both saved in Settings → API keys).' });
+      try {
+        await transcribeCloudflareWhisper({ ...common, creds });
+      } catch (err) {
+        if (classifyProviderError(err).kind !== 'no_words') throw err;
+      }
+      providerHealth.recordSuccess(`cloudflare-whisper:${keyTag(creds.token)}`, 'Cloudflare Whisper (free)');
+      return ok('Cloudflare Workers AI answered (a test tone has no words, so none were expected).');
+    }
+    if (provider === 'groq') {
+      const key = await apiKeyStore.resolve('groq', uid);
+      if (!key) return res.status(400).json({ ok: false, error: 'No Groq key (GROQ_API_KEY or Settings → API keys).' });
+      providerHealth.clear(`groq-whisper:${keyTag(key)}`);
+      try {
+        await transcribeGroqChain({ ...common, apiKey: key });
+      } catch (err) {
+        if (classifyProviderError(err).kind !== 'no_words') throw err;
+      }
+      return ok('Groq answered (a test tone has no words, so none were expected).');
+    }
+    if (provider === 'gemini') {
+      if (!process.env.GEMINI_API_KEY) return res.status(400).json({ ok: false, error: 'GEMINI_API_KEY is not set on the server.' });
+      providerHealth.clear('gemini');
+      try {
+        await transcribeGeminiTranscribe1({ ...common, apiKey: process.env.GEMINI_API_KEY });
+      } catch (err) {
+        const k = classifyProviderError(err).kind;
+        if (k === 'billing' || k === 'bad_key') providerHealth.recordFailure('gemini', err);
+        if (k !== 'no_words') throw err;
+      }
+      return ok('Gemini answered.');
+    }
+    res.status(400).json({ ok: false, error: 'Unknown provider.' });
+  } catch (err) {
+    const c = classifyProviderError(err);
+    res.status(200).json({ ok: false, provider, kind: c.kind, error: `${describeSkip(c.kind, c.resetAt)}: ${(err instanceof Error ? err.message : String(err)).slice(0, 240)}` });
+  }
+});
 
 // ---- Download links for finished videos (the AI Studio preview blocks in-page downloads) -------
 const exportFileRoutes = createExportFileRoutes({
@@ -1688,14 +1848,21 @@ app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req,
 
 app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
   try {
-    if (!process.env.GEMINI_API_KEY) {
-      const backup = await transcriptionBackup(req);
+    // Auto (the default since Dec 2026): the free providers first, Gemini only when none of them
+    // could do it; Gemini with no key / out of credit goes straight to every backup.
+    const unaryPicked = String(req.body?.transcriptionModel || 'gemini');
+    const geminiOk = geminiUsable(Boolean(process.env.GEMINI_API_KEY));
+    if (unaryPicked === 'auto' || !geminiOk) {
+      const backup = await transcriptionBackup(req, undefined, { models: geminiOk ? FREE_FIRST_TRANSCRIPTION : TRANSCRIPTION_FALLBACKS, reason: '' });
       if (backup) {
-        res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
+        res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}`, transcribedWith: backup.label });
         return;
       }
-      noGeminiKey(res);
-      return;
+      if (!geminiOk) {
+        if (!process.env.GEMINI_API_KEY) noGeminiKey(res);
+        else sendAiError(res, new Error(providerHealth.isExhausted('gemini')?.message || 'Gemini is unavailable'), 'Transcribe API');
+        return;
+      }
     }
 
     const file = req.file;
@@ -1870,9 +2037,9 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     const { status, message } = getReadableApiError(err);
     if (status === 429 || status === 504) console.info('Transcribe API fallback/limit:', status, message);
     else console.error('Transcribe API error:', message);
-    const backup = res.headersSent ? null : await transcriptionBackup(req).catch(() => null);
+    const backup = res.headersSent ? null : await transcriptionBackup(req, undefined, { models: TRANSCRIPTION_FALLBACKS.filter((m) => !FREE_FIRST_TRANSCRIPTION.includes(m) || String(req.body?.transcriptionModel || 'gemini') !== 'auto') }).catch(() => null);
     if (backup && !res.headersSent) {
-      res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
+      res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}`, transcribedWith: backup.label });
       return;
     }
     sendAiError(res, err, 'Transcribe API error');
@@ -1881,13 +2048,16 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
 
 // Streaming free-tier AI agent: transcribe -> web search & verify -> high-thinking precision alignment
 app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
-  if (!process.env.GEMINI_API_KEY) {
-    const backup = await transcriptionBackup(req);
+  // Gemini without a key or remembered as out of credit: the free chain answers in one piece
+  // (the client reads a JSON answer here too). With Gemini usable, Auto runs below as a stream.
+  if (!geminiUsable(Boolean(process.env.GEMINI_API_KEY))) {
+    const backup = await transcriptionBackup(req, undefined, { reason: '' });
     if (backup) {
-      res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
+      res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}`, transcribedWith: backup.label });
       return;
     }
-    noGeminiKey(res);
+    if (!process.env.GEMINI_API_KEY) noGeminiKey(res);
+    else sendAiError(res, new Error(providerHealth.isExhausted('gemini')?.message || 'Gemini is unavailable'), 'Transcribe stream');
     return;
   }
 
@@ -2018,8 +2188,8 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         onStage: (label) => sendEvent('stage', { step: 'transcribe', status: 'active', label, progress: 24 }),
       });
       if (picked && 'parsed' in picked) {
-        const label = TRANSCRIPTION_MODELS.find((m) => m.id === pickedModel)?.label || pickedModel;
-        sendEvent('stage', { step: 'transcribe', status: 'done', label: `${label}: ${picked.transcript.words.length} words with timestamps`, progress: 60 });
+        const label = picked.usedLabel;
+        sendEvent('stage', { step: 'transcribe', status: 'done', label: `Transcribed with ${label}: ${picked.transcript.words.length} words with timestamps`, progress: 60 });
         const earlyLr = await fastLrclibPromise;
         const parsedAlt = postProcessAlignedResult(picked.parsed, durationSec) as { lines?: StreamedLyricLine[]; syncMeta?: object };
         const altLines = parsedAlt.lines || [];
@@ -2033,9 +2203,10 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         });
         sendEvent('stage', { step: 'align', status: 'done', label: `Word timing from ${label}`, progress: 98 });
         sendEvent('result', {
-          result: { ...parsedAlt, syncMeta: { ...(parsedAlt.syncMeta || {}), transcriptionModel: pickedModel } },
+          result: { ...parsedAlt, syncMeta: { ...(parsedAlt.syncMeta || {}), transcriptionModel: picked.usedModel, transcribedWith: label } },
           lrclib: earlyLr,
-          stageUsed: `model_${pickedModel}`,
+          stageUsed: `model_${picked.usedModel}`,
+          transcribedWith: label,
           sources: Array.from(seenUrls.values()),
           searchQueries: Array.from(seenQueries.values()),
           thoughtSummary: '',
@@ -2587,9 +2758,13 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     if (status === 429 || status === 504) console.info('Transcribe stream fallback/limit:', status, message);
     else console.error('Transcribe stream API error:', message);
     if (!clientClosed) {
-      const backup = await transcriptionBackup(req, (label) => sendEvent('stage', { step: 'transcribe', status: 'active', label, progress: 30 })).catch(() => null);
+      const streamPicked = String(req.body?.transcriptionModel || 'gemini');
+      const backup = await transcriptionBackup(req, (label) => sendEvent('stage', { step: 'transcribe', status: 'active', label, progress: 30 }), {
+        // Auto already tried the free ones before Gemini
+        models: streamPicked === 'auto' ? TRANSCRIPTION_FALLBACKS.filter((m) => !FREE_FIRST_TRANSCRIPTION.includes(m)) : TRANSCRIPTION_FALLBACKS,
+      }).catch(() => null);
       if (backup && !clientClosed) {
-        sendEvent('result', { result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}`, sources: [], searchQueries: [], thoughtSummary: '', progress: 100 });
+        sendEvent('result', { result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}`, transcribedWith: backup.label, sources: [], searchQueries: [], thoughtSummary: '', progress: 100 });
         if (!res.writableEnded) res.end();
         return;
       }
@@ -3564,7 +3739,7 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         .map((l) => l.replace(/\[[^\]]*\]/g, '').trim())
         .filter(Boolean)
         .join('\n');
-    for (const model of ['groq-whisper', 'whisperx', 'gemini-transcribe-1', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'] as const) {
+    for (const model of ['cloudflare-whisper', 'groq-whisper', 'whisperx', 'gemini-transcribe-1', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'] as const) {
       // Whisper: the official lyrics as its prompt / vocabulary when found, else none; Gemini reads
       // the current lines as a text hint (it does not copy them the way a Whisper prompt does)
       const prompt = model === 'gemini-transcribe-1' ? refPlain || officialLyrics : refPlain;
@@ -3634,7 +3809,7 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
     const artist = String(req.body.artistHint || '').trim().slice(0, 160);
     const officialLyrics = String(req.body.officialLyrics || '').slice(0, 20000);
     const language = String(req.body.language || '').slice(0, 20);
-    const models = ['gemini-transcribe-1', 'groq-whisper', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'whisperx', 'ovh-whisper'] as const;
+    const models = ['cloudflare-whisper', 'gemini-transcribe-1', 'groq-whisper', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'whisperx', 'ovh-whisper'] as const;
     const results: Array<{ source: string; lines: unknown[] }> = [];
     const skipped: Array<{ source: string; reason: string }> = [];
     // the lyrics already in the project for this stretch (times relative to it): the agent pass
@@ -3716,7 +3891,8 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
 app.use(
   createLyricsReviewRouter({
     upload,
-    makeDeps: (info, signal): ReviewDeps => {
+    resolveUid: (req) => optionalUid(req).catch(() => null),
+    makeDeps: async (info, signal, log): Promise<ReviewDeps> => {
       const bytes = new Uint8Array(info.audio.buffer, info.audio.byteOffset, info.audio.byteLength);
       const wav = /wav/i.test(info.mimeType) ? parseWavHeader(bytes) : null;
       const mime = wav ? 'audio/wav' : normalizeMimeType(info.mimeType, 'clip');
@@ -3745,7 +3921,50 @@ app.use(
         if (!text) throw new Error(`${label}: the AI sent back nothing`);
         return parseModelJson(text);
       };
-      const hasKey = Boolean(process.env.GEMINI_API_KEY);
+      const hasGemini = Boolean(process.env.GEMINI_API_KEY);
+      // Free providers first (Dec 2026): Whisper on Cloudflare / Groq hears, a free text model
+      // reasons; Gemini (audio) is the last step. Keys are looked up once per review.
+      const keysP = Promise.all([cloudflareCreds(info.uid), apiKeyStore.resolve('groq', info.uid).catch(() => undefined)]).then(([cf, groq]) => ({ cf, groq: groq || null }));
+      const keysNow = await keysP;
+      const canListen = hasGemini || cloudflareConfigured(keysNow.cf) || Boolean(keysNow.groq);
+      let lastListenLabel = '';
+      const announce = (label: string, what: string) => {
+        if (label === lastListenLabel) return;
+        lastListenLabel = label;
+        log(`${what} with ${label}.`, 'info');
+      };
+      const onSkip = (a: ChainAttempt) => {
+        if (a.outcome !== 'ok' && a.kind !== 'missing_key') log(`${a.label}: ${a.reason} — using the next provider.`, 'warn');
+      };
+      /** Whisper on Cloudflare then Groq; "heard nothing" is an answer, not a failure. */
+      const whisperSteps = (keys: Awaited<typeof keysP>, audio: Buffer, audioMime: string, prompt: string): ChainStep<ModelTranscript>[] => {
+        const common = { audio, mimeType: audioMime, fileName: 'clip.wav', title: info.title, artist: info.artist, officialLyrics: prompt, language: '', signal };
+        const empty = (model: string): ModelTranscript => ({ model, text: '', words: [], segments: [] });
+        const noWordsOk = async (model: string, fn: () => Promise<ModelTranscript>) => {
+          try {
+            return await fn();
+          } catch (err) {
+            if (classifyProviderError(err).kind === 'no_words') return empty(model);
+            throw err;
+          }
+        };
+        return [
+          {
+            id: 'cloudflare-whisper',
+            label: 'Cloudflare Whisper (free)',
+            healthKey: `cloudflare-whisper:${keyTag(keys.cf?.token)}`,
+            configured: cloudflareConfigured(keys.cf),
+            run: () => noWordsOk('cloudflare-whisper', () => transcribeCloudflareWhisper({ ...common, creds: keys.cf! })),
+          },
+          {
+            id: 'groq-whisper',
+            label: 'Groq Whisper (free)',
+            healthKey: `groq-whisper:${keyTag(keys.groq)}`,
+            configured: Boolean(keys.groq),
+            run: () => noWordsOk('groq-whisper', () => transcribeGroqChain({ ...common, apiKey: keys.groq! })),
+          },
+        ];
+      };
       return {
         reference: async () => {
           if (info.officialLyrics.trim()) return { text: info.officialLyrics, source: 'official lyrics' };
@@ -3763,28 +3982,91 @@ app.use(
           }
           return null;
         },
-        listen: hasKey
-          ? async (req) => {
-              const sliced = wav ? Buffer.from(sliceWav(bytes, req.start, req.end)) : null;
+        listen: !canListen ? undefined : async (req) => {
+          const keys = await keysP;
+          const sliced = wav ? Buffer.from(sliceWav(bytes, req.start, req.end)) : null;
+          const offset = sliced ? req.start : 0;
+          const steps: ChainStep<ReviewWord[]>[] = whisperSteps(keys, sliced || info.audio, sliced ? 'audio/wav' : mime, req.expected.join(' ')).map((st) => ({
+            ...st,
+            run: async () => {
+              const t = await st.run();
+              return t.words
+                .map((w) => ({ text: w.text.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, ''), start: Math.round((w.start + offset) * 1000) / 1000, end: Math.round((w.end + offset) * 1000) / 1000 }))
+                .filter((w) => w.text && w.start >= req.start - 0.5 && w.start <= req.end + 0.5);
+            },
+          }));
+          steps.push({
+            id: 'gemini',
+            label: 'Gemini',
+            healthKey: 'gemini',
+            configured: hasGemini,
+            run: async () => {
               const prompt = buildListenPrompt({ start: req.start, end: req.end, wholeFile: !sliced, totalSec: info.durationSec, context: req.context, expected: req.expected });
               const parsed = await askJson('Lyrics review listen', sliced || info.audio, sliced ? 'audio/wav' : mime, LISTEN_SYSTEM, prompt, LISTEN_SCHEMA);
               return parseListenAnswer(parsed, { start: req.start, end: req.end, wholeFile: !sliced });
+            },
+          });
+          try {
+            const r = await runChain(steps, { signal, onAttempt: onSkip });
+            announce(r.label, 'Listening');
+            return r.value;
+          } catch (err) {
+            if (err instanceof AllProvidersFailedError) throw Object.assign(new Error(err.message), { status: 503 });
+            throw err;
+          }
+        },
+        finalCheck: !canListen ? undefined : async (lines) => {
+          const keys = await keysP;
+          const pieces = wav ? checkPieces(info.durationSec) : [{ start: 0, end: info.durationSec }];
+          const issues = [];
+          for (const piece of pieces) {
+            if (signal.aborted) break;
+            const whole = piece.start <= 0.01 && piece.end >= info.durationSec - 0.01;
+            const audio = whole || !wav ? info.audio : Buffer.from(sliceWav(bytes, piece.start, piece.end));
+            const audioMime = whole || !wav ? mime : 'audio/wav';
+            const lenSec = piece.end - piece.start;
+            const steps: ChainStep<FinalCheckIssue[]>[] = [];
+            const hasText = cloudflareConfigured(keys.cf) || Boolean(keys.groq);
+            steps.push({
+              id: 'whisper+llm',
+              label: 'free Whisper + text model',
+              healthKey: 'review-whisper-llm',
+              configured: hasText,
+              run: async () => {
+                const reference = lines.filter((l) => l.end > piece.start && l.start < piece.end).map((l) => l.text).join(' / ');
+                const heard = await runChain(whisperSteps(keys, audio, audioMime, reference), { signal, onAttempt: onSkip });
+                const pieceOffset = whole || !wav ? 0 : piece.start;
+                const heardWords = heard.value.words.map((w) => ({ ...w, start: w.start + pieceOffset, end: w.end + pieceOffset }));
+                const answer = await textWithFallback(
+                  { system: TEXT_CHECK_SYSTEM, prompt: buildTextCheckPrompt({ lines, heard: heardWords, start: piece.start, end: piece.end, totalSec: info.durationSec }), json: true, signal },
+                  { cloudflare: keys.cf, groq: keys.groq, gemini: null },
+                  { onAttempt: onSkip }
+                );
+                log(`Final check: heard with ${heard.label}, compared by ${answer.label}.`, 'info');
+                return parseCheckAnswer(parseModelJson(answer.text), piece.start, lenSec);
+              },
+            });
+            steps.push({
+              id: 'gemini',
+              label: 'Gemini',
+              healthKey: 'gemini',
+              configured: hasGemini,
+              run: async () => {
+                const parsed = await askJson('Lyrics review final check', audio, audioMime, CHECK_SYSTEM, buildCheckPrompt({ lines, start: piece.start, end: piece.end, totalSec: info.durationSec }), CHECK_SCHEMA);
+                log('Final check: Gemini listened to the clip.', 'info');
+                return parseCheckAnswer(parsed, piece.start, lenSec);
+              },
+            });
+            try {
+              const r = await runChain(steps, { signal, onAttempt: onSkip });
+              issues.push(...r.value);
+            } catch (err) {
+              if (err instanceof AllProvidersFailedError) throw Object.assign(new Error(err.message), { status: 503 });
+              throw err;
             }
-          : undefined,
-        finalCheck: hasKey
-          ? async (lines) => {
-              const pieces = wav ? checkPieces(info.durationSec) : [{ start: 0, end: info.durationSec }];
-              const issues = [];
-              for (const piece of pieces) {
-                if (signal.aborted) break;
-                const whole = piece.start <= 0.01 && piece.end >= info.durationSec - 0.01;
-                const audio = whole || !wav ? info.audio : Buffer.from(sliceWav(bytes, piece.start, piece.end));
-                const parsed = await askJson('Lyrics review final check', audio, whole || !wav ? mime : 'audio/wav', CHECK_SYSTEM, buildCheckPrompt({ lines, start: piece.start, end: piece.end, totalSec: info.durationSec }), CHECK_SCHEMA);
-                issues.push(...parseCheckAnswer(parsed, piece.start, piece.end - piece.start));
-              }
-              return issues;
-            }
-          : undefined,
+          }
+          return issues;
+        },
       };
     },
   })

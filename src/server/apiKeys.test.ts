@@ -28,3 +28,20 @@ test('keys are encrypted at rest, masked when shown, and env wins', async () => 
   assert.equal(await store.resolve('groq', 'u1'), undefined);
   await assert.rejects(store.save('u1', 'groq', 'short'), /valid key/);
 });
+
+test('Cloudflare Workers AI counts as available only with both its token and its account id', async () => {
+  const { Pool } = newDb().adapters.createPg();
+  const store = createApiKeyStore(new Pool());
+  delete process.env.CLOUDFLARE_AI_TOKEN;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+  await store.save('u1', 'cloudflare', 'cf_token_abcdefghijklmnopqrstuvwxyz');
+  assert.equal((await store.status('u1')).cloudflare.available, false);
+  await assert.rejects(store.save('u1', 'cloudflare-account', 'not-an-account-id'), /valid key/);
+  await store.save('u1', 'cloudflare-account', '0123456789abcdef0123456789abcdef');
+  const st = await store.status('u1');
+  assert.equal(st.cloudflare.available, true);
+  assert.equal(st['cloudflare-account'].available, true);
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'fedcba9876543210fedcba9876543210';
+  assert.equal(await store.resolve('cloudflare-account', 'u1'), 'fedcba9876543210fedcba9876543210');
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+});

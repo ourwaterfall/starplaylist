@@ -27,11 +27,16 @@ export interface LyricsReviewRequestInfo {
   lrclibId: number | null;
   officialLyrics: string;
   lines: ReviewLine[];
+  /** Signed-in user (their saved provider keys), when known. */
+  uid?: string | null;
 }
 
 export interface LyricsReviewRouteOptions {
   upload: Multer;
-  makeDeps: (info: LyricsReviewRequestInfo, signal: AbortSignal) => ReviewDeps;
+  /** `log` writes a line to the live log (e.g. which AI provider handled a step). */
+  makeDeps: (info: LyricsReviewRequestInfo, signal: AbortSignal, log: (text: string, tone?: 'info' | 'warn' | 'ok') => void) => ReviewDeps | Promise<ReviewDeps>;
+  /** Who is asking (for their saved API keys); optional. */
+  resolveUid?: (req: express.Request) => Promise<string | null>;
   /** Override for tests. */
   heartbeatMs?: number;
 }
@@ -127,8 +132,9 @@ export function createLyricsReviewRouter(opts: LyricsReviewRouteOptions): expres
         lrclibId: Number.isInteger(Number(req.body?.lrclibId)) && Number(req.body?.lrclibId) > 0 ? Number(req.body.lrclibId) : null,
         officialLyrics: String(req.body?.officialLyrics || '').slice(0, 60000),
         lines,
+        uid: opts.resolveUid ? await opts.resolveUid(req).catch(() => null) : null,
       };
-      const deps = opts.makeDeps(info, ctrl.signal);
+      const deps = await opts.makeDeps(info, ctrl.signal, (text, tone = 'info') => send({ type: 'log', text, tone }));
       await runLyricsReview(
         {
           lines,

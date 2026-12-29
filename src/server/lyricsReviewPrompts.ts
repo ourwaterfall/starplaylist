@@ -166,3 +166,48 @@ export function checkPieces(durationSec: number, maxWholeSec = 300, pieceSec = 1
   for (let s = 0; s < dur && out.length < maxPieces; s += pieceSec - overlapSec) out.push({ start: s, end: Math.min(dur, s + pieceSec) });
   return out;
 }
+
+/* ---------------- Free providers (Dec 2026): Whisper hears, a text model compares ---------------- */
+
+export const TEXT_CHECK_SYSTEM =
+  'You are a meticulous lyric-video proofreader. You get the finished, timed lyrics and a speech-recognition transcript of the same audio with times. The transcript can mishear sung words and miss fast or quiet ones, so only report a problem the transcript clearly supports. You output only one JSON object.';
+
+/** Heard words → "[m:ss.s] words" rows (a new row after a pause or every 12 words), times from `offsetSec`. */
+export function heardRows(words: ReadonlyArray<{ text: string; start: number; end: number }>, offsetSec = 0): string {
+  const rows: string[] = [];
+  let cur: string[] = [];
+  let curStart = 0;
+  let lastEnd = -1;
+  for (const w of words) {
+    if (cur.length && (w.start - lastEnd > 0.6 || cur.length >= 12)) {
+      rows.push(`[${fmtTime(Math.max(0, curStart - offsetSec))}] ${cur.join(' ')}`);
+      cur = [];
+    }
+    if (!cur.length) curStart = w.start;
+    cur.push(w.text);
+    lastEnd = w.end;
+  }
+  if (cur.length) rows.push(`[${fmtTime(Math.max(0, curStart - offsetSec))}] ${cur.join(' ')}`);
+  return rows.join('\n');
+}
+
+/** The final check for a text model: lyrics sheet + what Whisper heard → the CHECK_SCHEMA answer. */
+export function buildTextCheckPrompt(p: { lines: ReadonlyArray<ReviewLine>; heard: ReadonlyArray<{ text: string; start: number; end: number }>; start: number; end: number; totalSec: number }): string {
+  const inWin = p.lines.filter((l) => l.end > p.start && l.start < p.end);
+  const sheet = inWin.map((l) => `[${fmtTime(Math.max(0, l.start - p.start))}] ${l.text}`).join('\n');
+  return [
+    `Audio: ${p.start > 0.01 || p.end < p.totalSec - 0.01 ? `the part from ${p.start.toFixed(1)} s to ${p.end.toFixed(1)} s of` : 'the whole of'} a ${p.totalSec.toFixed(1)} s lyric video. All times are from the start of THIS part.`,
+    'Finished lyrics ([m:ss.s] line start):',
+    sheet || '(no lyrics in this part)',
+    '',
+    'What the speech recognizer heard ([m:ss.s] start of each phrase):',
+    heardRows(p.heard, p.start) || '(nothing heard)',
+    '',
+    'Compare them. Report:',
+    '- missing: words clearly heard that the lyrics do not have (a missing word, half line, line, repeat or ad-lib);',
+    '- wrong: the lyrics have a clearly different word than the one heard (not a spelling variant or a near-homophone);',
+    '- timing: a line starts more than 1 second away from where the recognizer heard it.',
+    'Ignore words the recognizer probably misheard. If nothing is clearly wrong, answer complete=true with no issues.',
+    'Answer as JSON: {"complete": boolean, "issues": [{"type": "missing"|"wrong"|"timing"|"other", "start_ms": integer, "end_ms": integer, "heard": string, "note": string}]} with times in integer milliseconds from the start of this part.',
+  ].join('\n');
+}

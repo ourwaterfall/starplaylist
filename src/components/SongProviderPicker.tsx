@@ -94,7 +94,7 @@ export const SongProviderPicker: React.FC<SongProviderPickerProps> = ({ prefs, o
           aria-label="Lyrics transcription model"
           value={prefs.transcription}
           disabled={disabled}
-          onChange={(e) => set({ transcription: e.target.value as TranscriptionModelId })}
+          onChange={(e) => set({ transcription: e.target.value as TranscriptionModelId, transcriptionPinned: e.target.value === 'gemini' })}
         >
           {TRANSCRIPTION_MODELS.map((m) => {
             const missing = Boolean(m.needsKey && keys && !keys[m.needsKey]);

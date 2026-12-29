@@ -124,6 +124,8 @@ export interface ImportPipelineResult {
   lines: LyricLine[];
   lineCount: number;
   wordCount: number;
+  /** Who made the lyrics ("Cloudflare Whisper (free)", "on-device Whisper (free)"), when known. */
+  transcribedWith?: string;
 }
 
 /** Official synced lyrics as timed lines (only when the AI could not time any part of the song). */
@@ -181,6 +183,16 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     hooks.onProgress?.(progressValue);
   };
   const setStageLabel = (label: string) => hooks.onStage?.(label);
+  // which AI provider made each part's lyrics (free providers, Dec 2026)
+  const transcribedWith = new Set<string>();
+  const noteProvider = (env: StreamResultEnvelope | null | undefined, prefix: string): StreamResultEnvelope | null | undefined => {
+    const via = (env as { transcribedWith?: string } | null | undefined)?.transcribedWith || (env?.result as { syncMeta?: { transcribedWith?: string } } | undefined)?.syncMeta?.transcribedWith;
+    if (via) {
+      transcribedWith.add(via);
+      setStageLabel(`${prefix}Transcribed with ${via}`);
+    }
+    return env;
+  };
   const updateStep = (id: AgentStepId, status: AgentStepStatus, detail?: string) => hooks.onStep?.(id, status, detail);
   const setSongFoundLabel = (label: string) => hooks.onSongFound?.(label);
   const setVideoLyricsLabel = (label: string) => hooks.onVideoLyrics?.(label);
@@ -596,12 +608,14 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           setStageLabel(`${partPrefix}${l}`);
         },
       });
+      transcribedWith.add('on-device Whisper (free)');
+      setStageLabel(`${partPrefix}Transcribed with on-device Whisper (free)`);
       return { result: parsed as unknown as StreamResultEnvelope['result'] } as StreamResultEnvelope;
     };
     if (providerPrefs.transcription === 'local-whisper' && localWhisperSupported()) return await onDevice();
 
     try {
-    return await withAiSlot(() => transcribeResilient({
+    return noteProvider(await withAiSlot(() => transcribeResilient({
       fetch: (url, init) => fetch(url, init),
       body: () => buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
       authHeaders: () => providerAuthHeaders(),
@@ -620,7 +634,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         updateStep('transcribe', 'done', `${partPrefix}Vocal transcript complete`);
         updateStep('align', 'done', `${partPrefix}Precision word-level timing complete`);
       },
-    }), { signal: controller.signal, onWait: () => hooks.onAlive?.() });
+    }), { signal: controller.signal, onWait: () => hooks.onAlive?.() }), partPrefix) as StreamResultEnvelope;
     } catch (err) {
       if (controller.signal.aborted || !localWhisperSupported()) throw err;
       console.warn('Server transcription failed; using on-device Whisper:', err instanceof Error ? err.message : String(err));
@@ -1203,5 +1217,6 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     lines: cleanedLines,
     lineCount: cleanedLines.length,
     wordCount: wordCountTotal,
+    ...(transcribedWith.size ? { transcribedWith: [...transcribedWith].join(' + ') } : {}),
   };
 }

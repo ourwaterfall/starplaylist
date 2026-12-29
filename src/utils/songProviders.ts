@@ -35,7 +35,7 @@ export const AUTO_IDENTIFY_ORDER: ProviderId[] = ['shazam', 'genius', 'lrclib', 
 /** Auto order for the song's actual lyrics (synced LRCLIB first). */
 export const AUTO_LYRICS_ORDER: ProviderId[] = ['lrclib', 'genius', 'shazam', 'gemini'];
 
-export type TranscriptionModelId = 'gemini' | 'gemini-transcribe-1' | 'groq-whisper' | 'openrouter-whisper' | 'whisperx' | 'local-whisper' | 'deepgram' | 'assemblyai' | 'elevenlabs-scribe' | 'ovh-whisper';
+export type TranscriptionModelId = 'auto' | 'cloudflare-whisper' | 'gemini' | 'gemini-transcribe-1' | 'groq-whisper' | 'openrouter-whisper' | 'whisperx' | 'local-whisper' | 'deepgram' | 'assemblyai' | 'elevenlabs-scribe' | 'ovh-whisper';
 
 export interface TranscriptionModelInfo {
   id: TranscriptionModelId;
@@ -45,9 +45,11 @@ export interface TranscriptionModelInfo {
   needsKey: ApiKeyProvider | null;
 }
 
-export type ApiKeyProvider = 'groq' | 'replicate' | 'genius' | 'openrouter' | 'sambanova' | 'deepgram' | 'assemblyai' | 'elevenlabs';
+export type ApiKeyProvider = 'cloudflare' | 'cloudflare-account' | 'groq' | 'replicate' | 'genius' | 'openrouter' | 'sambanova' | 'deepgram' | 'assemblyai' | 'elevenlabs';
 
 export const API_KEY_ENV: Record<ApiKeyProvider, string> = {
+  cloudflare: 'CLOUDFLARE_AI_TOKEN',
+  'cloudflare-account': 'CLOUDFLARE_ACCOUNT_ID',
   groq: 'GROQ_API_KEY',
   replicate: 'REPLICATE_API_TOKEN',
   genius: 'GENIUS_ACCESS_TOKEN',
@@ -59,6 +61,13 @@ export const API_KEY_ENV: Record<ApiKeyProvider, string> = {
 };
 
 export const TRANSCRIPTION_MODELS: TranscriptionModelInfo[] = [
+  {
+    id: 'auto',
+    label: 'Auto: free providers first (recommended)',
+    detail: 'Cloudflare Whisper (free daily quota) → Groq Whisper (free) → Gemini → on-device Whisper; a provider that is out of quota or credit is skipped at once',
+    needsKey: null,
+  },
+  { id: 'cloudflare-whisper', label: 'Cloudflare Whisper large-v3 turbo (free daily)', detail: 'Workers AI Whisper with word timestamps: about 214 free minutes a day, no card (needs CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_AI_TOKEN)', needsKey: 'cloudflare' },
   { id: 'gemini', label: 'Gemini (default)', detail: 'The current Gemini transcription + word sync', needsKey: null },
   { id: 'gemini-transcribe-1', label: 'Gemini Transcribe 1', detail: 'Verbatim, word timestamps, song words as vocabulary', needsKey: null },
   { id: 'groq-whisper', label: 'Groq Whisper large-v3', detail: 'Whisper with word + segment timestamps (needs GROQ_API_KEY)', needsKey: 'groq' },
@@ -80,13 +89,19 @@ export interface SongProviderPrefs {
   enabled: Record<ProviderId, boolean>;
   /** Who writes down the sung words (with timings) before the official-lyrics sync. */
   transcription: TranscriptionModelId;
+  /**
+   * True once the user picked Gemini on purpose. Saves from before the free providers (Dec 2026)
+   * stored 'gemini' as the plain default; those become 'auto' (which still uses Gemini when no free
+   * provider is set up).
+   */
+  transcriptionPinned?: boolean;
 }
 
 export const DEFAULT_SONG_PROVIDER_PREFS: SongProviderPrefs = {
   identify: 'auto',
   lyrics: 'auto',
   enabled: { shazam: true, genius: true, lrclib: true, gemini: true },
-  transcription: 'gemini',
+  transcription: 'auto',
 };
 
 const isProvider = (x: unknown): x is ProviderId => typeof x === 'string' && (PROVIDER_IDS as string[]).includes(x);
@@ -106,7 +121,8 @@ export function normalizeProviderPrefs(raw: unknown): SongProviderPrefs {
     identify: isChoice(r.identify) ? r.identify : 'auto',
     lyrics: isChoice(r.lyrics) ? r.lyrics : 'auto',
     enabled,
-    transcription: isModel(r.transcription) ? r.transcription : 'gemini',
+    transcription: !isModel(r.transcription) || (r.transcription === 'gemini' && r.transcriptionPinned !== true) ? 'auto' : r.transcription,
+    ...(r.transcription === 'gemini' && r.transcriptionPinned === true ? { transcriptionPinned: true } : {}),
   };
 }
 
@@ -125,8 +141,9 @@ export function lyricsOrder(prefs: SongProviderPrefs): ProviderId[] {
 /** The chosen transcription model, or Gemini when its key is missing. */
 export function effectiveTranscriptionModel(prefs: SongProviderPrefs, keys: Partial<Record<ApiKeyProvider, boolean>>): TranscriptionModelId {
   const m = TRANSCRIPTION_MODELS.find((x) => x.id === prefs.transcription);
-  if (!m) return 'gemini';
-  if (m.needsKey && !keys[m.needsKey]) return 'gemini';
+  if (!m) return 'auto';
+  // a model whose key is missing → the free chain (it still ends with Gemini and on-device Whisper)
+  if (m.needsKey && !keys[m.needsKey]) return 'auto';
   return m.id;
 }
 
@@ -535,8 +552,26 @@ export const PIPELINE_STAGES = [
   { id: 'sync', label: 'Stage 3 · Word timing and sync' },
 ] as const;
 
+/** Free providers tried BEFORE Gemini in Auto (Dec 2026: the Gemini credits ran out). */
+export const FREE_FIRST_TRANSCRIPTION: TranscriptionModelId[] = ['cloudflare-whisper', 'groq-whisper'];
+
+/** Shown next to a result: "Transcribed with Cloudflare Whisper (free)". */
+export const TRANSCRIBED_WITH_LABEL: Partial<Record<TranscriptionModelId, string>> = {
+  'cloudflare-whisper': 'Cloudflare Whisper (free)',
+  'groq-whisper': 'Groq Whisper (free)',
+  gemini: 'Gemini',
+  'gemini-transcribe-1': 'Gemini Transcribe 1',
+  'local-whisper': 'on-device Whisper (free)',
+  'ovh-whisper': 'OVH Whisper (free)',
+  deepgram: 'Deepgram Nova-3',
+  assemblyai: 'AssemblyAI',
+  'elevenlabs-scribe': 'ElevenLabs Scribe',
+  'openrouter-whisper': 'OpenRouter Whisper',
+  whisperx: 'WhisperX',
+};
+
 /**
  * When the default Gemini transcription fails (quota, rate limit, outage) the server tries these
  * in turn, each only when its key is set (2026-12-23: "make sure it always works").
  */
-export const TRANSCRIPTION_FALLBACKS: TranscriptionModelId[] = ['groq-whisper', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'];
+export const TRANSCRIPTION_FALLBACKS: TranscriptionModelId[] = ['cloudflare-whisper', 'groq-whisper', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'];

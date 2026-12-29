@@ -233,6 +233,7 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       lineCount: res.lineCount,
       wordCount: res.wordCount,
       durationSec: project.durationSec,
+      ...(res.transcribedWith ? { transcribedWith: res.transcribedWith } : {}),
     };
   } catch (err) {
     // a missing / refused AI key or a content refusal: retrying the item can't help
