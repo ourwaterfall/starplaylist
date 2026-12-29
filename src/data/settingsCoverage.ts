@@ -124,6 +124,7 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   'typography-edit-v4': { styles: ['typography-edit-v4'], renderers: ['src/utils/typographyEditV4Renderer.ts'], ui: ['src/components/TypographyEditV4Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'typographyEditV4'] },
   // typography edit v5: self-contained (its own panel; no shared warp)
   'typography-edit-v5': { styles: ['typography-edit-v5'], renderers: ['src/utils/typographyEditV5Renderer.ts'], ui: ['src/components/TypographyEditV5Panel.tsx', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'typographyEditV5'] },
+  'ilham-v3': { styles: ['ilham-v3'], renderers: ['src/utils/ilhamV3Renderer.ts'], ui: ['src/components/IlhamV3Panel.tsx', 'src/utils/styleFx/ilhamV3.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ilhamV3'] },
   'ilham-v5': { styles: ['ilham-v5'], renderers: ['src/utils/ilhamV5Renderer.ts'], ui: ['src/components/IlhamV5Panel.tsx', 'src/utils/styleFx/ilhamV5.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ilhamV5', ...WARP_KEYS] },
   // ourplaylist v3: self-contained black music-player screen (its own panel; no shared warp)
   'ourplaylist-v3': { styles: ['ourplaylist-v3'], renderers: ['src/utils/ourplaylist3Renderer.ts'], ui: ['src/components/Ourplaylist3Panel.tsx', 'src/utils/styleFx/ourplaylist3.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'ourplaylist3'] },
@@ -187,6 +188,7 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'typographyEditV4', ui: ['src/components/TypographyEditV4Panel.tsx'], internal: { v: VERSION } },
   { field: 'typographyEditV5', ui: ['src/components/TypographyEditV5Panel.tsx'], internal: { v: VERSION } },
   { field: 'ourplaylist4', ui: ['src/components/Ourplaylist4Panel.tsx', 'src/utils/styleFx/ourplaylist4.ts'], internal: { v: VERSION } },
+  { field: 'ilhamV3', ui: ['src/components/IlhamV3Panel.tsx', 'src/utils/styleFx/ilhamV3.ts'], internal: { v: VERSION } },
   { field: 'ilhamV5', ui: ['src/components/IlhamV5Panel.tsx', 'src/utils/styleFx/ilhamV5.ts'], internal: { v: VERSION, seed: 'kept for future random choices; nothing random is drawn yet except the Mixed smear direction, which has no reroll button' } },
   { field: 'ourplaylist3', ui: ['src/components/Ourplaylist3Panel.tsx', 'src/utils/styleFx/ourplaylist3.ts'], internal: { v: VERSION } },
   { field: 'thunder1', ui: ['src/components/Thunder1Panel.tsx', 'src/utils/styleFx/thunder1.ts'], internal: { caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE, look: 'records the last Look button pressed (informational, not read when drawing)' } },

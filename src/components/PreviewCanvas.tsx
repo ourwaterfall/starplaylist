@@ -207,7 +207,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         const budget = computeAdaptivePreviewBudget(
           lastFrameCostMsRef.current,
           previewScaleRef.current,
-          warpActive || deepGlowActive || rainActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2' || p.style.animationStyle === 'ilham-v5' || p.style.animationStyle === 'riri-v2' ||
+          warpActive || deepGlowActive || rainActive || p.style.animationStyle === 'ilham-v1-glow' || p.style.animationStyle === 'ilham-v2' || p.style.animationStyle === 'ilham-v3' || p.style.animationStyle === 'ilham-v5' || p.style.animationStyle === 'riri-v2' ||
             // typography edit v2 / v5: glowing letters + particle fields
             p.style.animationStyle === 'typography-edit-v2' || p.style.animationStyle === 'typography-edit-v5' ||
             // layered styles (offscreen text layer, smear / echo blur passes)

@@ -326,6 +326,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         tags: ['glow', 'colour cycle', 'particles', 'square'],
       },
       {
+        id: 'ilham-v3',
+        version: 'v3',
+        description:
+          'Centred Arial Narrow lyrics over a night-highway video graded dark blue-grey: each word types in light cyan, brightens and settles to white, the line floats and settles on every line, a soft glow, a small grey handle at the bottom centre. 16:9.',
+        tags: ['arial narrow', 'typing', 'word by word', 'cyan', 'glow', 'night drive', 'video', 'blue grey'],
+      },
+      {
         id: 'ilham-v5',
         version: 'v5',
         description:

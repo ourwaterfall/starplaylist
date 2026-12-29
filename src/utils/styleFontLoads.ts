@@ -12,6 +12,7 @@ import { ezretV1FontLoads } from './ezretV1Style';
 import { sirErokV1FontLoads } from './sirErokV1Style';
 import { sirErokV2FontLoads } from './sirErokV2Style';
 import { rainLyricsV1FontLoads } from './rainLyricsV1Style';
+import { ilhamV3FontLoads } from './ilhamV3Style';
 import { ilhamV5FontLoads } from './ilhamV5Style';
 import { ourplaylist3FontLoads } from './ourplaylist3Style';
 import { ourplaylist4FontLoads } from './ourplaylist4Style';
@@ -53,9 +54,12 @@ function baseFontsForStyle(styleId: string | undefined): string[] {
     case 'ilham-v2':
     case 'riri-v2':
       return ['700 48px "Playfair Display"', '400 48px "Berkshire Swash"'];
-    case 'ilham-v3':
     case 'ilham-v4':
+      // retired id (opens as ilham v5): its old faces
       return ['400 48px "Coolvetica"', '400 48px "Berkshire Swash"'];
+    case 'ilham-v3':
+      // ilham v3: its own complete *FontLoads() helper below
+      return [];
     case 'kenn-v1':
     case 'natlusmd-v1':
     case 'evxlyrics-v1':
@@ -81,6 +85,7 @@ function baseFontsForStyle(styleId: string | undefined): string[] {
     case 'ilham-v5':
     case 'ourplaylist-v3':
     case 'ourplaylist-v4':
+    case 'ilham-v3':
     case 'typography-edit-v1':
     case 'typography-edit-v2':
     case 'typography-edit-v3':
@@ -153,6 +158,7 @@ export function fontsForAnimationStyle(
     ...sirErokV1FontLoads(typedStyle),
     ...sirErokV2FontLoads(typedStyle),
     ...rainLyricsV1FontLoads(typedStyle),
+    ...ilhamV3FontLoads(typedStyle),
     ...ilhamV5FontLoads(typedStyle),
     ...ourplaylist3FontLoads(typedStyle),
     ...ourplaylist4FontLoads(typedStyle),
