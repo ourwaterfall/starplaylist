@@ -918,6 +918,7 @@ const SIREROK2: Record<string, EffectSetting[]> = {
 const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSetting[]>>> = {
   'kinetic-flip': CLASSIC,
   editorial: CLASSIC,
+  'riri-v4': CLASSIC,
   'boxed-narrow': CLASSIC,
   'ilham-v1': FX_COMMON,
   'ilham-v1-glow': FX_COMMON,
@@ -957,6 +958,9 @@ export const NO_SETTINGS = new Set<string>([
   'typography-edit-v5:bigStar',
   'kinetic-flip:sheen',
   'editorial:sheen',
+  'riri-v4:sheen',
+  'riri-v4:symbolMotion',
+  'riri-v4:wmTyping',
   'boxed-narrow:sheen',
   'kinetic-flip:symbolMotion',
   'editorial:symbolMotion',

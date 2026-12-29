@@ -385,6 +385,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
           'Navy and flickering mint swap on every word, then your background video takes over. Condensed lyrics pop in word by word, stretch-glitch at each new section, and a little outlined planet spins under them.',
         tags: ['colour flip', 'video', 'glitch', 'symbol'],
       },
+      {
+        id: 'riri-v4',
+        version: 'v4',
+        description:
+          'Forest green and cream swap on every line. The whole line shows as an outline and each word fills in as it is sung, embossed Berkshire Swash switching to Mickten on every invert, a capital first word, a light sweep and an outlined planet turning at the bottom. Star intro.',
+        tags: ['outline fill', 'invert', 'script', 'symbol'],
+      },
     ],
   },
 ];

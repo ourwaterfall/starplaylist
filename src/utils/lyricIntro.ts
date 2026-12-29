@@ -76,7 +76,7 @@ export const LYRIC_INTRO_DEFAULTS: LyricIntroSettings = {
 };
 
 /** Styles that have the intro (its settings live in style.lyricIntro). */
-export const LYRIC_INTRO_STYLES: readonly string[] = ['editorial', 'kinetic-flip'];
+export const LYRIC_INTRO_STYLES: readonly string[] = ['editorial', 'kinetic-flip', 'riri-v4'];
 export function hasLyricIntro(styleId: string | undefined): boolean {
   return LYRIC_INTRO_STYLES.includes(String(styleId || 'kinetic-flip'));
 }
@@ -126,6 +126,20 @@ export const BOTTOM_TO_INTRO_SYMBOL: Record<string, string> = {
   butterfly: 'butterfly',
   infinity: 'infinity',
   vinyl: 'circle',
+  planet: 'planet',
+  moonstar: 'moonstar',
+  star4: 'star4',
+  clover: 'clover',
+  cherry: 'cherry',
+  cloud: 'cloud',
+  snowflake: 'snowflake',
+  lips: 'lips',
+  eye: 'eye',
+  smiley: 'smiley',
+  spiral: 'spiral',
+  peace: 'peace',
+  comet: 'comet',
+  yinyang: 'yinyang',
 };
 
 export const LYRIC_INTROS: LyricIntroDef[] = [

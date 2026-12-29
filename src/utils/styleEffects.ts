@@ -220,6 +220,7 @@ const GALAXY: StyleEffect = {
 const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
   'kinetic-flip': CLASSIC,
   editorial: CLASSIC,
+  'riri-v4': CLASSIC,
   'boxed-narrow': [
     ...CLASSIC.slice(0, 3),
     toggle('motionBlur', 'Motion blur', 'Words smear as they move in.', 'boxedNarrowMotionBlurEnabled'),

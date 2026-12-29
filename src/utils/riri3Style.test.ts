@@ -42,7 +42,7 @@ test('riri v3 preset: own id, nested settings, in the riri family, 16:9, blank w
   const fam = STYLE_FAMILIES.find((f) => f.id === 'riri')!;
   assert.deepEqual(
     fam.styles.map((s) => s.id),
-    ['riri-v1', 'riri-v2', 'riri-v3']
+    ['riri-v1', 'riri-v2', 'riri-v3', 'riri-v4']
   );
   const d = presetDefaults('riri-v3');
   assert.equal(d.animationStyle, 'riri-v3');

@@ -1,0 +1,273 @@
+/**
+ * Primo v1 (editorial) + riri v4 lyric effects (2026-12-29), settings in ONE top-level field
+ * `style.editorialFx` (Firestore 80-key style cap). Pure (no DOM): the drawing is in canvasRenderer's
+ * editorial engine, which both styles share.
+ *
+ * Measured on the user's clips (work/frames/dec29):
+ *  - Primo v1 (1000039826, 960x720 @ 30 fps): each word FADES IN as it is sung (about 0.27 s, from about
+ *    a quarter strength), the whole line fades out over about 0.25 s before the next line's colours flip;
+ *    a narrow white chrome glint sweeps across the words (on top of a light top-to-bottom sheen);
+ *    rows centred, row pitch 14.9 % of the frame height (the old size was about half of that).
+ *  - riri v4 (1000039829 / 1000039830, 1440x1080 and 960x720 @ 30 fps): the whole line shows at once as
+ *    an OUTLINE (the letters' edges only, in the text colour) and each word FILLS IN as it is sung
+ *    (about 0.27 s); every letter has a soft drop shadow down-right (an embossed look); the glint runs
+ *    across each word as it fills; the first word of a line starts with a capital ("When you", "Would
+ *    your"), the rest lower case; Berkshire Swash; the line fades out over about 0.2 s and the next one
+ *    lands on the swapped colours; an outlined symbol spins (3D turn) at the bottom middle.
+ */
+import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
+
+export type EdFxSweep = 'off' | 'line' | 'word' | 'both';
+export type EdFxCapFirst = 'off' | 'line' | 'every';
+export type EdFxFillMode = 'fade' | 'wipe';
+
+export interface EditorialFxSettings {
+  v: 1;
+  /** Words fade in as they are sung (Primo v1 reference). */
+  fadeIn: boolean;
+  /** Fade-in time, s. */
+  fadeInSec: number;
+  /** Strength a word starts its fade at, %. */
+  fadeFrom: number;
+  /** The line fades out over this long before the next one, s (0 = cut). */
+  fadeOutSec: number;
+  /** riri v4: the whole line shows as an outline and each word fills in as it is sung. */
+  fill: boolean;
+  fillMode: EdFxFillMode;
+  /** Fill-in time, s. */
+  fillSec: number;
+  /** Strength of the waiting words' outline, %. */
+  ghost: number;
+  /** Outline thickness, % of the default. */
+  ghostWidth: number;
+  /** Light sweep: a white glint across the line, across each word as it lands, or both. */
+  sweep: EdFxSweep;
+  /** Glint strength, %. */
+  sweepStrength: number;
+  /** Glint width, % of the default. */
+  sweepWidth: number;
+  /** How long a glint takes to cross, s. */
+  sweepSec: number;
+  /** Soft drop shadow down-right on every letter (embossed), % (0 = off). */
+  emboss: number;
+  /** Light top-to-bottom sheen on the letters, % (0 = flat colour). */
+  sheen: number;
+  /** Font A / font B (a font family as the font picker names it; '' = the style's font). */
+  fontA: string;
+  fontB: string;
+  /** Switch between font A and font B every time the colours invert. */
+  fontSwitch: boolean;
+  /** Capital first letter: off, the first word of each line, or every word. */
+  capFirst: EdFxCapFirst;
+  /** Bottom symbol turns in 3D (around its upright axis) instead of spinning flat. */
+  symbol3d: boolean;
+  /** Bottom symbol drawn as an outline. */
+  symbolOutline: boolean;
+  /** Bottom symbol height on screen, % from the top. */
+  symbolY: number;
+}
+
+const BASE: EditorialFxSettings = {
+  v: 1,
+  fadeIn: true,
+  fadeInSec: 0.27,
+  fadeFrom: 25,
+  fadeOutSec: 0.25,
+  fill: false,
+  fillMode: 'fade',
+  fillSec: 0.27,
+  ghost: 70,
+  ghostWidth: 100,
+  sweep: 'both',
+  sweepStrength: 100,
+  sweepWidth: 100,
+  sweepSec: 0.55,
+  emboss: 0,
+  sheen: 35,
+  fontA: '',
+  fontB: '',
+  fontSwitch: false,
+  capFirst: 'off',
+  symbol3d: false,
+  symbolOutline: false,
+  symbolY: 91,
+};
+
+/** Primo v1 (editorial) defaults: fade in + glint, measured on 1000039826. */
+export const EDITORIAL_FX_DEFAULTS: EditorialFxSettings = { ...BASE };
+
+/** riri v4 defaults: outline -> fill in, embossed Berkshire Swash, font switch on invert, capital first word. */
+export const RIRI4_FX_DEFAULTS: EditorialFxSettings = {
+  ...BASE,
+  fadeIn: false,
+  fill: true,
+  fadeOutSec: 0.2,
+  sweep: 'word',
+  emboss: 60,
+  sheen: 30,
+  fontA: 'Berkshire Swash',
+  fontB: 'Mickten',
+  fontSwitch: true,
+  capFirst: 'line',
+  symbol3d: true,
+  symbolOutline: true,
+  symbolY: 92,
+};
+
+export const EDFX_RANGES = {
+  fadeInSec: [0.05, 1.5, 0.01],
+  fadeFrom: [0, 90, 1],
+  fadeOutSec: [0, 1, 0.01],
+  fillSec: [0.05, 1.5, 0.01],
+  ghost: [0, 100, 1],
+  ghostWidth: [30, 300, 5],
+  sweepStrength: [0, 200, 5],
+  sweepWidth: [30, 300, 5],
+  sweepSec: [0.2, 2.5, 0.05],
+  emboss: [0, 100, 1],
+  sheen: [0, 100, 1],
+  symbolY: [60, 97, 0.5],
+} as const;
+
+/** Styles drawn by the editorial engine (Primo v1 and riri v4). */
+export const EDITORIAL_ENGINE_STYLES: readonly LyricAnimationStyle[] = ['editorial', 'riri-v4'];
+export const isEditorialEngine = (id: string | undefined): boolean => id === 'editorial' || id === 'riri-v4';
+
+export function editorialFxDefaults(styleId: string | undefined): EditorialFxSettings {
+  return styleId === 'riri-v4' ? RIRI4_FX_DEFAULTS : EDITORIAL_FX_DEFAULTS;
+}
+
+const num = (v: unknown, d: number, r: readonly [number, number, number]) => {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : d;
+  return Math.min(r[1], Math.max(r[0], n));
+};
+const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+const pick = <T extends string>(v: unknown, opts: readonly T[], d: T): T => (opts.includes(v as T) ? (v as T) : d);
+const str = (v: unknown, d: string) => (typeof v === 'string' ? v.slice(0, 80) : d);
+
+/** Normalised settings for a style (missing / bad values = that style's defaults). */
+export function editorialFxSettings(raw: unknown, styleId?: string): EditorialFxSettings {
+  const D = editorialFxDefaults(styleId);
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const R = EDFX_RANGES;
+  return {
+    v: 1,
+    fadeIn: bool(r.fadeIn, D.fadeIn),
+    fadeInSec: num(r.fadeInSec, D.fadeInSec, R.fadeInSec),
+    fadeFrom: num(r.fadeFrom, D.fadeFrom, R.fadeFrom),
+    fadeOutSec: num(r.fadeOutSec, D.fadeOutSec, R.fadeOutSec),
+    fill: bool(r.fill, D.fill),
+    fillMode: pick(r.fillMode, ['fade', 'wipe'] as const, D.fillMode),
+    fillSec: num(r.fillSec, D.fillSec, R.fillSec),
+    ghost: num(r.ghost, D.ghost, R.ghost),
+    ghostWidth: num(r.ghostWidth, D.ghostWidth, R.ghostWidth),
+    sweep: pick(r.sweep, ['off', 'line', 'word', 'both'] as const, D.sweep),
+    sweepStrength: num(r.sweepStrength, D.sweepStrength, R.sweepStrength),
+    sweepWidth: num(r.sweepWidth, D.sweepWidth, R.sweepWidth),
+    sweepSec: num(r.sweepSec, D.sweepSec, R.sweepSec),
+    emboss: num(r.emboss, D.emboss, R.emboss),
+    sheen: num(r.sheen, D.sheen, R.sheen),
+    fontA: str(r.fontA, D.fontA),
+    fontB: str(r.fontB, D.fontB),
+    fontSwitch: bool(r.fontSwitch, D.fontSwitch),
+    capFirst: pick(r.capFirst, ['off', 'line', 'every'] as const, D.capFirst),
+    symbol3d: bool(r.symbol3d, D.symbol3d),
+    symbolOutline: bool(r.symbolOutline, D.symbolOutline),
+    symbolY: num(r.symbolY, D.symbolY, R.symbolY),
+  };
+}
+
+export const styleEditorialFx = (style: Pick<LyricStyleConfig, 'animationStyle'> & { editorialFx?: unknown }) =>
+  editorialFxSettings(style.editorialFx, style.animationStyle);
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+const smooth = (x: number) => {
+  const q = clamp01(x);
+  return q * q * (3 - 2 * q);
+};
+
+/**
+ * A word's fill / fade state at `t`: 0 = waiting (not sung yet), 1 = fully in. `start` = the word's start.
+ * Smoothstep over the fade (fill) time, so it eases in and out of the change (no pop).
+ */
+export function wordInAt(t: number, start: number, sec: number): number {
+  if (t < start) return 0;
+  return smooth((t - start) / Math.max(0.01, sec));
+}
+
+/** Alpha of a word with Fade in on: fadeFrom -> 1 over fadeInSec from its start; 0 before. */
+export function fadeInAlpha(fx: Pick<EditorialFxSettings, 'fadeIn' | 'fadeInSec' | 'fadeFrom'>, t: number, start: number): number {
+  if (t < start) return 0;
+  if (!fx.fadeIn) return 1;
+  const a0 = fx.fadeFrom / 100;
+  return a0 + (1 - a0) * wordInAt(t, start, fx.fadeInSec);
+}
+
+/** The whole line's fade-out multiplier near its end (1 = full, 0 = gone at `end`). */
+export function lineFadeOut(fadeOutSec: number, t: number, end: number, lineDur: number): number {
+  if (fadeOutSec <= 0) return 1;
+  const d = Math.min(fadeOutSec, Math.max(0.04, lineDur * 0.3));
+  return smooth((end - t) / d);
+}
+
+/** Glint position across a span, 0..1 (eased), or null when no glint is crossing at `t`. */
+export function glintProgress(t: number, start: number, sec: number): number | null {
+  const x = (t - start) / Math.max(0.05, sec);
+  if (x < 0 || x > 1) return null;
+  return 0.5 - 0.5 * Math.cos(Math.PI * x);
+}
+
+/** Capitalises the first letter (after any opening quote / bracket) of a word. */
+export function capitalizeWord(w: string): string {
+  const m = /^([^\p{L}\p{N}]*)(\p{L})/u.exec(w);
+  if (!m) return w;
+  return m[1] + m[2].toUpperCase() + w.slice(m[1].length + m[2].length);
+}
+
+/** Applies Capital first letter to a line's words (after the style's letter case). */
+export function applyCapFirst(words: readonly string[], mode: EdFxCapFirst): string[] {
+  if (mode === 'off') return [...words];
+  return words.map((w, i) => (mode === 'every' || i === 0 ? capitalizeWord(w) : w));
+}
+
+/** The font a line uses: font A, or font B on inverted lines when Font switch is on. '' = the style's font. */
+export function editorialLineFont(fx: Pick<EditorialFxSettings, 'fontA' | 'fontB' | 'fontSwitch'>, inverted: boolean): string {
+  if (fx.fontSwitch && inverted && fx.fontB) return fx.fontB;
+  return fx.fontA;
+}
+
+/** 3D turn of the bottom symbol: its x-scale at angle `a` (never fully edge-on, so it never vanishes). */
+export function symbolTurnScaleX(a: number): number {
+  const c = Math.cos(a);
+  const s = Math.sign(c) || 1;
+  return s * Math.max(0.12, Math.abs(c));
+}
+
+/** `a` mixed toward `b` by `t` (0..1), as rgb(); hex in (#RGB / #RRGGBB), bad input = `a` as given. */
+export function mixHex(a: string, b: string, t: number, alpha = 1): string {
+  const p = (h: string): [number, number, number] | null => {
+    const c = h.replace('#', '').trim();
+    const f = c.length === 3 ? c.split('').map((x) => x + x).join('') : c;
+    if (!/^[0-9a-fA-F]{6}$/.test(f)) return null;
+    return [parseInt(f.slice(0, 2), 16), parseInt(f.slice(2, 4), 16), parseInt(f.slice(4, 6), 16)];
+  };
+  const A = p(a);
+  const B = p(b) ?? A;
+  if (!A || !B) return a;
+  const k = clamp01(t);
+  const m = A.map((v, i) => Math.round(v + (B[i] - v) * k));
+  return alpha >= 1 ? `rgb(${m[0]},${m[1]},${m[2]})` : `rgba(${m[0]},${m[1]},${m[2]},${clamp01(alpha).toFixed(3)})`;
+}
+
+/** Font loads (CSS font shorthands) the Primo v1 / riri v4 faces need before a frame is drawn. */
+export function editorialFontLoads(style: Pick<LyricStyleConfig, 'animationStyle' | 'fontFamily'> & { editorialFx?: unknown }): string[] {
+  if (!isEditorialEngine(style.animationStyle)) return [];
+  const fx = styleEditorialFx(style);
+  const out = new Set<string>();
+  if (style.animationStyle === 'editorial' && (style.fontFamily || 'Fraunces') === 'Fraunces') out.add('700 48px "VibeyV1 Fade"');
+  for (const f of [fx.fontA, fx.fontSwitch ? fx.fontB : '']) {
+    if (!f) continue;
+    out.add(f === 'Berkshire Swash' || f === 'Mickten' ? `400 48px "${f}"` : `700 48px "${f}"`);
+  }
+  return [...out];
+}

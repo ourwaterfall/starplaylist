@@ -43,9 +43,24 @@ export type BottomSymbolId =
   | 'butterfly'
   | 'flame'
   | 'infinity'
+  // 2026-12-29: more bottom symbols (drawn from the shared symbol shapes, vibeySymbols.ts)
+  | 'planet'
+  | 'clover'
+  | 'cherry'
+  | 'cloud'
+  | 'snowflake'
+  | 'lips'
+  | 'eye'
+  | 'smiley'
+  | 'spiral'
+  | 'star4'
+  | 'peace'
+  | 'moonstar'
+  | 'comet'
+  | 'yinyang'
   | 'none';
 
-export type ColorPaletteCategory = 'All' | 'Editorial' | 'Cinema' | 'Pop & Y2K' | 'Pastel' | 'Earth' | 'Mono';
+export type ColorPaletteCategory = 'All' | 'Editorial' | 'Cinema' | 'Pop & Y2K' | 'Pastel' | 'Earth' | 'Mono' | 'Riri';
 
 export interface ColorPair {
   id: string;
@@ -62,6 +77,7 @@ export type LyricAnimationStyle =
   | 'spotlight'
   | 'fade'
   | 'editorial'
+  | 'riri-v4'
   | 'typewriter'
   | 'subtitle'
   | 'ilham-v1'
@@ -722,6 +738,8 @@ export interface LyricStyleConfig {
   tiktokWm?: Partial<import('../utils/tiktokWatermark').TikTokWmSettings>;
   /** Lyric intro before the first line (Primo v1 / v2; lyricIntro.ts). */
   lyricIntro?: Partial<import('../utils/lyricIntro').LyricIntroSettings>;
+  /** 2026-12-29 Primo v1 / riri v4 effects: fade in, fill in, light sweep, emboss, fonts A / B, capital first word, symbol 3D (editorialFx.ts). */
+  editorialFx?: Partial<import('../utils/editorialFx').EditorialFxSettings>;
   /** Word explode + Vertical bars + 'Hide symbols while on' (Primo v2; ourplaylist v2 keeps its own in ourplaylist2.wordFx; wordFx.ts). */
   wordFx?: Partial<import('../utils/wordFx').WordFxSettings>;
   /** 2026-12-29 Text size alternator (Primo v2; ourplaylist v2 keeps its own in ourplaylist2.sizeAlt; sizeAlternator.ts). */

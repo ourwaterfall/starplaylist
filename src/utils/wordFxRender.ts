@@ -203,12 +203,13 @@ export function drawWordExplosions(ctx: CanvasRenderingContext2D, W: number, H: 
 /** The bars' rectangles [x, y, w, h], frame px. */
 export function barsRects(gap: BarsGap, dir: BarsSettings['dir'], W: number, H: number): Array<[number, number, number, number]> {
   const out: Array<[number, number, number, number]> = [];
+  // a bar thinner than 1.5 px is gone (v4: no hairline left at the edge as a bar leaves)
   if (dir === 'vertical') {
-    if (gap.a > 0.3) out.push([0, 0, gap.a, H]);
-    if (W - gap.b > 0.3) out.push([gap.b, 0, W - gap.b, H]);
+    if (gap.a > 1.5) out.push([0, 0, gap.a, H]);
+    if (W - gap.b > 1.5) out.push([gap.b, 0, W - gap.b, H]);
   } else {
-    if (gap.a > 0.3) out.push([0, 0, W, gap.a]);
-    if (H - gap.b > 0.3) out.push([0, gap.b, W, H - gap.b]);
+    if (gap.a > 1.5) out.push([0, 0, W, gap.a]);
+    if (H - gap.b > 1.5) out.push([0, gap.b, W, H - gap.b]);
   }
   return out;
 }

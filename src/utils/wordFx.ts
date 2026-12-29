@@ -839,15 +839,16 @@ export function barsTrack(lines: readonly BarsLine[], bs: Pick<BarsSettings, 'sp
     const words = barsWordTimes(L);
     const r = (k: number, salt: number) => barsHash(bs.seed, i * 97 + k, salt);
     /** Move k's pose: closed onto the text (a hair of variation so it breathes), or open part-way at a varied depth with one bar often leading. */
+    // v4 (2026-12-29, the user: "the top is faster than bottom, they should be both matching"): both bars
+    // share ONE openness at every keyframe (no leading bar, no tilt), and barsGapAt moves them the same
+    // distance, so they always travel at the same speed and meet the text together
     const pose = (closing: boolean, k: number): { a: number; b: number } => {
-      if (closing) return { a: 0.06 * r(k, 2), b: 0.06 * r(k, 3) };
-      const depth = 0.28 + 0.42 * r(k, 4);
-      const lead = r(k, 5);
-      const tilt = (r(k, 6) - 0.5) * 0.5;
-      return {
-        a: lead < 0.18 ? 0.05 : Math.min(0.85, Math.max(0.1, depth + tilt)),
-        b: lead > 0.82 ? 0.05 : Math.min(0.85, Math.max(0.1, depth - tilt)),
-      };
+      if (closing) {
+        const c = 0.06 * r(k, 2);
+        return { a: c, b: c };
+      }
+      const depth = Math.min(0.85, Math.max(0.1, 0.28 + 0.42 * r(k, 4)));
+      return { a: depth, b: depth };
     };
     // slide in from the edges (unless the line before was active: then carry straight on)
     let t = prevOn ? Math.max(L.start, carryT) : L.start;
@@ -891,11 +892,13 @@ export function barsTrack(lines: readonly BarsLine[], bs: Pick<BarsSettings, 'sp
       // the next line is active too: half-open as the text changes (the closed position glides meanwhile),
       // never sooner than a short move after the last keyframe
       const tk = Math.max(next.start, t + BARS_MOVE_MIN * sp);
-      push(tk, 0.35 + 0.2 * r(999, 7), 0.35 + 0.2 * r(999, 8));
+      const half = 0.35 + 0.2 * r(999, 7);
+      push(tk, half, half);
       carryT = tk;
     } else {
-      // slide back out to the edges after the line (over the start of the next one)
-      const out = Math.max(t + 0.25 * sp, winEnd) + BARS_EXIT * sp;
+      // slide back out to the edges as the line ends, gone by the time it is done (v4: they used to keep
+      // sliding over the next screen, a thin line left at the edges)
+      const out = Math.max(t + BARS_EXIT * sp, winEnd);
       push(out, 1, 1);
     }
   }
@@ -978,18 +981,33 @@ export function barsGapAt(
   const o = barsOpenAt(track, t);
   if (o.a >= 0.9995 && o.b >= 0.9995) return null;
   const axis = bs.dir === 'vertical' ? W : H;
-  let closed = barsClosedEdges(boxesOf(si), bs, W, H);
-  // glide from the previous screen's closed position (no jump when the text changes)
+  const cur = barsClosedEdges(boxesOf(si), bs, W, H);
+  const union = (x: BarsGap, y: BarsGap): BarsGap => ({ a: Math.min(x.a, y.a), b: Math.max(x.b, y.b) });
+  const lerp = (x: BarsGap, y: BarsGap, q: number): BarsGap => ({ a: x.a + (y.a - x.a) * q, b: x.b + (y.b - x.b) * q });
+  let closed = cur;
+  // v4: the closed position never cuts into any text on screen. Round a change of screen it is the
+  // UNION of the two screens' boxes (it opens out to the bigger box BEFORE the new text appears, and
+  // closes in on the new box after the old one has gone), gliding with a smootherstep, so it never jumps
+  // and a bar never touches a word.
+  const L = lines[si];
+  const glideOf = (s: BarsLine) => Math.min(BARS_BOX_GLIDE, Math.max(0.05, (s.end - s.start) * 0.5));
   if (si > 0) {
-    const since = t - lines[si].start;
-    const glide = Math.min(BARS_BOX_GLIDE, Math.max(0.05, (lines[si].end - lines[si].start) * 0.5));
-    if (since < glide) {
-      const prev = barsClosedEdges(boxesOf(si - 1), bs, W, H);
-      const q = smoother(since / glide);
-      closed = { a: prev.a + (closed.a - prev.a) * q, b: prev.b + (closed.b - prev.b) * q };
-    }
+    const since = t - L.start;
+    const g = glideOf(L);
+    if (since < g) closed = lerp(union(barsClosedEdges(boxesOf(si - 1), bs, W, H), cur), cur, smoother(since / g));
   }
-  return { a: closed.a * (1 - o.a), b: axis - (axis - closed.b) * (1 - o.b) };
+  const next = lines[si + 1];
+  if (next) {
+    const g = glideOf(L);
+    const until = next.start - t;
+    if (until < g) closed = union(closed, lerp(cur, union(cur, barsClosedEdges(boxesOf(si + 1), bs, W, H)), smoother(1 - until / g)));
+  }
+  // both bars travel the SAME distance for the same openness (the longer of the two runs from the
+  // edges), so they move at exactly the same speed; the one nearer its edge just starts off screen
+  const run = Math.max(closed.a, axis - closed.b);
+  const a = Math.max(0, Math.min(closed.a, closed.a - run * o.a));
+  const b = Math.min(axis, Math.max(closed.b, closed.b + run * o.b));
+  return { a, b };
 }
 
 // ---- controls (one list for both styles: Primo v2's effect picker and ourplaylist v2's panel) -----
