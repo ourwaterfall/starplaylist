@@ -54,7 +54,13 @@ export const WORD_FX_VERSION = 3;
 export type ExplodeFreq = 'every' | 'other' | 'everyN';
 export type ExplodeWords = 'one' | 'all';
 export type ExplodePattern = 'burst' | 'letters' | 'ring';
-export type WordFxColors = 'match' | 'custom';
+/**
+ * Effect colour mode, the same three as the other effects (op2EdgeFx EdgeFxColors, 2026-12-29):
+ * 'match' = the screen's text colour now (flips with the screen), 'custom' = the own colour as it is,
+ * 'customInvert' = the own colour, swapped to its RGB inverse on the inverted screens.
+ */
+export type WordFxColors = 'match' | 'custom' | 'customInvert';
+export const WORD_FX_COLOR_MODES: readonly WordFxColors[] = ['match', 'custom', 'customInvert'];
 export type BarsDir = 'horizontal' | 'vertical';
 
 export interface WordExplodeSettings {
@@ -89,7 +95,11 @@ export interface BarsSettings {
   on: boolean;
   /** 'horizontal': one bar at the top + one at the bottom; 'vertical': one at the left + one at the right. */
   dir: BarsDir;
-  /** Swap the screen's two colours inside the bars (the refs); off = solid bars in the bar colour. */
+  /**
+   * Invert inside the bars (the refs): the bars are solid in the bar colour (Match = the text colour) and
+   * everything inside them is drawn again in the screen's background colour, so with Match the two
+   * colours swap exactly. Off = solid bars at the set opacity, covering what is under them.
+   */
   invert: boolean;
   /** Space left between the bars and the text, % of the frame's short side. */
   space: number;
@@ -198,7 +208,7 @@ export function sanitizeWordExplode(raw: unknown, v1 = false, v2 = false): WordE
     spin: num(r.spin, R.spin, D.spin),
     duration: v1 ? D.duration : num(r.duration, R.duration, D.duration),
     room: num(r.room, R.room, D.room),
-    colors: pick(r.colors, ['match', 'custom'] as const, D.colors),
+    colors: pick(r.colors, WORD_FX_COLOR_MODES, D.colors),
     color: hex(r.color, D.color),
     seed: Math.round(num(r.seed, R.seed, D.seed)),
   };
@@ -216,7 +226,7 @@ export function sanitizeBars(raw: unknown, v1 = false): BarsSettings {
     space: num(r.space, R.space, D.space),
     speed: v1 ? num(r.shrink, R.speed, D.speed) : num(r.speed, R.speed, D.speed),
     kick: num(r.kick, R.kick, D.kick),
-    colors: pick(r.colors, ['match', 'custom'] as const, D.colors),
+    colors: pick(r.colors, WORD_FX_COLOR_MODES, D.colors),
     color: hex(r.color, D.color),
     opacity: v1 ? D.opacity : num(r.opacity, R.opacity, D.opacity),
   };
@@ -767,8 +777,9 @@ const rng = (r: readonly [number, number, number]) => ({ min: r[0], max: r[1], s
 const ER = WORD_EXPLODE_RANGES;
 const BR = BARS_RANGES;
 const COLOUR_OPTS: Array<[string, string]> = [
-  ['match', 'Text colour'],
-  ['custom', 'Custom'],
+  ['match', 'Match invert colours'],
+  ['custom', 'Custom colours'],
+  ['customInvert', 'Custom, inverted with screen'],
 ];
 export const HIDE_SYMBOLS_CTL: WordFxCtl = { group: 'root', field: 'hideSymbols', label: 'Hide symbols while these effects are on', t: 'toggle' };
 /** The same switch in the bars settings (one setting for both effects; its own label so the settings search lists both). */
@@ -812,7 +823,7 @@ export const WORD_EXPLODE_CTLS: WordFxCtl[] = [
   { group: 'explode', field: 'duration', label: 'Duration', t: 'slider', ...rng(ER.duration), unit: ' s', digits: 2 },
   { group: 'explode', field: 'room', label: 'Make room for explosion', t: 'slider', ...rng(ER.room), unit: ' s', digits: 2, adv: true },
   { group: 'explode', field: 'colors', label: 'Letter colour', t: 'seg', options: COLOUR_OPTS },
-  { group: 'explode', field: 'color', label: 'Custom colour', t: 'color', when: (fx) => fx.explode.colors === 'custom' },
+  { group: 'explode', field: 'color', label: 'Custom colour', t: 'color', when: (fx) => fx.explode.colors !== 'match' },
   HIDE_SYMBOLS_CTL,
   { group: 'explode', field: 'spin', label: 'Turn', t: 'slider', ...rng(ER.spin), unit: '%', adv: true },
   { group: 'explode', field: 'seed', label: 'Random variation', t: 'slider', min: 0, max: 999, step: 1, adv: true },
@@ -833,8 +844,10 @@ export const VBARS_CTLS: WordFxCtl[] = [
   { group: 'bars', field: 'space', label: 'Space round the text', t: 'slider', ...rng(BR.space), unit: '%' },
   { group: 'bars', field: 'speed', label: 'Closing speed', t: 'slider', ...rng(BR.speed), unit: '%' },
   { group: 'bars', field: 'kick', label: 'Snap on each word', t: 'slider', ...rng(BR.kick), unit: '%' },
-  { group: 'bars', field: 'colors', label: 'Bar colour', t: 'seg', options: COLOUR_OPTS, when: (fx) => !fx.bars.invert },
-  { group: 'bars', field: 'color', label: 'Custom colour', t: 'color', when: (fx) => !fx.bars.invert && fx.bars.colors === 'custom' },
+  // 2026-12-29: the bar colour shows with 'Invert colours' on too (the bars are solid in it, the text
+  // inside them takes the screen's background colour)
+  { group: 'bars', field: 'colors', label: 'Bar colour', t: 'seg', options: COLOUR_OPTS },
+  { group: 'bars', field: 'color', label: 'Custom colour', t: 'color', when: (fx) => fx.bars.colors !== 'match' },
   HIDE_SYMBOLS_CTL_BARS,
   { group: 'bars', field: 'opacity', label: 'Opacity', t: 'slider', ...rng(BR.opacity), unit: '%', adv: true, when: (fx) => !fx.bars.invert },
 ];

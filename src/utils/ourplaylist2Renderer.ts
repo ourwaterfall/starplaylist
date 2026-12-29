@@ -105,7 +105,7 @@ import { livePreviewFor } from './livePreview';
 import { drawOp2EdgeFx } from './op2EdgeFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
 import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTimingKey, lyricsThroughFreezes, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
-import { clipOutRects, drawBars, drawWordExplosions, explodeHideRect, type ExplodeWordItem } from './wordFxRender';
+import { barsRects, clipOutRects, drawBars, drawWordExplosions, explodeHideRect, wordFxColor, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 import { sizeAltFinalScale, sizeAltFitDiv, sizeAltKey, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
 
@@ -135,6 +135,25 @@ export interface Ourplaylist2FrameInput {
   fastSample?: boolean;
   /** The video's key for the Moving line's per-video seed (title | artist); falls back to the first lyric lines. */
   videoKey?: string;
+  /**
+   * The frame is Fractal-warped afterwards (2026-12-29): the Closing bars are not drawn into it but
+   * returned as an Op2BarsJob, so the caller lays them on the WARPED frame and their edges stay straight.
+   */
+  barsAfterWarp?: boolean;
+}
+
+/**
+ * Closing bars to lay on the frame after its Fractal warp (renderOurplaylist2Frame with barsAfterWarp).
+ * `paintSwapped` paints a whole frame in the bars' colours: the bar colour everywhere, the content in
+ * the swapped colours and what goes over everything (moving line, grain, dim strobe, end fade); the
+ * caller warps it like the frame and shows it inside `rects` only.
+ */
+export interface Op2BarsJob {
+  rects: Array<[number, number, number, number]>;
+  invert: boolean;
+  bar: string;
+  opacity: number;
+  paintSwapped: (c: CanvasRenderingContext2D) => void;
 }
 
 /**
@@ -437,7 +456,7 @@ function measure(ctx: CanvasRenderingContext2D, font: string, text: string): num
   return w;
 }
 
-export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
+export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJob | null {
   const { ctx, width: W, height: H, timeSec: t, style } = input;
   let s = withResolvedWatermark(ourplaylist2Settings(style), style);
   // a Style-panel "Preview" (live player only, never the export) or a thumbnail's own settings
@@ -487,10 +506,41 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const movingLine = () =>
     drawMovingLine({ ctx, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
   if (s.movingLine.on && s.movingLine.layer === 'behind') movingLine();
+  // what goes over everything at the very end: grain, the dim-mode strobe, the end fade (also over the
+  // Closing bars when they are laid on after a warp)
+  const paintTail = (c: CanvasRenderingContext2D) => {
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    if (s.grain > 0) drawGrain(c, W, H, u, t, s.grain, s.seed);
+    // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything
+    // (swap mode inverted the two colours above instead)
+    const black = s.blackMode === 'dim' ? op2BlackAlpha(plan, t, s, strobeFps) : 0;
+    if (black > 0.003) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalAlpha = black;
+      c.fillStyle = '#000';
+      c.fillRect(0, 0, W, H);
+      c.globalAlpha = 1;
+    }
+    // v10: the end fades into the pair's dark colour (no black: only the two colours)
+    const fade = op2EndFade(t, dur, s.endFade);
+    if (fade < 1) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalAlpha = 1 - fade;
+      c.fillStyle = col.bgDark;
+      c.fillRect(0, 0, W, H);
+    }
+    c.restore();
+  };
   // Word explode (wordFx.ts): the letters of the picked normal lines' normal words burst out (v3 default,
   // or fly to random spots / a word ring) at the END of the line, gone exactly when the next screen
   // appears (explodeWindow); while the line is still on, its exploding words are not drawn (explodeHide)
   const explodeHide: Array<[number, number, number, number]> = [];
+  const explodeItems: ExplodeWordItem[] = [];
+  // the effects' colour modes (Match / Custom / Custom inverted with screen), as the edge effects
+  const fxScreen = { ink, inverted };
+  const swappedScreen = { ink: bg, inverted: !inverted };
+  const explodeColor = (scr: { ink: string; inverted: boolean }) => wordFxColor(s.wordFx.explode.colors, op2DipColor(s.wordFx.explode.color, dipF), scr);
   if (s.wordFx.explode.on) {
     const ex = s.wordFx.explode;
     const normal = op2NormalLines(plan);
@@ -503,7 +553,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
         if (hs[0].lineOn && line && line.index === normal.src[li].index) for (const it of its) explodeHide.push(explodeHideRect(it));
         items.push(...its);
       }
-      drawWordExplosions(ctx, W, H, items, ex, ex.colors === 'custom' ? op2DipColor(ex.color, dipF) : ink);
+      explodeItems.push(...items);
+      drawWordExplosions(ctx, W, H, items, ex, explodeColor(fxScreen));
     }
   }
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
@@ -529,15 +580,59 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink, flipTimes);
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid, flipTimes);
   // Closing bars (wordFx.ts): one bar at the top + one at the bottom (or left + right) closing in on the
-  // text, kicked faster on every typed word; 'Invert colours' swaps the two colours inside them (over the
-  // lyrics and symbols just drawn)
+  // text, kicked faster on every typed word. Both bars are solid in the bar colour (colour mode; Match =
+  // the text colour); 'Invert colours' draws the content again inside them in the swapped colours
+  // (2026-12-29: exact, no blend passes). Warped frames get them after the warp (barsJob).
+  let barsJob: Op2BarsJob | null = null;
   if (s.wordFx.bars.on) {
     const segs = op2BarsLines(plan);
     const si = barsLineAt(segs, t);
     if (si >= 0) {
+      const bs = s.wordFx.bars;
       const boxes = op2BarsBoxes(ctx, W, H, u, plan, segs[si].src, s, style);
-      const gap = barsGapAt(segs[si], segs[si + 1], boxes, t, s.wordFx.bars, W, H);
-      drawBars(ctx, W, H, gap, s.wordFx.bars, { bg, ink, bar: s.wordFx.bars.colors === 'custom' ? op2DipColor(s.wordFx.bars.color, dipF) : ink });
+      const gap = barsGapAt(segs[si], segs[si + 1], boxes, t, bs, W, H);
+      const bar = wordFxColor(bs.colors, op2DipColor(bs.color, dipF), fxScreen);
+      // the content again, swapped: the text in the background colour on the bar
+      const paintContent = (c: CanvasRenderingContext2D) => {
+        if (s.movingLine.on && s.movingLine.layer === 'behind')
+          drawMovingLine({ ctx: c, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink: bg, bg: bar, inverted: !inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
+        if (explodeItems.length) drawWordExplosions(c, W, H, explodeItems, s.wordFx.explode, explodeColor(swappedScreen));
+        if (line) {
+          if (explodeHide.length) {
+            c.save();
+            clipOutRects(c, W, H, explodeHide);
+          }
+          drawLine(c, W, H, u, k, t, line, s, style, bg, op2ScriptColor(s, bg, !inverted));
+          if (explodeHide.length) c.restore();
+          drawWatermarks(c, W, H, u, t, plan, line, s, style, bg, bar);
+        }
+        if (s.symbol) drawStar(c, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : bg, flipTimes);
+        if (s.decoOn) drawCornerDecos(c, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : bg, decoIdx, 1, bar, avoid, flipTimes);
+      };
+      if (input.barsAfterWarp && gap) {
+        const rects = barsRects(gap, bs.dir, W, H);
+        if (rects.length)
+          barsJob = {
+            rects,
+            invert: bs.invert,
+            bar,
+            opacity: bs.opacity,
+            paintSwapped: (c) => {
+              c.save();
+              c.setTransform(1, 0, 0, 1, 0, 0);
+              c.globalAlpha = 1;
+              c.globalCompositeOperation = 'source-over';
+              c.fillStyle = bar;
+              c.fillRect(0, 0, W, H);
+              paintContent(c);
+              c.restore();
+              // what goes over everything on the frame goes over the bars too
+              if (s.movingLine.on && s.movingLine.layer === 'over')
+                drawMovingLine({ ctx: c, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
+              paintTail(c);
+            },
+          };
+      } else drawBars(ctx, W, H, gap, bs, { bar }, paintContent);
     }
   }
 
@@ -585,28 +680,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
     }
     movingLine();
   }
-  if (s.grain > 0) drawGrain(ctx, W, H, u, t, s.grain, s.seed);
-
-  // dim-mode strobe (bursts on new lines / big words, or continuous): flashing dark over everything
-  // (swap mode inverted the two colours above instead)
-  const black = s.blackMode === 'dim' ? op2BlackAlpha(plan, t, s, strobeFps) : 0;
-  if (black > 0.003) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = black;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, H);
-    ctx.globalAlpha = 1;
-  }
-
-  // v10: the end fades into the pair's dark colour (no black: only the two colours)
-  const fade = op2EndFade(t, dur, s.endFade);
-  if (fade < 1) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1 - fade;
-    ctx.fillStyle = col.bgDark;
-    ctx.fillRect(0, 0, W, H);
-  }
+  paintTail(ctx);
   ctx.restore();
+  return barsJob;
 }
 
 // ---- 2026-12-28 Word explode / Vertical bars (wordFx.ts) --------------------------------------------
