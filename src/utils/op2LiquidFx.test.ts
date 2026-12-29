@@ -38,7 +38,7 @@ import type { LyricLine } from '../types/studio';
 const FX = ['extendOn', 'popOn', 'liq2On'] as const;
 
 test('v19: the effects are off by default and on every older save; nothing else moves', () => {
-  assert.equal(OP2_VERSION, 19);
+  assert.equal(OP2_VERSION, 21);
   for (const k of FX) assert.equal(OP2_DEFAULTS[k], false, k);
   assert.equal(OP2_DEFAULTS.invertOff, false);
   for (const raw of [{}, { v: 1 }, { v: 10 }, { v: 15 }, { v: 18, palette: 'cherry' }]) {
@@ -50,7 +50,7 @@ test('v19: the effects are off by default and on every older save; nothing else 
   // a v18 save keeps every key it had (the v19 step adds nothing)
   const v18 = { v: 18, palette: 'cherry', lineSize: 120, wmStampToo: false };
   const m = migrateOp2(v18);
-  assert.equal(m.v, 19);
+  assert.equal(m.v, 21);
   assert.equal(m.palette, 'cherry');
   assert.equal(m.lineSize, 120);
   for (const k of FX) assert.equal(m[k], undefined);

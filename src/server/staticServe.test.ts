@@ -133,3 +133,33 @@ test('mountGzipStaticDist never leaks ENOENT when dist/index.html is transiently
     fs.rmSync(distDir, { recursive: true, force: true });
   }
 });
+
+test('mountGzipStaticDist serves fonts and versioned style-thumbs with immutable caching', async () => {
+  const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cadence-cache-test-'));
+  fs.mkdirSync(path.join(distDir, 'fonts'), { recursive: true });
+  fs.mkdirSync(path.join(distDir, 'style-thumbs'), { recursive: true });
+  fs.writeFileSync(path.join(distDir, 'index.html'), '<!doctype html>');
+  fs.writeFileSync(path.join(distDir, 'fonts', 'Sample.woff2'), 'wOF2sample');
+  fs.writeFileSync(path.join(distDir, 'style-thumbs', 'demo.webp'), 'RIFFdemo');
+
+  const app = express();
+  mountGzipStaticDist(app, distDir);
+
+  try {
+    await withServer(app, async (baseUrl) => {
+      const fontRes = await fetch(`${baseUrl}/fonts/Sample.woff2`);
+      assert.equal(fontRes.status, 200);
+      assert.equal(fontRes.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+
+      const thumbVerRes = await fetch(`${baseUrl}/style-thumbs/demo.webp?v=5`);
+      assert.equal(thumbVerRes.status, 200);
+      assert.equal(thumbVerRes.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+
+      const thumbUnverRes = await fetch(`${baseUrl}/style-thumbs/demo.webp`);
+      assert.equal(thumbUnverRes.status, 200);
+      assert.equal(thumbUnverRes.headers.get('cache-control'), 'public, max-age=604800');
+    });
+  } finally {
+    fs.rmSync(distDir, { recursive: true, force: true });
+  }
+});

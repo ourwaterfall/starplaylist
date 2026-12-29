@@ -1,0 +1,244 @@
+{
+ "track": {
+  "cover": {
+   "small": "https://cdn-images.dzcdn.net/images/cover/cc5b36863a93e832dccb195c3c220293/56x56-000000-80-0-0.jpg",
+   "medium": "https://cdn-images.dzcdn.net/images/cover/cc5b36863a93e832dccb195c3c220293/250x250-000000-80-0-0.jpg",
+   "big": "https://cdn-images.dzcdn.net/images/cover/cc5b36863a93e832dccb195c3c220293/500x500-000000-80-0-0.jpg"
+  },
+  "isrc": "USRC11000876",
+  "title": "Cannibal",
+  "artist": "Ke$ha",
+  "album": "Cannibal (Expanded Edition)",
+  "duration": 194
+ },
+ "meta": {
+  "source": {
+   "id": "deezer",
+   "name": "Deezer",
+   "url": "https://www.deezer.com"
+  },
+  "level": "word"
+ },
+ "lines": [
+  {
+   "text": "Rah!",
+   "start": 3637,
+   "end": 3725,
+   "words": [
+    {
+     "text": "Rah!",
+     "start": 3637,
+     "end": 3725
+    }
+   ]
+  },
+  {
+   "text": "(Rah!) I have a heart, I swear I do",
+   "start": 7212,
+   "end": 9275,
+   "words": [
+    {
+     "text": "(Rah!) ",
+     "start": 7212,
+     "end": 7300
+    },
+    {
+     "text": "I ",
+     "start": 7887,
+     "end": 7900
+    },
+    {
+     "text": "have ",
+     "start": 8000,
+     "end": 8100
+    },
+    {
+     "text": "a ",
+     "start": 8175,
+     "end": 8187
+    },
+    {
+     "text": "heart, ",
+     "start": 8237,
+     "end": 8462
+    },
+    {
+     "text": "I ",
+     "start": 8537,
+     "end": 8550
+    },
+    {
+     "text": "swear ",
+     "start": 8675,
+     "end": 8825
+    },
+    {
+     "text": "I ",
+     "start": 9000,
+     "end": 9012
+    },
+    {
+     "text": "do",
+     "start": 9187,
+     "end": 9275
+    }
+   ]
+  },
+  {
+   "text": "But just not, baby, when it comes to you",
+   "start": 9437,
+   "end": 11112,
+   "words": [
+    {
+     "text": "But ",
+     "start": 9437,
+     "end": 9587
+    },
+    {
+     "text": "just ",
+     "start": 9650,
+     "end": 9862
+    },
+    {
+     "text": "not, ",
+     "start": 9887,
+     "end": 10062
+    },
+    {
+     "text": "baby, ",
+     "start": 10100,
+     "end": 10275
+    },
+    {
+     "text": "when ",
+     "start": 10337,
+     "end": 10400
+    },
+    {
+     "text": "it ",
+     "start": 10462,
+     "end": 10525
+    },
+    {
+     "text": "comes ",
+     "start": 10550,
+     "end": 10750
+    },
+    {
+     "text": "to ",
+     "start": 10800,
+     "end": 10887
+    },
+    {
+     "text": "you",
+     "start": 11050,
+     "end": 11112
+    }
+   ]
+  },
+  {
+   "text": "I get so hungry when you say you love me",
+   "start": 11262,
+   "end": 13175,
+   "words": [
+    {
+     "text": "I ",
+     "start": 11262,
+     "end": 11275
+    },
+    {
+     "text": "get ",
+     "start": 11475,
+     "end": 11612
+    },
+    {
+     "text": "so ",
+     "start": 11712,
+     "end": 11800
+    },
+    {
+     "text": "hungry ",
+     "start": 11900,
+     "end": 12275
+    },
+    {
+     "text": "when ",
+     "start": 12400,
+     "end": 12475
+    },
+    {
+     "text": "you ",
+     "start": 12512,
+     "end": 12562
+    },
+    {
+     "text": "say ",
+     "start": 12637,
+     "end": 12712
+    },
+    {
+     "text": "you ",
+     "start": 12750,
+     "end": 12812
+    },
+    {
+     "text": "love ",
+     "start": 12850,
+     "end": 13012
+    },
+    {
+     "text": "me",
+     "start": 13100,
+     "end": 13175
+    }
+   ]
+  },
+  {
+   "text": "(Hush!) if you know what's good for you",
+   "start": 13337,
+   "end": 14812,
+   "words": [
+    {
+     "text": "(Hush!) ",
+     "start": 13337,
+     "end": 13525
+    },
+    {
+     "text": "if ",
+     "start": 13587,
+     "end": 13625
+    },
+    {
+     "text": "you ",
+     "start": 13675,
+     "end": 13750
+    },
+    {
+     "text": "know ",
+     "start": 13800,
+     "end": 13887
+    },
+    {
+     "text": "what's ",
+     "start": 14000,
+     "end": 14187
+    },
+    {
+     "text": "good ",
+     "start": 14250,
+     "end": 14387
+    },
+    {
+     "text": "for ",
+     "start": 14475,
+     "end": 14600
+    },
+    {
+     "text": "you",
+     "start": 14725,
+     "end": 14812
+    }
+   ]
+  }
+ ]
+}

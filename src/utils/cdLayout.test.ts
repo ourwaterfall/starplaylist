@@ -70,7 +70,7 @@ test('the CD size slider scales the case; old saves (caseSize at its floor) open
 
 test('CD image: own image first, then the first background photo; kept by referencedPhotoIds', () => {
   const st = presetDefaults('primo-v1');
-  assert.ok(isCdImageStyle('primo-v1') && isCdImageStyle('thunderclouds-v1') && isCdImageStyle('riri-v1') && !isCdImageStyle('evxlyrics-v1'));
+  assert.ok(isCdImageStyle('primo-v1') && isCdImageStyle('thunderclouds-v1') && isCdImageStyle('riri-v1') && isCdImageStyle('sir-erok-v2') && !isCdImageStyle('evxlyrics-v1'));
   assert.deepEqual(discPhotoIds(st), []);
   const withBg = { ...st, backgroundPhotoIds: ['bg1', 'bg2'] };
   assert.deepEqual(discPhotoIds(withBg), ['bg1']);

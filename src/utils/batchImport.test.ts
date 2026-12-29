@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BatchQueue, memoryFileStore, type BatchRunner, type RunContext } from './batchImport/batchQueue';
-import { backoffDelayMs, DEFAULT_BATCH_SETTINGS, isPermanentError, isRateLimitError, moveItem, restoreBatch, summarize, type BatchItem, type PersistedBatch } from './batchImport/queueModel';
+import { backoffDelayMs, DEFAULT_BATCH_SETTINGS, sanitizeBatchSettings, isPermanentError, isRateLimitError, moveItem, restoreBatch, summarize, type BatchItem, type PersistedBatch } from './batchImport/queueModel';
 
 /** Fake clock + timers: `advance(ms)` fires due timers in time order. */
 function fakeTime() {
@@ -67,7 +67,7 @@ function setup(opts: { concurrency?: number; maxAttempts?: number; persisted?: u
     createId: () => `it${++n}`,
     onSettled: (it) => settled.push(`${it.id}:${it.status}`),
   });
-  q.setSettings({ concurrency: opts.concurrency ?? 3, maxAttempts: opts.maxAttempts ?? 3, baseDelayMs: 1000, maxDelayMs: 60_000 });
+  q.setSettings({ concurrency: opts.concurrency ?? 2, maxAttempts: opts.maxAttempts ?? 3, baseDelayMs: 1000, maxDelayMs: 60_000 });
   const m = manualRunner();
   return { q, t, files, m, settled, saved: () => saved };
 }
@@ -75,13 +75,13 @@ function setup(opts: { concurrency?: number; maxAttempts?: number; persisted?: u
 const statuses = (q: BatchQueue) => q.getState().items.map((i) => `${i.id}:${i.status}`).join(' ');
 
 test('batch queue: runs at most `concurrency` songs at once, in queue order, and the rest follow', async () => {
-  const { q, m } = setup({ concurrency: 3 });
+  const { q, m } = setup({ concurrency: 2 });
   q.attach(m.runner);
   await q.add(['a.mp3', 'b.mp3', 'c.mp4', 'd.mp3', 'e.mp3'].map(file), { syncEffort: 'fastest' });
   await flush();
-  assert.equal(m.calls.length, 3);
-  assert.deepEqual(m.calls.map((c) => c.item.fileName), ['a.mp3', 'b.mp3', 'c.mp4']);
-  assert.equal(statuses(q), 'it1:extracting it2:extracting it3:extracting it4:queued it5:queued');
+  assert.equal(m.calls.length, 2);
+  assert.deepEqual(m.calls.map((c) => c.item.fileName), ['a.mp3', 'b.mp3']);
+  assert.equal(statuses(q), 'it1:extracting it2:extracting it3:queued it4:queued it5:queued');
   assert.equal(q.getState().items[2].kind, 'video');
   // progress / stage reports from the runner land on the item
   m.calls[1].ctx.report({ status: 'transcribing', progress: 40, stage: 'Transcribing vocals' });
@@ -90,20 +90,20 @@ test('batch queue: runs at most `concurrency` songs at once, in queue order, and
   // one finishes: exactly one more starts
   m.calls[0].resolve({ projectId: 'p1' });
   await flush();
-  assert.equal(m.calls.length, 4);
+  assert.equal(m.calls.length, 3);
   assert.equal(q.get('it1')?.status, 'done');
   assert.equal(q.get('it1')?.projectId, 'p1');
-  // asking for more than the cap (3 at once) is clamped: nothing extra starts
-  q.setSettings({ concurrency: 4 });
-  assert.equal(q.getState().settings.concurrency, 3);
+  // setting the same cap again starts nothing extra (asking past the max is clamped: see the backoff test)
+  q.setSettings({ concurrency: 2 });
+  assert.equal(q.getState().settings.concurrency, 2);
   await flush();
-  assert.equal(m.calls.length, 4);
-  assert.equal(summarize(q.getState().items).running, 3);
+  assert.equal(m.calls.length, 3);
+  assert.equal(summarize(q.getState().items).running, 2);
   // the next one starts when a slot frees up
   m.calls[1].resolve({ projectId: 'p2' });
   await flush();
-  assert.equal(m.calls.length, 5);
-  assert.equal(summarize(q.getState().items).running, 3);
+  assert.equal(m.calls.length, 4);
+  assert.equal(summarize(q.getState().items).running, 2);
 });
 
 test('batch queue: nothing starts before the app attaches its runner (restored queue waits)', async () => {
@@ -319,7 +319,8 @@ test('batch queue: backoff doubles, is capped, jitters within +-15 %', () => {
   assert.deepEqual([1, 2, 3, 4, 5].map((a) => backoffDelayMs(a, s, { random: 0.5 })), [1000, 2000, 4000, 8000, 10_000]);
   assert.equal(backoffDelayMs(1, s, { random: 0 }), 850);
   assert.equal(backoffDelayMs(1, s, { random: 1 }), 1150);
-  assert.equal(DEFAULT_BATCH_SETTINGS.concurrency, 3);
+  assert.equal(DEFAULT_BATCH_SETTINGS.concurrency, 5);
+  assert.equal(sanitizeBatchSettings({ ...DEFAULT_BATCH_SETTINGS, concurrency: 99 }).concurrency, 5);
   assert.equal(DEFAULT_BATCH_SETTINGS.maxAttempts, 3);
 });
 
@@ -336,16 +337,16 @@ test('batch queue: summary counts', async () => {
   assert.ok(s.pct > 33 && s.pct < 60);
 });
 
-test('batch queue: 50 files show up at once, 3 work side by side, the rest follow on their own', async () => {
-  const { q, m, files } = setup({ concurrency: 3 });
+test('batch queue: 50 files show up at once, 2 work side by side, the rest follow on their own', async () => {
+  const { q, m, files } = setup({ concurrency: 2 });
   q.attach(m.runner);
   const names = Array.from({ length: 50 }, (_, k) => `song${k + 1}.${k % 2 ? 'mp4' : 'mp3'}`);
   const added = await q.add(names.map(file), { syncEffort: 'fastest' });
   assert.equal(added.length, 50);
   assert.equal(q.getState().items.length, 50, 'all 50 listed right away');
   await flush();
-  assert.equal(m.calls.length, 3, 'three at once');
-  for (let done = 0; done < 47; done++) {
+  assert.equal(m.calls.length, 2, 'two at once');
+  for (let done = 0; done < 48; done++) {
     m.calls[done].resolve({ projectId: `p${done}` });
     await flush();
   }
@@ -355,7 +356,7 @@ test('batch queue: 50 files show up at once, 3 work side by side, the rest follo
 });
 
 test('batch queue: the newest files go on top, most recent to oldest', async () => {
-  const { q, m } = setup({ concurrency: 3 });
+  const { q, m } = setup({ concurrency: 2 });
   q.attach(m.runner);
   await q.add(['old1.mp3', 'old2.mp3'].map(file), { syncEffort: 'fastest' });
   await q.add(['new1.mp4', 'new2.mp4'].map(file), { syncEffort: 'fastest' });
@@ -405,4 +406,198 @@ test('watchdog: a finished song leaves no timer behind', async () => {
   await flush();
   assert.equal(q.getState().items[0].status, 'done');
   assert.equal(t.pending(), 0);
+});
+
+test('batch queue: no new song starts while the server asked to slow down ("Rate exceeded."), then they resume', async () => {
+  const t = fakeTime();
+  let pausedUntil = t.now() + 30_000;
+  let n = 0;
+  const q = new BatchQueue({
+    files: memoryFileStore(),
+    now: t.now,
+    setTimer: t.setTimer,
+    clearTimer: t.clearTimer,
+    random: () => 0.5,
+    createId: () => `it${++n}`,
+    pausedUntil: () => pausedUntil,
+  });
+  q.setSettings({ concurrency: 2 }); // (the default is 5 since 2026-12-27; this test is about the pause)
+  const m = manualRunner();
+  q.attach(m.runner);
+  await q.add(['a.mp3', 'b.mp3', 'c.mp3'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  assert.equal(m.calls.length, 0, 'held back during the pause');
+  await t.advance(29_000);
+  assert.equal(m.calls.length, 0);
+  await t.advance(1_500);
+  assert.equal(m.calls.length, 2, 'resumes on its own, at most 2 at once');
+  // a new pause while songs run: finishing one does not start the next until the pause ends
+  pausedUntil = t.now() + 60_000;
+  m.calls[0].resolve({ projectId: 'p1' });
+  await flush();
+  assert.equal(m.calls.length, 2);
+  await t.advance(61_000);
+  assert.equal(m.calls.length, 3);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 2026-12-26: "0 of 5 done · 0 working · 5 waiting", nothing ever starts (after PR #235)
+// ---------------------------------------------------------------------------------------------
+import { createRateGuard } from './rateGuard';
+import { HEARTBEAT_MS } from './batchImport/batchQueue';
+
+function guardedSetup(opts: { persisted?: unknown } = {}) {
+  const t = fakeTime();
+  const guard = createRateGuard({ now: t.now });
+  let n = 0;
+  let saved: PersistedBatch | null = null;
+  const files = memoryFileStore();
+  const q = new BatchQueue({
+    files,
+    persist: { load: () => opts.persisted ?? null, save: (s) => void (saved = JSON.parse(JSON.stringify(s))) },
+    now: t.now,
+    setTimer: t.setTimer,
+    clearTimer: t.clearTimer,
+    random: () => 0.5,
+    createId: () => `it${++n}`,
+    pausedUntil: () => guard.pausedUntil(),
+    pauseControl: { subscribe: (fn) => guard.subscribe(fn), clear: () => guard.clear() },
+  });
+  // these tests are about pauses, written with 2 at once (the default is 5 since 2026-12-27)
+  if (!opts.persisted) q.setSettings({ concurrency: 2 });
+  const m = manualRunner();
+  return { q, t, guard, m, files, saved: () => saved };
+}
+
+test('stuck queue repro: one burst of "Rate exceeded." answers is ONE 30 s pause (was 30 s -> 60 s -> 2 min, silently), then the queue starts by itself', async () => {
+  const { q, t, guard, m } = guardedSetup();
+  q.attach(m.runner);
+  // the app's first /api requests go out together and all come back "Rate exceeded."
+  guard.noteRateLimited();
+  guard.noteRateLimited();
+  guard.noteRateLimited();
+  assert.equal(guard.pausedFor(), 30_000, 'answers inside a running pause neither lengthen nor escalate it');
+  await q.add(['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'e.mp4'].map(file), { syncEffort: 'powerful' });
+  await flush();
+  assert.equal(m.calls.length, 0, 'held during the pause');
+  const st = q.getState();
+  assert.equal(st.holdReason, 'rate', 'the screen can say why');
+  assert.equal(Math.ceil((st.holdUntil - t.now()) / 1000), 30, '"Paused for 30 s (rate limit)"');
+  await t.advance(31_000);
+  assert.equal(m.calls.length, 2, 'the pause ended on its own timer and re-ticked the queue (At once = 2)');
+  assert.equal(q.getState().holdUntil, 0);
+  assert.equal(q.getState().holdReason, null);
+});
+
+test('stuck queue repro: "Start now" ends a rate-limit pause and starts songs at once', async () => {
+  const { q, t, guard, m } = guardedSetup();
+  q.attach(m.runner);
+  guard.noteRateLimited();
+  await q.add(['a.mp4', 'b.mp4', 'c.mp4'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  assert.equal(m.calls.length, 0);
+  q.startNow();
+  await flush();
+  assert.equal(m.calls.length, 2);
+  assert.equal(guard.pausedFor(), 0, 'the app-wide pause is over too');
+  assert.equal(q.getState().holdUntil, 0);
+  void t;
+});
+
+test('stuck queue repro: "Resume all" with nothing paused still ends a wait and starts the waiting songs', async () => {
+  const { q, guard, m } = guardedSetup();
+  q.attach(m.runner);
+  guard.noteRateLimited(300); // a long server Retry-After
+  await q.add(['a.mp4', 'b.mp4', 'c.mp4'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  assert.equal(m.calls.length, 0);
+  q.resumeAll();
+  await flush();
+  assert.equal(m.calls.length, 2);
+});
+
+test('stuck queue repro: a pause cleared elsewhere re-ticks the queue immediately (subscription, no event needed)', async () => {
+  const { q, guard, m } = guardedSetup();
+  q.attach(m.runner);
+  guard.noteRateLimited();
+  await q.add(['a.mp4', 'b.mp4'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  assert.equal(m.calls.length, 0);
+  guard.clear();
+  await flush();
+  assert.equal(m.calls.length, 2);
+});
+
+test('stuck queue repro: a pause that moves earlier without telling the queue is still caught by the heartbeat', async () => {
+  const t = fakeTime();
+  let pausedUntil = t.now() + 5 * 60_000;
+  let n = 0;
+  const q = new BatchQueue({ files: memoryFileStore(), now: t.now, setTimer: t.setTimer, clearTimer: t.clearTimer, random: () => 0.5, createId: () => `it${++n}`, pausedUntil: () => pausedUntil });
+  const m = manualRunner();
+  q.attach(m.runner);
+  await q.add(['a.mp4', 'b.mp4'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  assert.equal(m.calls.length, 0);
+  pausedUntil = 0; // e.g. the clock / pause source changed under us
+  await t.advance(HEARTBEAT_MS + 10);
+  assert.equal(m.calls.length, 2, 'started within one heartbeat, not after the old 5 min timer');
+});
+
+test('stuck queue repro: a queue saved in an earlier session (songs mid-work + waiting) starts at once on reload; no pause or slot is carried over', async () => {
+  // session 1: two songs working, three waiting, then a "Rate exceeded." pause, then the tab closes
+  const s1 = guardedSetup();
+  s1.q.attach(s1.m.runner);
+  await s1.q.add(['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'e.mp4'].map(file), { syncEffort: 'powerful' });
+  await s1.q.whenKept();
+  await flush();
+  assert.equal(s1.m.calls.length, 2);
+  s1.guard.noteRateLimited();
+  s1.guard.noteRateLimited();
+  s1.q.flush();
+  const persisted = s1.saved();
+  assert.ok(persisted);
+  const keys = new Set(Object.keys(persisted!));
+  assert.deepEqual([...keys].sort(), ['items', 'settings', 'v'], 'no pause / cooldown / slot state is saved');
+  assert.equal(JSON.stringify(persisted).includes('pausedUntil'), false);
+  assert.equal(JSON.stringify(persisted).includes('cooldown'), false);
+  // session 2: a fresh page (fresh rate guard), same saved queue and files
+  const t = fakeTime();
+  const guard = createRateGuard({ now: t.now });
+  let n = 100;
+  const q2 = new BatchQueue({
+    files: s1.files,
+    persist: { load: () => JSON.parse(JSON.stringify(persisted)), save: () => undefined },
+    now: t.now,
+    setTimer: t.setTimer,
+    clearTimer: t.clearTimer,
+    random: () => 0.5,
+    createId: () => `x${++n}`,
+    pausedUntil: () => guard.pausedUntil(),
+    pauseControl: { subscribe: (fn) => guard.subscribe(fn), clear: () => guard.clear() },
+  });
+  const restored = q2.getState().items;
+  assert.equal(restored.filter((i) => i.status === 'queued').length, 5, 'the two that were mid-work are queued again (their slots are not held)');
+  assert.equal(q2.getState().holdUntil, 0, 'no pause on a fresh page');
+  const m2 = manualRunner();
+  q2.attach(m2.runner);
+  await flush();
+  assert.equal(m2.calls.length, 2, 'two start right away on reload');
+  assert.equal(summarize(q2.getState().items).running, 2);
+});
+
+test('stuck queue repro: a provider cooldown shows as "provider", ends on its timer and Start now skips it', async () => {
+  const { q, t, m } = guardedSetup();
+  q.setSettings({ concurrency: 1, maxAttempts: 3, baseDelayMs: 1000, maxDelayMs: 60_000 });
+  q.attach(m.runner);
+  await q.add(['a.mp3', 'b.mp3'].map(file), { syncEffort: 'fastest' });
+  await flush();
+  assert.equal(m.calls.length, 1);
+  m.calls[0].reject(new Error('HTTP 429 Too Many Requests'));
+  await flush();
+  assert.equal(q.getState().holdReason, 'provider');
+  assert.ok(q.getState().holdUntil > t.now());
+  q.startNow();
+  await flush();
+  assert.equal(m.calls.length, 2, 'the other song starts at once');
+  assert.equal(q.getState().holdUntil, 0);
 });

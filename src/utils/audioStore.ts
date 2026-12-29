@@ -1,4 +1,5 @@
 import { ensurePlayableBlob, normalizePlaybackMime } from './audioMime';
+import { forgetSessionMedia, rememberSessionMedia, sessionMedia } from './sessionMedia';
 
 const DB_NAME = 'cadence_media_store_v1';
 const STORE_NAME = 'media_blobs';
@@ -38,6 +39,10 @@ export async function saveLocalMediaBlob(
     return false;
   }
   const normalized = ensurePlayableBlob(blob, mimeType || blob.type || undefined);
+  // kept for this visit even when the browser refuses to store it (AI Studio's iframe, private
+  // mode, full storage): a batch song's upload is deleted once its project is saved, and the export
+  // queue reads the song from here
+  rememberSessionMedia(projectId, normalized.blob, mediaId);
   const record: StoredMediaRecord = {
     blob: normalized.blob,
     mimeType: normalized.mimeType,
@@ -71,6 +76,11 @@ export async function loadLocalMediaBlob(
   projectId: string,
   mediaId?: string
 ): Promise<{ blob: Blob; mimeType: string } | null> {
+  const kept = sessionMedia(projectId, mediaId);
+  if (kept) {
+    const normalized = ensurePlayableBlob(kept, normalizePlaybackMime(kept.type));
+    return { blob: normalized.blob, mimeType: normalized.mimeType };
+  }
   let db: IDBDatabase | null = null;
   try {
     db = await openMediaDb();
@@ -120,6 +130,7 @@ export async function listLocalMediaIds(): Promise<string[]> {
 }
 
 export async function deleteLocalMediaBlob(projectId: string): Promise<void> {
+  forgetSessionMedia(projectId);
   let db: IDBDatabase | null = null;
   try {
     db = await openMediaDb();

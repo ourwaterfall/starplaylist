@@ -18,17 +18,19 @@
 import type { LyricLine, LyricWord } from '../types/studio';
 import { tagWordIndexes } from './lyricTags';
 import { cleanLyricLineBrackets } from './lyricClean';
+import { doctorLyricTiming } from './lyricTimingDoctor';
+import { MIN_WORD_STEP, limitRevealPace, renderSafeLyrics } from './renderTimings';
 
 export interface DisplayHoldSettings {
   /** Longest a line stays after its sung end when the next line is further away (s). 0 = no hold. */
   maxHoldSec: number;
   /** The last line stays until the end of the clip. */
   holdThroughEnd: boolean;
-  /** Shortest time a word is the active word on screen (s); ~3 frames at 60 fps. */
+  /** Shortest time a word is the active word on screen (s); 0.12 s ≈ 7 frames at 60 fps (was 0.05, which flashed). */
   minWordSec: number;
 }
 
-export const DEFAULT_DISPLAY_HOLD: DisplayHoldSettings = { maxHoldSec: 5, holdThroughEnd: true, minWordSec: 0.05 };
+export const DEFAULT_DISPLAY_HOLD: DisplayHoldSettings = { maxHoldSec: 5, holdThroughEnd: true, minWordSec: 0.12 };
 export const DISPLAY_HOLD_MAX_SEC = 15;
 
 export function sanitizeDisplayHold(raw: unknown): DisplayHoldSettings {
@@ -158,7 +160,10 @@ export function orderLyricsForDisplay(lines: LyricLine[], minWordSec = DEFAULT_D
 export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, settings: DisplayHoldSettings = current): LyricLine[] {
   if (!Array.isArray(input) || input.length === 0) return Array.isArray(input) ? input : [];
   const s = settings;
-  const ordered = orderLyricsForDisplay(input, s.minWordSec);
+  // the timing doctor first (lyricTimingDoctor.ts): overlaps resolved without hiding words, stray
+  // first words, duplicates and squeezed words fixed, so nothing flashes or gets cut off
+  const doctored = doctorLyricTiming(input, { durationSec, minWordSec: s.minWordSec, tailSec: 0, dropSqueezedBacking: true }).lines;
+  const ordered = orderLyricsForDisplay(doctored, s.minWordSec);
   // non-lyric tags ("[music]", "(applause)", "♪") are never shown (lyricTags.ts): dropped here, and
   // where one starts the line before stops holding (its time is a gap, not more of that line).
   // No bracket ever reaches the screen either: sung "(oh-oh)" shows as "oh-oh" (lyricClean.ts).
@@ -230,7 +235,12 @@ export function holdLyricsForDisplay(input: LyricLine[], durationSec: number, se
     changed = true;
     return { ...line, end, words: held.words };
   });
-  return changed ? out : ordered;
+  // last guard (renderTimings.ts): no word-by-word race (crushed / locked runs, missing times),
+  // no line out of order. Same array back when nothing needed it.
+  const safe = renderSafeLyrics(changed ? out : ordered, Math.min(MIN_WORD_STEP, s.minWordSec));
+  // reveal pace (renderTimings.ts): a section crammed into a tiny window borrows time from the holds
+  // around it, across lines, so words never race past at 2-4 frames each
+  return limitRevealPace(safe, durationSec, s.minWordSec);
 }
 
 const CACHE = new WeakMap<LyricLine[], { sig: string; out: LyricLine[] }>();

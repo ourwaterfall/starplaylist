@@ -1096,7 +1096,8 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
   }
 }
 .mobile-preview-box {
-  width: min(100%, calc(var(--stage-max-h, 40dvh) * var(--stage-ratio, 1.7778)));
+  /* --dock-w / --stage-max-h: the phone preview size the user picked (utils/stageSize.ts) */
+  width: min(calc(100% * var(--dock-w, 1)), calc(var(--stage-max-h, 40dvh) * var(--stage-ratio, 1.7778)));
   aspect-ratio: var(--stage-ratio, 1.7778);
 }
 
@@ -1728,6 +1729,126 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
 }
 
 @font-face {
+  /* ourplaylist v2 Random font (big words): Great Vibes (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Great Vibes';
+  src: url('/fonts/GreatVibes-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 Random font (big words): Allura (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Allura';
+  src: url('/fonts/Allura-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 Random font (big words): Parisienne (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Parisienne';
+  src: url('/fonts/Parisienne-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 Random font (big words): Playfair Display Medium Italic (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Playfair Italic';
+  src: url('/fonts/PlayfairDisplay-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ourplaylist v2 Random font (big words): Cormorant Garamond Medium Italic (SIL OFL), Latin subset; the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Op2 Cormorant Italic';
+  src: url('/fonts/CormorantGaramond-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line (reference): Instrument Serif Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Serif';
+  src: url('/fonts/InstrumentSerif-Italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: Bodoni Moda Medium Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Bodoni';
+  src: url('/fonts/BodoniModa-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: DM Serif Display Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret DM Serif';
+  src: url('/fonts/DMSerifDisplay-Italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: Crimson Pro Medium Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Crimson';
+  src: url('/fonts/CrimsonPro-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: EB Garamond Medium Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Garamond';
+  src: url('/fonts/EBGaramond-MediumItalic.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: Fraunces SemiBold Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Fraunces';
+  src: url('/fonts/Fraunces-SemiBoldItalic.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  /* ezret v1 lyric line choice: Cardo Italic (SIL OFL); the italic file is
+     registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Ezret Cardo';
+  src: url('/fonts/Cardo-Italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   /* vibey v1 fading rows: Fraunces (SIL OFL) instanced at wght 700, opsz 72, SOFT 100, WONK 0, Latin subset */
   font-family: 'VibeyV1 Fade';
   src: url('/fonts/FrauncesSoft-Bold.woff2') format('woff2');
@@ -1793,6 +1914,14 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
   font-display: swap;
 }
 
+/* sir.erok v2: the handle above the case is a heavy slab serif (Zilla Slab SemiBold, SIL OFL; see public/fonts/README-fonts.md) */
+@font-face {
+  font-family: 'Erok2 Slab';
+  src: local('Zilla Slab SemiBold'), local('ZillaSlab-SemiBold'), url('/fonts/ZillaSlab-600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
 @font-face {
   font-family: 'Liberation Sans Narrow';
   src: local('Liberation Sans Narrow'), local('LiberationSansNarrow-Regular'),
@@ -1820,4 +1949,68 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
  */
 [data-pick-body] :not([data-pick-show], [data-pick-show] *, :has([data-pick-show])) {
   display: none !important;
+}
+
+/*
+ * A bottom sheet / dialog that always fits the visible viewport (short phone screens, an app
+ * preview inside another page, the on-screen keyboard): header and footer stay put, the body
+ * scrolls. Higher specificity than `.ui-dialog { overflow: hidden }` (flagship.css), which would
+ * otherwise beat Tailwind's layered `overflow-y-auto` and leave a tall sheet unscrollable.
+ * The overlay's height follows window.visualViewport (useVisualViewportBox); 100dvh / 100vh are
+ * the fallbacks.
+ */
+.ui-dialog.ui-sheet-fit {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  max-height: calc(100vh - 0.5rem);
+  max-height: calc(100dvh - 0.5rem);
+  max-height: min(calc(100dvh - 0.5rem), 100%);
+}
+@media (min-width: 640px) {
+  .ui-dialog.ui-sheet-fit {
+    max-height: calc(100vh - 2rem);
+    max-height: min(calc(100dvh - 2rem), 100%);
+  }
+}
+.ui-sheet-fit > .ui-grabber,
+.ui-sheet-fit > .ui-sheet-head,
+.ui-sheet-fit > .ui-sheet-foot {
+  flex: none;
+}
+.ui-sheet-fit > .ui-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.ui-sheet-foot {
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  padding: 0.625rem 1rem max(0.625rem, env(safe-area-inset-bottom));
+}
+/* Footer row that sits inside a scrolling body and sticks to its bottom edge. */
+.ui-sheet-sticky-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 0 -1rem -1rem;
+  padding: 0.625rem 1rem max(0.625rem, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+@media (min-width: 640px) {
+  .ui-sheet-foot {
+    padding-inline: 1.5rem;
+  }
+  .ui-sheet-sticky-foot {
+    margin: 0 -1.5rem -1.5rem;
+    padding-inline: 1.5rem;
+  }
 }

@@ -1,0 +1,8 @@
+data: {"msg": "estimation", "event_id": "b5588", "rank": 0, "queue_size": 1, "rank_eta": 5.9}
+
+data: {"msg": "process_starts", "event_id": "b5588", "eta": 5.9}
+
+data: {"msg": "process_completed", "event_id": "b5588", "output": {"data": ["Sugar honey, sexy baby, when we touch it turns to gold. Sensitive and delicate, kinda like a tuberose.", "\n    <div class='result'>\n        <div class='result_item result_item_success'>\n    Wave duration  :  25.000 s <br/>\n        </div>\n    </div>\n    "], "is_generating": false, "duration": 11.9, "average_duration": 6.0}, "success": true, "title": null}
+
+data: {"msg": "close_stream", "event_id": null}
+

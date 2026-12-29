@@ -1,0 +1,34 @@
+{
+ "status": 200,
+ "info": "OK",
+ "errcode": 200,
+ "errmsg": "OK",
+ "keyword": "Don Toliver - No Idea",
+ "proposal": "159684613",
+ "has_complete_right": 0,
+ "companys": "",
+ "ugc": 0,
+ "ugccount": 0,
+ "expire": 7200,
+ "candidates": [
+  {
+   "id": "159684613",
+   "accesskey": "4429084ABF4C4FBA2FB4155ABDA687CE",
+   "singer": "Don Toliver",
+   "song": "No Idea",
+   "duration": 154462,
+   "score": 60
+  },
+  {
+   "id": "156898339",
+   "accesskey": "4CF540E0DEBD1DC6D4366680F127C7A3",
+   "singer": "Don Toliver",
+   "song": "No Idea",
+   "duration": 154462,
+   "score": 50
+  }
+ ],
+ "ugccandidates": [],
+ "artists": [],
+ "ai_candidates": []
+}

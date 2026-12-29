@@ -81,6 +81,10 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
 import { TEXT_SHADOW_DEFAULTS, sanitizeTextShadow, type TextShadowSettings } from './textShadow';
+import { ELECTRIC_BORDER_DEFAULTS, ELECTRIC_DEFAULTS, FIRE_DEFAULTS, FLUID_GLASS_DEFAULTS, LIGHTNING_DEFAULTS, METALLIC_DEFAULTS, STAR_BORDER_DEFAULTS, sanitizeElectric, sanitizeElectricBorder, sanitizeFire, sanitizeFluidGlass, sanitizeLightning, sanitizeMetallic, sanitizeStarBorder, type ElectricBorderSettings, type ElectricSettings, type FireSettings, type FluidGlassSettings, type LightningSettings, type MetallicSettings, type StarBorderSettings } from './op2EdgeFx';
+import { MOVING_LINE_DEFAULTS, sanitizeMovingLine, type MovingLineSettings } from './movingLineFx';
+import { WORD_FX_DEFAULTS, wordFxSettings, type WordFxSettings } from './wordFx';
+import { SIZE_ALT_DEFAULTS, sizeAltSettings, type SizeAltSettings } from './sizeAlternator';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
 import { hexDeltaE } from './colorDedupe';
 import { hexToOklch, oklchRoomFor, oklchToHex } from './op2Oklch';
@@ -97,6 +101,8 @@ import {
   type OpUnfilled,
 } from './ourplaylistShared';
 import { OP2_LIQUID_DEFAULTS, op2SongWordMedian, sanitizeOp2Liquid, type Op2LiquidSettings } from './op2LiquidFx';
+import { OP2_TEXTFX_DEFAULTS, migrateOp2TextFx, sanitizeOp2TextFx, type Op2TextFxSettings } from './op2TextFx';
+import { OP2_FONTS_V20 } from './op2Fonts';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -294,7 +300,7 @@ export type Op2ScriptColorMode = 'custom' | 'ink';
 export const OP2_SCRIPT_STACK = '"Thunder Script", "Italianno", "Great Vibes", "Snell Roundhand", cursive';
 export const OP2_SCRIPT_FONT_LOAD = '400 96px "Thunder Script"';
 
-export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings {
+export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings, Op2TextFxSettings {
   v: number;
   palette: string;
   /** Own colours ('custom'): the two colours that invert. Text on each is the other one. */
@@ -489,6 +495,23 @@ export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings 
   wmSeed: number;
   /** Text shadow for the lyrics and the watermark (shared setting, textShadow.ts; None by default). */
   textShadow: TextShadowSettings;
+  /** 2026-12-27 Star border (op2EdgeFx.ts): a comet of light round the text / watermark / symbols. Off by default. */
+  starBorder: StarBorderSettings;
+  /** 2026-12-27 Electric (op2EdgeFx.ts): electric strands and arcs round the text / watermark / symbols. Off by default. */
+  electric: ElectricSettings;
+  /** 2026-12-27 Fire (op2EdgeFx.ts / fireFx.ts, Wensity SVG Fire rebuilt): flames rising from the text / watermark / symbols. Off by default. */
+  fire: FireSettings;
+  /** 2026-12-27 React Bits Electric border / Fluid glass / Lightning / Metallic paint (op2EdgeFx.ts) on the picked elements. Off by default. */
+  electricBorder: ElectricBorderSettings;
+  fluidGlass: FluidGlassSettings;
+  lightning: LightningSettings;
+  metallic: MetallicSettings;
+  /** 2026-12-28 Moving line (movingLineFx.ts): one smooth line (plain / glow / forcefield / fluid) crossing the video in a new pattern each pass. Off by default. */
+  movingLine: MovingLineSettings;
+  /** 2026-12-28 Word explode + Vertical bars + 'Hide symbols while these effects are on' (wordFx.ts; shared with Primo v2). Off by default. */
+  wordFx: WordFxSettings;
+  /** 2026-12-29 Text size alternator (sizeAlternator.ts; shared with Primo v2): small, big, small, big on every typed word, like ilham v5. Off by default. */
+  sizeAlt: SizeAltSettings;
   /**
    * v19: keep the two colours steady (no auto invert at all: no swaps per screen, step or beat). Off
    * by default; the Liquid text quick looks switch it on (both references keep one background).
@@ -519,7 +542,7 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
   wipe: 'Mask wipe',
 };
 
-export const OP2_VERSION = 19;
+export const OP2_VERSION = 21;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -630,9 +653,22 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wm2AnimMs: 300,
   wmSeed: 1,
   textShadow: { ...TEXT_SHADOW_DEFAULTS },
+  starBorder: { ...STAR_BORDER_DEFAULTS, targets: [...STAR_BORDER_DEFAULTS.targets] },
+  electric: { ...ELECTRIC_DEFAULTS, targets: [...ELECTRIC_DEFAULTS.targets] },
+  fire: { ...FIRE_DEFAULTS, targets: [...FIRE_DEFAULTS.targets] },
+  electricBorder: { ...ELECTRIC_BORDER_DEFAULTS, targets: [...ELECTRIC_BORDER_DEFAULTS.targets] },
+  fluidGlass: { ...FLUID_GLASS_DEFAULTS, targets: [...FLUID_GLASS_DEFAULTS.targets] },
+  lightning: { ...LIGHTNING_DEFAULTS, targets: [...LIGHTNING_DEFAULTS.targets] },
+  metallic: { ...METALLIC_DEFAULTS, targets: [...METALLIC_DEFAULTS.targets] },
+  movingLine: { ...MOVING_LINE_DEFAULTS },
+  wordFx: wordFxSettings(WORD_FX_DEFAULTS),
+  sizeAlt: sizeAltSettings(SIZE_ALT_DEFAULTS),
   invertOff: false,
   // v19 (2026-12-25): word extend, word pop, liquid drops, Liquid text v1 / v2 - all off by default
   ...OP2_LIQUID_DEFAULTS,
+  // v20 (2026-12-26): Line sweep + Text spacing on for new projects (off for older saves, migrateOp2);
+  // Random font and Fade in text off
+  ...OP2_TEXTFX_DEFAULTS,
   ...OP_DECO_DEFAULTS,
   // v3: slow, mirrored side symbols (the left one turns right, the right one turns left)
   decoSpin: 8,
@@ -866,6 +902,12 @@ export function migrateOp2(raw: Record<string, unknown>): Record<string, unknown
   }
   // v19 (2026-12-25): word extend, word pop, liquid drops, Liquid text v1 / v2 and 'Keep colours
   // steady' are new keys that read as off when missing, so older saves look exactly as before.
+  // v20 (2026-12-26): Line sweep and Text spacing are on by default for NEW projects; a save made
+  // before (it has keys) gets them off so it keeps its look. Random font / Fade in text read as off.
+  if (v < 20) migrateOp2TextFx(r, Object.keys(raw).length > 0);
+  // v21 (2026-12-26): Random font has 50 faces and new projects start on a curated eight; a save made
+  // before that never chose its faces keeps picking from the v20 six (its look does not change).
+  if (v < 21 && Object.keys(raw).length > 0 && r.fontRandList === undefined) r.fontRandList = [...OP2_FONTS_V20];
   r.v = OP2_VERSION;
   return r;
 }
@@ -1042,8 +1084,19 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     wm2AnimMs: Math.round(num(r.wm2AnimMs, 80, 1000, D.wm2AnimMs)),
     wmSeed: Math.round(num(r.wmSeed, 0, 99999, D.wmSeed)),
     textShadow: sanitizeTextShadow(r.textShadow),
+    starBorder: sanitizeStarBorder(r.starBorder),
+    electric: sanitizeElectric(r.electric),
+    fire: sanitizeFire(r.fire),
+    electricBorder: sanitizeElectricBorder(r.electricBorder),
+    fluidGlass: sanitizeFluidGlass(r.fluidGlass),
+    lightning: sanitizeLightning(r.lightning),
+    metallic: sanitizeMetallic(r.metallic),
+    movingLine: sanitizeMovingLine(r.movingLine),
+    wordFx: wordFxSettings(r.wordFx),
+    sizeAlt: sizeAltSettings(r.sizeAlt),
     invertOff: bool(r.invertOff, D.invertOff),
     ...sanitizeOp2Liquid(r, D),
+    ...sanitizeOp2TextFx(r, D),
     ...sanitizeDeco(r, D),
   };
   return r[OP2_INK_FIX] === true ? op2FixFrozenInk(out) : out;

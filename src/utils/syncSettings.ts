@@ -223,7 +223,7 @@ export function setAppliedRevealLead(projectId: string, leadMs: number): void {
 export type ImproveTarget = 'timing' | 'words' | 'missing' | 'all';
 export const IMPROVE_TARGETS: readonly ImproveTarget[] = ['all', 'timing', 'words', 'missing'];
 export const IMPROVE_TARGET_LABELS: Record<ImproveTarget, { title: string; hint: string }> = {
-  all: { title: 'All', hint: 'Words, missing lines, then timing' },
+  all: { title: 'All', hint: 'Re-time every word and line; your lyrics text never changes (Accuracy / Missing lines edit words)' },
   timing: { title: 'Timing', hint: 'Re-time every word; the words stay as they are' },
   words: { title: 'Accuracy', hint: 'Fix wrong or misheard words (official lyrics when the song is verified)' },
   missing: { title: 'Missing lines', hint: 'Add sung lines and words that have no lyrics yet' },

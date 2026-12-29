@@ -1,0 +1,146 @@
+{
+ "result": {
+  "searchQcReminder": null,
+  "songs": [
+   {
+    "name": "No Idea Lâtin",
+    "id": 2046281170,
+    "ar": [
+     {
+      "id": 56482937,
+      "name": "caleb982",
+      "tns": [],
+      "alias": []
+     },
+     {
+      "id": 32951818,
+      "name": "Caleb Bryant",
+      "tns": [],
+      "alias": []
+     }
+    ],
+    "al": {
+     "id": 165331211,
+     "name": "No Idea Lâtin",
+     "picUrl": "http://p2.music.126.net/yEtgh8xNll6oZgVAnv7xzg==/109951170708011266.jpg",
+     "tns": [],
+     "pic_str": "109951170708011266",
+     "pic": 109951170708011266
+    },
+    "dt": 157989,
+    "lyrics": [
+     "<b>feeling like i did too much</b> (much)",
+     "i'm feeling like i did too much (much)"
+    ]
+   },
+   {
+    "name": "No Idea",
+    "id": 1367786494,
+    "ar": [
+     {
+      "id": 14253161,
+      "name": "Don Toliver",
+      "tns": [],
+      "alias": []
+     }
+    ],
+    "al": {
+     "id": 79407594,
+     "name": "No Idea",
+     "picUrl": "http://p2.music.126.net/bVybeG4IJZH3FkXjeIoMgw==/109951164101294071.jpg",
+     "tns": [],
+     "pic_str": "109951164101294071",
+     "pic": 109951164101294071
+    },
+    "dt": 154424,
+    "lyrics": [
+     "<b>feeling like i did too much</b> (much)\r",
+     "i'm feeling like i did too much (much)\r"
+    ]
+   },
+   {
+    "name": "No Idea (Llusion Funk Remix)",
+    "id": 1415154643,
+    "ar": [
+     {
+      "id": 34119955,
+      "name": "Llusion Funk",
+      "tns": [],
+      "alias": []
+     },
+     {
+      "id": 14253161,
+      "name": "Don Toliver",
+      "tns": [],
+      "alias": []
+     }
+    ],
+    "al": {
+     "id": 84826122,
+     "name": "No Idea (Llusion Funk Remix)",
+     "picUrl": "http://p2.music.126.net/Cxf3LFotlaH8YJCwRVuuWg==/109951164610566230.jpg",
+     "tns": [],
+     "pic_str": "109951164610566230",
+     "pic": 109951164610566230
+    },
+    "dt": 116976,
+    "lyrics": [
+     "<b>feeling like i did too much</b> (much)\r",
+     "i'm feeling like i did too much (much)\r"
+    ]
+   },
+   {
+    "name": "No Idea",
+    "id": 1430468626,
+    "ar": [
+     {
+      "id": 14253161,
+      "name": "Don Toliver",
+      "tns": [],
+      "alias": []
+     }
+    ],
+    "al": {
+     "id": 86463028,
+     "name": "Heaven Or Hell",
+     "picUrl": "http://p2.music.126.net/aT3XCC06YSzuKhJYG_bcjA==/109951164798489122.jpg",
+     "tns": [],
+     "pic_str": "109951164798489122",
+     "pic": 109951164798489122
+    },
+    "dt": 154424,
+    "lyrics": [
+     "<b>like i did too much</b> (much)\r",
+     "i'm feelin' like i did too much (much)\r"
+    ]
+   },
+   {
+    "name": "No Idea (DJ Purpberry Chopped and Screwed)",
+    "id": 1407884098,
+    "ar": [
+     {
+      "id": 14253161,
+      "name": "Don Toliver",
+      "tns": [],
+      "alias": []
+     }
+    ],
+    "al": {
+     "id": 83922178,
+     "name": "No Idea (DJ Purpberry Chopped and Screwed)",
+     "picUrl": "http://p2.music.126.net/E64U1Y02zyjtxkbTXk36Mw==/109951164531018059.jpg",
+     "tns": [],
+     "pic_str": "109951164531018059",
+     "pic": 109951164531018059
+    },
+    "dt": 195573,
+    "lyrics": [
+     "<b>like i did too much</b> (much)",
+     "i'm feelin' like i did too much (much)"
+    ]
+   }
+  ],
+  "songCount": 60
+ },
+ "code": 200
+}

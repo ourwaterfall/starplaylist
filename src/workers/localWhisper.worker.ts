@@ -1,7 +1,8 @@
 /**
  * On-device Whisper (2026-12-23, the user: "add some local models that's unlimited"). Runs in a
- * Web Worker with transformers.js: no key, no quota, nothing leaves the device. The model (about
- * 80 MB) downloads once and the browser keeps it cached.
+ * Web Worker with transformers.js: no key, no quota, nothing leaves the device. The model (base
+ * about 80 MB by default; tiny / small / medium / large-v3-turbo picked in Settings) downloads once
+ * and the browser keeps it cached (transformers.js uses the Cache API).
  */
 // Loaded from the jsDelivr CDN at run time instead of npm: the npm package drags in onnxruntime-node
 // (~380 MB with its native binaries), which pushed the AI Studio production build past its 250 MB
@@ -20,13 +21,20 @@ function lib(): Promise<TransformersLib> {
   return libPromise;
 }
 
-type Msg = { id: number; audio: Float32Array; language?: string; model?: string };
+type Dtype = string | Record<string, string>;
+type Msg = { id: number; audio: Float32Array; language?: string; model?: string; dtype?: { webgpu?: Dtype; wasm?: Dtype } };
 
-let asr: ((audio: Float32Array, opts: Record<string, unknown>) => Promise<unknown>) | null = null;
+let asr: ((audio: Float32Array, opts: Record<string, unknown>) => Promise<unknown>) & { dispose?: () => Promise<void> } | null = null;
 let loadedModel = '';
 
-async function load(model: string, post: (m: unknown) => void) {
+async function load(model: string, post: (m: unknown) => void, dtype?: Msg['dtype']) {
   if (asr && loadedModel === model) return asr;
+  // one model in memory at a time (phones): free the old size before loading a new one
+  if (asr) {
+    await asr.dispose?.().catch(() => undefined);
+    asr = null;
+    loadedModel = '';
+  }
   const hasGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
   let lastPct = -1;
   let lastProgressAt = 0;
@@ -34,7 +42,7 @@ async function load(model: string, post: (m: unknown) => void) {
   const make = (device: 'webgpu' | 'wasm') =>
     pipeline('automatic-speech-recognition', model, {
       device,
-      dtype: device === 'webgpu' ? 'fp32' : 'q8',
+      dtype: device === 'webgpu' ? (dtype?.webgpu ?? 'fp32') : (dtype?.wasm ?? 'q8'),
       progress_callback: (p: { status?: string; progress?: number; file?: string }) => {
         if (p.status !== 'progress' || typeof p.progress !== 'number') return;
         const pct = Math.max(0, Math.min(100, Math.round(p.progress)));
@@ -58,10 +66,10 @@ async function load(model: string, post: (m: unknown) => void) {
 }
 
 self.onmessage = async (e: MessageEvent<Msg>) => {
-  const { id, audio, language, model } = e.data;
+  const { id, audio, language, model, dtype } = e.data;
   const post = (m: unknown) => (self as unknown as Worker).postMessage({ id, ...(m as object) });
   try {
-    const run = await load(model || 'onnx-community/whisper-base_timestamped', post);
+    const run = await load(model || 'onnx-community/whisper-base_timestamped', post, dtype);
     post({ type: 'progress', stage: 'listening', pct: 0 });
     const out = (await run(audio, {
       return_timestamps: 'word',

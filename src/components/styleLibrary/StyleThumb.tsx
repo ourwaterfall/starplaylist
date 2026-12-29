@@ -56,29 +56,37 @@ export const StyleThumb: React.FC<StyleThumbProps> = React.memo(({ styleId, aspe
 });
 StyleThumb.displayName = 'StyleThumb';
 
-/** Warm the browser cache with the first few thumbnails while the Style tab sits idle. */
+/** Warm the browser cache with the first few thumbnails sequentially while the Style tab sits idle. */
 export function prefetchStyleThumbs(ids: string[]): () => void {
-  if (typeof window === 'undefined') return () => undefined;
+  if (typeof window === 'undefined' || ids.length === 0) return () => undefined;
   let cancelled = false;
-  const run = () => {
-    if (cancelled) return;
-    for (const id of ids) {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = styleThumbUrl(id);
-    }
+  let nextTimer = 0;
+  const loadAt = (idx: number) => {
+    if (cancelled || idx >= ids.length) return;
+    const img = new Image();
+    img.decoding = 'async';
+    const advance = () => {
+      if (cancelled || idx + 1 >= ids.length) return;
+      nextTimer = window.setTimeout(() => loadAt(idx + 1), 120);
+    };
+    img.onload = advance;
+    img.onerror = advance;
+    img.src = styleThumbUrl(ids[idx]);
   };
+  const run = () => loadAt(0);
   const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (h: number) => void };
   if (w.requestIdleCallback) {
     const h = w.requestIdleCallback(run, { timeout: 3000 });
     return () => {
       cancelled = true;
       w.cancelIdleCallback?.(h);
+      if (nextTimer) window.clearTimeout(nextTimer);
     };
   }
   const t = window.setTimeout(run, 1200);
   return () => {
     cancelled = true;
     window.clearTimeout(t);
+    if (nextTimer) window.clearTimeout(nextTimer);
   };
 }

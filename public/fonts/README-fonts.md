@@ -175,3 +175,31 @@ replace a font a video style asks for.
   `OldStandard-Bold.ttf`, only re-wrapped as WOFF2: the closest free face to the transitional serif
   of the v2 / v5 references (the originals' exact face is not identified; users can upload theirs).
   Licence: SIL OFL 1.1 (`OldStandard-OFL.txt`). Source: https://github.com/google/fonts/tree/main/ofl/oldstandardtt
+
+## ourplaylist v2 "Random font" faces (big words)
+
+- Files: `GreatVibes-Regular.woff2`, `Allura-Regular.woff2`, `Parisienne-Regular.woff2`,
+  `PlayfairDisplay-MediumItalic.woff2` (Playfair Display Italic, weight 500),
+  `CormorantGaramond-MediumItalic.woff2` (Cormorant Garamond Italic, weight 500) — the Latin
+  subsets Google Fonts serves (unmodified woff2, ~23–43 KB each, ~140 KB together). Italianno is the
+  existing `Italianno-Regular.woff2` ("Thunder Script").
+- Each is registered as its own family (`Op2 Great Vibes`, `Op2 Allura`, `Op2 Parisienne`,
+  `Op2 Playfair Italic`, `Op2 Cormorant Italic`, src/index.css) and only loaded when the effect uses it.
+- Licence: SIL Open Font License 1.1 (see `GreatVibes-OFL.txt`, `Allura-OFL.txt`,
+  `Parisienne-OFL.txt`, `PlayfairDisplay-OFL.txt`, `CormorantGaramond-OFL.txt`).
+- Sources: https://github.com/google/fonts/tree/main/ofl/greatvibes, .../allura, .../parisienne,
+  .../playfairdisplay, .../cormorantgaramond
+
+## ourplaylist v2 Random font (v21, 2026-12-26): 50 faces
+
+Listed in `src/utils/op2Fonts.ts` (id, file, licence). 44 added in v21, fetched as Latin woff2 subsets
+from the Google Fonts CSS API by `scripts/fetch-op2-fonts.py` (not package dependencies). SIL OFL 1.1,
+except Satisfy, Yellowtail and Homemade Apple (Apache 2.0, `*-LICENSE.txt`). Registered on demand
+(FontFace) only when selected / shown, so none is downloaded until it is used.
+## Zilla Slab SemiBold (sir.erok v2 handle "@sir.erok")
+- File: `ZillaSlab-600.woff2` — the Zilla Slab SemiBold Latin subset Google Fonts serves (unmodified
+  woff2, 26 KB). Registered as family `Erok2 Slab` (weight 600, src/index.css) and drawn in the handle
+  above the jewel case; the lyric face stays Arial Narrow / Liberation Sans Narrow.
+- Licence: SIL Open Font License 1.1 (see `ZillaSlab-OFL.txt`).
+- Source: https://github.com/google/fonts/tree/main/ofl/zillaslab (upstream:
+  https://github.com/Typotheque/Zilla-Slab)

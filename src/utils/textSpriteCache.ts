@@ -48,6 +48,8 @@ export interface SpriteSpec {
   tight?: boolean;
   /** Faux bold: an outline of this many em on each side of every stroke, in the text colour (rain lyrics v1 big words). */
   bold?: number;
+  /** Outline only (rain lyrics v1 Outline words): the letters stroked with a line this many em wide, not filled. */
+  stroke?: number;
   /**
    * A sprite that changes every frame (sir.erok v1's opening letter spacing): drawn into one reused
    * canvas per slot name instead of the cache, so it never pushes the cached sprites out. The returned
@@ -156,7 +158,7 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   const px = spec.transient ? Math.max(4, Math.min(1400, spec.px)) : spriteBucket(spec.px);
   const tr = spec.tracking ?? 0;
   const g = spec.glow;
-  const key = [spec.family, spec.weight, spec.fontStyle ?? '', px, spec.color, tr, g ? `${g.em}|${g.color}|${g.strength ?? 1}` : '', spec.tight ? 'T' : '', spec.bold ? `b${spec.bold}` : '', spec.text].join('\u0001');
+  const key = [spec.family, spec.weight, spec.fontStyle ?? '', px, spec.color, tr, g ? `${g.em}|${g.color}|${g.strength ?? 1}` : '', spec.tight ? 'T' : '', spec.bold ? `b${spec.bold}` : '', spec.stroke ? `s${spec.stroke}` : '', spec.text].join('\u0001');
   const hit = spec.transient ? undefined : cache.get(key);
   if (hit !== undefined) {
     cache.delete(key);
@@ -167,7 +169,8 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
   const adv = measureAdvance(spec.text, spec.family, spec.weight, px, tr, spec.fontStyle);
   const cap = capOf(spec.family, spec.weight, 0.7, spec.fontStyle) * px;
   const boldPx = Math.max(0, spec.bold ?? 0) * px;
-  const glowPad = (g ? g.em * px * 2.2 : 0) + boldPx;
+  const strokePx = Math.max(0, spec.stroke ?? 0) * px;
+  const glowPad = (g ? g.em * px * 2.2 : 0) + boldPx + strokePx;
   const pad = Math.ceil(px * 0.25 + glowPad);
   let w = Math.ceil(adv + pad * 2 + px * 0.2);
   let h = Math.ceil(px * 1.35 + pad * 2);
@@ -222,8 +225,22 @@ export function textSprite(spec: SpriteSpec): TextSprite | null {
     for (let i = 0; i < n; i++) draw();
     c.restore();
   }
-  c.fillStyle = spec.color;
-  draw();
+  if (strokePx > 0) {
+    c.strokeStyle = spec.color;
+    c.lineWidth = strokePx;
+    c.lineJoin = 'round';
+    if (hasLS || !tr) c.strokeText(spec.text, ox, oy);
+    else {
+      let x = ox;
+      for (const ch of Array.from(spec.text)) {
+        c.strokeText(ch, x, oy);
+        x += c.measureText(ch).width + tr * px;
+      }
+    }
+  } else {
+    c.fillStyle = spec.color;
+    draw();
+  }
   if (boldPx > 0) {
     c.strokeStyle = spec.color;
     c.lineWidth = boldPx * 2;

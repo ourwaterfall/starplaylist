@@ -5,7 +5,8 @@
  * Shazam), and the masked API-key status.
  */
 import { makeShazamSample, shazamSamplePlan, type ShazamSample } from './shazamSignature.ts';
-import { DEFAULT_SONG_PROVIDER_PREFS, normalizeProviderPrefs, type ApiKeyProvider, type SongProviderPrefs } from './songProviders.ts';
+import { DEFAULT_SONG_PROVIDER_PREFS, geminiTranscriptionAllowed, normalizeProviderPrefs, type ApiKeyProvider, type SongProviderPrefs } from './songProviders.ts';
+import { guardedFetch } from './rateGuard.ts';
 
 const LS_KEY = 'starplaylist_song_providers_v1';
 
@@ -24,6 +25,16 @@ export function saveLocalProviderPrefs(p: SongProviderPrefs): void {
   } catch {
     /* private mode / full: the choice lasts this session */
   }
+}
+
+/**
+ * Opt-in flags the server's model passes read (2026-12-25): Gemini Transcribe 1 only votes in deep
+ * sync / add-missing-words when the user turned it on. Reads this device's copy of the picks.
+ */
+export function appendTranscriptionFlags(form: FormData, prefs: SongProviderPrefs = loadLocalProviderPrefs()): void {
+  if (prefs.geminiTranscribe1) form.append('geminiTranscribe1', '1');
+  // no Gemini word passes / agent listens unless the user turned Gemini on (2026-12-26)
+  if (!geminiTranscriptionAllowed(prefs)) form.append('noGemini', '1');
 }
 
 /** Preferences win (they follow the user across devices); this device's copy fills in. */
@@ -72,7 +83,7 @@ export type KeyStatus = Record<ApiKeyProvider, { available: boolean; source: 'en
 
 export async function fetchKeyStatus(): Promise<KeyStatus | null> {
   try {
-    const resp = await fetch('/api/api-keys', { headers: { Accept: 'application/json', ...(await providerAuthHeaders()) } });
+    const resp = await guardedFetch('/api/api-keys', { headers: { Accept: 'application/json', ...(await providerAuthHeaders()) } });
     if (!resp.ok) return null;
     return ((await resp.json()) as { keys?: KeyStatus }).keys || null;
   } catch {
@@ -81,7 +92,7 @@ export async function fetchKeyStatus(): Promise<KeyStatus | null> {
 }
 
 export async function saveApiKey(provider: ApiKeyProvider, key: string): Promise<KeyStatus> {
-  const resp = await fetch(`/api/api-keys/${provider}`, {
+  const resp = await guardedFetch(`/api/api-keys/${provider}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(await providerAuthHeaders()) },
     body: JSON.stringify({ key }),
@@ -92,7 +103,7 @@ export async function saveApiKey(provider: ApiKeyProvider, key: string): Promise
 }
 
 export async function removeApiKey(provider: ApiKeyProvider): Promise<KeyStatus> {
-  const resp = await fetch(`/api/api-keys/${provider}`, { method: 'DELETE', headers: { Accept: 'application/json', ...(await providerAuthHeaders()) } });
+  const resp = await guardedFetch(`/api/api-keys/${provider}`, { method: 'DELETE', headers: { Accept: 'application/json', ...(await providerAuthHeaders()) } });
   const j = (await resp.json().catch(() => ({}))) as { keys?: KeyStatus; error?: string };
   if (!resp.ok || !j.keys) throw new Error(j.error || `Could not remove the key (HTTP ${resp.status}).`);
   return j.keys;
@@ -116,7 +127,7 @@ export async function fetchLyricsVersions(title: string, artist: string, duratio
   const q = new URLSearchParams({ title, artist });
   if (durationSec) q.set('durationSec', String(Math.round(durationSec)));
   try {
-    const resp = await fetch(`/api/providers/lyrics-versions?${q}`, { headers: { Accept: 'application/json', ...(await providerAuthHeaders()) } });
+    const resp = await guardedFetch(`/api/providers/lyrics-versions?${q}`, { headers: { Accept: 'application/json', ...(await providerAuthHeaders()) } });
     if (!resp.ok) return [];
     return ((await resp.json()) as { versions?: LyricsVersionSummary[] }).versions || [];
   } catch {

@@ -10,6 +10,8 @@ import {
   buildCustomVocabulary,
   buildWhisperPrompt,
   parseGeminiTranscribe,
+  parseGpuServerOutput,
+  parseGpuServerSecret,
   parseGroqVerbose,
   parseWhisperxOutput,
   type ModelTranscript,
@@ -26,6 +28,8 @@ export interface TranscribeInput {
   officialLyrics?: string;
   /** BCP-47 / ISO-639-1 hint ("en", "en-US"); optional. */
   language?: string;
+  /** A ready Whisper prompt (overrides the one built from title / artist / lyrics). */
+  prompt?: string;
   fetchFn?: FetchLike;
   signal?: AbortSignal;
 }
@@ -176,6 +180,111 @@ export async function transcribeGroqWhisper(input: TranscribeInput & { apiKey: s
   return transcribeOpenAiWhisper(input, { url: 'https://api.groq.com/openai/v1/audio/transcriptions', model: 'whisper-large-v3', label: 'Groq Whisper', tag: 'groq-whisper' });
 }
 
+/** Groq whisper-large-v3-turbo: its own free limit (per model), same key as large-v3. */
+export async function transcribeGroqWhisperTurbo(input: TranscribeInput & { apiKey: string }): Promise<ModelTranscript> {
+  return transcribeOpenAiWhisper(input, { url: 'https://api.groq.com/openai/v1/audio/transcriptions', model: 'whisper-large-v3-turbo', label: 'Groq Whisper turbo', tag: 'groq-whisper-turbo' });
+}
+
+/** Cohere's audio endpoint takes these containers only (no m4a / aac / webm). */
+const COHERE_TYPES = /^audio\/(flac|x-flac|mpeg|mp3|mpga|ogg|wav|x-wav|wave|vnd\.wave)$/i;
+
+/**
+ * Cohere Transcribe 2 (cohere-transcribe-2.0) on Cohere's API: verbose_json + word timestamps,
+ * verbatim mode, language "auto" unless known. Free trial key: 20 requests a minute, 1,000 a month.
+ */
+export async function transcribeCohere(input: TranscribeInput & { apiKey: string }): Promise<ModelTranscript> {
+  const mime = String(input.mimeType || '').split(';')[0].trim();
+  if (mime && !COHERE_TYPES.test(mime) && !/\.(flac|mp3|mpeg|mpga|ogg|wav)$/i.test(input.fileName || '')) {
+    throw new Error(`Cohere Transcribe takes FLAC, MP3, OGG or WAV audio, not ${mime}.`);
+  }
+  return transcribeOpenAiWhisper(input, {
+    url: 'https://api.cohere.com/v2/audio/transcriptions',
+    model: 'cohere-transcribe-2.0',
+    label: 'Cohere Transcribe',
+    tag: 'cohere-transcribe',
+    prompt: false,
+    granularities: ['word'],
+    defaultLanguage: 'auto',
+    extra: { transcript_mode: 'verbatim' },
+  });
+}
+
+/** Hugging Face Inference Providers models served on the OpenAI-compatible router. */
+export const HF_ASR_MODELS = {
+  'hf-whisper-large-v3-turbo': 'openai/whisper-large-v3-turbo',
+  'hf-whisper-large-v3': 'openai/whisper-large-v3',
+  'hf-qwen3-asr': 'Qwen/Qwen3-ASR-1.7B',
+  'hf-parakeet': 'nvidia/parakeet-tdt-0.6b-v3',
+} as const;
+
+/** One of HF_ASR_MODELS through https://router.huggingface.co/v1/audio/transcriptions (HF token). */
+export async function transcribeHuggingFace(input: TranscribeInput & { apiKey: string }, id: keyof typeof HF_ASR_MODELS): Promise<ModelTranscript> {
+  return transcribeOpenAiWhisper(input, {
+    url: 'https://router.huggingface.co/v1/audio/transcriptions',
+    model: HF_ASR_MODELS[id],
+    label: `Hugging Face (${HF_ASR_MODELS[id]})`,
+    tag: id,
+    // Whisper takes a prompt; the others may not, and a provider that rejects a field gets the bare form
+    prompt: id.startsWith('hf-whisper'),
+    simplifyOn400: true,
+  });
+}
+
+/** Routes on the user's own GPU server (scripts/stt-server/modal_app.py). */
+export const GPU_SERVER_ROUTES = {
+  'gpu-whisper': 'whisper',
+  'gpu-cohere': 'cohere',
+  'gpu-vibevoice': 'vibevoice',
+  'gpu-vocalparse': 'vocalparse',
+  'gpu-align': 'align',
+} as const;
+
+/**
+ * The user's own GPU server (Modal, see scripts/stt-server): POST /v1/<route> with the audio, the
+ * language, the Whisper prompt and the official lyrics; answers the app's common words + times.
+ * `apiKey` is the STT_SERVER value: "https://… <token>".
+ */
+export async function transcribeGpuServer(input: TranscribeInput & { apiKey: string }, id: keyof typeof GPU_SERVER_ROUTES): Promise<ModelTranscript> {
+  const f = input.fetchFn || fetch;
+  const cfg = parseGpuServerSecret(input.apiKey);
+  if (!cfg) throw new Error('My GPU server: set STT_SERVER to "https://<your-app>.modal.run <token>" in Settings → API keys.');
+  const route = GPU_SERVER_ROUTES[id];
+  const lyrics = stripLyricsForAlign(input.officialLyrics || '');
+  if (route === 'align' && !lyrics) throw new Error('My GPU server (align) needs the song’s official lyrics.');
+  const label = `My GPU server (${route})`;
+  const json = await withTimeout(
+    async (signal) => {
+      const form = new FormData();
+      form.append('file', new Blob([new Uint8Array(input.audio)], { type: input.mimeType || 'audio/wav' }), input.fileName || 'audio.wav');
+      const lang = toIso639_1(input.language);
+      if (lang) form.append('language', lang);
+      const prompt = buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
+      if (prompt && route !== 'align') form.append('prompt', prompt);
+      if (lyrics) form.append('lyrics', lyrics);
+      const resp = await f(`${cfg.url}/v1/${route}`, { method: 'POST', headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}, body: form, signal });
+      if (!resp.ok) throw await readError(resp, label);
+      return resp.json();
+    },
+    // a cold GPU start (model download + load) can take a few minutes the first time
+    240_000,
+    label,
+    input.signal
+  );
+  const t = parseGpuServerOutput(json, id);
+  if (!t.words.length) throw new Error(`${label} returned no word timestamps.`);
+  return t;
+}
+
+/** Official lyrics as plain sung lines for the aligner: no [Verse] headers, no LRC times. */
+function stripLyricsForAlign(text: string): string {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\[[^\]]*\]/g, '').trim())
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 20000);
+}
+
 /** OpenRouter's Whisper large-v3 (OpenAI-compatible multipart, word timestamps). */
 export async function transcribeOpenRouterWhisper(input: TranscribeInput & { apiKey: string }): Promise<ModelTranscript> {
   return transcribeOpenAiWhisper(input, { url: 'https://openrouter.ai/api/v1/audio/transcriptions', model: 'openai/whisper-large-v3', label: 'OpenRouter Whisper', tag: 'openrouter-whisper' });
@@ -184,7 +293,22 @@ export async function transcribeOpenRouterWhisper(input: TranscribeInput & { api
 /** Any OpenAI-compatible Whisper endpoint with verbose_json word timestamps. */
 export async function transcribeOpenAiWhisper(
   input: TranscribeInput & { apiKey: string },
-  api: { url: string; model: string; label: string; tag: string }
+  api: {
+    url: string;
+    model: string;
+    label: string;
+    tag: string;
+    /** Send the Whisper prompt (default true). */
+    prompt?: boolean;
+    /** Granularities to ask for (default word + segment). */
+    granularities?: Array<'word' | 'segment'>;
+    /** Language field when none is known (Cohere wants "auto"). */
+    defaultLanguage?: string;
+    /** More form fields (Cohere: transcript_mode=verbatim). */
+    extra?: Record<string, string>;
+    /** On a 400 (a router / provider that rejects an optional field) retry once with the bare form. */
+    simplifyOn400?: boolean;
+  }
 ): Promise<ModelTranscript> {
   const f = input.fetchFn || fetch;
   const LIMIT = 24 * 1024 * 1024;
@@ -196,25 +320,29 @@ export async function transcribeOpenAiWhisper(
     if (!chunks) throw new Error('This audio is over Groq’s 25 MB limit and is not a WAV the server can shrink. Use the default Gemini model for it.');
     pieces = chunks.map((c, i) => ({ wav: c.wav, offsetSec: c.offsetSec, mime: 'audio/wav', name: `part${i + 1}.wav` }));
   }
-  const prompt = buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
+  const prompt = api.prompt === false ? '' : input.prompt !== undefined ? input.prompt.slice(0, 900) : buildWhisperPrompt({ title: input.title, artist: input.artist, officialLyrics: input.officialLyrics });
+  const granularities = api.granularities || ['word', 'segment'];
   const merged: ModelTranscript = { model: api.tag, text: '', words: [], segments: [] };
   for (const p of pieces) {
     const json = await withTimeout(
       async (signal) => {
         let sendLang = toIso639_1(input.language);
         let droppedLang = false;
+        let bare = false;
         for (let attempt = 0; ; attempt++) {
           const form = new FormData();
           form.append('file', new Blob([new Uint8Array(p.wav)], { type: p.mime }), p.name);
           form.append('model', api.model);
           form.append('response_format', 'verbose_json');
-          form.append('timestamp_granularities[]', 'word');
-          form.append('timestamp_granularities[]', 'segment');
-          form.append('temperature', '0');
-          if (prompt) form.append('prompt', prompt);
+          for (const g of bare ? (['word'] as const) : granularities) form.append('timestamp_granularities[]', g);
+          if (!bare) form.append('temperature', '0');
+          if (prompt && !bare) form.append('prompt', prompt);
           if (sendLang) form.append('language', sendLang);
+          else if (api.defaultLanguage) form.append('language', api.defaultLanguage);
+          if (!bare) for (const [k, v] of Object.entries(api.extra || {})) form.append(k, v);
           const resp = await f(api.url, { method: 'POST', headers: input.apiKey ? { Authorization: `Bearer ${input.apiKey}` } : {}, body: form, signal });
-          if (resp.status === 429 && attempt < 2) {
+          // a quick retry for a burst limit only; a used-up free quota goes straight to the next model
+          if (resp.status === 429 && attempt < 2 && (Number(resp.headers.get('retry-after')) || 3) <= 15) {
             const ra = Number(resp.headers.get('retry-after')) || 3;
             await new Promise((r) => setTimeout(r, Math.min(15, ra) * 1000));
             continue;
@@ -224,6 +352,10 @@ export async function transcribeOpenAiWhisper(
             if (resp.status === 400 && sendLang && !droppedLang && /unsupported language|invalid.*language/i.test(err.message)) {
               sendLang = '';
               droppedLang = true;
+              continue;
+            }
+            if (resp.status === 400 && api.simplifyOn400 && !bare) {
+              bare = true;
               continue;
             }
             throw err;

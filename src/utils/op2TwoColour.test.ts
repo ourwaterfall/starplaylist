@@ -191,11 +191,19 @@ const DUR = 12;
 function recordingCtx(used: Set<string>, scratch = false) {
   const props: Record<string | symbol, unknown> = { fillStyle: '#000000', strokeStyle: '#000000', globalAlpha: 1, font: '10px sans-serif', globalCompositeOperation: 'source-over' };
   const colour = (v: unknown) => (typeof v === 'string' ? v.toUpperCase() : `<${Object.prototype.toString.call(v)}>`);
+  // v20 Line sweep: a gradient counts as the colours of its stops (rgba(r,g,b,a) -> #RRGGBB)
+  const hexOf = (c: string) => {
+    const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c);
+    return m ? '#' + [m[1], m[2], m[3]].map((x) => Number(x).toString(16).padStart(2, '0')).join('').toUpperCase() : c.toUpperCase();
+  };
   const paint = (kind: 'fill' | 'stroke') => () => {
     if (Number(props.globalAlpha) <= 0) return;
     // the grunge texture eats letters away (destination-out): it removes paint, it adds no colour
     if (props.globalCompositeOperation === 'destination-out') return;
-    used.add(colour(kind === 'fill' ? props.fillStyle : props.strokeStyle) + (scratch ? ' (scratch)' : ''));
+    const style = kind === 'fill' ? props.fillStyle : props.strokeStyle;
+    const stops = (style as { __stops?: string[] } | null)?.__stops;
+    if (stops) for (const c of stops) used.add(hexOf(c) + (scratch ? ' (scratch)' : ''));
+    else used.add(colour(style) + (scratch ? ' (scratch)' : ''));
   };
   const noop = () => undefined;
   const api: Record<string, unknown> = {
@@ -212,7 +220,10 @@ function recordingCtx(used: Set<string>, scratch = false) {
     getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
     getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)), width: w, height: h }),
     createPattern: () => ({ setTransform: noop }),
-    createLinearGradient: () => ({ addColorStop: noop }),
+    createLinearGradient: () => {
+      const g = { __stops: [] as string[], addColorStop: (_o: number, c: string) => void g.__stops.push(c) };
+      return g;
+    },
     createRadialGradient: () => ({ addColorStop: noop }),
     isPointInPath: () => false,
   };

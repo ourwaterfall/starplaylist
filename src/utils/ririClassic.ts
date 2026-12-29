@@ -1,10 +1,15 @@
 /**
- * "Classic" riri player: the ORIGINAL top-down clear CD player and disc from the first riri v1
- * version (PR #7, commit 0df0cd0), restored as a selectable player. The drawing code is that
- * version's, kept as it was; only the exports were renamed so it lives beside the realistic players.
+ * "Classic" riri player: the clear moulded Discman and the disc exactly as in the reference clips.
  *
- * Geometry: body 1001..1637 x 232..852, disc centre (1333, 537), r 292 (same design space as the
- * other players). No brand logos or text are drawn.
+ * The artwork is built from three bitmaps measured on the reference footage (1 px per design px):
+ * the body with its hinge rail, screws, bosses and bottom well; the translucent shutter panel that
+ * sits in front of the disc (clear window with ribs, halftone dots, printed label with the planet
+ * doodle); and the disc (clear rim, mirror clamp ring, brushed hub). The user's picture is printed
+ * in the label annulus at render time. Tints are applied as luma ramps; purple is the reference's
+ * own colour and is used as sampled. If the bitmaps cannot be loaded the original procedural
+ * drawing below is used instead. No brand logos or brand text.
+ *
+ * Geometry: art box 950..1670 x 200..890, disc centre (1333, 537), disc radius 309.5 (design px).
  */
 import type { RiriSettings, RiriTint } from '../types/studio';
 import { RIRI_DISC } from './ririStyle';
@@ -658,9 +663,88 @@ function drawJewelFront(ctx: Ctx) {
 
 // ---- Player art cache -------------------------------------------------------------------------
 
+/**
+ * Bitmap layers measured from the reference clips (design px, 1 px per design px):
+ *  - body:    the clear moulded Discman body (720 x 690, art box) with the disc cut out;
+ *  - shutter: the translucent shutter panel that sits in front of the disc (label, halftone, ribs);
+ *  - disc:    the disc itself (clear rim, mirror clamp ring, brushed hub), the printed label
+ *             annulus is transparent so the user's picture shows through.
+ */
+const CLASSIC_URLS = {
+  body: new URL('../assets/riri/classic_body.webp', import.meta.url).href,
+  shutter: new URL('../assets/riri/classic_shutter.webp', import.meta.url).href,
+  disc: new URL('../assets/riri/classic_disc.webp', import.meta.url).href,
+};
+/** Box of the shutter-panel overlay (design px); matches classic_shutter.webp. */
+const RIRI_SHUTTER_BOX = { x: 1004, y: 438, w: 246, h: 352 };
+/** Side of the disc bitmap in design px (centred on the disc centre, radius 309.5). */
+const RIRI_DISC_BITMAP = 619;
+
+interface ClassicImage {
+  img: HTMLImageElement | null;
+  ready: boolean;
+  failed: boolean;
+  promise: Promise<void>;
+}
+const classicImages = new Map<string, ClassicImage>();
+function loadClassicImage(url: string): ClassicImage {
+  const hit = classicImages.get(url);
+  if (hit) return hit;
+  const st: ClassicImage = { img: null, ready: false, failed: false, promise: Promise.resolve() };
+  if (typeof Image === 'undefined') {
+    st.failed = true;
+    classicImages.set(url, st);
+    return st;
+  }
+  const img = new Image();
+  img.decoding = 'async';
+  st.img = img;
+  st.promise = new Promise<void>((resolve) => {
+    img.onload = () => {
+      st.ready = true;
+      resolve();
+      try {
+        window.dispatchEvent(new Event('cadence-art-ready'));
+      } catch {
+        /* ignore */
+      }
+    };
+    img.onerror = () => {
+      st.failed = true;
+      resolve();
+    };
+  });
+  img.src = url;
+  classicImages.set(url, st);
+  return st;
+}
+/** Starts loading the classic bitmaps (resolves once they are usable or failed). */
+export function preloadRiriClassic(): Promise<void> {
+  return Promise.all([
+    loadClassicImage(CLASSIC_URLS.body).promise,
+    loadClassicImage(CLASSIC_URLS.shutter).promise,
+    loadClassicImage(CLASSIC_URLS.disc).promise,
+  ]).then(() => undefined);
+}
+
+const NEUTRAL_LUT = ramp([
+  [0, [0, 0, 0]],
+  [1, [255, 255, 255]],
+]);
+/**
+ * Grade for the sampled bitmaps. Purple is the reference's own colour (used as sampled); every
+ * other tint goes through its luma ramp, 'none' becomes neutral grey like the drawn player was.
+ */
+function textureLut(s: Pick<RiriSettings, 'tint' | 'tintColor'>): Uint8ClampedArray | null {
+  if (s.tint === 'purple') return null;
+  return tintRamp(s.tint, s.tintColor) ?? NEUTRAL_LUT;
+}
+
 export interface RiriClassicArt {
   back: AnyCanvas;
-  front: AnyCanvas;
+  front: AnyCanvas | null;
+  /** Where the front overlay is drawn (design px). */
+  frontBox: { x: number; y: number; w: number; h: number };
   /** Pixels per design px the bitmaps were drawn at. */
   k: number;
 }
@@ -676,15 +760,8 @@ function artScale(pxPerDesign: number): number {
   return Math.max(0.25, Math.min(2, Math.ceil(pxPerDesign * 8) / 8));
 }
 
-export function getRiriClassicArt(
-  s: Pick<RiriSettings, 'tint' | 'tintColor'>,
-  pxPerDesign: number
-): RiriClassicArt | null {
-  const player = 'discman' as 'discman' | 'jewel';
-  const k = artScale(pxPerDesign);
-  const key = `${player}|${tintKey(s)}|${k}`;
-  const hit = artCache.get(key);
-  if (hit) return hit;
+/** Original procedural drawing (fallback when the bitmaps cannot be loaded). */
+function buildClassicArtDrawn(s: Pick<RiriSettings, 'tint' | 'tintColor'>, k: number): RiriClassicArt | null {
   const W = RIRI_ART_BOX.w * k;
   const H = RIRI_ART_BOX.h * k;
   const back = makeCanvas(W, H);
@@ -692,26 +769,73 @@ export function getRiriClassicArt(
   if (!back || !front) return null;
   const lut = tintRamp(s.tint, s.tintColor);
   for (const [c, fn] of [
-    [back, player === 'jewel' ? drawJewelBack : drawDiscmanBack],
-    [front, player === 'jewel' ? drawJewelFront : drawDiscmanFront],
+    [back, drawDiscmanBack],
+    [front, drawDiscmanFront],
   ] as Array<[AnyCanvas, (ctx: Ctx) => void]>) {
     const ctx = c.getContext('2d') as Ctx | null;
     if (!ctx) return null;
     ctx.setTransform(k, 0, 0, k, -RIRI_ART_BOX.x * k, -RIRI_ART_BOX.y * k);
     fn(ctx);
-    // the reference's edge-enhanced look (bright outlines on moulded plastic), once
     if (c === back) enhancePicture(c, 0.9);
     applyRamp(c, lut);
   }
-  // colour accents drawn after the grade
   const bctx = back.getContext('2d') as Ctx;
   const fctx = front.getContext('2d') as Ctx;
   bctx.setTransform(k, 0, 0, k, -RIRI_ART_BOX.x * k, -RIRI_ART_BOX.y * k);
   fctx.setTransform(k, 0, 0, k, -RIRI_ART_BOX.x * k, -RIRI_ART_BOX.y * k);
-  if (player === 'discman') {
-    drawRimIridescence(fctx, s.tint === 'mono-red' ? 1 : 0.8);
+  drawRimIridescence(fctx, s.tint === 'mono-red' ? 1 : 0.8);
+  if (s.tint === 'none') {
+    fctx.save();
+    fctx.globalCompositeOperation = 'source-atop';
+    fctx.fillStyle = 'rgba(240,90,170,0.55)';
+    fctx.fillRect(1036, 694, 150, 100);
+    fctx.restore();
+  }
+  return { back, front, frontBox: RIRI_ART_BOX, k };
+}
+
+export function getRiriClassicArt(
+  s: Pick<RiriSettings, 'tint' | 'tintColor'>,
+  pxPerDesign: number
+): RiriClassicArt | null {
+  const k = artScale(pxPerDesign);
+  const key = `discman|${tintKey(s)}|${k}`;
+  const hit = artCache.get(key);
+  if (hit) return hit;
+  const bodyImg = loadClassicImage(CLASSIC_URLS.body);
+  const shutterImg = loadClassicImage(CLASSIC_URLS.shutter);
+  let art: RiriClassicArt | null = null;
+  if (bodyImg.ready && bodyImg.img) {
+    const W = RIRI_ART_BOX.w * k;
+    const H = RIRI_ART_BOX.h * k;
+    const back = makeCanvas(W, H);
+    const bctx = back?.getContext('2d') as Ctx | null;
+    if (!back || !bctx) return null;
+    const lut = textureLut(s);
+    bctx.imageSmoothingQuality = 'high';
+    bctx.drawImage(bodyImg.img, 0, 0, W, H);
+    if (lut) applyRamp(back, lut);
+    // shutter panel in front of the disc (its own, smaller box)
+    const fb = RIRI_SHUTTER_BOX;
+    let front: AnyCanvas | null = null;
+    if (shutterImg.ready && shutterImg.img) {
+      front = makeCanvas(fb.w * k, fb.h * k);
+      const fctx0 = front?.getContext('2d') as Ctx | null;
+      if (front && fctx0) {
+        fctx0.imageSmoothingQuality = 'high';
+        fctx0.drawImage(shutterImg.img, 0, 0, fb.w * k, fb.h * k);
+        if (lut) applyRamp(front, lut);
+      } else {
+        front = null;
+      }
+    }
+    art = { back, front, frontBox: fb, k };
+    // colour accents drawn after the grade
+    bctx.setTransform(k, 0, 0, k, -RIRI_ART_BOX.x * k, -RIRI_ART_BOX.y * k);
+    const fctx = front ? (front.getContext('2d') as Ctx) : null;
+    if (fctx) fctx.setTransform(k, 0, 0, k, -fb.x * k, -fb.y * k);
     if (s.tint === 'mono-red') {
-      // clip 3: red glow along the hinge wall, red label, red LED
+      // clip 3: red glow along the hinge wall, red label
       bctx.save();
       bctx.globalCompositeOperation = 'source-atop';
       const rg = bctx.createLinearGradient(980, 0, 1050, 0);
@@ -720,28 +844,32 @@ export function getRiriClassicArt(
       bctx.fillStyle = rg;
       bctx.fillRect(975, 250, 80, 600);
       bctx.restore();
-      fctx.save();
-      fctx.globalCompositeOperation = 'source-atop';
-      const lr = fctx.createLinearGradient(1036, 0, 1226, 0);
-      lr.addColorStop(0, 'rgba(235,25,45,0.85)');
-      lr.addColorStop(0.6, 'rgba(235,25,45,0.55)');
-      lr.addColorStop(1, 'rgba(235,25,45,0)');
-      fctx.fillStyle = lr;
-      fctx.fillRect(1036, 694, 190, 100);
-      fctx.restore();
+      if (fctx) {
+        fctx.save();
+        fctx.globalCompositeOperation = 'source-atop';
+        const lr = fctx.createLinearGradient(1036, 0, 1226, 0);
+        lr.addColorStop(0, 'rgba(235,25,45,0.85)');
+        lr.addColorStop(0.6, 'rgba(235,25,45,0.55)');
+        lr.addColorStop(1, 'rgba(235,25,45,0)');
+        fctx.fillStyle = lr;
+        fctx.fillRect(1036, 694, 190, 100);
+        fctx.restore();
+      }
     }
-    // LED in the hole at top right (red in clip 3, a soft tinted glint otherwise)
-    const led = s.tint === 'mono-red' ? 'rgba(255,40,40,1)' : s.tint === 'none' ? 'rgba(255,90,90,0.9)' : 'rgba(255,255,255,0.5)';
-    fctx.save();
-    const lg = fctx.createRadialGradient(1572, 302, 0, 1572, 302, 16);
-    lg.addColorStop(0, led);
-    lg.addColorStop(0.5, led.replace(/[\d.]+\)$/, '0.4)'));
-    lg.addColorStop(1, 'rgba(255,0,0,0)');
-    fctx.fillStyle = lg;
-    circle(fctx, 1572, 302, 16);
-    fctx.fill();
-    fctx.restore();
-    if (s.tint === 'none') {
+    if (s.tint === 'mono-red' || s.tint === 'none') {
+      // LED in the hole at top right (red in clip 3)
+      bctx.save();
+      bctx.globalCompositeOperation = 'source-atop';
+      const lg = bctx.createRadialGradient(1572, 302, 0, 1572, 302, 16);
+      lg.addColorStop(0, 'rgba(255,40,40,1)');
+      lg.addColorStop(0.5, 'rgba(255,40,40,0.4)');
+      lg.addColorStop(1, 'rgba(255,0,0,0)');
+      bctx.fillStyle = lg;
+      circle(bctx, 1572, 302, 16);
+      bctx.fill();
+      bctx.restore();
+    }
+    if (s.tint === 'none' && fctx) {
       // neutral grade: give the label a pink print like the reference
       fctx.save();
       fctx.globalCompositeOperation = 'source-atop';
@@ -749,9 +877,13 @@ export function getRiriClassicArt(
       fctx.fillRect(1036, 694, 150, 100);
       fctx.restore();
     }
+  } else if (!bodyImg.failed) {
+    return null; // still loading: the player appears as soon as the bitmap is ready
+  } else {
+    art = buildClassicArtDrawn(s, k);
+    if (!art) return null;
   }
   if (artCache.size > 8) artCache.delete(artCache.keys().next().value as string);
-  const art = { back, front, k };
   artCache.set(key, art);
   return art;
 }
@@ -840,15 +972,35 @@ function drawDiscStructure(ctx: Ctx, R: number, hasPicture: boolean) {
   void R;
 }
 
-/**
- * The disc bitmap (unrotated): the user's picture cover-cropped into the ring between the clamp ring
- * and the outer edge, graded with the player's tint. Drawn once per photo / tint / scale.
- */
-export function getRiriClassicDisc(src: RiriDiscSource | null, s: Pick<RiriSettings, 'tint' | 'tintColor'>, pxPerDesign: number): AnyCanvas | null {
-  const k = artScale(pxPerDesign);
-  const key = `${src?.id ?? 'plain'}|${tintKey(s)}|${k}`;
-  const hit = discCache.get(key);
-  if (hit) return hit;
+/** Plain silver data area (no picture): radial banding + a light sweep. */
+function drawPlainLabel(ctx: Ctx, ctr: number, kk: number) {
+  const R = RIRI_DISC_RINGS;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(ctr, ctr, (R.picOut + 1) * kk, 0, Math.PI * 2);
+  ctx.arc(ctr, ctr, (R.clampOut - 1) * kk, 0, Math.PI * 2, true);
+  ctx.clip('evenodd');
+  const rad = ctx.createRadialGradient(ctr, ctr, R.clampOut * kk, ctr, ctr, (R.picOut + 1) * kk);
+  rad.addColorStop(0, g(150));
+  rad.addColorStop(0.5, g(190));
+  rad.addColorStop(1, g(130));
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, ctr * 2, ctr * 2);
+  const anyCtx = ctx as Ctx & { createConicGradient?: (a: number, x: number, y: number) => CanvasGradient };
+  if (typeof anyCtx.createConicGradient === 'function') {
+    const cg = anyCtx.createConicGradient(-0.4, ctr, ctr);
+    const stops: Array<[number, number, number]> = [
+      [0, 250, 0.5], [0.08, 150, 0.1], [0.25, 60, 0.35], [0.42, 150, 0.1], [0.5, 245, 0.45], [0.58, 150, 0.1], [0.75, 70, 0.3], [0.92, 150, 0.1], [1, 250, 0.5],
+    ];
+    for (const [o, v, al] of stops) cg.addColorStop(o, g(v, al));
+    ctx.fillStyle = cg;
+    ctx.fillRect(0, 0, ctr * 2, ctr * 2);
+  }
+  ctx.restore();
+}
+
+/** Original procedural disc (fallback when the bitmap cannot be loaded). */
+function buildClassicDiscDrawn(src: RiriDiscSource | null, s: Pick<RiriSettings, 'tint' | 'tintColor'>, k: number): AnyCanvas | null {
   const R = RIRI_DISC_RINGS.rim;
   const size = Math.ceil(2 * R * k) + 4;
   const c = makeCanvas(size, size);
@@ -857,7 +1009,6 @@ export function getRiriClassicDisc(src: RiriDiscSource | null, s: Pick<RiriSetti
   if (!ctx) return null;
   const lut = tintRamp(s.tint, s.tintColor);
   if (src && src.image.width > 0 && src.image.height > 0) {
-    // picture layer first (cover crop to the disc's square), enhanced + graded on its own
     const pic = makeCanvas(size, size);
     const pctx = pic?.getContext('2d') as Ctx | null;
     if (pic && pctx) {
@@ -883,15 +1034,12 @@ export function getRiriClassicDisc(src: RiriDiscSource | null, s: Pick<RiriSetti
       pic.height = 1;
     }
   }
-  // structure on a separate layer (graded) so the picture is never ramped twice
   const st = makeCanvas(size, size);
   const sctx = st?.getContext('2d') as Ctx | null;
   if (st && sctx) {
     sctx.setTransform(k, 0, 0, k, size / 2, size / 2);
-    const hasPic = Boolean(src);
-    drawDiscStructure(sctx, R, hasPic);
-    if (hasPic) {
-      // punch the picture ring back out of the structure
+    drawDiscStructure(sctx, R, Boolean(src));
+    if (src) {
       sctx.globalCompositeOperation = 'destination-out';
       sctx.beginPath();
       sctx.arc(0, 0, RIRI_DISC_RINGS.picOut - 1.3, 0, Math.PI * 2);
@@ -903,6 +1051,84 @@ export function getRiriClassicDisc(src: RiriDiscSource | null, s: Pick<RiriSetti
     ctx.drawImage(st, 0, 0);
     st.width = 1;
     st.height = 1;
+  }
+  return c;
+}
+
+/**
+ * The disc bitmap (unrotated): the disc artwork (clear rim, mirror clamp ring, brushed hub) with the
+ * user's picture printed in the label annulus between the clamp ring and the outer ring, graded with
+ * the tint. Drawn once per photo / tint / scale.
+ */
+export function getRiriClassicDisc(src: RiriDiscSource | null, s: Pick<RiriSettings, 'tint' | 'tintColor'>, pxPerDesign: number): AnyCanvas | null {
+  const k = artScale(pxPerDesign);
+  const key = `${src?.id ?? 'plain'}|${tintKey(s)}|${k}`;
+  const hit = discCache.get(key);
+  if (hit) return hit;
+  const ringsImg = loadClassicImage(CLASSIC_URLS.disc);
+  let c: AnyCanvas | null = null;
+  if (ringsImg.ready && ringsImg.img) {
+    const size = Math.round(RIRI_DISC_BITMAP * k);
+    c = makeCanvas(size, size);
+    const ctx = c?.getContext('2d') as Ctx | null;
+    if (!c || !ctx) return null;
+    const ctr = size / 2;
+    const kk = size / RIRI_DISC_BITMAP; // actual px per design px
+    const photoLut = tintRamp(s.tint, s.tintColor);
+    const ringLut = textureLut(s);
+    // 1) the picture, printed on the label annulus
+    if (src && src.image.width > 0 && src.image.height > 0) {
+      const pic = makeCanvas(size, size);
+      const pctx = pic?.getContext('2d') as Ctx | null;
+      if (pic && pctx) {
+        const iw = src.image.width;
+        const ih = src.image.height;
+        const sq = Math.min(iw, ih);
+        pctx.imageSmoothingQuality = 'high';
+        try {
+          pctx.drawImage(src.image, (iw - sq) / 2, (ih - sq) / 2, sq, sq, 0, 0, size, size);
+        } catch {
+          // unreadable source: plain disc below
+        }
+        enhancePicture(pic, 1.3);
+        applyRamp(pic, photoLut);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(ctr, ctr, 271 * kk, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(pic, 0, 0);
+        ctx.restore();
+        pic.width = 1;
+        pic.height = 1;
+      }
+    } else {
+      // no picture: plain silver data area (graded on its own)
+      const pl = makeCanvas(size, size);
+      const plctx = pl?.getContext('2d') as Ctx | null;
+      if (pl && plctx) {
+        drawPlainLabel(plctx, ctr, kk);
+        applyRamp(pl, photoLut);
+        ctx.drawImage(pl, 0, 0);
+        pl.width = 1;
+        pl.height = 1;
+      }
+    }
+    // 2) the disc artwork on top (its label annulus is transparent, edges feathered)
+    const st = makeCanvas(size, size);
+    const sctx = st?.getContext('2d') as Ctx | null;
+    if (st && sctx) {
+      sctx.imageSmoothingQuality = 'high';
+      sctx.drawImage(ringsImg.img, 0, 0, size, size);
+      if (ringLut) applyRamp(st, ringLut);
+      ctx.drawImage(st, 0, 0);
+      st.width = 1;
+      st.height = 1;
+    }
+  } else if (ringsImg.failed) {
+    c = buildClassicDiscDrawn(src, s, k);
+    if (!c) return null;
+  } else {
+    return null; // still loading
   }
   if (discCache.size > 6) discCache.delete(discCache.keys().next().value as string);
   discCache.set(key, c);

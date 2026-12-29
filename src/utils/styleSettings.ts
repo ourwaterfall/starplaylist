@@ -82,6 +82,7 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (Array.isArray(style.backgroundPhotoIds)) copy.backgroundPhotoIds = [...style.backgroundPhotoIds];
   if (style.deepGlow) copy.deepGlow = { ...style.deepGlow };
   if (style.raindrops) copy.raindrops = { ...style.raindrops };
+  if (style.galaxy) copy.galaxy = { ...style.galaxy };
   if (style.motionBlur) copy.motionBlur = { ...style.motionBlur };
   if (style.tiktokWm) copy.tiktokWm = { ...style.tiktokWm };
   if (style.riri) copy.riri = { ...style.riri };
@@ -99,7 +100,9 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.riri3) copy.riri3 = { ...style.riri3 };
   if (style.vibeyV1) copy.vibeyV1 = { ...style.vibeyV1 };
   if (style.rincvzV1) copy.rincvzV1 = { ...style.rincvzV1 };
+  if (style.ezretV1) copy.ezretV1 = { ...style.ezretV1 };
   if (style.sirErokV1) copy.sirErokV1 = { ...style.sirErokV1 };
+  if (style.sirErokV2) copy.sirErokV2 = { ...style.sirErokV2 };
   if (style.rainLyricsV1) copy.rainLyricsV1 = { ...style.rainLyricsV1 };
   if (style.ilhamV5) copy.ilhamV5 = { ...style.ilhamV5 };
   if (style.typographyEditV1) copy.typographyEditV1 = { ...style.typographyEditV1 };
@@ -149,6 +152,8 @@ export function switchProjectStyle<P extends Pick<LyricProject, 'style' | 'style
   if (project.aspectRatio) outgoing.aspectRatio = project.aspectRatio;
   nextSettings[cur] = outgoing;
   const nextStyle = settingsForStyle({ style: project.style, styleSettings: nextSettings }, id);
+  // "Translate lyrics" is about the song, not the look: it follows the project to the new style
+  if (project.style?.lyricsTranslate) nextStyle.lyricsTranslate = { ...project.style.lyricsTranslate };
   const next = { ...project, style: nextStyle, styleSettings: nextSettings };
   if (project.aspectRatio && nextStyle.aspectRatio) next.aspectRatio = nextStyle.aspectRatio;
   return next;

@@ -11,7 +11,7 @@ const H = 1080;
 
 test('rain lyrics v1 v3 settings: defaults, old v2 saves, Watermark v1 following the text', () => {
   const d = rainLyricsV1Settings({});
-  assert.equal(d.v, 3);
+  assert.equal(d.v, 7);
   assert.equal(d.wmMode, 'v1');
   assert.equal(d.wmPlace, 'jump');
   assert.equal(d.fxTarget, 'text');

@@ -9,18 +9,10 @@ import type { UserFont } from '../utils/fontStore';
 import { addClips, moveClip, removeClip, type OurClip } from '../utils/ourplaylistStyle';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
-import {
-  THUNDER2_DEFAULTS,
-  thunder2Settings,
-  type T2ColorMode,
-  type T2Font,
-  type T2Reveal,
-  type T2Sections,
-  type T2WmSpot,
-  type T2WmWhen,
-  type Thunder2Settings,
-} from '../utils/thunder2Style';
-import { PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
+import { THUNDER2_DEFAULTS, thunder2Settings, type T2ColorMode, type T2Font, type T2Sections, type T2WmSpot, type T2WmWhen, type Thunder2Settings } from '../utils/thunder2Style';
+import { PSeg, PSlider, PToggle, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection } from './styleControls';
+import { StyleFxSection } from './StyleFxSection';
+import { THUNDER2_FX } from '../utils/styleFx/thunder2';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
@@ -100,6 +92,7 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
 
   return (
     <div data-testid="thunder2-section" className="contents">
+      <StyleFxSection adapter={THUNDER2_FX} style={style} onUpdateStyle={onUpdateStyle} testId="t2-fx" />
       <PSection group="background" title="Night video" testId="t2-video" action={
           <span className="text-[10.5px] text-[var(--text-muted)]">
             {s.clips.length}/{T2_MAX_CLIPS}
@@ -191,17 +184,14 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
           </>
         )}
         {s.sections === 'random' && <PSlider label="Chance a line flips" value={s.flipChance} min={0} max={100} unit="%" onChange={(v) => set({ flipChance: v })} />}
-        <PToggle label="Flip on every new syllable / word" checked={s.flipOnText} onChange={(v) => set({ flipOnText: v })} />
         <PAdvanced>
           <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Flip again after" value={s.holdFlipSec} min={0} max={3} step={0.05} digits={2} unit=" s" onChange={(v) => set({ holdFlipSec: v })} />
-            <PSlider label="Fastest flip" value={s.minFlipSec} min={0.03} max={1} step={0.01} digits={2} unit=" s" onChange={(v) => set({ minFlipSec: v })} />
             <PSlider label="White level" value={s.lightLevel} min={120} max={255} onChange={(v) => set({ lightLevel: v })} />
             <PSlider label="Shimmer" value={s.shimmer} min={0} max={200} unit="%" onChange={(v) => set({ shimmer: v })} />
             <PSlider label="Black level" value={s.darkLevel} min={0} max={120} onChange={(v) => set({ darkLevel: v })} />
           </div>
         </PAdvanced>
-        <p className={panelHint}>"Flip again after" cuts a held word into more flips (0 = never). The text always takes the opposite colour.</p>
+        <p className={panelHint}>The text always takes the opposite colour. Flips on every word: Effects.</p>
       </PSection>
 
       <PSection group="text" testId="t2-text">
@@ -248,25 +238,6 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
           <PSlider label="Height" value={s.posY} min={15} max={85} unit="%" onChange={(v) => set({ posY: v })} />
         </div>
         <div className="space-y-1">
-          <span className="text-[11px] text-[var(--text-muted)] block">Words come in</span>
-          <PSeg<T2Reveal>
-            label="How the line builds"
-            value={s.reveal}
-            options={[
-              ['syllable', 'By syllable'],
-              ['word', 'By word'],
-              ['line', 'Whole line'],
-            ]}
-            onChange={(v) => set({ reveal: v })}
-          />
-        </div>
-        <PToggle label="First word slams in big" checked={s.slam} onChange={(v) => set({ slam: v })}>
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Slam size" value={s.slamScale} min={100} max={500} unit="%" onChange={(v) => set({ slamScale: v })} />
-            <PSlider label="Slam time" value={s.slamMs} min={0} max={800} step={5} unit=" ms" onChange={(v) => set({ slamMs: v })} />
-          </div>
-        </PToggle>
-        <div className="space-y-1">
           <span className="text-[11px] text-[var(--text-muted)] block">Text colour</span>
           <PSeg<T2ColorMode>
             label="Text colour"
@@ -293,20 +264,6 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
         </div>
       </PSection>
 
-      <PSection group="motion" testId="t2-motion">
-        <div className="grid grid-cols-2 gap-3">
-          <PSlider label="Sway" value={s.sway} min={0} max={300} unit="%" onChange={(v) => set({ sway: v })} />
-          <PSlider label="Depth zoom" value={s.swayZoom} min={0} max={300} unit="%" onChange={(v) => set({ swayZoom: v })} />
-          <PSlider label="Word drift" value={s.drift} min={0} max={300} unit="%" onChange={(v) => set({ drift: v })} />
-        </div>
-        <PAdvanced>
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="One loop" value={s.swayPeriod} min={0.4} max={6} step={0.01} digits={2} unit=" s" onChange={(v) => set({ swayPeriod: v })} />
-            <PSlider label="Sway start offset" value={Math.max(-3, Math.min(3, s.swayPhase))} min={-3} max={3} step={0.01} digits={2} unit=" s" onChange={(v) => set({ swayPhase: v })} />
-          </div>
-        </PAdvanced>
-        <p className={panelHint}>The line drifts right-and-down, then left-and-up, growing a little as it passes the middle (measured: 1.53 s a loop). Word drift: a held line also floats slowly sideways and in.</p>
-      </PSection>
 
       <PSection group="watermark" testId="t2-watermark">
         <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />

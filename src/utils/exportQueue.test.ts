@@ -222,7 +222,7 @@ test('stored records round-trip; broken records are skipped', () => {
   const loaded = loadState([rec, rec, null, { id: 'x' }, { id: 'y', snapshot: {}, settings: {} }, 'junk']);
   assert.equal(loaded.jobs.length, 1, 'duplicates and invalid records dropped');
   const partial = deserializeJob({ id: 'z', snapshot: project(), settings: { fps: 99, resolution: 'weird' } })!;
-  assert.equal(partial.settings.fps, 30);
+  assert.equal(partial.settings.fps, 60);
   assert.equal(partial.settings.resolution, '1080p');
   assert.equal(partial.status, 'queued');
   assert.deepEqual([...blobKeysInUse(state.jobs)].sort(), ['in:b', 'in:m', 'in:p', 'in:v']);
@@ -556,7 +556,7 @@ test('storage that refuses or hangs never blocks the queue: jobs still add, rend
   const [j] = m.getState().jobs;
   assert.equal(j.status, 'done');
   assert.equal(await (await m.getOutput(j.id))?.text(), 'video');
-  assert.equal(notes.length, 1, 'the UI is told once that exports last for this session');
+  assert.ok(notes.length >= 1 && notes.length <= 3 && new Set(notes).size === notes.length, 'the UI is told once per kind of trouble (refused / full / slow)');
   assert.ok(Date.now() - t0 < 30_000);
 });
 

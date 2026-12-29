@@ -6,32 +6,15 @@
 import React from 'react';
 import { Shuffle, Upload } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
-import {
-  VIBEY_COMBOS,
-  VIBEY_INTRO_ANIMS,
-  VIBEY_WORD_INS,
-  type VibeyIntroMix,
-  type VibeyWordIn,
-  type VibeyIntroAnim,
-  VIBEY_V1_SPEC,
-  vibeyColors,
-  vibeyV1Settings,
-  type VibeyLineCase,
-  type VibeyNumKey,
-  type VibeyOnly,
-  type VibeyNatInvertBy,
-  type VibeyScriptZoom,
-  type VibeyV1Settings,
-  type VibeyDirectorMode,
-  VIBEY_V1_DEFAULTS,
-  buildVibeyPlan,
-} from '../utils/vibeyV1Style';
+import { VIBEY_COMBOS, VIBEY_INTRO_ANIMS, VIBEY_WORD_INS, type VibeyIntroMix, type VibeyWordIn, type VibeyIntroAnim, VIBEY_V1_SPEC, vibeyColors, vibeyV1Settings, type VibeyLineCase, type VibeyNumKey, type VibeyOnly, type VibeyScriptZoom, type VibeyV1Settings, type VibeyDirectorMode, buildVibeyPlan } from '../utils/vibeyV1Style';
 import { VIBEY_EFFECT_INFO, vibeyEffectInfo, vibeyPartKey, vibeyPinTag } from '../utils/vibeyDirector';
 import { heldDisplayLyrics } from '../utils/displayHold';
 import { activeBeatsFor } from '../utils/beatStore';
 import type { LyricLine } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { StyleFxSection } from './StyleFxSection';
+import { VIBEY_FX } from '../utils/styleFx/vibey';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { VIBEY_SYMBOLS, vibeySymbolPathData } from '../utils/vibeySymbols';
 
@@ -113,11 +96,6 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
   const set = (patch: Partial<VibeyV1Settings>) => onUpdateStyle({ vibeyV1: { ...s, ...patch } });
   const weights = s as unknown as Record<string, number>;
   const weightOn = (id: string) => (weights[vibeyEffectInfo(id)?.weightKey ?? ''] ?? 0) > 0;
-  /** Switching an effect back on restores its default weight. */
-  const onWeight = (k: string) => {
-    const d = (VIBEY_V1_DEFAULTS as unknown as Record<string, number>)[k];
-    return typeof d === 'number' && d > 0 ? d : 50;
-  };
   // the same plan the preview and the export draw (held lines, the song's beats), for the per-line list
   const beats = activeBeatsFor(style);
   const parts = React.useMemo(
@@ -136,6 +114,15 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
 
   return (
     <div data-testid="vibeyv1-section" className="contents">
+      <StyleFxSection
+        adapter={VIBEY_FX}
+        style={style}
+        onUpdateStyle={onUpdateStyle}
+        testId="vibeyv1-fx"
+        rowExtra={(id) =>
+          id === 'ref3:natlus' && s.natNarrow ? <StyleFontPicker id="vibeyv1-nat-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Arial Narrow" /> : null
+        }
+      />
       {/* ---------------- colours ---------------- */}
       <PSection group="colours" title={`Colour combos (${VIBEY_COMBOS.length})`} testId="vibeyv1-colours" keywords="palette combo script colour">
         <PaletteGrid
@@ -164,7 +151,7 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
       </PSection>
 
       {/* ---------------- effect director ---------------- */}
-      <PSection group="effects" title="Effect director" order={10} testId="vibeyv1-mix" keywords="effects order director automatic custom shuffle random big script typed stack single italic fade slam outline scatter corner build caps band stutter spell">
+      <PSection group="effects" title="Effect director" order={12} testId="vibeyv1-mix" keywords="effects order director automatic custom shuffle random big script typed stack single italic fade slam outline scatter corner build caps band stutter spell">
         <PSeg<VibeyDirectorMode>
           label="Who places the effects"
           value={s.director}
@@ -232,17 +219,7 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           </>
         )}
 
-        <span className="block text-[11px] text-[var(--text-muted)]">Effects (switched-off effects are never used)</span>
-        {(['orig', 'ref', 'ref3'] as const).map((fam) => (
-          <div key={fam} className="space-y-1 min-w-0">
-            <span className="block text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">{fam === 'orig' ? 'vibey v1' : fam === 'ref' ? 'From the 2nd video' : 'From the 3rd video'}</span>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-              {VIBEY_EFFECT_INFO.filter((e) => e.family === fam).map((e) => (
-                <PToggle key={e.id} label={e.label} hint={e.hint} checked={weightOn(e.id)} onChange={(v) => set({ [e.weightKey]: v ? onWeight(e.weightKey) : 0 } as Partial<VibeyV1Settings>)} />
-              ))}
-            </div>
-          </div>
-        ))}
+        <p className={panelHint}>Switch effects on or off, and set how often each is used, in Effects &amp; animation above.</p>
 
         {parts.length > 0 && (
           <details className="min-w-0" data-testid="vibeyv1-lines">
@@ -288,61 +265,9 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           </details>
         )}
 
-        <PAdvanced label="How often (advanced)">
-          <p className={panelHint}>Leans the director towards an effect (50 = neutral, 0 = off). Short punchy lines still lean to big words and script words, long lines to typed, italic and fading rows.</p>
-          <Grid>
-            {sl('wBig', 'Big words')}
-            {sl('wScript', 'Script words')}
-            {sl('wType', 'Typed lines')}
-            {sl('wStack', 'Stacks')}
-            {sl('wSingle', 'Single words')}
-            {sl('wItalic', 'Italic lines')}
-            {sl('wFade', 'Fading rows')}
-            {sl('wSlam', 'Motion-blur slam')}
-            {sl('wOutline', 'Outline + fill stack')}
-            {sl('wScatter', 'Scattered words')}
-            {sl('wCorner', 'Corner stack')}
-            {sl('wBuild', 'Word build')}
-            {sl('wCaps', 'Caps build + flash')}
-            {sl('wBand', 'Slit band')}
-            {sl('wStutter', 'Letter stutter')}
-            {sl('wSpell', 'Letter fade')}
-            {sl('wNatlus', 'Random words (natlusmd)')}
-            {sl('wCamera', 'Camera focus')}
-            {sl('scriptInBig', 'Script inside big lines', '%')}
-            {sl('maxWords', 'Most words per line')}
-          </Grid>
-        </PAdvanced>
       </PSection>
 
       {/* ---------------- 3rd-video effects ---------------- */}
-      <PSection group="effects" title="Random words & camera focus" testId="vibeyv1-ref3" keywords="natlusmd random words arial narrow slide camera focus zoom pan follow word">
-        <span className="block text-[11px] text-[var(--text-muted)]">Random words (natlusmd v1 for a line)</span>
-        {tg('natNarrow', 'Arial Narrow for these lines')}
-        {s.natNarrow && <StyleFontPicker id="vibeyv1-nat-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel="Arial Narrow" />}
-        <p className={panelHint}>Uses Arial Narrow when your device has it (or the font you upload here, e.g. your own Arial Narrow), otherwise the free look-alike Liberation Sans Narrow. Only these lines change font.</p>
-        {tg('natEcho', 'Blurred echo copies at the edges')}
-        <label htmlFor="vibeyv1-nat-invert" className="text-[11px] text-[var(--text-muted)]">
-          Colour flip on these lines
-        </label>
-        <select id="vibeyv1-nat-invert" value={s.natInvertBy} onChange={(e) => set({ natInvertBy: e.target.value as VibeyNatInvertBy })} className={selectCls}>
-          <option value="line">Once per line (natlusmd v1)</option>
-          <option value="word">On every word</option>
-        </select>
-        <Grid>
-          {sl('natSize', 'Word size', '%')}
-          {sl('natSpread', 'Spread', '%')}
-          {sl('natDrift', 'Slide & glide', '%')}
-        </Grid>
-        <span className="block text-[11px] text-[var(--text-muted)]">Camera focus</span>
-        <Grid>
-          {sl('camZoom', 'Zoom', '%')}
-          {sl('camPanSec', 'Glide to next word', ' s', 2)}
-          {sl('camOutSec', 'Zoom out', ' s', 2)}
-          {sl('camSize', 'Text size', '%')}
-        </Grid>
-        <p className={panelHint}>The camera follows the sung word and zooms back out when the next line uses another effect.</p>
-      </PSection>
 
       {/* ---------------- intro + motion ---------------- */}
       <PSection group="motion" testId="vibeyv1-motion" keywords="intro star symbol moon heart slide zoom typing entry">

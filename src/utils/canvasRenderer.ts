@@ -1,3 +1,4 @@
+import { styleWithFxPreview } from './styleFx/preview';
 import type { AspectRatio, LyricLine, LyricStyleConfig } from '../types/studio';
 import {
   applyTextCase,
@@ -12,8 +13,14 @@ import {
   shouldShowWatermark,
 } from './lyrics';
 import { bottomSymbolFlipShape, drawBottomSymbol } from './canvasSymbols';
+import { classicBottomSymbolShown, classicIntroFrame } from './lyricIntroClassic';
+import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
+import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
+import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
+import { PRIMO_V2_ALT_ROW_MAX_W, primoV2AltSongTimes, primoV2AltTimes, primoV2BarsBoxes, primoV2BarsLines, primoV2RoomLyrics, primoV2VerseSegments, primoV2VerseWordItems } from './primoV2WordFx';
+import { sizeAltFitDiv, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltSettings } from './sizeAlternator';
 import {
   isWebGLWarpAvailable,
   renderWarpedFullFrame,
@@ -31,12 +38,14 @@ import { drawStyleWatermark } from './watermark';
 import { raindropSettings } from './raindrops';
 import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor, tiktokHidesOldMarks, tiktokWarpsWithFrame } from './tiktokWatermark';
 import { applyRain } from './rain/applyRain';
+import { applyGalaxy, drawGalaxyBehind, galaxyLineStarts, galaxySettings } from './galaxy';
 import { beginTextFrame, watchText } from './rain/textIsolation';
 import { maskCurseWord, maskProfanityInText, shouldBlurLyricWord } from './profanity';
 import { applyDeepGlowToCanvas, getDeepGlowFromStyle, isDeepGlowActive } from './deepGlow';
 import type { PreparedPhoto } from './photoBackdrop';
 import { drawDarkFlash } from './darkFlash';
 import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
+import { translatedDisplayLyrics, translateSettingsOf } from './lyricTranslate';
 import { heldDisplayLyrics } from './displayHold';
 import { activeBeatsFor } from './beatStore';
 import { noteVocalLyrics } from './vocalOnsetStore';
@@ -56,7 +65,9 @@ import { renderThunder2Frame } from './thunder2Renderer';
 import { renderRiri3Frame } from './riri3Renderer';
 import { renderVibeyV1Frame } from './vibeyV1Renderer';
 import { renderRincvzV1Frame } from './rincvzV1Renderer';
+import { renderEzretV1Frame } from './ezretV1Renderer';
 import { renderSirErokV1Frame } from './sirErokV1Renderer';
+import { renderSirErokV2Frame } from './sirErokV2Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV5Frame } from './ilhamV5Renderer';
@@ -107,6 +118,8 @@ export interface RenderFrameOptions {
   ourClipFrame?: Drawable | null;
   /** Live preview only: styles without a built-in background show an "Upload your background" hint. */
   bgHint?: boolean;
+  /** The editor's live player: shows a running Style-panel "Preview" (livePreview.ts); never in exports. */
+  livePreview?: boolean;
 }
 
 interface TextInkBox {
@@ -175,6 +188,60 @@ function getTextLayerCanvas(width: number, height: number): HTMLCanvasElement | 
     cachedTextLayerCanvas.height = height;
   }
   return cachedTextLayerCanvas;
+}
+
+/**
+ * Closing bars on an already Fractal-warped frame (2026-12-29: they used to be drawn into the frame
+ * before the warp, so their edges wobbled with it). Solid bars: filled straight onto the frame. Invert:
+ * a frame-sized copy in the bars' colours (`paintSwapped`, srcW x srcH like the scene) is warped by the
+ * same field and shown inside the bars only, so what is inside them lines up with the frame around them.
+ */
+function layBarsAfterWarp(
+  target: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  job: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number },
+  srcW: number,
+  srcH: number,
+  paintSwapped: (c: CanvasRenderingContext2D) => void,
+  warp: (dst: CanvasRenderingContext2D, src: HTMLCanvasElement) => void
+): void {
+  if (!job.rects.length) return;
+  if (!job.invert) {
+    target.save();
+    target.setTransform(1, 0, 0, 1, 0, 0);
+    target.globalCompositeOperation = 'source-over';
+    target.filter = 'none';
+    target.globalAlpha = job.opacity / 100;
+    target.fillStyle = job.bar;
+    for (const [x, y, w, h] of job.rects) target.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
+    target.restore();
+    return;
+  }
+  const sw = scratchCanvas('closing-bars-swapped', srcW, srcH);
+  const ww = scratchCanvas('closing-bars-warped', width, height);
+  if (!sw || !ww) return;
+  const sc = sw.ctx as CanvasRenderingContext2D;
+  sc.save();
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.clearRect(0, 0, srcW, srcH);
+  if (srcW !== width || srcH !== height) sc.scale(srcW / width, srcH / height);
+  paintSwapped(sc);
+  sc.restore();
+  const wc = ww.ctx as CanvasRenderingContext2D;
+  wc.save();
+  wc.setTransform(1, 0, 0, 1, 0, 0);
+  wc.clearRect(0, 0, width, height);
+  warp(wc, sw.canvas as HTMLCanvasElement);
+  wc.restore();
+  target.save();
+  target.setTransform(1, 0, 0, 1, 0, 0);
+  drawImageInRects(target, ww.canvas as HTMLCanvasElement, width, height, job.rects.map(([x, y, w, h]) => {
+    const x0 = Math.round(x);
+    const y0 = Math.round(y);
+    return [x0, y0, Math.round(x + w) - x0, Math.round(y + h) - y0] as [number, number, number, number];
+  }));
+  target.restore();
 }
 
 function isLightHexColor(hex: string): boolean {
@@ -299,7 +366,7 @@ function safeLineWords(
 
 /**
  * Draws one frame of the active style at `currentTimeSec`, then the shared post effects that sit
- * over the finished frame of every style (Raindrops v1 / v2 / v3). A pure function of time.
+ * over the finished frame of every style (Galaxy particles, Raindrops v1 / v2 / v3). A pure function of time.
  */
 export function renderLyricFrame(opts: RenderFrameOptions) {
   // Motion blur (every style, off by default): one cheap check when off
@@ -446,20 +513,35 @@ function renderComposedFrame(opts: RenderFrameOptions) {
   // "keep lyrics sharp" can leave every bit of text out of the rain
   watchText(opts.ctx);
   beginTextFrame();
-  beginTikTokFrame();
+  beginTikTokFrame(opts.ctx);
   renderStyleFrame(opts);
   // TikTok watermark (the styles in TIKTOK_WM_STYLES): drawn over the style's frame at the first
   // lyric line the style reported, before the rain so the drops refract it too.
   drawTikTokWatermark(opts.ctx, opts.width, opts.height, Math.max(0, opts.currentTimeSec - (opts.timingOffsetMs || 0) / 1000), opts.style);
+  // Galaxy particles (every style, off by default): the React Bits "Galaxy" starfield, behind the
+  // lyrics (frame drawn again without text, stars over it, lyrics put back) or over everything. A pure
+  // function of the media time, before the rain so the drops bend the stars too.
+  const galaxy = galaxySettings(opts.style);
+  const lineStarts = galaxy.enabled && galaxy.warp === 'lines' ? galaxyLineStarts(opts.lyrics, opts.timingOffsetMs) : null;
+  // the live player falling behind (fast sampling, never an export) renders the stars at the low budget
+  const galaxyLight = Boolean(opts.fastSample) && opts.renderQuality !== 'export';
+  if (galaxy.enabled) applyGalaxy(opts.ctx, opts.width, opts.height, opts.currentTimeSec, galaxy, (ctx) => renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D }), lineStarts, galaxyLight);
   // Raindrops (every style, off by default): v1 over the whole composed frame like rain on a
   // window in front of the video; v2 / v3 (and v1 with "keep lyrics sharp") rain over the frame
   // drawn without its lyrics and put the lyrics back on top. Their time base is the media time,
   // so the preview and the export match frame for frame.
   const rain = raindropSettings(opts.style);
-  if (rain.enabled) applyRain(opts.ctx, opts.width, opts.height, opts.currentTimeSec, rain, (ctx) => renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D }));
+  if (rain.enabled)
+    applyRain(opts.ctx, opts.width, opts.height, opts.currentTimeSec, rain, (ctx) => {
+      renderStyleFrame({ ...opts, ctx: ctx as CanvasRenderingContext2D });
+      // the rain's lyric-free frame keeps the galaxy that sits behind the lyrics
+      if (galaxy.enabled) drawGalaxyBehind(ctx, opts.width, opts.height, opts.currentTimeSec, galaxy, lineStarts, galaxyLight);
+    });
 }
 
 function renderStyleFrame(opts: RenderFrameOptions) {
+  // effect "Preview in the player" (styleFx/preview.ts): live player only, never an export
+  if (opts.livePreview && opts.renderQuality !== 'export') opts = { ...opts, style: styleWithFxPreview(opts.style, opts) };
   const {
     ctx,
     width,
@@ -475,14 +557,18 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   // Hold (every style): a line and its last word stay on screen until the next line / word starts
   // (capped for long instrumentals, through the end of the clip after the last line), and words
   // shorter than a frame still get on screen. Display only; the lyric data is untouched.
-  const heldLyrics = heldDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], durationSec);
+  // "Translate lyrics" (display only): the translated words on the original timing, or both
+  const heldLyrics = heldDisplayLyrics(translatedDisplayLyrics(Array.isArray(opts.lyrics) ? opts.lyrics : [], translateSettingsOf(style)), durationSec);
   // 'Follow vocals' syllable timing calibrates the song's vocal onsets against these words (cached)
   noteVocalLyrics(opts.lyrics);
   // Every style shows at most 6 words per on-screen line: long lines are cut into balanced chunks
   // that follow the words' own timing (display only; the lyric data is untouched).
   // Word finisher (every style): "per-" while a word types, or a mark after each line's last word.
+  // Word explode 'Make room for explosion' (Primo v2): the screen after an exploding verse row waits a
+  // moment when the row's explosion would not fit (primoV2RoomLyrics; display only)
+  const splitLyrics = splitDisplayLyrics(heldLyrics);
   const lyrics = applyWordFinisher(
-    splitDisplayLyrics(heldLyrics),
+    style.animationStyle === 'kinetic-flip' && style.wordFx ? primoV2RoomLyrics(splitLyrics, wordFxSettings(style.wordFx).explode) : splitLyrics,
     Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
     style
   );
@@ -560,28 +646,35 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       exporting: opts.renderQuality === 'export',
       beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
       fps: opts.fps,
+      // a Style-panel "Preview" (5 s, not saved) shows only in the live player, never in an export
+      livePreview: Boolean(opts.livePreview) && opts.renderQuality !== 'export',
+      // the live player is falling behind: the GPU edge effects render at their low budget
+      fastSample: Boolean(opts.fastSample) && opts.renderQuality !== 'export',
+      // the Moving line's per-video seed: the same song draws the same passes in the preview and the export
+      videoKey: `${(opts.title ?? '').trim()}|${(opts.artist ?? '').trim()}` === '|' ? undefined : `${(opts.title ?? '').trim()}|${(opts.artist ?? '').trim()}`,
+      // an Over-everything Moving line also goes over the TikTok stamp: the frame draws the stamp first
+      // (unless the frame is warped afterwards and the stamp is not, which keeps the stamp unbent on top)
+      stampBeforeLine: !shouldWarp || tiktokWarpsWithFrame(style),
     };
     drawWithDeepGlow((target) => {
       const offscreen = shouldWarp ? getSceneCanvas(width, height) : null;
       const sceneCtx = offscreen ? offscreen.getContext('2d') : null;
-      if (offscreen && sceneCtx) {
+      if (!offscreen || !sceneCtx) renderOurplaylist2Frame({ ...op2Input, ctx: target });
+      else {
         sceneCtx.save();
         sceneCtx.setTransform(1, 0, 0, 1, 0, 0);
         sceneCtx.clearRect(0, 0, width, height);
-        renderOurplaylist2Frame({ ...op2Input, ctx: sceneCtx });
+        // 2026-12-29: the Closing bars go on AFTER the warp (straight edges, not wobbling with the frame)
+        const barsJob = renderOurplaylist2Frame({ ...op2Input, ctx: sceneCtx, barsAfterWarp: true });
         // Watermark v3 (the TikTok stamp) bends with the frame ("Warp the watermark too"); renderLyricFrame then skips it
         if (tiktokWarpsWithFrame(style)) drawTikTokWatermark(sceneCtx, width, height, op2Input.timeSec, style);
         sceneCtx.restore();
-        renderWarpedFullFrame(
-          target,
-          width,
-          height,
-          offscreen,
-          { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: op2Input.timeSec },
-          warpParams,
-          { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
-        );
-      } else renderOurplaylist2Frame({ ...op2Input, ctx: target });
+        const op2Field = { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: op2Input.timeSec };
+        const op2WarpOpts = { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' } as const;
+        renderWarpedFullFrame(target, width, height, offscreen, op2Field, warpParams, op2WarpOpts);
+        if (barsJob)
+          layBarsAfterWarp(target, width, height, barsJob, width, height, (c) => barsJob.paintSwapped(c), (dst, src) => renderWarpedFullFrame(dst, width, height, src, op2Field, warpParams, op2WarpOpts));
+      }
     });
     ctx.restore();
     return;
@@ -888,6 +981,29 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     ctx.restore();
     return;
   }
+  if (style.animationStyle === 'sir-erok-v2') {
+    // sir.erok v2: self-contained (the CD image spinning in a 3D jewel case, handle, audio bars, text
+    // building word / syllable by syllable, red lines over white, a camera loop and the ring / iris
+    // intro); a pure function of the clock.
+    drawWithDeepGlow((target) =>
+      renderSirErokV2Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+        waveformPeaks,
+        beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+        fps: opts.fps,
+        backdropPhotos: opts.backdropPhotos ?? null,
+      })
+    );
+    ctx.restore();
+    return;
+  }
 
   if (style.animationStyle === 'rain-lyrics-v1') {
     // rain lyrics v1: self-contained (random word clusters, giant words with pop / scale-down entries,
@@ -903,6 +1019,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',
+      livePreview: Boolean(opts.livePreview) && opts.renderQuality !== 'export',
+      // the live player is falling behind: the GPU edge effects render at their low budget
+      fastSample: Boolean(opts.fastSample) && opts.renderQuality !== 'export',
     };
     drawWithDeepGlow((target) => {
       const layer = shouldWarp ? getSceneCanvas(width, height) : null;
@@ -958,6 +1077,25 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     return;
   }
 
+  if (style.animationStyle === 'ezret-v1') {
+    // ezret v1: self-contained (two colours cutting on every syllable with a 2-frame cross-dissolve,
+    // an italic serif line typing in, giant squeezed words slammed / built up / outlined and filled
+    // in, a white halo, background flicker, a slow weave and the @handle under a finished line).
+    drawWithDeepGlow((target) =>
+      renderEzretV1Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+      })
+    );
+    ctx.restore();
+    return;
+  }
   if (style.animationStyle === 'vibey-v1') {
     // vibey v1: self-contained (two colours cutting on every word, star intro, big / script / typed /
     // stacked / single / italic / fading lyric moves). It cuts long lines itself, so it reads the
@@ -1208,6 +1346,17 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   const bgColor = isInverted ? colorB : colorA;
   const fgColor = isInverted ? colorA : colorB;
   const symbolOutlined = animStyle === 'editorial' && isLightHexColor(bgColor);
+  // 2026-12-28 Word explode / Vertical bars (Primo v2 only, wordFx.ts)
+  const wfx = animStyle === 'kinetic-flip' ? wordFxSettings(style.wordFx) : null;
+  // 2026-12-29 Text size alternator (Primo v2 only, sizeAlternator.ts): small / big on every typed word
+  const altS = animStyle === 'kinetic-flip' ? sizeAltSettings(style.sizeAlt) : null;
+  const altOn = Boolean(altS?.on);
+  // Apply to: only the verse rows ('normal') or only the big-word screens ('big'); the other keeps its size
+  const altBig = altS?.target === 'big';
+  const altSong = altS && altOn && altS.restart === 'never' ? primoV2AltSongTimes(lyrics, altS.every, altBig) : null;
+  /** The size alternator's multiplier on this screen at this moment (1 = off / not this layer), the big size fitted in natW x natH. */
+  const altMulFor = (big: boolean, screenLine: LyricLine | null | undefined, natW: number, maxW: number, natH = 0, maxH = Infinity): number =>
+    altS && sizeAltOnLayer(altS, big) ? sizeAltScale(altS, primoV2AltTimes(screenLine, altS.every), altSong, adjustedTime) / sizeAltFitDiv(altS, natW, maxW, natH, maxH) : 1;
 
   const previewScale =
     shouldWarp && !deepGlowActive && !isWebGLWarpAvailable()
@@ -1221,7 +1370,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   // When Fractal Warp or Deep Glow is active, render background + lyrics + watermark + symbol
   // into a single unified scene buffer so the ENTIRE video processes together in 100% sync.
   const sceneCanvas = shouldWarp || deepGlowActive ? getSceneCanvas(sceneW, sceneH) : null;
-  const drawCtx = sceneCanvas ? sceneCanvas.getContext('2d') || ctx : ctx;
+  // `let`: while Primo v2's Closing bars invert, the content goes into its own layer (below)
+  let drawCtx = sceneCanvas ? sceneCanvas.getContext('2d') || ctx : ctx;
   const isCompositingOffscreen = drawCtx !== ctx;
 
   if (isCompositingOffscreen) {
@@ -1235,14 +1385,76 @@ function renderStyleFrame(opts: RenderFrameOptions) {
   drawCtx.fillStyle = bgColor;
   drawCtx.fillRect(0, 0, width, height);
 
-  const symbolId = style.bottomSymbol ?? 'star';
-  // Primo v1 / v2 with Watermark v3 (the TikTok stamp) on: the stamp is the only mark, so the old
-  // text handle and the bottom symbol step aside
-  const hidesOldMarks = tiktokHidesOldMarks(style);
-  const hasSymbol = symbolId !== 'none' && !hidesOldMarks;
+  // 2026-12-29 Closing bars 'Invert colours' (Primo v2): everything drawn on the background from here
+  // (explosions, lyrics, watermark, symbol - all in the text colour) goes into a transparent layer, laid
+  // on the frame afterwards; inside the bars the same layer is drawn again in the background colour on
+  // the solid bar. Exact, plain source-over (the old blend-mode passes came out wrong on phones).
+  const frameCtx = drawCtx;
+  let barsContent: ScratchCanvas | null = null;
+  let barsContentCtx: CanvasRenderingContext2D | null = null;
+  if (wfx?.bars.on && wfx.bars.invert) {
+    const fc = frameCtx.canvas as HTMLCanvasElement;
+    const lay = scratchCanvas('primo-bars-content', fc.width, fc.height);
+    if (lay) {
+      const lc = lay.ctx as CanvasRenderingContext2D;
+      lc.save();
+      lc.setTransform(1, 0, 0, 1, 0, 0);
+      lc.clearRect(0, 0, lay.canvas.width, lay.canvas.height);
+      lc.setTransform(frameCtx.getTransform());
+      barsContent = lay.canvas;
+      barsContentCtx = lc;
+      drawCtx = lc;
+    }
+  }
+  let primoBarsGap: ReturnType<typeof barsGapAt> = null;
 
-  const renderSymbol = (symbolColor: string) => {
+  // Word explode (Primo v2): the letters of the picked verse rows' normal words burst out (v3 default,
+  // or fly to random spots / a word ring) at the END of the row, gone exactly when the next screen
+  // appears (explodeWindow); while the row is still on, its exploding words are not drawn (explodeHide)
+  const explodeHide: Array<[number, number, number, number]> = [];
+  if (wfx?.explode.on) {
+    const segs = primoV2VerseSegments(lyrics);
+    const hits = explodeHitsAt(segs, adjustedTime, wfx.explode, durationSec);
+    if (hits.length) {
+      const items = [];
+      for (const seg of new Set(hits.map((h) => h.line))) {
+        const hs = hits.filter((h) => h.line === seg);
+        const its = primoV2VerseWordItems(drawCtx, style, width, height, segs[seg], hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed), hs[0].dur, altS && sizeAltOnLayer(altS, false) ? { s: altS, song: altSong } : undefined);
+        if (hs[0].lineOn && active.line && active.line.id === segs[seg].line.id) for (const it of its) explodeHide.push(explodeHideRect(it));
+        items.push(...its);
+      }
+      drawWordExplosions(drawCtx, width, height, items, wfx.explode, wordFxColor(wfx.explode.colors, wfx.explode.color, { ink: fgColor, inverted: isInverted }));
+    }
+  }
+
+  const symbolId = style.bottomSymbol ?? 'star';
+  // Primo v1 / v2 with Watermark v3 (the TikTok stamp) on: the stamp replaces the old TEXT handle only.
+  // The bottom symbol follows its own Bottom symbol switch (2026-12-28 fix: "Hide the old handle and
+  // symbol", on by default, also hid the symbol, so Primo v2's Bottom symbol showed on in Effects and
+  // never drew).
+  const hidesOldMarks = tiktokHidesOldMarks(style);
+  // 2026-12-28 Word explode / Vertical bars (wfx, above): 'Hide symbols while these effects are on'
+  // (default on) hides the bottom symbol; its settings are kept
+  const hasSymbol = classicBottomSymbolShown(style) && !wordFxHidesSymbols(wfx);
+
+  // Lyric intro (Primo v1 / v2): from the start of the video until the first lyric line
+  const intro = classicIntroFrame(style, animStyle, {
+    lyrics,
+    timingOffsetMs,
+    timeSec: currentTimeSec,
+    title: opts.title,
+    artist: opts.artist,
+    beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
+    width,
+    height,
+    show: opts.renderQuality === 'export' || Boolean(opts.isPlaying) || Boolean(opts.livePreview),
+    bg: colorA,
+    fg: colorB,
+  });
+
+  const renderSymbol = (symbolColor: string, entrance?: { scale: number; alpha: number } | null) => {
     if (!hasSymbol) return;
+    if (entrance === null) return;
     const basePx = (style.symbolSize ?? 30) * (Math.min(width, height) / 720);
     const spin = style.symbolSpin !== false;
     const wobbles =
@@ -1291,6 +1503,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       }
     }
 
+    if (entrance) drawCtx.save();
+    if (entrance) drawCtx.globalAlpha *= Math.max(0, Math.min(1, entrance.alpha));
     drawBottomSymbol(
       drawCtx,
       symbolId,
@@ -1299,10 +1513,11 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       basePx,
       symbolColor,
       angle,
-      1 + bassBoost,
+      (1 + bassBoost) * (entrance ? entrance.scale : 1),
       symbolOutlined,
       mirrored
     );
+    if (entrance) drawCtx.restore();
   };
 
   let warpFieldCtx: FractalWarpFieldContext = {
@@ -1314,7 +1529,15 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     currentTimeSec: adjustedTime,
   };
 
-  if (lyrics.length === 0) {
+  if (intro) {
+    // the intro owns the frame until the first lyric: it ends on the style background (colour A), the
+    // bottom symbol scaling in on it the way the references do
+    drawLyricIntro(drawCtx, intro.frame, intro.palette, width, height, {
+      stack: formatCanvasFontStack(style.fontFamily || 'Coolvetica', style.customFontFamily),
+      weight: (style.fontFamily || 'Coolvetica') === 'Coolvetica' ? 400 : Math.max(500, style.fontWeight || 600),
+    });
+    renderSymbol(colorB, intro.frame.bottomSymbol);
+  } else if (lyrics.length === 0) {
     renderSymbol(colorB);
   } else {
     if (active.line) {
@@ -1729,7 +1952,23 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         }
 
         const enterT = Math.min(1, Math.max(0, adjustedTime - line.start) / 0.16);
-        const enterScale = 0.96 + 0.04 * easeOutCubic(enterT);
+        let enterScale = 0.96 + 0.04 * easeOutCubic(enterT);
+        if (altOn && !altBig) {
+          // Text size alternator: the row small / big on each typed word (about the row's middle, like
+          // ilham v5's block); its big size fitted in the frame from the whole row's width, so the
+          // factor is the same for every frame of the row
+          const fullRowKey = `${fullKey}|${rowFontPx}|w`;
+          let fullRowW = PRIMO_V2_ROW_PX_CACHE.get(fullRowKey);
+          if (fullRowW === undefined) {
+            drawCtx.save();
+            drawCtx.font = `${fontWeight} ${rowFontPx}px ${fontStack}`;
+            setLetterSpacing(drawCtx, '-0.02em');
+            fullRowW = drawCtx.measureText(fullText).width;
+            drawCtx.restore();
+            setBoundedCache(PRIMO_V2_ROW_PX_CACHE, fullRowKey, fullRowW);
+          }
+          enterScale *= altMulFor(false, line, fullRowW, width * PRIMO_V2_ALT_ROW_MAX_W);
+        }
 
         const verseCacheKey = `${width}x${height}|${fontFamily}|${fontWeight}|${rowFontPx}|${centerFrameY.toFixed(1)}|${visibleText}`;
         let cachedVerse = VERSE_MEASURE_CACHE.get(verseCacheKey);
@@ -1793,6 +2032,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         }
 
         drawCtx.save();
+        // Word explode v3: the words bursting out right now are not drawn on the row
+        clipOutRects(drawCtx, width, height, explodeHide);
         drawCtx.textAlign = 'center';
         drawCtx.textBaseline = 'alphabetic';
         drawCtx.fillStyle = fgColor;
@@ -1886,7 +2127,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         const wordSpan = Math.max(0.06, (activeWord?.end ?? line.end) - (activeWord?.start ?? line.start));
         const wordElapsed = Math.max(0, adjustedTime - (activeWord?.start ?? line.start));
         const popT = Math.min(1, wordElapsed / Math.min(0.14, wordSpan * 0.42));
-        const popScale = 1.06 - 0.06 * easeOutCubic(popT);
+        let popScale = 1.06 - 0.06 * easeOutCubic(popT);
 
         activeSpawnWordIdx = wordIdx;
         spawnStartSec = activeWord?.start ?? line.start;
@@ -1954,6 +2195,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         return finalLayout;
         };
         const finalLayout = layoutBigWord(rawWord);
+        // Text size alternator: each big word small / big in turn, its big size kept in the frame (never
+        // wider than the frame's 92 % unless the word already was)
+        if (altOn && altBig) popScale *= altMulFor(true, line, finalLayout.inkW, Math.max(width * 0.92, finalLayout.inkW), finalLayout.inkH, height * 0.8);
 
         const offsetX = -(finalLayout.minLeft + finalLayout.maxRight) / 2;
         const offsetY = (finalLayout.maxAscent - finalLayout.maxDescent) / 2;
@@ -2067,6 +2311,64 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     }
 
     renderSymbol(fgColor);
+
+    // Closing bars (Primo v2, wordFx.ts): one bar at the top + one at the bottom (or left + right)
+    // closing in on the text, kicked faster on every typed word (drawn below, over the lyrics and symbol)
+    if (wfx?.bars.on) {
+      const segs = primoV2BarsLines(lyrics);
+      const si = barsLineAt(segs, adjustedTime);
+      if (si >= 0) {
+        const seg = segs[si];
+        const boxes = primoV2BarsBoxes(drawCtx, style, width, height, seg, hasSymbol, altS && sizeAltOnLayer(altS, seg.big) ? sizeAltMax(altS) : 1);
+        primoBarsGap = barsGapAt(seg, segs[si + 1], boxes, adjustedTime, wfx.bars, width, height);
+      }
+    }
+  }
+
+  // the content layer back onto the frame, then the bars: both the same solid colour (colour mode;
+  // Match = the text colour), the content again inside them in the background colour. A warped frame
+  // gets them after the warp (straight edges): primoBarsJob.
+  if (barsContent && barsContentCtx) {
+    barsContentCtx.restore();
+    drawCtx = frameCtx;
+    frameCtx.save();
+    frameCtx.setTransform(1, 0, 0, 1, 0, 0);
+    frameCtx.globalAlpha = 1;
+    frameCtx.globalCompositeOperation = 'source-over';
+    frameCtx.filter = 'none';
+    frameCtx.drawImage(barsContent as HTMLCanvasElement, 0, 0);
+    frameCtx.restore();
+  }
+  let primoBarsJob: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number; paint: (c: CanvasRenderingContext2D) => void } | null = null;
+  if (wfx && primoBarsGap) {
+    const bs = wfx.bars;
+    const bar = wordFxColor(bs.colors, bs.color, { ink: fgColor, inverted: isInverted });
+    const tint = barsContent ? tintedLayer('primo-bars-tint', barsContent as HTMLCanvasElement, bgColor) : null;
+    const paintInside = tint
+      ? (c: CanvasRenderingContext2D) => {
+          c.save();
+          c.setTransform(1, 0, 0, 1, 0, 0);
+          c.drawImage(tint, 0, 0);
+          c.restore();
+        }
+      : undefined;
+    if (shouldWarp && isCompositingOffscreen) {
+      const rects = barsRects(primoBarsGap, bs.dir, width, height);
+      if (rects.length)
+        primoBarsJob = {
+          rects,
+          invert: bs.invert,
+          bar,
+          opacity: bs.opacity,
+          paint: (c) => {
+            c.save();
+            c.fillStyle = bar;
+            c.fillRect(0, 0, width, height);
+            c.restore();
+            paintInside?.(c);
+          },
+        };
+    } else drawBars(frameCtx, width, height, primoBarsGap, bs, { bar }, paintInside);
   }
 
   // Continuous dark strobe Flash (cleanly named "Flash" in studio)
@@ -2097,6 +2399,12 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           blackFlashAlpha: 0,
           quality: opts.renderQuality ?? 'preview',
         });
+        if (primoBarsJob) {
+          const job = primoBarsJob;
+          layBarsAfterWarp(pwCtx, width, height, job, sceneW, sceneH, job.paint, (dst, src) =>
+            renderWarpedFullFrame(dst, width, height, src, scaledFieldCtx, warpParams, { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' })
+          );
+        }
         applyDeepGlowToCanvas(ctx, width, height, postWarpCanvas, deepGlowSettings, {
           blackFlashAlpha: flashAlpha,
         });
@@ -2119,6 +2427,12 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         blackFlashAlpha: flashAlpha,
         quality: opts.renderQuality ?? 'preview',
       });
+      if (primoBarsJob) {
+        const job = primoBarsJob;
+        layBarsAfterWarp(ctx, width, height, job, sceneW, sceneH, job.paint, (dst, src) =>
+          renderWarpedFullFrame(dst, width, height, src, scaledFieldCtx, warpParams, { fastSample: opts.fastSample, blackFlashAlpha: flashAlpha, quality: opts.renderQuality ?? 'preview' })
+        );
+      }
     } else if (deepGlowActive) {
       applyDeepGlowToCanvas(ctx, width, height, sceneCanvas, deepGlowSettings, {
         blackFlashAlpha: flashAlpha,

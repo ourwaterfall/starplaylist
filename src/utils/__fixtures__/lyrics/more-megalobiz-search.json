@@ -1,0 +1,43 @@
+{
+ "query": {
+  "title": "Cannibal",
+  "artist": "Kesha",
+  "duration": 193
+ },
+ "count": 3,
+ "results": [
+  {
+   "id": 51512,
+   "title": "Cannibal",
+   "artist": "Kesha",
+   "duration": 194.38,
+   "duration_diff": 1.38,
+   "sync": "manual",
+   "score": 1,
+   "url": "https://megalobiz.com/lrc/51512/cannibal",
+   "lrc_url": "https://api.megalobiz.com/api/public/v1/lrc/51512?format=lrc"
+  },
+  {
+   "id": 177416,
+   "title": "Cannibal",
+   "artist": "Kesha",
+   "duration": 202.8,
+   "duration_diff": 9.8,
+   "sync": "manual",
+   "score": 0.82,
+   "url": "https://megalobiz.com/lrc/177416/cannibal",
+   "lrc_url": "https://api.megalobiz.com/api/public/v1/lrc/177416?format=lrc"
+  },
+  {
+   "id": 55785,
+   "title": "Cannibal",
+   "artist": "Kesha",
+   "duration": 208.56,
+   "duration_diff": 15.56,
+   "sync": "manual",
+   "score": 0.73,
+   "url": "https://megalobiz.com/lrc/55785/cannibal",
+   "lrc_url": "https://api.megalobiz.com/api/public/v1/lrc/55785?format=lrc"
+  }
+ ]
+}

@@ -8,14 +8,21 @@
  *
  * Returns null when `signal` was aborted; throws on a failure.
  */
+import { dropTranslationLines, songLanguage } from './lyricLanguage';
 import { describePrecision, runPrecisionOnBuffer } from './precisionSync';
 import { encodeAudioSliceToWav, extractAudioAndWaveform } from './audioExtract';
 import { createSafeId, formatTimecode, MAX_LYRIC_LINES, normalizeLyricLines, snapLinesToAudioOnsets } from './lyrics';
 import { consumeTranscriptionStreamResponse, type StreamResultEnvelope } from './transcribeStream';
 import { transcribeResilient } from './transcribeRequest';
-import { runPool, transcribeConcurrency, withAiSlot } from './runPool';
+import { PART_STAGGER_MS, runPool, transcribeConcurrency, withAiSlot } from './runPool';
 import { STEP_LIMITS } from './importLimits';
 import { localWhisperSupported, transcribeLocally } from './localWhisper';
+import { browserWorkerUrl, buildBrowserProviders, buildEnsembleAdapters, buildIsolator, transcribeStretchWithWhisper, type OfficialCandidate } from './sttClient';
+import { loadSttStatus, noteSourceLimit, type SttStatusSnapshot } from './sttStatus';
+import { guardedFetch } from './rateGuard';
+import { STT_PROVIDER_LABEL, type SttProvider } from './sttLadder';
+import { sttWindowWav } from './sttAudio';
+import { diagnosticsFromError, mergeDiagnostics } from './sttDiagnostics';
 import { childController, withTimeout } from './stepTimeout';
 import { instantResultOk } from './instantSync';
 import { droppedHeardLines, findUncoveredVocalSpans, linesFromRepair } from './lyricCoverage';
@@ -37,7 +44,8 @@ import { identifySong, providerMatchFields, saveSongMatch, type IdentifiedSong, 
 import { type LrclibPayload } from './syncPipeline';
 import { finalizeWithOfficialLyrics } from './syncEngineV3';
 import { placeLrcOnClip } from './excerptAlign';
-import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
+import { gatherFreeAcousticCandidates, runDeepSync, runDeepSyncUltra } from './deepSyncClient';
+import type { SyncCandidate } from './improveSync';
 import { finishLyricsToEnd, runAddMissingWords } from './missingWordsClient';
 import { countWords, grewPastHeard, sungPartOfLyrics } from './sungSection';
 import { cleanLyricLinesBrackets } from './lyricClean';
@@ -48,10 +56,26 @@ import { analyzeVocalOnsets, applyRevealLead, mixToMono } from './audioRefine';
 import { loadSyncSettings, setAppliedRevealLead, type SyncEffort } from './syncSettings';
 import { describeVerification } from './songVerify';
 import { describeIdentity, mergeOfficialIntoTimedLines } from './songIdentify';
-import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './songProviders';
+import { effectiveTranscriptionModel, geminiTranscriptionAllowed, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './songProviders';
 import { providerAuthHeaders, shazamSamplesFromAudioBuffer } from './providerClient';
 import { extractVideoContactSheets } from './videoFrameExtract';
+import { parseSongHintFromFileName } from './songSearch';
+import {
+  alignOfficialToHeard,
+  hasRealWords,
+  lrcToClipLines,
+  makeQuality,
+  officialLinesFromLrclib,
+  parseLrcText,
+  placeholderLines,
+  plainLyricsToClipLines,
+  readQualityValue,
+  usableLines,
+  worseQuality,
+  type TranscriptQuality,
+} from './transcribeRescue';
 import { resolveReferenceLyrics, type VideoLyricsDetectionResult } from './videoLyricsDetect';
+import { runPinStage, saveAutoReview, type ReviewInfo, type SongInfo } from './pinStage';
 
 export type AgentStepId = 'extract' | 'transcribe' | 'search' | 'align';
 export type AgentStepStatus = 'pending' | 'active' | 'done' | 'skipped';
@@ -100,6 +124,12 @@ export interface ImportPipelineInput {
   signal: AbortSignal;
   /** Id for the new project (the batch queue passes a stable one); a fresh id when not given. */
   projectId?: string;
+  /**
+   * The batch queue sets this while it has tries left: a failure that a later try can fix (rate
+   * limit, busy, network) is thrown so the queue retries it, instead of being rescued with
+   * lower-quality lyrics at once. The last try (and the Import window) always rescues.
+   */
+  deferRescueForRetry?: boolean;
 }
 
 export interface ImportPipelineHooks {
@@ -124,6 +154,32 @@ export interface ImportPipelineResult {
   lines: LyricLine[];
   lineCount: number;
   wordCount: number;
+  /** Set when a fallback made the lyrics (see transcribeRescue.ts); null for a normal result. */
+  quality: TranscriptQuality | null;
+  /** The song as found and pinned by the last stage (pinStage.ts), when found. */
+  song?: SongInfo | null;
+  /** The automatic review's summary ("Auto-review: 3 fixes (…)"). */
+  review?: ReviewInfo | null;
+}
+
+/** True for a title worth searching LRCLIB with (not a download-site file id like "SnapTik-dot-Tech-9c63c6…"). */
+/**
+ * A new project's style from the user's default style, minus "Translate lyrics" (2026-12-28): the
+ * default style is a snapshot of the last edited project's style, so one song's Translate setting used
+ * to switch translation on for every new upload. Translation is per song and only when the user turns
+ * it on (the batch "Translate new songs" default is applied separately, browserBatch.ts).
+ */
+export function styleWithoutTranslate<S extends { lyricsTranslate?: unknown }>(style: S): S {
+  if (!style || !('lyricsTranslate' in style)) return style;
+  const { lyricsTranslate: _drop, ...rest } = style;
+  void _drop;
+  return rest as S;
+}
+
+export function searchableTitle(title: string | null | undefined): string {
+  const t = String(title ?? '').replace(/snap ?tik|dot tech|ssstik|tiktok|download(ed)?|\b[0-9a-f]{12,}\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const letters = t.replace(/[^\p{L}]/gu, '');
+  return letters.length >= 3 ? t.slice(0, 120) : '';
 }
 
 /** Official synced lyrics as timed lines (only when the AI could not time any part of the song). */
@@ -231,7 +287,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           const onAbort = () => ocrCtrl.abort();
           controller.signal.addEventListener('abort', onAbort, { once: true });
           try {
-            const resp = await fetch('/api/detect-video-lyrics', {
+            const resp = await guardedFetch('/api/detect-video-lyrics', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
               body: JSON.stringify({
@@ -308,6 +364,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // AI agent, step 1+2: identify the song (typed hints, Gemini listening, file name, web) and
   // find its real lyrics on LRCLIB, confirmed against a transcript of the audio.
   let agentFound: IdentifiedSong | null = null;
+  // kept for the last stage (pinStage): the song finder asks Shazam with the same fingerprints
+  // (the server caches each answer, so this costs no second Shazam request)
+  let pinShazamSamples: unknown[] = [];
   try {
     updateStep('search', 'active', 'Listening to identify the song…');
     setStageLabel('Listening to the song, searching the web and verifying its lyrics…');
@@ -321,6 +380,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       identifyOrder(providerPrefs).includes('shazam') || lyricsOrder(providerPrefs).includes('shazam')
         ? await withTimeout(shazamSamplesFromAudioBuffer(extracted.audioBuffer), STEP_LIMITS.shazamMs, 'Fingerprinting').catch(() => [])
         : [];
+    pinShazamSamples = shazamSamples;
     // capped: a slow song search is skipped and the lyrics come from the audio instead
     const idRun = childController(controller.signal);
     agentFound = await withTimeout(identifySong({
@@ -399,6 +459,87 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   const agentGuessArtist = agentConfidence === 'low' ? agentFound?.identity?.artist || '' : '';
   let streamLrclib: LrclibPayload | null = null;
 
+  // No-Gemini transcription (2026-12-26): the Whisper ladder is the default ("Free models first");
+  // Gemini only when the user picked it or turned its fallback on.
+  let geminiAllowed = geminiTranscriptionAllowed(providerPrefs);
+  const useWhisperLadder = providerPrefs.transcription === 'free-auto';
+  const agentLr = agentFound?.lrclib || null;
+  // lyrics known to be this song: the user's own, or the verified song search's
+  let whisperVerified: OfficialCandidate | null = resolvedRef.lyrics
+    ? { title: effectiveTitleHint, artist: effectiveArtistHint, plainLyrics: resolvedRef.lyrics }
+    : agentConfidence !== 'low' && (agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || agentLrclib?.plainLyrics || agentLrclib?.syncedLyrics)
+      ? {
+          title: agentTitle,
+          artist: agentArtist,
+          plainLyrics: agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || agentLrclib?.plainLyrics || null,
+          syncedLyrics: agentLrclib?.syncedLyrics || null,
+          songDurationSec: Number((agentLrclib as { duration?: number } | null)?.duration) || null,
+        }
+      : null;
+  // a guessed song's lyrics: a Whisper guide only once the heard words match them (>= 60 %)
+  const whisperCandidate: OfficialCandidate | null =
+    !whisperVerified && agentLr && (agentLr.plainLyrics || agentLr.syncedLyrics)
+      ? { title: agentLr.trackName || agentGuessTitle, artist: agentLr.artistName || agentGuessArtist, plainLyrics: agentLr.plainLyrics || null, syncedLyrics: agentLr.syncedLyrics || null, songDurationSec: Number((agentLr as { duration?: number }).duration) || null }
+      : null;
+  // Song candidates for the Whisper guide (each one is used only after the >= 60 % word check):
+  // the cleaned file name / typed title / the agent's guess on LRCLIB, then an LRCLIB full-text
+  // search with the first heard words (LRCLIB's q= matches names, so this mostly helps when a
+  // title is sung).
+  type LrTrack = { trackName?: string; artistName?: string; plainLyrics?: string | null; syncedLyrics?: string | null; duration?: number };
+  const toCandidate = (t: LrTrack): OfficialCandidate => ({ title: t.trackName, artist: t.artistName, plainLyrics: t.plainLyrics, syncedLyrics: t.syncedLyrics, songDurationSec: t.duration ?? null });
+  const lrclibGet = async (query: string): Promise<{ track?: LrTrack | null; tracks?: LrTrack[] } | null> => {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 6000);
+    try {
+      const resp = await guardedFetch(`/api/lrclib?${query}`, { headers: { Accept: 'application/json' }, signal: ctrl.signal });
+      return resp.ok ? ((await resp.json().catch(() => null)) as { track?: LrTrack | null; tracks?: LrTrack[] } | null) : null;
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+  const searchLrclibByLyrics = async (text: string): Promise<OfficialCandidate[]> => {
+    const out: OfficialCandidate[] = [];
+    const fileHint = parseSongHintFromFileName(selectedFile.name);
+    const guessTitle = searchableTitle(effectiveTitleHint || agentTitle || agentGuessTitle || fileHint.title);
+    if (guessTitle) {
+      const byName = await lrclibGet(`title=${encodeURIComponent(guessTitle)}&artist=${encodeURIComponent(effectiveArtistHint || agentArtist || agentGuessArtist || fileHint.artist || '')}`);
+      if (byName?.track) out.push(toCandidate(byName.track));
+    }
+    const byWords = await lrclibGet(`lyrics=${encodeURIComponent(text)}`);
+    for (const t of byWords?.tracks || []) out.push(toCandidate(t));
+    // 2026-12-26: NetEase lyric-text search + QQ / Kugou / lyrics.ovh (server, cached), ranked by
+    // how much of the heard text each song's lyrics contain; the ≥ 60 % match guard still decides
+    try {
+      const q = new URLSearchParams({ heard: text, title: guessTitle || '', artist: effectiveArtistHint || agentArtist || agentGuessArtist || fileHint.artist || '' });
+      const r = await guardedFetch(`/api/free-lyrics/search?${q.toString()}`, { headers: { Accept: 'application/json' } });
+      if (r.ok) {
+        const j = (await r.json()) as { lyrics?: Array<{ title: string; artist: string; durationSec?: number; synced: string | null; plain: string | null }> };
+        for (const l of j.lyrics || []) out.push({ title: l.title, artist: l.artist, syncedLyrics: l.synced, plainLyrics: l.plain, songDurationSec: l.durationSec ?? null });
+      }
+    } catch {
+      /* the LRCLIB candidates above still count */
+    }
+    return out;
+  };
+  /** Models-list status (keys, Worker models, Gemini), read once per import. */
+  let sttStatusSnap: SttStatusSnapshot | null = null;
+  const sttStatusOnce = async (): Promise<SttStatusSnapshot | null> => {
+    if (sttStatusSnap) return sttStatusSnap;
+    sttStatusSnap = await Promise.race([loadSttStatus(), new Promise<null>((r) => window.setTimeout(() => r(null), 5000))]).catch(() => null);
+    return sttStatusSnap;
+  };
+  /** Which Whisper service made the words (label -> words), for the project's badge. */
+  const sttProviderCounts = new Map<string, number>();
+  // what each transcription service answered when it failed (shown on the card: sttDiagnostics.ts)
+  const sttDiag: string[][] = [];
+  /** Official lyrics discovered & ≥60%-verified during STT (LRCLIB / NetEase / QQ / Kugou / lyrics.ovh). */
+  // set inside the part closures below; the cast stops TS narrowing it to null (it did: tsc failed)
+  let whisperDiscoveredOfficial = null as OfficialCandidate | null;
+  /** Timed acoustic per-model word transcripts collected during STT for downstream Deep Sync consensus. */
+  const sttEnsembleWordsBySource = new Map<string, Array<{ text: string; start: number; end: number }>>();
+
   const useOriginalCompressed = shouldUseOriginalFileForUpload({
     fileName: selectedFile.name,
     fileType: selectedFile.type,
@@ -453,8 +594,10 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     // Never let the sync step adopt a song name nobody verified.
     form.append('verifiedOnly', 'true');
     form.append('quality', loadSyncSettings().quality);
-    // Stage 3 (last): the transcription model the user picked (falls back to Gemini without its key)
+    // Stage 3 (last): the transcription model the user picked ("Free models first" without its key)
     form.append('transcriptionModel', effectiveTranscriptionModel(providerPrefs, apiKeyStatus || {}));
+    // Gemini transcribes only when the user turned it on (2026-12-26)
+    form.append('allowGemini', geminiAllowed ? '1' : '0');
     if (languageHint.trim()) form.append('languageHint', languageHint.trim());
     if (includeExistingLyrics && resolvedRef.lyrics) {
       form.append('existingLyrics', resolvedRef.lyrics);
@@ -592,6 +735,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         title: agentTitle,
         artist: agentArtist,
         signal: controller.signal,
+        size: providerPrefs.localModel,
         onProgress: (l) => {
           setStageLabel(`${partPrefix}${l}`);
         },
@@ -600,9 +744,89 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     };
     if (providerPrefs.transcription === 'local-whisper' && localWhisperSupported()) return await onDevice();
 
+    // Default (2026-12-26): the free models ensemble (Gemini + Whisper on Cloudflare + the next
+    // free model per window, merged by vote), ~30 s windows, the official lyrics as each window's
+    // prompt; the old Whisper ladder when no ensemble model is available.
+    let ladderTriedLocal = false;
+    if (useWhisperLadder) {
+      try {
+        const local: SttProvider | null = localWhisperSupported()
+          ? {
+              id: 'local',
+              label: STT_PROVIDER_LABEL.local,
+              transcribe: async (req) => {
+                ladderTriedLocal = true;
+                const abs = chunk.startSec + req.windowStart;
+                const parsed = await transcribeLocally({ audioBuffer: extracted.audioBuffer, startSec: abs, endSec: abs + req.durationSec, language: languageHint, signal: controller.signal, size: providerPrefs.localModel });
+                const words = parsed.lines.flatMap((l) => l.words || []);
+                return { model: 'local-whisper', text: words.map((w) => w.text).join(' '), words, segments: parsed.lines.map((l) => ({ text: l.text, start: l.start, end: l.end })) };
+              },
+            }
+          : null;
+        const providers = buildBrowserProviders({ fetchFn: (u, i) => guardedFetch(u, i), workerUrl: browserWorkerUrl(), groqAvailable: Boolean(apiKeyStatus?.groq), authHeaders: () => providerAuthHeaders(), local });
+        // Ensemble (2026-12-26): Gemini's free models + Whisper turbo (+ the next free model) hear
+        // each window side by side and vote; the Models list decides who and in which order
+        const snap = await sttStatusOnce();
+        const adapters = buildEnsembleAdapters({
+          prefs: providerPrefs.freeSources,
+          ctx: snap?.ctx || { workerModels: ['whisper-large-v3-turbo', 'whisper'] },
+          fetchFn: (u, i) => guardedFetch(u, i),
+          workerUrl: browserWorkerUrl(),
+          geminiAllowed,
+          authHeaders: () => providerAuthHeaders(),
+          local,
+        });
+        if (!adapters.length && !providers.length) sttDiag.push(['Free models: none is on or usable here (Settings → Transcription → Models)']);
+        const out = await transcribeStretchWithWhisper({
+          ensemble: adapters.length ? { adapters, parallel: providerPrefs.freeSources.parallel, isolate: buildIsolator(providerPrefs.freeSources, (u, i) => guardedFetch(u, i)), onCool: noteSourceLimit } : null,
+          startSec: chunk.startSec,
+          endSec: chunk.endSec,
+          providers,
+          prepareAudio: (a, b) => sttWindowWav(extracted.audioBuffer, a, b),
+          language: languageHint,
+          title: effectiveTitleHint || agentTitle,
+          artist: effectiveArtistHint || agentArtist,
+          songSecAtClipStart: agentFound?.providers?.shazam?.songSecAtClipStart ?? null,
+          speedHint: agentFound?.providers?.shazam?.speed ?? null,
+          verified: includeExistingLyrics || chunk.index < REPAIR_PART ? whisperVerified : null,
+          candidate: whisperCandidate,
+          searchByLyrics: whisperVerified ? undefined : searchLrclibByLyrics,
+          signal: controller.signal,
+          onLabel: (l) => setStageLabel(`${partPrefix}${l}`),
+        });
+        if (out.providerLabel) sttProviderCounts.set(out.providerLabel, (sttProviderCounts.get(out.providerLabel) || 0) + out.ladder.transcript.words.length);
+        if (!whisperVerified && out.official) {
+          whisperVerified = out.official;
+          whisperDiscoveredOfficial = out.official;
+        }
+        if ('memberTranscripts' in out.ladder && Array.isArray(out.ladder.memberTranscripts)) {
+          const isLastChunk = chunk.index === chunks.length - 1;
+          for (const mt of out.ladder.memberTranscripts) {
+            if (!mt.timed || mt.source === 'gemini' || !mt.words.length) continue;
+            const list = sttEnsembleWordsBySource.get(mt.source) || [];
+            for (const w of mt.words) {
+              const s = Math.round((w.start + chunk.startSec) * 1000) / 1000;
+              const e = Math.round((w.end + chunk.startSec) * 1000) / 1000;
+              const mid = (s + e) / 2;
+              if (chunks.length > 1 && chunk.index < REPAIR_PART && (mid < chunk.coreStartSec || mid >= chunk.coreEndSec + (isLastChunk ? 0.5 : 0))) continue;
+              if (chunk.index >= REPAIR_PART && list.some((x) => Math.abs(x.start - s) < 0.15)) continue;
+              list.push({ text: w.text, start: s, end: Math.max(e, s + 0.04) });
+            }
+            sttEnsembleWordsBySource.set(mt.source, list);
+          }
+        }
+        updateStep('transcribe', 'done', `${partPrefix}${out.providerLabel}: ${out.ladder.transcript.words.length} words with timestamps`);
+        return { result: out.parsed as unknown as StreamResultEnvelope['result'] } as StreamResultEnvelope;
+      } catch (err) {
+        if (controller.signal.aborted) throw err;
+        console.warn('Whisper ladder could not transcribe this part:', err instanceof Error ? err.message : String(err));
+        sttDiag.push(diagnosticsFromError(err, 'Free models'));
+      }
+    }
+
     try {
     return await withAiSlot(() => transcribeResilient({
-      fetch: (url, init) => fetch(url, init),
+      fetch: (url, init) => guardedFetch(url, init),
       body: () => buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
       authHeaders: () => providerAuthHeaders(),
       consumeStream: (resp) => consumeTranscriptionStreamResponse(resp, makeSseHandler(chunk.index)),
@@ -622,13 +846,21 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       },
     }), { signal: controller.signal, onWait: () => hooks.onAlive?.() });
     } catch (err) {
-      if (controller.signal.aborted || !localWhisperSupported()) throw err;
+      if (!controller.signal.aborted) sttDiag.push(diagnosticsFromError(err, 'Gemini (app server)'));
+      if (controller.signal.aborted || !localWhisperSupported() || ladderTriedLocal) throw err;
       console.warn('Server transcription failed; using on-device Whisper:', err instanceof Error ? err.message : String(err));
-      return await onDevice();
+      try {
+        return await onDevice();
+      } catch (localErr) {
+        if (!controller.signal.aborted) sttDiag.push(diagnosticsFromError(localErr, 'Whisper on this device'));
+        throw localErr;
+      }
     }
   };
 
   const chunkOutputs: Array<{ chunk: AudioChunkSpec; lines: RawAlignedLine[] }> = [];
+  // how the lyrics were made when a fallback had to step in (null: the normal, full-quality path)
+  let quality: TranscriptQuality | null = null;
   let bestMeta: StreamResultEnvelope['result'] | undefined;
   let lrcFallbackLines: RawAlignedLine[] | null = null;
 
@@ -644,20 +876,28 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     const safeRate = Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, chunk.durationSec * 2))));
     return { blob: await encodeAudioSliceToWav(extracted.audioBuffer, chunk.startSec, chunk.endSec, safeRate), mime: 'audio/wav' };
   };
-  // Instant sync (2026-12-22): the song is known and its real lyrics are in hand, so the clip's
-  // part of the lyrics is found from what the agent heard and only those lines are word-timed
-  // against this audio in one request - no full transcription. Falls back to the parts below when
-  // the part cannot be placed or the timing does not check out.
+  // Instant sync (2026-12-22): only when the song is VERIFIED (`agentConfirmed`), so unconfirmed
+  // 'likely' guesses always listen with the multi-model ensemble first and cross-check word by word.
   let instantLines: RawAlignedLine[] | null = null;
-  const instantText = agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
+  const instantText = agentConfirmed ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
   // Verified lyrics first, at every effort (2026-12-24, the user: "when found verified lyrics it uses
   // that instead of generating its own lyrics and guessing"; Ultra Max used to skip this and
   // re-transcribe). A placeholder listen ("[Music]") no longer hides the part that is sung: the
   // whole lyrics are used when the audio is the whole song (sped-up / slowed edits included).
-  if (instantText && !resolvedRef.lyrics && !controller.signal.aborted) {
+  // (2026-12-26) instant sync is a Gemini word pass: with Gemini off the verified lyrics guide the
+  // Whisper ladder instead (official words, Whisper timing)
+  if (instantText && !resolvedRef.lyrics && geminiAllowed && !controller.signal.aborted) {
     const heardAll = extracted.durationSec <= 92; // the agent listened to the first 90 s
     const lrcDur = Number(agentFound?.lrclib?.duration) || 0;
-    const choice = chooseVerifiedLines({ official: instantText, heard: heardAll ? agentFound?.transcript || '' : '', durationSec: extracted.durationSec, officialDurationSec: lrcDur || null });
+    const choice = chooseVerifiedLines({
+      official: instantText,
+      heard: heardAll ? agentFound?.transcript || '' : '',
+      durationSec: extracted.durationSec,
+      officialDurationSec: lrcDur || null,
+      syncedLyrics: agentLrclib?.syncedLyrics || null,
+      songSecAtClipStart: agentFound?.providers?.shazam?.songSecAtClipStart ?? null,
+      speedHint: agentFound?.providers?.shazam?.speed ?? null,
+    });
     const sectionLines = choice ? choice.lines : [];
     if (sectionLines.length >= 2) {
       try {
@@ -681,19 +921,24 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         const onAbort = () => watchdog.abort();
         controller.signal.addEventListener('abort', onAbort, { once: true });
         try {
-          const resp = await fetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: watchdog.signal });
-          const data = (await resp.json().catch(() => null)) as { result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null } | null;
-          const gotRaw = (data?.result?.lines || []) as RawAlignedLine[];
-          // the official words exactly, on the timing the audio gave (never the model's spelling)
-          const enforcedGot = gotRaw.length ? enforceOfficialWords(gotRaw as Parameters<typeof enforceOfficialWords>[0], sectionLines, extracted.durationSec) : null;
-          const got = (enforcedGot ? enforcedGot.lines : gotRaw) as RawAlignedLine[];
-          if (resp.ok && instantResultOk(got, sectionLines.length, extracted.durationSec) && assessTimedLyrics(got as Parameters<typeof assessTimedLyrics>[0], { durationSec: extracted.durationSec }).ok) {
-            instantLines = got;
-            bestMeta = { title: agentTitle || undefined, artist: agentArtist || undefined, isIdentified: true, lines: got } as StreamResultEnvelope['result'];
-            if (data?.lrclib) streamLrclib = data.lrclib;
-            updateStep('transcribe', 'done', `Real lyrics: ${sectionLines.length} lines`);
-            updateStep('align', 'done', 'Every word timed to the vocals');
-          } else console.warn('Instant sync did not check out; transcribing instead.');
+          const resp = await guardedFetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: watchdog.signal });
+          const data = (await resp.json().catch(() => null)) as { code?: string; result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null } | null;
+          if (resp.status === 402 || data?.code === 'billing') {
+            geminiAllowed = false;
+            console.info('Instant Gemini sync unavailable (credits depleted); continuing with free transcription.');
+          } else {
+            const gotRaw = (data?.result?.lines || []) as RawAlignedLine[];
+            // the official words exactly, on the timing the audio gave (never the model's spelling)
+            const enforcedGot = gotRaw.length ? enforceOfficialWords(gotRaw as Parameters<typeof enforceOfficialWords>[0], sectionLines, extracted.durationSec) : null;
+            const got = (enforcedGot ? enforcedGot.lines : gotRaw) as RawAlignedLine[];
+            if (resp.ok && instantResultOk(got, sectionLines.length, extracted.durationSec) && assessTimedLyrics(got as Parameters<typeof assessTimedLyrics>[0], { durationSec: extracted.durationSec }).ok) {
+              instantLines = got;
+              bestMeta = { title: agentTitle || undefined, artist: agentArtist || undefined, isIdentified: true, lines: got } as StreamResultEnvelope['result'];
+              if (data?.lrclib) streamLrclib = data.lrclib;
+              updateStep('transcribe', 'done', `Real lyrics: ${sectionLines.length} lines`);
+              updateStep('align', 'done', 'Every word timed to the vocals');
+            } else console.warn('Instant sync did not check out; transcribing instead.');
+          }
         } finally {
           window.clearTimeout(timer);
           controller.signal.removeEventListener('abort', onAbort);
@@ -704,6 +949,39 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       }
     }
   }
+  // the project around a set of lines (shared by the normal end and the empty-timeline rescue)
+  const buildProject = (lines: LyricLine[]): LyricProject => {
+    const meta = bestMeta || {};
+    const fallbackTitle = selectedFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    const now = Date.now();
+    return {
+      id: input.projectId || createSafeId('proj'),
+      ownerId,
+      title: (effectiveTitleHint || agentTitle || meta.title || agentGuessTitle || fallbackTitle || 'Untitled Track').slice(0, 160),
+      artist: (effectiveArtistHint || agentArtist || meta.artist || agentGuessArtist || 'Unknown Artist').slice(0, 160),
+      album: (meta.album || agentLrclib?.albumName || '').slice(0, 160),
+      genre: (meta.genre || '').slice(0, 80),
+      language: (meta.language || languageHint || 'English').slice(0, 64),
+      mood: (meta.mood || '').slice(0, 80),
+      bpm: Number(meta.bpm) || 0,
+      durationSec: extracted.durationSec,
+      sourceFileName: selectedFile.name.slice(0, 240),
+      sourceType: isVideoFile ? 'video' : 'audio',
+      hasLocalAudio: true,
+      // A style with its own ratio (ilham v1 is 4:3) opens in it; otherwise the user's default.
+      aspectRatio: defaultStyle.aspectRatio || defaultAspectRatio,
+      timingOffsetMs: defaultTimingOffsetMs,
+      lyrics: lines,
+      waveformPeaks: extracted.waveformPeaks,
+      style: {
+        ...styleWithoutTranslate(defaultStyle),
+        animationStyle: defaultStyle.animationStyle || 'kinetic-flip',
+        backdropMode: defaultStyle.backdropMode || 'solid',
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+  };
   if (!instantLines) {
     if (chunks.length > 1) setStageLabel(`Transcribing ${chunks.length} parts at once…`);
     const partResults = await runPool(
@@ -714,7 +992,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         if (!env?.result) throw new Error('The AI stream ended without returning synced lyrics.');
         return { chunk, env };
       }),
-      transcribeConcurrency()
+      transcribeConcurrency(),
+      { staggerMs: PART_STAGGER_MS }
     );
     if (controller.signal.aborted) return null;
     for (const r of partResults) {
@@ -723,6 +1002,11 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       if (!env.result) continue;
       if (!bestMeta || (env.result.isIdentified && !bestMeta.isIdentified)) bestMeta = env.result;
       if (!streamLrclib && env.lrclib) streamLrclib = env.lrclib;
+      const partQuality = readQualityValue((env.result as { syncMeta?: { rescue?: unknown } }).syncMeta?.rescue ?? (env as { rescue?: unknown }).rescue);
+      if (partQuality) {
+        console.warn(`Part ${chunk.index + 1}: lyrics from the fallback "${partQuality.source}" (${partQuality.reason || 'no reason given'})`);
+        quality = worseQuality(quality, partQuality);
+      }
       chunkOutputs.push({ chunk, lines: cleanTimedLines((env.result.lines || []) as Array<RawAlignedLine & { text?: string }>) as RawAlignedLine[] });
     }
     // Lyric quality gate (2026-12-24): parts that came back as "[Music]" / one line of junk / far too
@@ -768,19 +1052,78 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         console.warn('Free models backup failed:', err instanceof Error ? err.message : String(err));
       }
     }
-    if (!chunkOutputs.length && junkOutputs.length && !(agentLrclib || streamLrclib)?.syncedLyrics) {
-      throw new Error('The AI could not hear real lyrics in this audio (it only returned tags like [Music]). Try Find song + sync with the song name, or paste the lyrics.');
-    }
     const failedParts = partResults.filter((r) => r.status === 'rejected').length;
+    const firstPartError = (partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined)?.reason;
+    if (firstPartError) console.warn('Transcription part failed:', firstPartError instanceof Error ? firstPartError.message : String(firstPartError));
+    const junkError = new Error('The AI could not hear real lyrics in this audio (it only returned tags like [Music]). Try Find song + sync with the song name, or paste the lyrics.');
     const outcome = settleTranscribedParts({
       total: chunks.length,
       ok: chunkOutputs.length,
       failed: failedParts,
-      firstError: (partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined)?.reason,
+      firstError: firstPartError,
       syncedLrc: (agentLrclib || streamLrclib)?.syncedLyrics || '',
     });
-    if (outcome.kind === 'error') throw outcome.error;
-    if (outcome.kind === 'lrc') {
+    // Rescue ladder on this device (2026-12-26): instead of failing the song, use what was heard,
+    // then the song's LRCLIB lyrics fitted to the clip, then an editable timeline to fill in.
+    const rescueOnClient = async (why: unknown): Promise<{ lines: RawAlignedLine[]; quality: TranscriptQuality } | null> => {
+      const h = why ? humanizeAiError(why) : null;
+      const reason = h ? `${h.code}: ${why instanceof Error ? why.message : String(why)}`.slice(0, 200) : 'no usable lyrics in the answer';
+      console.warn(`Transcription rescue on the device (reason: ${reason})`);
+      if (h && input.deferRescueForRetry && h.retryable) return null; // the batch queue tries again first
+      const setupProblem = h && (h.code === 'no_key' || h.code === 'bad_key' || h.code === 'billing');
+      const phrases = extracted.energyHints?.vocalPhrases;
+      const dur = extracted.durationSec;
+      // a. whatever real words the AI did give (tags-only lines dropped)
+      const heard = usableLines(junkOutputs.flatMap((c) => c.lines).map((l) => ({ text: String(l.text || ''), start: Number(l.start), end: Number(l.end), words: (l as { words?: Array<{ text: string; start: number; end: number }> }).words })), dur);
+      if (heard.length) return { lines: heard as RawAlignedLine[], quality: makeQuality('partial', reason) };
+      // b. synced lyrics of the song (found by the song search or the server)
+      const lrcTrack = agentLrclib || streamLrclib || (agentConfidence !== 'low' ? agentFound?.lrclib || null : null);
+      if (lrcTrack?.syncedLyrics) {
+        const fit = lrcToClipLines(parseLrcText(lrcTrack.syncedLyrics), dur, (lrcTrack as { duration?: number }).duration ?? null, phrases);
+        if (fit) return { lines: fit.lines as RawAlignedLine[], quality: makeQuality(fit.how === 'scaled' ? 'lrclib-synced' : 'lrclib-plain', reason) };
+      }
+      // c. official plain lyrics of a likely / verified song
+      const plain = agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || lrcTrack?.plainLyrics || '' : '';
+      if (plain) {
+        const ls = plainLyricsToClipLines(plain, dur, phrases);
+        if (ls.length) return { lines: ls as RawAlignedLine[], quality: makeQuality('lrclib-plain', reason) };
+      }
+      // d. one LRCLIB search by the best name we have (typed hint, the agent's guess, the file name)
+      const guessTitle = searchableTitle(effectiveTitleHint || agentTitle || agentGuessTitle || parseSongHintFromFileName(selectedFile.name).title);
+      if (guessTitle && !controller.signal.aborted) {
+        try {
+          const guessArtist = effectiveArtistHint || agentArtist || agentGuessArtist || parseSongHintFromFileName(selectedFile.name).artist || '';
+          const ctrl = new AbortController();
+          const timer = window.setTimeout(() => ctrl.abort(), 5000);
+          const resp = await guardedFetch(`/api/lrclib?title=${encodeURIComponent(guessTitle)}&artist=${encodeURIComponent(guessArtist)}`, { headers: { Accept: 'application/json' }, signal: ctrl.signal }).finally(() => window.clearTimeout(timer));
+          const track = resp.ok ? ((await resp.json().catch(() => null)) as { track?: { syncedLyrics?: string | null; plainLyrics?: string | null; duration?: number; trackName?: string } | null } | null)?.track : null;
+          if (track?.syncedLyrics) {
+            const fit = lrcToClipLines(parseLrcText(track.syncedLyrics), dur, track.duration ?? null, phrases);
+            if (fit) return { lines: fit.lines as RawAlignedLine[], quality: makeQuality(fit.how === 'scaled' ? 'lrclib-synced' : 'lrclib-plain', reason, `The AI could not transcribe this audio; lyrics of "${track.trackName || guessTitle}" from LRCLIB were fitted to it. Check they are the right song.`) };
+          }
+          if (track?.plainLyrics) {
+            const ls = plainLyricsToClipLines(track.plainLyrics, dur, phrases);
+            if (ls.length) return { lines: ls as RawAlignedLine[], quality: makeQuality('lrclib-plain', reason) };
+          }
+        } catch {
+          /* no lookup: the placeholder below */
+        }
+      }
+      // e. an editable timeline (never for a setup problem: that needs fixing, not hiding)
+      if (setupProblem) return null;
+      return { lines: placeholderLines(dur, phrases) as RawAlignedLine[], quality: makeQuality('placeholder', reason) };
+    };
+    let rescued: { lines: RawAlignedLine[]; quality: TranscriptQuality } | null = null;
+    const tried = mergeDiagnostics(sttDiag);
+    const withTried = (e: Error): Error => {
+      if (tried.length && !/ Tried: /.test(e.message)) e.message = `${e.message} Tried: ${tried.join('; ')}`.slice(0, 900);
+      return e;
+    };
+    if (outcome.kind === 'error' || (!chunkOutputs.length && junkOutputs.length && !(agentLrclib || streamLrclib)?.syncedLyrics)) {
+      rescued = await rescueOnClient(firstPartError);
+      if (controller.signal.aborted) return null;
+      if (!rescued) throw withTried(outcome.kind === 'error' ? outcome.error : junkError);
+    } else if (outcome.kind === 'lrc') {
       // (Dec 2026) placed where the clip IS in the song (Shazam's position, or the words heard while
       // finding the song), not from the song's start: a mid-song clip used to get the intro's lines
       let fbAnalysis: ReturnType<typeof analyzeVocalOnsets> | null = null;
@@ -798,12 +1141,82 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         analysis: fbAnalysis,
       });
       if (!placed) {
-        const err = settleTranscribedParts({ total: chunks.length, ok: 0, failed: chunks.length, firstError: (partResults.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined)?.reason });
-        if (err.kind === 'error') throw err.error;
+        rescued = await rescueOnClient(firstPartError);
+        if (controller.signal.aborted) return null;
+        if (!rescued) {
+          const err = settleTranscribedParts({ total: chunks.length, ok: 0, failed: chunks.length, firstError: firstPartError });
+          if (err.kind === 'error') throw withTried(err.error);
+        }
       } else {
         lrcFallbackLines = placed.lines as RawAlignedLine[];
+        quality = worseQuality(quality, { ...makeQuality('lrclib-synced', firstPartError ? String((firstPartError as Error)?.message || firstPartError).slice(0, 200) : 'transcript was not lyrics'), ...(tried.length ? { tried } : {}) });
         console.info(`Official synced lyrics placed on the clip (${placed.how}).`);
       }
+    }
+    if (rescued) {
+      if (tried.length) rescued.quality = { ...rescued.quality, tried };
+      quality = worseQuality(quality, rescued.quality);
+      console.warn(`Lyrics made by the fallback "${rescued.quality.source}": ${rescued.quality.note}`);
+      updateStep('align', 'active', rescued.quality.note);
+      if (rescued.quality.level === 'placeholder') {
+        // Nothing heard (2026-12-27): before giving an empty timeline, find the song for sure
+        // (Shazam, file name, lyric search) and place its synced official lyrics on the clip by
+        // Shazam's position - "if the AI can't transcribe it, time the lyrics from the song".
+        try {
+          setStageLabel('No words heard: looking the song up to time its official lyrics…');
+          const pin = await withTimeout(
+            runPinStage({
+              fetchFn: (url, init) => guardedFetch(url, init),
+              lines: [],
+              heardLines: [],
+              heardText: agentFound?.transcript || '',
+              durationSec: extracted.durationSec,
+              fileName: selectedFile.name,
+              titleHint: effectiveTitleHint || undefined,
+              artistHint: effectiveArtistHint || undefined,
+              shazamSamples: pinShazamSamples,
+              pipelineSong: agentTitle ? { title: agentTitle, artist: agentArtist, confidence: agentConfidence === 'verified' ? 0.9 : 0.65 } : null,
+              analysis: (() => {
+                try {
+                  return analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate);
+                } catch {
+                  return null;
+                }
+              })(),
+              parseFileName: parseSongHintFromFileName,
+              newId: () => createSafeId('line'),
+              signal: controller.signal,
+              onStage: (label) => {
+                setStageLabel(label);
+                hooks.onAlive?.();
+              },
+            }),
+            STEP_LIMITS.identifyMs,
+            'Song check'
+          );
+          if (pin.song?.pinned && pin.lines.length) {
+            const q2: TranscriptQuality = { ...rescued.quality, level: 'lrclib', source: 'lrclib-synced', note: `Official lyrics from ${pin.song.lyricsSource}, timed from the song's synced lyrics (no words were heard)` };
+            const built = buildProject(pin.lines);
+            const project: LyricProject = { ...built, title: pin.song.title.slice(0, 160), artist: (pin.song.artist || built.artist).slice(0, 160), transcriptQuality: q2 };
+            saveAutoReview(project.id, { note: pin.review.note, count: pin.review.count, song: pin.song, before: [], savedAt: Date.now(), status: pin.status });
+            const wc = pin.lines.reduce((n, l) => n + l.words.length, 0);
+            console.info(`Song pin (nothing heard): ${pin.song.artist} – ${pin.song.title}, ${pin.lines.length} lines from ${pin.song.lyricsSource} (${pin.song.pinned}); ${pin.review.note}`);
+            updateStep('align', 'done', `${pin.lines.length} lines · ${wc} words from the official lyrics`);
+            setProgress(100);
+            return { project, mediaBlob: isVideoFile ? extracted.playbackWavBlob : selectedFile, lines: pin.lines, lineCount: pin.lines.length, wordCount: wc, quality: q2, song: pin.song, review: pin.review };
+          }
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          console.warn('Song pin (nothing heard) skipped:', err instanceof Error ? err.message : String(err));
+        }
+        // nothing to sync: an editable timeline, saved as a project with an "Add lyrics" badge
+        const ph = normalizeLyricLines(rescued.lines as Parameters<typeof normalizeLyricLines>[0], extracted.durationSec);
+        const project = { ...buildProject(ph), transcriptQuality: rescued.quality };
+        updateStep('align', 'done', 'No lyrics found: an empty timeline is ready to fill in');
+        setProgress(100);
+        return { project, mediaBlob: isVideoFile ? extracted.playbackWavBlob : selectedFile, lines: ph, lineCount: ph.length, wordCount: 0, quality: rescued.quality };
+      }
+      lrcFallbackLines = rescued.lines;
     }
     if (outcome.note) {
       console.warn(outcome.note);
@@ -844,7 +1257,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       const env = await transcribeChunkWithFallback(blob, 'audio/wav', spec);
       return { span, lines: (env?.result?.lines || []) as RawAlignedLine[] };
     }),
-    transcribeConcurrency()
+    transcribeConcurrency(),
+    { staggerMs: PART_STAGGER_MS }
   );
   if (controller.signal.aborted) return null;
   for (const r of repairs) {
@@ -855,12 +1269,41 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     const found = linesFromRepair(r.value.lines, r.value.span, alignedLines.map((l) => ({ text: String(l.text || ''), start: Number(l.start), end: Number(l.end) })), extracted.durationSec);
     if (found.length) alignedLines = [...alignedLines, ...found].sort((a, b) => Number(a.start) - Number(b.start)).slice(0, MAX_LYRIC_LINES);
   }
-  // Verified song: its real words replace misheard ones (same word count only, so every word
-  // keeps exactly the time the sync gave it).
-  // Official lyrics (verified or likely song) correct misheard words line by line; every word
-  // keeps the time the audio gave it, and no line that is not sung is added.
+  // Low-confidence song, but LRCLIB lyrics came back for it (2026-12-26): cross-check them with what
+  // was heard. When most heard words match, the official words go onto the heard timing (audio-based
+  // times kept); a weak match means another song, and the heard words stay.
+  if (agentConfidence === 'low' && !instantLines && !lrcFallbackLines && alignedLines.length) {
+    const crossTrack = streamLrclib || agentFound?.lrclib || null;
+    const official = officialLinesFromLrclib(crossTrack);
+    if (official.length >= 2) {
+      const heardForCheck = alignedLines.map((l) => ({ text: String(l.text || ''), start: Number(l.start), end: Number(l.end), words: (l as { words?: Array<{ text: string; start: number; end: number }> }).words }));
+      const cross = alignOfficialToHeard(heardForCheck, official, extracted.durationSec, { minMatch: 0.6, phrases: extracted.energyHints?.vocalPhrases });
+      if (cross && cross.lines.some((l) => hasRealWords(l.text))) {
+        console.info(`LRCLIB cross-check: ${Math.round(cross.matchRatio * 100)}% of heard words match; official words applied to the heard timing.`);
+        alignedLines = cross.lines as RawAlignedLine[];
+      }
+    }
+  }
+  // Official lyrics (verified/likely song from Stage 1, or ≥60%-verified during STT from LRCLIB /
+  // NetEase / QQ / Kugou / lyrics.ovh) correct misheard words while keeping audio timing.
+  const whisperDiscoveredLrclib: (LrclibPayload & { duration?: number }) | null =
+    whisperDiscoveredOfficial && (whisperDiscoveredOfficial.syncedLyrics || whisperDiscoveredOfficial.plainLyrics)
+      ? {
+          syncedLyrics: whisperDiscoveredOfficial.syncedLyrics || null,
+          plainLyrics: whisperDiscoveredOfficial.plainLyrics || null,
+          trackName: whisperDiscoveredOfficial.title || undefined,
+          artistName: whisperDiscoveredOfficial.artist || undefined,
+          duration: whisperDiscoveredOfficial.songDurationSec ?? undefined,
+        }
+      : null;
+  if (whisperDiscoveredOfficial && !bestMeta?.isIdentified && whisperDiscoveredOfficial.title) {
+    bestMeta = { ...(bestMeta || {}), title: whisperDiscoveredOfficial.title, artist: whisperDiscoveredOfficial.artist || bestMeta?.artist, isIdentified: true } as StreamResultEnvelope['result'];
+  }
+  const effectiveLrclib = agentLrclib || streamLrclib || whisperDiscoveredLrclib;
   const verifiedFull =
-    agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '';
+    (agentConfidence !== 'low' ? agentFound?.verifiedLyrics?.plainLyrics || agentFound?.officialLyrics?.text || '' : '') ||
+    whisperDiscoveredOfficial?.plainLyrics ||
+    '';
   // Only what is sung (2026-12-23): a clip uses just the part of the official lyrics it sings
   // (judged from what was heard), never the whole song's lines.
   const verifiedText = verifiedFull ? sungPartOfLyrics(verifiedFull, alignedLines.map((l) => String(l.text || '')).join('\n')) || '' : '';
@@ -885,12 +1328,12 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     {
       rawLines: alignedLines,
       durationSec: extracted.durationSec,
-      lrclib: agentLrclib || streamLrclib,
+      lrclib: effectiveLrclib,
       referenceText: null,
       officialText: verifiedText || null,
       fullLyrics: verifiedFull || null,
       songSecAtClipStart: agentFound?.providers?.shazam?.songSecAtClipStart ?? null,
-      speedHint: (bestMeta as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? null,
+      speedHint: (bestMeta as { playbackSpeed?: number } | undefined)?.playbackSpeed ?? agentFound?.providers?.shazam?.speed ?? null,
       analysis: importAnalysis,
       // the reveal lead is applied once, after deep sync
       revealLeadMs: syncPrefs.deepSyncOnImport ? 0 : syncPrefs.revealLeadMs,
@@ -925,6 +1368,12 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   };
   const mergedLines = withOfficial.path === 'line-merge' && verifiedText ? mergeOfficialIntoTimedLines(alignedLines, verifiedText).lines : alignedLines;
   let v3Ok = finalized.lines.length > 0;
+  // Acoustic word-timestamp candidates already heard by the free STT ensemble vote in Deep Sync at
+  // zero extra cost; when STT was bypassed (e.g. Instant Sync), gather free Cloudflare Whisper on
+  // the vocal-focus copy in parallel so acoustic timestamps always anchor Gemini.
+  const ensembleCandidates: SyncCandidate[] = Array.from(sttEnsembleWordsBySource.entries())
+    .map(([source, ws]) => ({ source, words: ws.slice().sort((a, b) => a.start - b.start) }))
+    .filter((c) => c.words.length > 0);
   // Deep sync on import (Dec 2026): the same strongest pipeline as the Improve sync button -
   // every model the server / the user's keys can run, on the mix and the vocal-focus copy, the
   // official lyrics as a lyric check, per-word vote, weak-word onset snap. No key, no source or
@@ -935,17 +1384,32 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
       const deepRun = childController(controller.signal);
       const ultraDeep = syncEffort === 'max';
       const deepAudio = extracted.extractedWavBlob.size <= MAX_TRANSCRIBE_CHUNK_BYTES ? extracted.extractedWavBlob : await encodeAudioSliceToWav(extracted.audioBuffer, 0, extracted.durationSec, Math.max(8000, Math.min(16000, Math.floor((MAX_TRANSCRIBE_CHUNK_BYTES * 0.88) / Math.max(1, extracted.durationSec * 2)))));
+      const deepTitle = effectiveTitleHint || agentTitle || whisperDiscoveredOfficial?.title || '';
+      const deepArtist = effectiveArtistHint || agentArtist || whisperDiscoveredOfficial?.artist || '';
       const deepArgs = {
         audio: deepAudio,
         audioBuffer: extracted.audioBuffer,
         durationSec: extracted.durationSec,
         fileName: selectedFile.name,
-        title: effectiveTitleHint || agentTitle || '',
-        artist: effectiveArtistHint || agentArtist || '',
+        title: deepTitle,
+        artist: deepArtist,
         lrclibId: agentLrclib?.id,
-        lrclib: agentLrclib || streamLrclib || null,
+        lrclib: effectiveLrclib || null,
         referenceText: wordsAreOfficial ? null : verifiedText || null,
         lines: finalized.lines,
+        extraCandidates: ensembleCandidates,
+        gatherExtra:
+          ensembleCandidates.length === 0
+            ? (focus: Parameters<typeof gatherFreeAcousticCandidates>[0]['focus']) =>
+                gatherFreeAcousticCandidates({
+                  focus,
+                  durationSec: extracted.durationSec,
+                  title: deepTitle,
+                  artist: deepArtist,
+                  lines: finalized.lines,
+                  signal: deepRun.ctrl.signal,
+                })
+            : undefined,
         signal: deepRun.ctrl.signal,
         // 5x effort: Normal 6 Gemini passes, Powerful 12, Ultra Max 24 (server geminiWordPasses)
         effort: (ultraDeep ? 'ultra' : syncEffort === 'powerful' ? 'power' : undefined) as 'ultra' | 'power' | undefined,
@@ -1113,42 +1577,96 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   // clean lyrics: no [ ] ( ) { } or tags in the new project (lyricClean.ts), pasted lyrics included
   cleanedLines = cleanLyricLinesBrackets(cleanedLines);
 
+  // Find the song for sure + pin its official lyrics + automatic review (2026-12-27, the user: "make
+  // it actually look up the songs and pin the exact lyrics ... automatically reviews ... and fixes
+  // them"). Free signals only when Gemini is missing / busy; never fails the import.
+  let pinSong: SongInfo | null = null;
+  let pinReview: ReviewInfo | null = null;
+  let pinBefore: LyricLine[] = [];
+  let pinStatus = '';
+  if (!controller.signal.aborted) {
+    try {
+      updateStep('align', 'active', 'Checking the song and the lyrics…');
+      const confNum = agentConfidence === 'verified' ? 0.9 : agentConfidence === 'likely' ? 0.65 : 0.3;
+      const pipelineName = agentTitle || agentGuessTitle || (bestMeta as { title?: string } | null)?.title || whisperDiscoveredOfficial?.title || '';
+      const pipelineArtist = agentArtist || agentGuessArtist || (bestMeta as { artist?: string } | null)?.artist || whisperDiscoveredOfficial?.artist || '';
+      const pin = await withTimeout(
+        runPinStage({
+          fetchFn: (url, init) => guardedFetch(url, init),
+          lines: cleanedLines,
+          // the pipeline's own lines carry the best timing (deep + precision sync); the raw heard lines are the second try
+          // (instant-sync lines are the official words timed on the audio by the AI: good heard timing too)
+          heardLines: lrcFallbackLines ? [] : cleanedLines,
+          rawHeardLines: lrcFallbackLines || instantLines ? [] : alignedLines,
+          heardText: agentFound?.transcript || '',
+          durationSec: extracted.durationSec,
+          fileName: selectedFile.name,
+          titleHint: effectiveTitleHint || undefined,
+          artistHint: effectiveArtistHint || undefined,
+          shazamSamples: pinShazamSamples,
+          pipelineSong: pipelineName ? { title: pipelineName, artist: pipelineArtist, confidence: whisperDiscoveredOfficial && !agentTitle ? 0.6 : confNum } : null,
+          wordsAreOfficial,
+          officialText: verifiedText || null,
+          languageHint: languageHint.trim() || undefined,
+          analysis: importAnalysis,
+          parseFileName: parseSongHintFromFileName,
+          newId: () => createSafeId('line'),
+          signal: controller.signal,
+          onStage: (label) => {
+            setStageLabel(label);
+            hooks.onAlive?.();
+          },
+        }),
+        STEP_LIMITS.identifyMs,
+        'Song check'
+      );
+      cleanedLines = pin.lines;
+      pinSong = pin.song;
+      pinReview = pin.review;
+      pinBefore = pin.before;
+      pinStatus = pin.status;
+      if (pinSong?.pinned && quality && (quality.level === 'placeholder' || quality.level === 'low')) {
+        quality = { ...quality, level: 'lrclib', note: `Official lyrics from ${pinSong.lyricsSource}, timed ${pinSong.pinned === 'aligned' ? 'on the heard words' : 'from the song\'s synced lyrics'}` };
+      }
+      console.info(`Song pin: ${pinSong ? `${pinSong.artist} – ${pinSong.title} (${Math.round(pinSong.confidence * 100)}%, ${pinSong.signals.join('+')}${pinSong.pinned ? `, pinned ${pinSong.pinned} from ${pinSong.lyricsSource}` : ''})` : 'no song'}; ${pinReview.note}`);
+    } catch (err) {
+      if (controller.signal.aborted) throw err;
+      pinStatus = `Song check did not run: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200);
+      console.warn('Song pin / auto-review skipped:', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // Only the song's own language (2026-12-28, the user: "it should be english if english lyrics is
+  // Spanish then Spanish lyrics if Chinese then Chinese lyrics"): a line that is a translation of
+  // another line (a speech model that mis-detected a window and translated it, kept as heard words) is
+  // removed, also when the song check above could not run or pin. Single and batch imports both end here.
+  {
+    const heardForLang = cleanedLines.map((l) => l.text).join('\n');
+    const lang = songLanguage({ hint: languageHint, heard: verifiedText || heardForLang, title: agentTitle || effectiveTitleHint, artist: agentArtist || effectiveArtistHint });
+    const kept = dropTranslationLines(cleanedLines, { expected: lang, official: wordsAreOfficial && verifiedText ? verifiedText : null });
+    if (kept.dropped && kept.lines.length) {
+      console.info(`Removed ${kept.dropped} line(s) in another language than the song (translations).`);
+      cleanedLines = kept.lines;
+    }
+  }
+
   const wordCount = cleanedLines.reduce(
     (sum, ln) => sum + (ln.words?.length || ln.text.trim().split(/\s+/).filter(Boolean).length),
     0
   );
 
-  const fallbackTitle = selectedFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-  const now = Date.now();
   const isVideo = isVideoFile;
-
+  const transcribedBy = [...sttProviderCounts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
+  const builtProject = buildProject(cleanedLines);
+  // the found song names the project when the pipeline had no name (or only the file id)
+  const namedByPin = pinSong && pinSong.confidence >= 0.5 && (!agentTitle || pinSong.signals.includes('user') || pinSong.confidence > (agentConfidence === 'verified' ? 0.95 : 0.7));
   const newProject: LyricProject = {
-    id: input.projectId || createSafeId('proj'),
-    ownerId,
-    title: (effectiveTitleHint || agentTitle || res.title || agentGuessTitle || fallbackTitle || 'Untitled Track').slice(0, 160),
-    artist: (effectiveArtistHint || agentArtist || res.artist || agentGuessArtist || 'Unknown Artist').slice(0, 160),
-    album: (res.album || agentLrclib?.albumName || '').slice(0, 160),
-    genre: (res.genre || '').slice(0, 80),
-    language: (res.language || languageHint || 'English').slice(0, 64),
-    mood: (res.mood || '').slice(0, 80),
-    bpm: Number(res.bpm) || 0,
-    durationSec: extracted.durationSec,
-    sourceFileName: selectedFile.name.slice(0, 240),
-    sourceType: isVideo ? 'video' : 'audio',
-    hasLocalAudio: true,
-    // A style with its own ratio (ilham v1 is 4:3) opens in it; otherwise the user's default.
-    aspectRatio: defaultStyle.aspectRatio || defaultAspectRatio,
-    timingOffsetMs: defaultTimingOffsetMs,
-    lyrics: cleanedLines,
-    waveformPeaks: extracted.waveformPeaks,
-    style: {
-      ...defaultStyle,
-      animationStyle: defaultStyle.animationStyle || 'kinetic-flip',
-      backdropMode: defaultStyle.backdropMode || 'solid',
-    },
-    createdAt: now,
-    updatedAt: now,
+    ...builtProject,
+    ...(namedByPin && pinSong ? { title: pinSong.title.slice(0, 160), artist: (pinSong.artist || builtProject.artist).slice(0, 160) } : {}),
+    ...(quality ? { transcriptQuality: quality } : {}),
+    ...(transcribedBy && !lrcFallbackLines && !instantLines ? { transcribedBy } : {}),
   };
+  if (pinReview) saveAutoReview(newProject.id, { note: pinReview.note, count: pinReview.count, song: pinSong, before: pinBefore, savedAt: Date.now(), status: pinStatus });
 
   if (v3Ok) setAppliedRevealLead(newProject.id, syncPrefs.revealLeadMs);
   if (agentFound) {
@@ -1203,5 +1721,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     lines: cleanedLines,
     lineCount: cleanedLines.length,
     wordCount: wordCountTotal,
+    quality,
+    song: pinSong,
+    review: pinReview,
   };
 }

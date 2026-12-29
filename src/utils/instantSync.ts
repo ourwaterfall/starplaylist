@@ -9,6 +9,7 @@
  * transcription. Anything that does not check out falls back to the normal path.
  */
 import { wordOverlap } from './lyricCoverage.ts';
+import { expandRepeatMarks } from './lyricRepeats.ts';
 
 const clean = (t: string) =>
   t
@@ -18,7 +19,7 @@ const clean = (t: string) =>
     .trim();
 
 export function lyricLines(text: string): string[] {
-  return String(text || '')
+  return expandRepeatMarks(String(text || ''))
     .split(/\r?\n/)
     .map(clean)
     .filter((l) => l && /[a-z0-9\u00c0-\uffff]/i.test(l) && !/^\(?(instrumental|intro|outro|chorus|verse|bridge|hook)[^a-z]*\)?$/i.test(l));
@@ -50,6 +51,8 @@ export function findSungSection(officialText: string, heardText: string, opts: {
   let heardWords = 0;
   let matchedWords = 0;
   let last = -1;
+  // words heard so far for the current pick: a line heard in two pieces adds up to about one line
+  let pieceWords = 0;
   for (const h of heard) {
     const n = wc(h);
     heardWords += n;
@@ -66,10 +69,23 @@ export function findSungSection(officialText: string, heardText: string, opts: {
     }
     if (best < 0 || bestScore < 0.55) continue;
     matchedWords += n;
-    if (best === last && picks.length && wordOverlap(official[best], h) < 0.9) continue; // one line heard in two pieces
+    // One line heard in two pieces ("Everywhere you go" / "you got to know") maps twice onto the same
+    // official line: keep it once. A line SUNG twice in a row ("So far away" x3) maps twice too, and
+    // used to be dropped whenever the second hearing had one misheard word (overlap < 0.9) - the
+    // repeat vanished from the reference and then from the lyrics. It is a piece only while the
+    // pieces together still fit in one line; a second full hearing is a repeat.
+    if (best === last && picks.length) {
+      const lineLen = wc(official[best]);
+      const isPiece = pieceWords + n <= Math.max(lineLen * 1.25, lineLen + 1) && wordOverlap(official[best], h) < 0.9;
+      if (isPiece) {
+        pieceWords += n;
+        continue;
+      }
+    }
     if (last >= 0 && best > last + 1 && best - last <= 3) for (let k = last + 1; k < best; k++) picks.push(k);
     picks.push(best);
     last = best;
+    pieceWords = n;
   }
   const matched = heardWords ? matchedWords / heardWords : 0;
   if (picks.length < 2 || matched < (opts.minMatched ?? 0.6)) return null;

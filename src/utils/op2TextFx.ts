@@ -1,0 +1,553 @@
+/**
+ * ourplaylist v2, v20 (2026-12-26, the user's asks): four type effects on top of the style, drawn by
+ * the same code for the live preview and the export (ourplaylist2Renderer.ts). This file is the pure,
+ * DOM-free part (settings, which lines / words, timing and easing), unit-tested in op2TextFx.test.ts.
+ *
+ *  1. Line sweep (v21, 2026-12-26 feedback): a deep, glowing band of light passes INSIDE the letters
+ *     only (clipped to the glyphs, nothing drawn outside them): a bright core with a wide soft falloff,
+ *     one cached gradient (no blur at draw time). It crosses a normal line once it is complete and / or
+ *     a big word once it is fully shown, eased in-out, and always finishes at least 150 ms before the
+ *     line / word leaves (shortened, or started earlier on a short one). Colour: the opposite colour of
+ *     the two-colour combo (default), white, or an own colour.
+ *  2. Text spacing (big words): each big word's letter spacing (tracking) animates smoothly, wide to
+ *     normal or normal to wide, over the word's own sung length (a quick word settles fast, a held word
+ *     opens up slowly). Sub-pixel glyph positions keep the font's own kerning.
+ *  3. Random font (big words): elegant faces (v21: 50 script / serif italic / display faces the user
+ *     picks from, op2Fonts.ts) on the first / last big word of a big screen or every Nth big word,
+ *     picked per word deterministically (random or in turn), never the same face twice in a row.
+ *  4. Fade in text (normal lines): on every Nth normal line each word fades (and rises a touch) in as
+ *     it is revealed.
+ *
+ * Old saves keep their look: every key reads as off when missing (migrateOp2: saves from before v20
+ * get Line sweep and Text spacing off; new projects get both on).
+ */
+
+import { OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT } from './op2Fonts';
+
+// ---- Settings ----------------------------------------------------------------------------------------
+
+export type Op2SweepTarget = 'normal' | 'big' | 'both';
+export const OP2_SWEEP_TARGETS: readonly Op2SweepTarget[] = ['normal', 'big', 'both'];
+/**
+ * 'shine' = the light runs inside the letters only (v21: the one look; the old 'line over the text'
+ * reads as 'shine' so an old save gets the inside sweep).
+ */
+export type Op2SweepLook = 'shine';
+export const OP2_SWEEP_LOOKS: readonly Op2SweepLook[] = ['shine'];
+/**
+ * Sweep colour (inside the letters): 'opposite' = the other colour of the two-colour combo (the
+ * background colour: the style stays two colours; default), 'white', or 'custom' = sweepColor.
+ * Saves from before v21 ('auto') read as 'opposite' (the same colour inside the letters).
+ */
+export type Op2SweepColorMode = 'opposite' | 'white' | 'custom';
+export const OP2_SWEEP_COLOR_MODES: readonly Op2SweepColorMode[] = ['opposite', 'white', 'custom'];
+/** Text spacing direction: 'out' = normal to wide, 'in' = wide to normal, 'alternate' = in / out by turns. */
+export type Op2SpacingDir = 'out' | 'in' | 'alternate';
+export const OP2_SPACING_DIRS: readonly Op2SpacingDir[] = ['out', 'in', 'alternate'];
+export type Op2FontApply = 'first' | 'last' | 'every';
+export const OP2_FONT_APPLY: readonly Op2FontApply[] = ['first', 'last', 'every'];
+/** 'random' = a random face among the selected ones; 'cycle' = the selected faces in turn. */
+export type Op2FontPick = 'random' | 'cycle';
+export const OP2_FONT_PICKS: readonly Op2FontPick[] = ['random', 'cycle'];
+/** Letter case of a word in an elegant face (script capitals in a row are hard to read). */
+export type Op2FontCase = 'lower' | 'title' | 'same';
+export const OP2_FONT_CASES: readonly Op2FontCase[] = ['lower', 'title', 'same'];
+
+export interface Op2TextFxSettings {
+  /** 1. Line sweep. */
+  sweepOn: boolean;
+  sweepTarget: Op2SweepTarget;
+  /** On every Nth normal line / big word (1 = every one). */
+  sweepEvery: number;
+  /** Sweep length, ms (shortened to fit a short line / word). */
+  sweepMs: number;
+  /** Bar thickness, % (100 = 6 % of a normal line's cap height, 4 % of a big word's; at least 1.2 px). */
+  sweepWidth: number;
+  sweepOpacity: number;
+  /** Soft glow, % (0 = just the bar). */
+  sweepGlow: number;
+  /** Tilt, degrees from upright. */
+  sweepAngle: number;
+  sweepLook: Op2SweepLook;
+  sweepColorMode: Op2SweepColorMode;
+  sweepColor: string;
+  /** Right to left instead of left to right. */
+  sweepReverse: boolean;
+  /** 2. Text spacing (big words). */
+  spacingOn: boolean;
+  spacingDir: Op2SpacingDir;
+  /** Intensity, % (100 = 0.3 em of extra tracking at the wide end). */
+  spacingIntensity: number;
+  /** Pace, % of the word's own length the animation takes (100 = the whole sung word). */
+  spacingPace: number;
+  /** 3. Random font (big words). */
+  fontRandOn: boolean;
+  fontRandApply: Op2FontApply;
+  /** Every Nth big word (fontRandApply 'every'). */
+  fontRandEvery: number;
+  /** The faces to pick from (ids of OP2_ELEGANT_FONTS). */
+  fontRandList: string[];
+  fontRandPick: Op2FontPick;
+  fontRandCase: Op2FontCase;
+  /** Size, % (100 = as tall as a block big word). */
+  fontRandSize: number;
+  /** 4. Fade in text (normal lines). */
+  fadeOn: boolean;
+  /** On every Nth normal line (1 = every line). */
+  fadeEvery: number;
+  /** Fade length of each word, ms. */
+  fadeMs: number;
+  /** Rise while fading, % (100 = 12 % of the cap height; 0 = fade only). */
+  fadeRise: number;
+}
+
+export const OP2_TEXTFX_RANGES = {
+  sweepEvery: [1, 6],
+  sweepMs: [250, 2000],
+  sweepWidth: [25, 300],
+  sweepOpacity: [10, 100],
+  sweepGlow: [0, 100],
+  sweepAngle: [-35, 35],
+  spacingIntensity: [0, 100],
+  spacingPace: [40, 200],
+  fontRandEvery: [1, 6],
+  fontRandSize: [60, 140],
+  fadeEvery: [1, 5],
+  fadeMs: [100, 1500],
+  fadeRise: [0, 100],
+} as const;
+
+// The elegant faces (v21: 50, lazy-loaded): src/utils/op2Fonts.ts
+export { OP2_ELEGANT_FONTS, OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT, OP2_FONTS_V20, OP2_FONT_GROUPS, op2ElegantFont, type Op2ElegantFont, type Op2FontGroup } from './op2Fonts';
+
+export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
+  // on for NEW projects (migrateOp2 turns them off for saves made before v20)
+  sweepOn: true,
+  sweepTarget: 'both',
+  sweepEvery: 3,
+  sweepMs: 1000,
+  sweepWidth: 100,
+  sweepOpacity: 88,
+  sweepGlow: 70,
+  sweepAngle: 14,
+  sweepLook: 'shine',
+  // the opposite colour of the two-colour combo (the style stays two colours, the user's rule since v10)
+  sweepColorMode: 'opposite',
+  sweepColor: '#FFFFFF',
+  sweepReverse: false,
+  spacingOn: true,
+  spacingDir: 'out',
+  spacingIntensity: 45,
+  spacingPace: 100,
+  fontRandOn: false,
+  fontRandApply: 'every',
+  fontRandEvery: 3,
+  // a curated eight of the 50 for new projects (a save keeps its own selection; v20 saves that never
+  // chose keep the v20 six: migrateOp2)
+  fontRandList: [...OP2_FONTS_DEFAULT],
+  fontRandPick: 'random',
+  fontRandCase: 'lower',
+  fontRandSize: 100,
+  fadeOn: false,
+  fadeEvery: 1,
+  fadeMs: 450,
+  fadeRise: 35,
+};
+
+/** The keys that are new in v20 and on by default: an older save gets them off (migrateOp2). */
+export const OP2_TEXTFX_NEW_ON: ReadonlyArray<'sweepOn' | 'spacingOn'> = ['sweepOn', 'spacingOn'];
+
+function num(v: unknown, lo: number, hi: number, d: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+}
+const int = (v: unknown, r: readonly [number, number], d: number) => Math.round(num(v, r[0], r[1], d));
+function bool(v: unknown, d: boolean): boolean {
+  return typeof v === 'boolean' ? v : d;
+}
+function pick<T extends string>(v: unknown, all: readonly T[], d: T): T {
+  return typeof v === 'string' && (all as readonly string[]).includes(v) ? (v as T) : d;
+}
+function hex(v: unknown, d: string): string {
+  return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : d;
+}
+
+/** The face list as saved: known ids (in the catalogue's order, no repeats); empty or missing = the default. */
+export function sanitizeFontList(v: unknown, d: readonly string[]): string[] {
+  if (!Array.isArray(v)) return [...d];
+  const set = new Set(v.filter((x): x is string => typeof x === 'string'));
+  const out = OP2_ELEGANT_IDS.filter((id) => set.has(id));
+  return out.length ? out : [...d];
+}
+
+export function sanitizeOp2TextFx(r: Record<string, unknown>, D: Op2TextFxSettings = OP2_TEXTFX_DEFAULTS): Op2TextFxSettings {
+  const R = OP2_TEXTFX_RANGES;
+  return {
+    sweepOn: bool(r.sweepOn, D.sweepOn),
+    sweepTarget: pick(r.sweepTarget, OP2_SWEEP_TARGETS, D.sweepTarget),
+    sweepEvery: int(r.sweepEvery, R.sweepEvery, D.sweepEvery),
+    sweepMs: int(r.sweepMs, R.sweepMs, D.sweepMs),
+    sweepWidth: num(r.sweepWidth, R.sweepWidth[0], R.sweepWidth[1], D.sweepWidth),
+    sweepOpacity: num(r.sweepOpacity, R.sweepOpacity[0], R.sweepOpacity[1], D.sweepOpacity),
+    sweepGlow: num(r.sweepGlow, R.sweepGlow[0], R.sweepGlow[1], D.sweepGlow),
+    sweepAngle: num(r.sweepAngle, R.sweepAngle[0], R.sweepAngle[1], D.sweepAngle),
+    sweepLook: pick(r.sweepLook, OP2_SWEEP_LOOKS, D.sweepLook),
+    sweepColorMode: r.sweepColorMode === 'auto' ? 'opposite' : pick(r.sweepColorMode, OP2_SWEEP_COLOR_MODES, D.sweepColorMode),
+    sweepColor: hex(r.sweepColor, D.sweepColor),
+    sweepReverse: bool(r.sweepReverse, D.sweepReverse),
+    spacingOn: bool(r.spacingOn, D.spacingOn),
+    spacingDir: pick(r.spacingDir, OP2_SPACING_DIRS, D.spacingDir),
+    spacingIntensity: num(r.spacingIntensity, R.spacingIntensity[0], R.spacingIntensity[1], D.spacingIntensity),
+    spacingPace: num(r.spacingPace, R.spacingPace[0], R.spacingPace[1], D.spacingPace),
+    fontRandOn: bool(r.fontRandOn, D.fontRandOn),
+    fontRandApply: pick(r.fontRandApply, OP2_FONT_APPLY, D.fontRandApply),
+    fontRandEvery: int(r.fontRandEvery, R.fontRandEvery, D.fontRandEvery),
+    fontRandList: sanitizeFontList(r.fontRandList, D.fontRandList),
+    fontRandPick: pick(r.fontRandPick, OP2_FONT_PICKS, D.fontRandPick),
+    fontRandCase: pick(r.fontRandCase, OP2_FONT_CASES, D.fontRandCase),
+    fontRandSize: num(r.fontRandSize, R.fontRandSize[0], R.fontRandSize[1], D.fontRandSize),
+    fadeOn: bool(r.fadeOn, D.fadeOn),
+    fadeEvery: int(r.fadeEvery, R.fadeEvery, D.fadeEvery),
+    fadeMs: int(r.fadeMs, R.fadeMs, D.fadeMs),
+    fadeRise: num(r.fadeRise, R.fadeRise[0], R.fadeRise[1], D.fadeRise),
+  };
+}
+
+/**
+ * v20 migration of a save (raw keys): a save made before v20 (it has keys) gets Line sweep and Text
+ * spacing off unless it set them, so it keeps its look. A new project (no keys yet, or saved at v20+)
+ * reads the defaults (on).
+ */
+export function migrateOp2TextFx(r: Record<string, unknown>, rawWasOld: boolean): void {
+  if (!rawWasOld) return;
+  for (const k of OP2_TEXTFX_NEW_ON) if (r[k] === undefined) r[k] = false;
+}
+
+// ---- Easing ------------------------------------------------------------------------------------------
+
+export const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
+/** Smooth start and stop (the sweep's travel). */
+export const easeInOutCubic = (x: number) => {
+  const p = clamp01(x);
+  return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+};
+/** Fast start, soft landing (a wide word settling, a word fading in). */
+export const easeOutCubic = (x: number) => 1 - Math.pow(1 - clamp01(x), 3);
+/** Gentle both ends (a word slowly opening up). */
+export const easeInOutSine = (x: number) => (1 - Math.cos(Math.PI * clamp01(x))) / 2;
+/** 0 -> 1 with zero slope at both ends. */
+export const smoothstep = (x: number) => {
+  const p = clamp01(x);
+  return p * p * (3 - 2 * p);
+};
+
+// ---- The lines / words an effect takes ---------------------------------------------------------------
+
+/** The plan as far as these effects read it (Op2Plan / Op2Line, structurally). */
+export interface FxLine {
+  index: number;
+  big: boolean;
+  words: string[];
+  wordTimes: Array<{ start: number; end: number; sungEnd: number }>;
+  steps: Array<{ t: number; w: number; part: string }>;
+  bigWordBase: number;
+  start: number;
+  end: number;
+  doneAt: number;
+}
+export interface FxPlan {
+  lines: FxLine[];
+}
+
+const ordinalCache = new WeakMap<object, number[]>();
+/** Per line: its count among the normal lines (0-based), -1 for a big screen. Cached per plan. */
+export function op2NormalOrdinals(plan: FxPlan): number[] {
+  const hit = ordinalCache.get(plan);
+  if (hit) return hit;
+  let n = 0;
+  const out = plan.lines.map((l) => (l.big ? -1 : n++));
+  ordinalCache.set(plan, out);
+  return out;
+}
+/** The normal ordinal of `line` in `plan` (-1 for a big screen). */
+export function op2NormalOrdinal(plan: FxPlan, line: FxLine): number {
+  const ords = op2NormalOrdinals(plan);
+  const i = plan.lines.indexOf(line);
+  return i >= 0 ? ords[i] : -1;
+}
+/** Every Nth (0-based count k): the 1st, then the (N+1)th, ... (N = 1: every one). */
+export const op2EveryNth = (k: number, every: number) => k >= 0 && k % Math.max(1, Math.round(every)) === 0;
+
+/** The time word `w` of a line first shows (its first reveal step), else its start. */
+export function op2WordShownAt(line: FxLine, w: number): number {
+  for (const st of line.steps) if (st.w === w) return st.t;
+  return line.wordTimes[w]?.start ?? line.start;
+}
+/** The time word `w` is fully shown (its last reveal step). */
+export function op2WordDoneAt(line: FxLine, w: number): number {
+  let t = -Infinity;
+  for (const st of line.steps) if (st.w === w) t = st.t;
+  return Number.isFinite(t) ? t : op2WordShownAt(line, w);
+}
+/** When word `w` leaves the screen (the next word of a big screen replaces it, else the line ends). */
+export function op2WordGoneAt(line: FxLine, w: number): number {
+  if (line.big && w + 1 < line.words.length) return op2WordShownAt(line, w + 1);
+  return line.end;
+}
+
+// ---- 1. Line sweep -------------------------------------------------------------------------------------
+
+export interface SweepWindow {
+  t0: number;
+  t1: number;
+}
+/** The shortest sweep worth showing, s (shorter would read as a flash: the line / word gets none). */
+export const OP2_SWEEP_MIN_SEC = 0.25;
+/** The sweep is over at least this long before the line / word leaves, s. */
+export const OP2_SWEEP_END_GAP = 0.15;
+
+/**
+ * When the sweep crosses a normal line (word = null: once the line is complete) or big word `word`
+ * (once it is fully shown), or null when that line / word takes no sweep. It always ends at least
+ * OP2_SWEEP_END_GAP before the text leaves: with room it runs its own length right after the text is
+ * complete; with less it is shortened (it travels faster) down to OP2_SWEEP_MIN_SEC; on a short line /
+ * word it starts before the text is complete (as late as still fits, never before it shows). When not
+ * even the shortest sweep fits in the time on screen, there is none.
+ */
+export function op2SweepWindow(plan: FxPlan, line: FxLine, word: number | null, s: Pick<Op2TextFxSettings, 'sweepOn' | 'sweepTarget' | 'sweepEvery' | 'sweepMs'>): SweepWindow | null {
+  if (!s.sweepOn) return null;
+  const big = line.big;
+  if (big ? s.sweepTarget === 'normal' : s.sweepTarget === 'big') return null;
+  let from: number;
+  let until: number;
+  let earliest: number;
+  if (big) {
+    if (word === null || word < 0 || word >= line.words.length) return null;
+    if (!op2EveryNth(line.bigWordBase + word, s.sweepEvery)) return null;
+    from = op2WordDoneAt(line, word);
+    until = op2WordGoneAt(line, word);
+    earliest = op2WordShownAt(line, word);
+  } else {
+    if (!op2EveryNth(op2NormalOrdinal(plan, line), s.sweepEvery)) return null;
+    from = line.doneAt;
+    until = line.end;
+    earliest = line.start;
+  }
+  const endBy = until - OP2_SWEEP_END_GAP;
+  if (!(endBy - earliest >= OP2_SWEEP_MIN_SEC)) return null;
+  from = Math.min(Math.max(from, earliest), endBy);
+  const want = Math.max(OP2_SWEEP_MIN_SEC, s.sweepMs / 1000);
+  const room = endBy - from;
+  if (room >= OP2_SWEEP_MIN_SEC) return { t0: from, t1: from + Math.min(want, room) };
+  // a short line / word: the sweep starts during the reveal (mid-way or later) and ends by endBy
+  const dur = Math.min(want, Math.max(OP2_SWEEP_MIN_SEC, (endBy - earliest) * 0.6));
+  return { t0: Math.max(earliest, endBy - dur), t1: endBy };
+}
+
+/**
+ * The sweep at `t`: p = the band's eased position (0 = clear of the start side, 1 = clear of the end
+ * side: in-out sine, so it glides in and out with no speed spike in the middle), a = its opacity (eases in over the first 10 % and out
+ * over the last 10 %; the band is off the letters there anyway). Null outside the window.
+ */
+export function op2SweepAt(t: number, win: SweepWindow | null): { p: number; a: number } | null {
+  if (!win || !(t >= win.t0) || !(t < win.t1)) return null;
+  const x = (t - win.t0) / (win.t1 - win.t0);
+  return { p: easeInOutSine(x), a: smoothstep(x / 0.1) * smoothstep((1 - x) / 0.1) };
+}
+
+/**
+ * The sweep's colour inside the letters: 'opposite' = the other colour of the combo (the background
+ * colour `bg`, the inverse of the text colour `ink` in the pair), 'white', or the own colour.
+ */
+export function op2SweepColor(s: Pick<Op2TextFxSettings, 'sweepColorMode' | 'sweepColor'>, ink: string, bg: string): string {
+  void ink;
+  return s.sweepColorMode === 'custom' ? s.sweepColor : s.sweepColorMode === 'white' ? '#FFFFFF' : bg;
+}
+
+/**
+ * Band geometry for a text of cap height `cap`: bright core thickness and glow reach (each side), px.
+ * Proportional to the text (so the preview and a bigger export look the same): the core is 12 % of the
+ * cap on a normal line, 6 % on a big word, at least 1.2 px; the soft glow reaches 1.4 cap on a normal
+ * line (its letters are small: the light spans a few of them) and 0.75 cap on a big word at 100 %.
+ */
+export function op2SweepBar(cap: number, s: Pick<Op2TextFxSettings, 'sweepWidth' | 'sweepGlow'>, big = false): { core: number; glow: number; half: number } {
+  const core = Math.max(1.2, cap * (big ? 0.06 : 0.12) * (s.sweepWidth / 100));
+  const glow = cap * (big ? 0.75 : 1.4) * (s.sweepGlow / 100);
+  return { core, glow, half: core / 2 + glow };
+}
+
+/**
+ * The band's centre x at position p across a box (x0..x1, height h), tilted `angleDeg`: it starts with
+ * its whole band (and its tilt) clear of the start edge and ends clear of the end edge.
+ */
+export function op2SweepX(p: number, x0: number, x1: number, h: number, half: number, angleDeg: number, reverse: boolean): number {
+  const lean = Math.abs(Math.tan((angleDeg * Math.PI) / 180)) * (h / 2);
+  const a = x0 - half - lean;
+  const b = x1 + half + lean;
+  const q = reverse ? 1 - p : p;
+  return a + (b - a) * q;
+}
+
+/**
+ * The band's alpha profile, u in [-1, 1] (0 = centre): a flat bright core of half-width `coreFrac`
+ * with a one-sample soft edge, then a deep glow of strength `glow01` (two Gaussians: a tight bloom
+ * next to the core and a wide soft tail), tapering to 0 at the band's edge. Monotonic from the centre.
+ * (The renderer bakes it once into a cached gradient: no blur at draw time.)
+ */
+export function op2SweepProfile(u: number, coreFrac: number, glow01: number, samples = 128): number {
+  const d = Math.abs(u);
+  const edge = 2 / samples;
+  const core = coreFrac <= 0 ? 0 : clamp01((coreFrac + edge / 2 - d) / edge);
+  if (glow01 <= 0) return core;
+  const x = Math.max(0, d - coreFrac) / Math.max(1e-3, 1 - coreFrac);
+  const g = glow01 * (0.66 * Math.exp(-Math.pow(x / 0.26, 2)) + 0.34 * Math.exp(-Math.pow(x / 0.62, 2))) * clamp01((1 - d) / 0.12);
+  return Math.max(core, g);
+}
+
+// ---- 2. Text spacing (big words) ---------------------------------------------------------------------------
+
+/** Extra tracking at the wide end, em (100 % = 0.3 em). */
+export const op2SpacingMaxEm = (s: Pick<Op2TextFxSettings, 'spacingOn' | 'spacingIntensity'>) => (s.spacingOn ? 0.3 * (s.spacingIntensity / 100) : 0);
+
+/** Direction of big word `k` (its count among all big words). */
+export const op2SpacingDirOf = (dir: Op2SpacingDir, k: number): 'in' | 'out' => (dir === 'alternate' ? (k % 2 === 0 ? 'out' : 'in') : dir);
+
+/** How long big word `w`'s spacing animation runs, s: the word's sung length x pace, 0.2 - 4 s. */
+export function op2SpacingDur(line: FxLine, w: number, pace: number): number {
+  const t0 = op2WordShownAt(line, w);
+  const wt = line.wordTimes[w];
+  const sung = wt ? Math.max(wt.sungEnd, wt.start) - t0 : 0;
+  const shown = op2WordGoneAt(line, w) - t0;
+  const base = sung > 0.05 ? sung : shown;
+  return Math.min(4, Math.max(0.2, base * (pace / 100)));
+}
+
+/**
+ * Extra letter spacing of big word `w` at `t`, em (0 = the font's own). 'out' opens from 0 to the
+ * maximum (gentle both ends: a held word slowly expands), 'in' closes from the maximum to 0 (quick
+ * start, soft landing). Before the word shows it reads as the start value, after the animation as
+ * the end value.
+ */
+export function op2SpacingEm(line: FxLine, w: number, t: number, s: Pick<Op2TextFxSettings, 'spacingOn' | 'spacingIntensity' | 'spacingDir' | 'spacingPace'>): number {
+  const max = op2SpacingMaxEm(s);
+  if (max <= 0 || !line.big) return 0;
+  const dir = op2SpacingDirOf(s.spacingDir, line.bigWordBase + w);
+  const t0 = op2WordShownAt(line, w);
+  const x = (t - t0) / op2SpacingDur(line, w, s.spacingPace);
+  return dir === 'out' ? max * easeInOutSine(x) : max * (1 - easeOutCubic(x));
+}
+
+/** The widest spacing big word `w` reaches, em (its layout is sized for it, so it never resizes). */
+export const op2SpacingPeakEm = (s: Pick<Op2TextFxSettings, 'spacingOn' | 'spacingIntensity'>) => op2SpacingMaxEm(s);
+
+/** Glyph offsets of `chars` with spacing `ls` px after each glyph: x_i = prefixWidth_i * sq + i * ls (keeps kerning). */
+export function op2SpacedOffsets(chars: readonly string[], prefixWidth: (prefix: string) => number, sq: number, ls: number): number[] {
+  const out: number[] = [];
+  let pre = '';
+  for (let i = 0; i < chars.length; i++) {
+    out.push(prefixWidth(pre) * sq + i * ls);
+    pre += chars[i];
+  }
+  return out;
+}
+
+// ---- 3. Random font (big words) ---------------------------------------------------------------------------
+
+/** Deterministic hash -> [0, 1). */
+export function fxHash(a: number, b: number, c: number): number {
+  let h = (Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul((b | 0) + 0x9e3779b9, 0x85ebca6b) ^ Math.imul((c | 0) + 0x632be5ab, 0xc2b2ae35)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0;
+  h = (h ^ (h >>> 15)) >>> 0;
+  return h / 4294967296;
+}
+
+/** Does big word `w` of big screen `line` take a random face? */
+export function op2FontRandApplies(line: FxLine, w: number, s: Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery'>): boolean {
+  if (!s.fontRandOn || !line.big || w < 0 || w >= line.words.length) return false;
+  if (s.fontRandApply === 'first') return w === 0;
+  if (s.fontRandApply === 'last') return w === line.words.length - 1;
+  return op2EveryNth(line.bigWordBase + w, s.fontRandEvery);
+}
+
+const fontCache = new WeakMap<object, { key: string; map: Map<string, string> }>();
+
+/**
+ * The face of every big word that takes one, in plan order, as `${line.index}:${w}` -> face id: a
+ * hash of the seed and the word's count picks among the selected faces ('random') or they take turns
+ * ('cycle'), and a face is never used for two picked words in a row (with two or more selected).
+ * Cached per plan and settings, so every frame (preview or export, any seek) gets the same faces.
+ */
+export function op2FontChoices(plan: FxPlan, s: Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery' | 'fontRandList' | 'fontRandPick'>, seed: number): Map<string, string> {
+  const key = [s.fontRandOn, s.fontRandApply, s.fontRandEvery, s.fontRandList.join(','), s.fontRandPick, seed].join('|');
+  const hit = fontCache.get(plan);
+  if (hit && hit.key === key) return hit.map;
+  const map = new Map<string, string>();
+  const list = s.fontRandList.filter((id) => OP2_ELEGANT_IDS.includes(id));
+  if (s.fontRandOn && list.length) {
+    let prev = -1;
+    let n = 0;
+    for (const line of plan.lines) {
+      if (!line.big) continue;
+      for (let w = 0; w < line.words.length; w++) {
+        if (!op2FontRandApplies(line, w, s)) continue;
+        let i: number;
+        if (list.length === 1) i = 0;
+        else if (s.fontRandPick === 'cycle') i = n % list.length;
+        else {
+          // a random face among the others (never the previous one)
+          const r = Math.floor(fxHash(seed, 9173, line.bigWordBase + w) * (prev < 0 ? list.length : list.length - 1));
+          i = prev < 0 || r < prev ? r : r + 1;
+        }
+        map.set(`${line.index}:${w}`, list[i]);
+        prev = i;
+        n++;
+      }
+    }
+  }
+  fontCache.set(plan, { key, map });
+  return map;
+}
+
+/** A word in an elegant face, in the chosen letter case ('same' = as the big words show it). */
+export function op2FontCaseText(word: string, mode: Op2FontCase, asBig: string): string {
+  if (mode === 'same') return asBig;
+  const lower = word.toLocaleLowerCase();
+  if (mode === 'lower') return lower;
+  const chars = Array.from(lower);
+  return chars.length ? chars[0].toLocaleUpperCase() + chars.slice(1).join('') : lower;
+}
+
+// ---- 4. Fade in text (normal lines) ---------------------------------------------------------------------
+
+/** Does normal line `line` fade in? (every Nth normal line) */
+export function op2FadeApplies(plan: FxPlan, line: FxLine, s: Pick<Op2TextFxSettings, 'fadeOn' | 'fadeEvery'>): boolean {
+  return s.fadeOn && !line.big && op2EveryNth(op2NormalOrdinal(plan, line), s.fadeEvery);
+}
+
+/**
+ * Word `w`'s fade at `t`: opacity a (eased 0 -> 1 from the moment the word first shows, so a word's
+ * later syllables never fade again) and its rise dy (px, upward offset as a fraction of `cap`).
+ */
+export function op2FadeAt(line: FxLine, w: number, t: number, s: Pick<Op2TextFxSettings, 'fadeMs' | 'fadeRise'>, cap: number): { a: number; dy: number } {
+  const x = (t - op2WordShownAt(line, w)) / Math.max(0.05, s.fadeMs / 1000);
+  if (x >= 1) return { a: 1, dy: 0 };
+  const e = easeOutCubic(x);
+  return { a: smoothstep(x), dy: (1 - e) * cap * 0.12 * (s.fadeRise / 100) };
+}
+
+// ---- Previews (Style panel rows) ----------------------------------------------------------------------------
+
+/** Settings an effect's preview lays over the saved ones: the effect on, on every line / word. */
+export function op2TextFxPreviewPatch(id: 'sweep' | 'spacing' | 'font' | 'fade'): Partial<Op2TextFxSettings> {
+  switch (id) {
+    case 'sweep':
+      return { sweepOn: true, sweepEvery: 1 };
+    case 'spacing':
+      return { spacingOn: true };
+    case 'font':
+      // the selected faces in turn, so the preview shows the variety of the selection
+      return { fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'cycle' };
+    case 'fade':
+      return { fadeOn: true, fadeEvery: 1 };
+  }
+}

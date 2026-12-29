@@ -17,6 +17,10 @@ import { reloadForFreshCode } from './utils/moduleLoad';
 import { applyThemeVars } from './theme/accentThemes';
 import { dismissIntroNow, installIntro } from './utils/introController';
 import { installMotionMode } from './utils/motionPref';
+import { installFetchGuard } from './utils/rateGuard';
+
+// pace same-origin /api requests and back off when the preview proxy says "Rate exceeded."
+installFetchGuard();
 
 window.addEventListener('vite:preloadError', (event) => {
   if (reloadForFreshCode()) {
@@ -63,6 +67,12 @@ if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).g
   void import('./harness/BatchHarness').then(({ BatchHarness }) => root.render(<BatchHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'export') {
   void import('./harness/ExportHarness');
+} else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'export-missing') {
+  void import('./harness/ExportMissingHarness');
+} else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'lyrics-review') {
+  applyThemeVars(document.documentElement, new URLSearchParams(location.search).get('theme') || 'amber');
+  document.documentElement.classList.add('dark');
+  void import('./harness/LyricsReviewHarness').then(({ LyricsReviewHarness }) => root.render(<LyricsReviewHarness />));
 } else if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'preview') {
   void import('./harness/PreviewHarness').then(({ PreviewHarness }) => root.render(<PreviewHarness />));
 } else {

@@ -14,7 +14,7 @@
 import type { AspectRatio, LyricAnimationStyle, LyricLine } from '../types/studio';
 import { ANIMATION_STYLES, type StylePreset } from './presets';
 
-export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri' | 'typoedit';
+export type StyleFamilyId = 'primo' | 'kenn' | 'vibey' | 'rincvz' | 'ezret' | 'sirerok' | 'rainlyrics' | 'natlusmd' | 'evxlyrics' | 'thunderclouds' | 'ourplaylist' | 'ilham' | 'riri' | 'typoedit';
 
 /**
  * WATERMARK CREATORS: the handle each family's styles draw when the watermark text box is left
@@ -27,6 +27,8 @@ export const FAMILY_CREATORS: Record<StyleFamilyId, string> = {
   kenn: '@Ken lyrics',
   vibey: '@vibey',
   rincvz: '@rincvz',
+  // ezret v1: the reference clip's own credit
+  ezret: '@erzel.lyrics',
   // the reference clips' own credits (sir.erok draws it without the '@' by default)
   sirerok: '@sir.erok',
   rainlyrics: '@rainnlyricsss',
@@ -152,6 +154,22 @@ export const STYLE_FAMILIES: StyleFamily[] = [
     ],
   },
   {
+    id: 'ezret',
+    name: 'ezret',
+    creator: FAMILY_CREATORS.ezret,
+    tagline: 'Two colours cutting on every syllable, an italic serif line typing in, giant squeezed words',
+    exampleId: 'ghost',
+    styles: [
+      {
+        id: 'ezret-v1',
+        version: 'v1',
+        description:
+          'Two colours cut on every syllable with a soft flicker: a thin italic serif line types in word by word ("Baby, there\'s no o" -> "other"), giant ultra-condensed words slam whole or build up ("PA" -> "PAPA" -> "PAPARAZZI"), long words are outlined and fill in syllable by syllable, a soft halo glows behind the text and the @handle sits under a finished line. 20 smooth colour pairs.',
+        tags: ['big words', 'two colour', 'syllables', 'outline', 'typing', 'serif', 'flicker'],
+      },
+    ],
+  },
+  {
     id: 'sirerok',
     name: 'sir.erok',
     creator: FAMILY_CREATORS.sirerok,
@@ -164,6 +182,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
         description:
           'Black and vignetted white swapping per line: a serif line builds word by word, re-fitting its box on every word and zooming in slowly, the same line huge and 20 % see-through behind it; the last word of some lines stretches tall in red with a glow, plus red lines, stretching and tilted lines, hair cracks and slices.',
         tags: ['serif', 'word type', 'fit to box', 'red', 'stretch', 'black and white'],
+      },
+      {
+        id: 'sir-erok-v2',
+        version: 'v2',
+        description:
+          'Your CD image spinning clockwise in a clear jewel case seen in 3D (turned 15°, the right side toward you), the "@sir.erok" slab-serif handle above the case and a dashed baseline whose bar clusters pulse with the audio. White text on the left builds word by word, long words syllable by syllable ("te", "tele", "telephone"): every reveal re-wraps and re-fits the block, rows left-aligned, letters shrinking from left to right. Every 4th line lands in bold narrow red over the white line, which holds and fades. A 3 s camera loop gently zooms and drifts; a glowing dot opens into an iris with a bright band and a light line sweeps the frame at the start and end, black until the first lyric. Optional extras: red accent words, hollow outline words, a white background flip, echo of the line behind, block-tear glitch, red dust, star burst, stretched syllables and a CD sway.',
+        tags: ['cd', 'jewel case', '3d', 'cd image', 'syllables', 'red line', 'camera', 'audio bars', 'accent', 'black'],
       },
     ],
   },
@@ -375,15 +400,33 @@ export interface StyleLibraryItem extends StyleLibraryEntry {
   aspectRatio: AspectRatio;
 }
 
+/**
+ * Styles taken out of the pickers (2026-12-28, the user asked to remove the five typography edits).
+ * They stay registered (presets, renderers, panels), so a saved project that uses one still opens and
+ * renders; they are only no longer offered. Delete an id here to bring a style back.
+ */
+export const HIDDEN_STYLES: ReadonlySet<LyricAnimationStyle> = new Set<LyricAnimationStyle>(['typography-edit-v1', 'typography-edit-v2', 'typography-edit-v3', 'typography-edit-v4', 'typography-edit-v5']);
+
+export function isHiddenStyle(id: LyricAnimationStyle | string | null | undefined): boolean {
+  return !!id && HIDDEN_STYLES.has(id as LyricAnimationStyle);
+}
+
+/** The families the pickers show: hidden styles left out, families left empty dropped. */
+export function pickerFamilies(): StyleFamily[] {
+  return STYLE_FAMILIES.map((f) => ({ ...f, styles: f.styles.filter((st) => !isHiddenStyle(st.id)) })).filter((f) => f.styles.length > 0);
+}
+
 function presetFor(id: LyricAnimationStyle): StylePreset | undefined {
   return ANIMATION_STYLES.find((p) => p.id === id);
 }
 
-/** Every library style in display order (families in order, versions in order). */
-export function libraryItems(): StyleLibraryItem[] {
+/** Every library style the pickers offer, in display order (families in order, versions in order);
+ *  `includeHidden` adds the HIDDEN_STYLES back (registry checks). */
+export function libraryItems(opts: { includeHidden?: boolean } = {}): StyleLibraryItem[] {
   const out: StyleLibraryItem[] = [];
   for (const family of STYLE_FAMILIES) {
     for (const entry of family.styles) {
+      if (!opts.includeHidden && isHiddenStyle(entry.id)) continue;
       const preset = presetFor(entry.id);
       if (!preset) continue;
       out.push({

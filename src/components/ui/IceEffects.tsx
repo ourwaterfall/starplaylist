@@ -10,6 +10,9 @@
  */
 import React from 'react';
 import StarBorderJs from '../reactbits/StarBorder.jsx';
+import LineSpiralJs from '../reactbits/LineSpiral.jsx';
+import ElectricLogoJs from '../reactbits/ElectricLogo.jsx';
+import TechTextJs from '../reactbits/TechText.jsx';
 import { StarGlyph } from './StarGlyph';
 import { isCalmMotion, onMotionChange } from '../../utils/motionPref';
 
@@ -17,10 +20,9 @@ import { isCalmMotion, onMotionChange } from '../../utils/motionPref';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyProps = React.ComponentType<any>;
 const StarBorder = StarBorderJs as unknown as AnyProps;
-const lazyJs = (load: () => Promise<{ default: unknown }>) => React.lazy(() => load().then((m) => ({ default: m.default as AnyProps })));
-const LineSpiral = lazyJs(() => import('../reactbits/LineSpiral.jsx'));
-const ElectricLogo = lazyJs(() => import('../reactbits/ElectricLogo.jsx'));
-const TechText = lazyJs(() => import('../reactbits/TechText.jsx'));
+const LineSpiral = LineSpiralJs as unknown as AnyProps;
+const ElectricLogo = ElectricLogoJs as unknown as AnyProps;
+const TechText = TechTextJs as unknown as AnyProps;
 
 export interface IcePalette {
   ice: string;

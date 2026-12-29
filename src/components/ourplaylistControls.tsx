@@ -234,11 +234,15 @@ export function SpinSlider(p: { label: string; value: number; onChange: (v: numb
 }
 
 /** Side / corner symbols: on/off, symbol, where, mirror pair, stay or swap, size (to 800 %), spin, colour. */
-export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDecoSettings>) => void; inkLabel: string }) {
+/**
+ * The side / corner symbol settings under their on / off switch. `bare` (an effect row that has its
+ * own switch, e.g. ourplaylist v2's effect picker): the settings alone, without the switch.
+ */
+export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDecoSettings>) => void; inkLabel: string; bare?: boolean }) {
   const { s, set } = p;
   const swappable = s.decoPair !== 'all' && s.decoPair !== 'sides';
-  return (
-    <PToggle label="Side & corner symbols" checked={s.decoOn} onChange={(v) => set({ decoOn: v })}>
+  const body = (
+    <>
       <SymbolPicker label="Side symbol" value={s.decoShape} points={s.decoPoints} weight={s.decoWeight / 100} mode={s.decoFill} onChange={(v) => set({ decoShape: v })} />
       <SymbolPaintSeg label="Side symbol paint" value={s.decoFill} onChange={(v) => set({ decoFill: v })} />
       <div className="grid grid-cols-2 gap-3">
@@ -324,6 +328,12 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
       />
       {s.decoColorMode === 'custom' && <PColor label="Symbol colour" value={s.decoColor} onChange={(v) => set({ decoColor: v })} />}
       <p className={panelHint}>Swap corners: the symbols jump to the other corners on every new line (or word). Stay there: they keep their place.</p>
+    </>
+  );
+  if (p.bare) return body;
+  return (
+    <PToggle label="Side & corner symbols" checked={s.decoOn} onChange={(v) => set({ decoOn: v })}>
+      {body}
     </PToggle>
   );
 }

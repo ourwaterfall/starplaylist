@@ -8,7 +8,7 @@ import type { UserFont } from '../utils/fontStore';
 import { TYPO_V3_DEFAULTS, TYPO_V3_FACES, TYPO_V3_PALETTES, TYPO_V3_SIG_FACES, TYPO_V3_SPEC, typographyEditV3Settings } from '../utils/typographyEditV3Style';
 import { TypoEditPanel, col, grid, seg, sl, tg, type PanelSection } from './TypoEditPanelKit';
 
-const SECTIONS: PanelSection[] = [
+export const SECTIONS: PanelSection[] = [
   { group: 'colours', title: 'Colours', testId: 'typo3-colours', items: [grid(col('bg', 'Background'), col('text', 'Words'), col('accent', 'Fading grey'))] },
   {
     group: 'text',

@@ -30,6 +30,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3 } from './textSpriteCache';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
+import { RAIN_BASIC_EFFECTS, RAIN_BASIC_LABELS, RAIN_BASIC_SWAP, isRainBasic, type RainBasicEffect } from './rainBasic';
 
 /** Shortest time a syllable step stays (the reference's "ba" / "wan" show ~0.15-0.25 s). */
 export const RAIN_MIN_STEP = 0.12;
@@ -47,7 +48,54 @@ export function rainWordParts(w: RainWord): { parts: string[]; partStarts: numbe
  * scene dissolves, sliding clusters), glitch removed, cloud swirl (was labelled "Fractal warp").
  * v3 (2026-12-24): the app's real Fractal warp on the text (or the whole video), Watermark v1 / v2 / v3
  * following the text. */
-export const RAIN_LYRICS_V1_VERSION = 3;
+/**
+ * 4: six kinetic typography compositions (Split screen, Stacked blocks, Iris, Grid, Diagonal slash, Box
+ * tunnel), which replaced the short-lived word-level rain animations; both sets were rejected.
+ * 5: the basic typography effects matched to the user's reference clips (Word build, Word highlight,
+ * Stacked fade-in, Script over caps, Outline words, Backdrop word, One word, Word walk, Band; rainBasic.ts).
+ * Saves from before v5 open with them switched off (weight 0), so existing projects keep their mix; the v4
+ * compositions' settings are no longer read (dropped on the next save) and "Effect for every line" set to one
+ * of them goes back to auto.
+ */
+/**
+ * 6 (2026-12-26, the user's phone screenshots): the typography sizes are a share of the frame scale
+ * (sqrt(W x H)) instead of the short side, with a bigger default (16:9 single words were tiny); the
+ * background swap became a three-way choice (swapMode: every word / every line / off) and the
+ * syllable-step effects swap on whole words only. v5 saves keep their own values: a Text size still at
+ * the old default moves to the new one, a changed one is scaled by the same factor; flipWords maps to
+ * swapMode (on = every word, off = every line).
+ */
+/**
+ * 7 (2026-12-26, the user: "normal words should be all lowercase (like word type); and some effects do the
+ * exact same thing twice in a row"): the normal (small) lyric words draw lowercase by default (wordCase,
+ * "Normal words: lowercase / as written"); the capital effects (Big words, One word, Script over caps,
+ * Outline words, the Backdrop word) keep their caps. Saves without the key open lowercase (the user asked
+ * for it on their existing projects); a save that picked "as written" keeps it. The planner never picks
+ * the same effect for two lines in a row (unless only one effect is on) and alternates the big-word entry
+ * and the in-effect variations (seg.variant).
+ */
+export const RAIN_LYRICS_V1_VERSION = 7;
+
+/** How the normal (small) lyric words are drawn: lowercase (default, like the reference clips) or as written. */
+export type RainWordCase = 'lower' | 'asis';
+export const RAIN_WORD_CASES: readonly RainWordCase[] = ['lower', 'asis'];
+/** A normal word in the chosen case (the capital effects upper-case on their own). */
+export const rainCase = (text: string, s: Pick<RainLyricsV1Settings, 'wordCase'>): string => (s.wordCase === 'asis' ? text : text.toLocaleLowerCase());
+
+/** Background swap: on every word (reference), once per line, or never (one background throughout). */
+export type RainSwapMode = 'word' | 'line' | 'off';
+export const RAIN_SWAP_MODES: readonly RainSwapMode[] = ['word', 'line', 'off'];
+
+/**
+ * "How often" as three steps (the panel's Rare / Normal / Often) over the planner's 0-100 weights. A
+ * saved weight between steps keeps its value and shows as the nearest step until one is picked.
+ */
+export type RainOften = 'rare' | 'normal' | 'often';
+export const RAIN_OFTEN_WEIGHT: Record<RainOften, number> = { rare: 15, normal: 35, often: 70 };
+export function rainOftenOf(w: number): RainOften | 'off' {
+  if (!(w > 0)) return 'off';
+  return w < 25 ? 'rare' : w < 53 ? 'normal' : 'often';
+}
 
 /** Where the app's Fractal warp (Effects) bends rain lyrics v1: the lyrics only, or the whole frame. */
 export type RainWarpTarget = 'text' | 'video';
@@ -65,14 +113,47 @@ export const RAIN_WM_PLACES: readonly RainWmPlace[] = ['jump', 'end', 'centre', 
 export type RainWm2Place = 'reference' | 'random';
 export const RAIN_WM2_PLACES: readonly RainWm2Place[] = ['reference', 'random'];
 
-export type RainEffect = 'random' | 'big' | 'circle' | 'bars';
-export const RAIN_EFFECTS: RainEffect[] = ['random', 'big', 'circle', 'bars'];
+export type RainEffect = 'random' | 'big' | 'circle' | 'bars' | RainBasicEffect;
+/** The basic typography effects come last: with their weights at 0 the planner picks exactly what it did before v5. */
+export const RAIN_EFFECTS: RainEffect[] = ['random', 'big', 'circle', 'bars', ...RAIN_BASIC_EFFECTS];
 export const RAIN_EFFECT_LABELS: Record<RainEffect, string> = {
   random: 'Random words',
   big: 'Big words',
   circle: 'Growing circle',
   bars: 'Invert bars',
+  ...RAIN_BASIC_LABELS,
 };
+/** Weight ("How often") setting of each basic typography effect. */
+export const RAIN_BASIC_WEIGHT = {
+  build: 'wBuild',
+  highlight: 'wHighlight',
+  fade: 'wFade',
+  script: 'wScript',
+  outline: 'wOutline',
+  backdrop: 'wBackdrop',
+  oneword: 'wOneWord',
+  walk: 'wWalk',
+  band: 'wBand',
+} as const satisfies Record<RainBasicEffect, string>;
+export type RainBasicWeightKey = (typeof RAIN_BASIC_WEIGHT)[RainBasicEffect];
+export type RainWeightKey = 'wRandom' | 'wBig' | 'wCircle' | 'wBars' | RainBasicWeightKey;
+export const RAIN_WEIGHT_KEYS: readonly RainWeightKey[] = ['wRandom', 'wBig', 'wCircle', 'wBars', ...RAIN_BASIC_EFFECTS.map((e) => RAIN_BASIC_WEIGHT[e])];
+/** Stacked fade-in's serif (reference: a soft bold serif). */
+export const RAIN_SERIF_FONTS = [
+  { id: 'fraunces', label: 'Fraunces Soft Bold (closest to the reference)', family: '"VibeyV1 Fade", "Fraunces", Georgia, serif', weight: 700, load: '700 48px "VibeyV1 Fade"' },
+  { id: 'playfair', label: 'Playfair Display', family: '"Playfair Display", Georgia, serif', weight: 700, load: '700 48px "Playfair Display"' },
+  { id: 'cormorant', label: 'Cormorant Garamond Bold', family: '"Thunder Serif", Georgia, serif', weight: 700, load: '700 48px "Thunder Serif"' },
+] as const;
+/** Script over caps: the handwritten word. */
+export const RAIN_SCRIPT_FONTS = [
+  { id: 'allison', label: 'Allison', family: '"Allison", "Great Vibes", cursive', weight: 400, load: '400 96px "Allison"' },
+  { id: 'italianno', label: 'Italianno (closest to the reference)', family: '"Thunder Script", cursive', weight: 400, load: '400 96px "Thunder Script"' },
+  { id: 'sacramento', label: 'Sacramento', family: '"Thunder1 Hand", cursive', weight: 400, load: '400 64px "Thunder1 Hand"' },
+] as const;
+export type RainSerifFont = (typeof RAIN_SERIF_FONTS)[number]['id'];
+export type RainScriptFont = (typeof RAIN_SCRIPT_FONTS)[number]['id'];
+/** One word / Band: bold italic grotesk (Liberation Sans Bold, slanted). */
+export const RAIN_ITALIC_FACE = { family: '"VibeyV1 Italic", "Cadence Arial", Arial, sans-serif', weight: 700, style: 'italic', load: 'italic 700 48px "VibeyV1 Italic"' } as const;
 export type RainOnly = 'auto' | RainEffect;
 /** 'auto' = zoom (fading out when a gap follows). The old 'smear' exit (torn streaks) was removed with the glitch. */
 export type RainExit = 'auto' | 'zoom' | 'cut';
@@ -185,6 +266,18 @@ export function rainSmallFace(id: string): RainFace {
   return { family: f.family, weight: f.weight, squeeze: 1 };
 }
 
+/**
+ * The small typography face (Word build, Highlight, Backdrop line, Word walk). `cool` is Coolvetica's
+ * family name when the device draws it (else null). Coolvetica Rg has one weight, so it is asked for at
+ * its own 400: asked for 700 the browser smeared a fake bold over its tight letters and they merged (the
+ * user's phone, 2026-12-26). Letter spacing is never negative.
+ */
+export function rainBasicSansFace(smallFont: string, cool: string | null): { family: string; weight: number; tracking: number } {
+  const sm = rainSmallFace(smallFont);
+  if (smallFont === 'coolvetica' && cool) return { family: `${cool}, ${sm.family}`, weight: 400, tracking: 0.01 };
+  return { family: sm.family, weight: sm.weight, tracking: 0.005 };
+}
+
 // ---- settings ----------------------------------------------------------------------------------------------
 
 export interface RainLyricsV1Settings {
@@ -214,8 +307,10 @@ export interface RainLyricsV1Settings {
   warpSpeed: number;
   /** Warp scale, % (size of the warp swirls; bigger = broader). */
   warpScale: number;
-  /** Swap the background on every word (reference). Off = per line. */
+  /** Swap the background on every word (reference). Off = per line. Kept in step with swapMode (= 'word'). */
   flipWords: boolean;
+  /** Background swap: every word (reference) / every line / off (v6). */
+  swapMode: RainSwapMode;
   /** The first word on the light background (reference: yes). */
   startLight: boolean;
 
@@ -224,7 +319,42 @@ export interface RainLyricsV1Settings {
   wBig: number;
   wCircle: number;
   wBars: number;
+  /** The basic typography effects (v5): how often each is picked (0 = off). */
+  wBuild: number;
+  wHighlight: number;
+  wFade: number;
+  wScript: number;
+  wOutline: number;
+  wBackdrop: number;
+  wOneWord: number;
+  wWalk: number;
+  wBand: number;
   maxWords: number;
+
+  // basic typography effects (shared)
+  /** Text size of the typography effects: small-line cap height, % of the frame scale sqrt(W x H) (v6; v5 was % of the short side, default 4.6). */
+  bxSize: number;
+  /** Tall words (script over caps, outline, backdrop): largest cap height, % of the short side (reference ~75). */
+  bxTall: number;
+  /** Tall words font (one of the big-word fonts; reference: League Gothic-like condensed caps). */
+  bxTallFont: string;
+  /** Stacked fade-in: how long a word takes to fade in, s (reference ~0.4). */
+  bxFadeSec: number;
+  bxSerif: RainSerifFont;
+  /** Stacked fade-in: the longest word in the accent colour (reference: pink "love"). */
+  bxAccentOn: boolean;
+  bxAccent: string;
+  /** Word highlight: brightness of the words not being sung, % (reference ~40). */
+  bxDim: number;
+  /** Outline words: line weight, thousandths of the short side. */
+  bxStroke: number;
+  /** Script over caps: the script word, and its tilt in degrees (reference ~-8). */
+  bxScript: RainScriptFont;
+  bxTilt: number;
+  /** Strength of the muted tone of the giant background words, % of the ink over the background (reference ~45). */
+  bxMuted: number;
+  /** Band: height, % of the frame height (reference ~0.7 H in 4:3). */
+  bxBand: number;
 
   // random words
   randomFont: string;
@@ -306,6 +436,8 @@ export interface RainLyricsV1Settings {
 
   /** Height of the text centre, % (reference 50). */
   textY: number;
+  /** Normal (small) words: lowercase (default) or as written (v7). The capital effects keep their caps. */
+  wordCase: RainWordCase;
 
   pawShow: boolean;
   pawSize: number;
@@ -341,13 +473,36 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   warpSpeed: 100,
   warpScale: 100,
   flipWords: true,
+  swapMode: 'word',
   startLight: true,
   only: 'auto',
   wRandom: 60,
   wBig: 70,
   wCircle: 40,
   wBars: 35,
+  wBuild: 35,
+  wHighlight: 30,
+  wFade: 30,
+  wScript: 30,
+  wOutline: 25,
+  wBackdrop: 25,
+  wOneWord: 25,
+  wWalk: 20,
+  wBand: 20,
   maxWords: 7,
+  bxSize: 6.4,
+  bxTall: 75,
+  bxTallFont: 'league',
+  bxFadeSec: 0.4,
+  bxSerif: 'fraunces',
+  bxAccentOn: false,
+  bxAccent: '#E0338A',
+  bxDim: 40,
+  bxStroke: 4,
+  bxScript: 'italianno',
+  bxTilt: -8,
+  bxMuted: 45,
+  bxBand: 56,
   randomFont: 'narrow',
   randomSize: 21,
   randomSmall: 52,
@@ -386,6 +541,7 @@ export const RAIN_LYRICS_V1_DEFAULTS: RainLyricsV1Settings = {
   barTilt: 0.5,
   barFadeSec: 0.25,
   textY: 50,
+  wordCase: 'lower',
   pawShow: true,
   pawSize: 100,
   fxTarget: 'text',
@@ -411,6 +567,23 @@ export const RAIN_LYRICS_V1_SPEC = {
   wBig: { min: 0, max: 100, step: 1 },
   wCircle: { min: 0, max: 100, step: 1 },
   wBars: { min: 0, max: 100, step: 1 },
+  wBuild: { min: 0, max: 100, step: 1 },
+  wHighlight: { min: 0, max: 100, step: 1 },
+  wFade: { min: 0, max: 100, step: 1 },
+  wScript: { min: 0, max: 100, step: 1 },
+  wOutline: { min: 0, max: 100, step: 1 },
+  wBackdrop: { min: 0, max: 100, step: 1 },
+  wOneWord: { min: 0, max: 100, step: 1 },
+  wWalk: { min: 0, max: 100, step: 1 },
+  wBand: { min: 0, max: 100, step: 1 },
+  bxSize: { min: 2, max: 14, step: 0.1 },
+  bxTall: { min: 15, max: 95, step: 1 },
+  bxFadeSec: { min: 0.05, max: 1.5, step: 0.05 },
+  bxDim: { min: 5, max: 90, step: 1 },
+  bxStroke: { min: 0.5, max: 12, step: 0.5 },
+  bxTilt: { min: -30, max: 30, step: 1 },
+  bxMuted: { min: 10, max: 90, step: 1 },
+  bxBand: { min: 10, max: 70, step: 1 },
   maxWords: { min: 2, max: 12, step: 1 },
   randomSize: { min: 5, max: 35, step: 0.5 },
   randomSmall: { min: 25, max: 100, step: 1 },
@@ -471,6 +644,10 @@ const V1_DEFAULTS: Partial<Record<RainNumKey, number>> = {
   barFadeSec: 0.27,
 };
 
+/** v5's default text size (% of the short side). */
+const V5_BX_SIZE = 4.6;
+const V5_BX_STROKE = 2.5;
+
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const hex = (v: unknown, d: string) => (typeof v === 'string' && HEX.test(v) ? v.toUpperCase() : d);
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
@@ -489,9 +666,31 @@ export function rainLyricsV1Settings(style: Pick<LyricStyleConfig, 'rainLyricsV1
     if (oldSave && typeof v === 'number' && V1_DEFAULTS[k] !== undefined && Math.abs(v - (V1_DEFAULTS[k] as number)) < 1e-9) v = D[k];
     o[k] = typeof v === 'number' && Number.isFinite(v) ? Math.min(sp.max, Math.max(sp.min, v)) : D[k];
   }
+  // saves from before the basic typography effects (v < 5) keep their mix: the new effects stay off (the v4
+  // compositions' weights / sizes are simply not read, so they are dropped on the next save)
+  if (typeof r.v === 'number' && r.v < 5) for (const e of RAIN_BASIC_EFFECTS) out[RAIN_BASIC_WEIGHT[e]] = 0;
+  // v5 measured the text size on the short side with a 4.6 default: the old default moves to the new
+  // one, a size the user changed keeps its proportion to it (both grow by the same factor)
+  if (typeof r.v === 'number' && r.v < 6 && typeof r.bxSize === 'number' && Number.isFinite(r.bxSize)) {
+    const sp = RAIN_LYRICS_V1_SPEC.bxSize;
+    out.bxSize = Math.abs(r.bxSize - V5_BX_SIZE) < 1e-9 ? D.bxSize : Math.round(Math.min(sp.max, Math.max(sp.min, (r.bxSize * D.bxSize) / V5_BX_SIZE)) * 10) / 10;
+  }
+  // v5's outline weight default (2.5) was a hairline on a phone preview
+  if (typeof r.v === 'number' && r.v < 6 && r.bxStroke === V5_BX_STROKE) out.bxStroke = D.bxStroke;
   out.maxWords = Math.round(out.maxWords);
-  for (const k of ['cloudOn', 'warpOn', 'flipWords', 'startLight', 'randomTwoRows', 'popOn', 'scaleDownOn', 'stretchOn', 'pawShow', 'wmShow', 'fxWarpWm'] as const) out[k] = bool(r[k], D[k]);
+  for (const k of ['cloudOn', 'warpOn', 'flipWords', 'startLight', 'randomTwoRows', 'popOn', 'scaleDownOn', 'stretchOn', 'pawShow', 'wmShow', 'fxWarpWm', 'bxAccentOn'] as const) out[k] = bool(r[k], D[k]);
   out.wmEvery = Math.round(out.wmEvery);
+  // saves before v6 only had "Swap colours on every word" (flipWords): on = every word, off = every line
+  // (a flipWords switched elsewhere, e.g. the Effects list's "Colour swap on every word", wins over a
+  // swapMode that no longer agrees with it)
+  out.swapMode = oneOf(r.swapMode, RAIN_SWAP_MODES, out.flipWords ? 'word' : 'line');
+  if (out.flipWords !== (out.swapMode === 'word')) out.swapMode = out.flipWords ? 'word' : 'line';
+  out.flipWords = out.swapMode === 'word';
+  out.wordCase = oneOf(r.wordCase, RAIN_WORD_CASES, D.wordCase);
+  out.bxSerif = oneOf(r.bxSerif, RAIN_SERIF_FONTS.map((f) => f.id), D.bxSerif);
+  out.bxScript = oneOf(r.bxScript, RAIN_SCRIPT_FONTS.map((f) => f.id), D.bxScript);
+  out.bxTallFont = face(r.bxTallFont, BIG_IDS, D.bxTallFont);
+  out.bxAccent = hex(r.bxAccent, D.bxAccent);
   out.fxTarget = oneOf(r.fxTarget, ['text', 'video'] as const, D.fxTarget);
   out.wmMode = oneOf(r.wmMode, RAIN_WM_MODES, D.wmMode);
   // saves before v3 only had the handle in the gaps: they get Watermark v1 following the text (the
@@ -547,7 +746,9 @@ export function rainBandColors(col: Pick<RainPalette, 'dark' | 'inkDark' | 'inkL
 
 export function rainResetToReference(s: RainLyricsV1Settings): RainLyricsV1Settings {
   const keep = (k: 'randomFont' | 'bigFont' | 'smallFont') => (s[k].startsWith('custom:') ? s[k] : RAIN_LYRICS_V1_DEFAULTS[k]);
-  return { ...RAIN_LYRICS_V1_DEFAULTS, wmText: s.wmText, seed: s.seed, randomFont: keep('randomFont'), bigFont: keep('bigFont'), smallFont: keep('smallFont') };
+  // the basic typography effects are not in the reference clip: their switches stay as the user set them
+  const fx = Object.fromEntries(RAIN_BASIC_EFFECTS.map((e) => [RAIN_BASIC_WEIGHT[e], s[RAIN_BASIC_WEIGHT[e]]])) as Pick<RainLyricsV1Settings, RainBasicWeightKey>;
+  return { ...RAIN_LYRICS_V1_DEFAULTS, ...fx, wmText: s.wmText, seed: s.seed, randomFont: keep('randomFont'), bigFont: keep('bigFont'), smallFont: keep('smallFont') };
 }
 
 // ---- plan --------------------------------------------------------------------------------------------------
@@ -578,6 +779,13 @@ export interface RainSeg {
   joined: boolean;
   /** Background light at the line's first word (it then swaps per word when flipWords). */
   light0: boolean;
+  /**
+   * How many lines in a row before this one had the same effect (0 = a different effect, or the first
+   * line). Only above 0 when one effect is on ("Effect for every line", or a one-effect mix): the effect
+   * then alternates its own variation on odd values (slide direction, tilt, outline / solid start), so
+   * two lines in a row never look exactly the same.
+   */
+  variant: number;
 }
 export interface RainPlan {
   segs: RainSeg[];
@@ -602,18 +810,45 @@ export function rainShapeFit(e: RainEffect, sh: RainLineShape): number {
       return (n <= 2 ? 1.8 : n === 3 ? 1.4 : n === 4 ? 0.45 : 0.12) * (sh.secPerWord < 0.18 ? 0.5 : 1);
     case 'circle':
       return n >= 3 && n <= 6 ? 1 : n === 2 ? 0.4 : 0.15;
-    default:
+    case 'bars':
       return n >= 2 && n <= 5 ? 0.9 * (sh.short >= 2 ? 1.2 : 1) : 0.15;
+    // the basic typography effects: one word at a time wants short, unhurried lines; a whole line on
+    // screen (highlight, band, build) takes a few more words
+    case 'build':
+      return n >= 3 && n <= 8 ? 1 : n === 2 ? 0.6 : 0.2;
+    case 'highlight':
+      return n >= 4 && n <= 9 ? 1.1 : n === 3 ? 0.6 : 0.15;
+    case 'fade':
+      return n >= 2 && n <= 6 ? 1 : 0.25;
+    case 'script':
+    case 'outline':
+    case 'oneword':
+      return (n <= 3 ? 1.3 : n === 4 ? 0.8 : 0.25) * (sh.secPerWord < 0.18 ? 0.5 : 1);
+    case 'walk':
+      return (n >= 3 && n <= 6 ? 1 : 0.3) * (sh.secPerWord < 0.15 ? 0.5 : 1);
+    case 'backdrop':
+      return n >= 3 && n <= 7 ? 1 : 0.25;
+    case 'band':
+      return n >= 3 && n <= 8 ? 0.9 : 0.25;
+    default:
+      return 0.3;
   }
 }
 
 function weightOf(s: RainLyricsV1Settings, e: RainEffect): number {
+  if (isRainBasic(e)) return s[RAIN_BASIC_WEIGHT[e]];
   return e === 'random' ? s.wRandom : e === 'big' ? s.wBig : e === 'circle' ? s.wCircle : s.wBars;
 }
 
+/**
+ * The effect of line part i: weighted by "How often" and the line's shape, seeded by the line index (so
+ * the preview and the export pick the same). Never the effect of the line before (2026-12-26, the user:
+ * "some effects do the exact same thing twice in a row"), unless it is the only effect in the mix.
+ */
 export function rainPickEffect(s: RainLyricsV1Settings, i: number, sh: RainLineShape, prev: RainEffect | null): RainEffect {
   if (s.only !== 'auto') return s.only;
-  const ws = RAIN_EFFECTS.map((e) => Math.max(0, weightOf(s, e) * rainShapeFit(e, sh) * (e === prev ? 0.3 : 1)));
+  const others = RAIN_EFFECTS.some((e) => e !== prev && weightOf(s, e) > 0);
+  const ws = RAIN_EFFECTS.map((e) => (e === prev && others ? 0 : Math.max(0, weightOf(s, e) * rainShapeFit(e, sh))));
   const total = ws.reduce((a, b) => a + b, 0);
   if (total <= 0) return 'big';
   let r = hash3(s.seed, i, 91) * total;
@@ -677,8 +912,10 @@ export function planRain(lines: LyricLine[], s: RainLyricsV1Settings, force?: Re
     // after a gap (the light background with the handle) a line carries on from the light background
     // (reference: LOVE dissolves into the handle, then the bars come in on the cloud)
     const before = segs[segs.length - 1];
+    const swapOff = s.swapMode === 'off';
     if (before && s.flipWords && ws[0].start - before.until > 0.3) light = true;
-    if (i > 0 && (!s.flipWords || (effect === 'big' && prev !== 'circle'))) light = !light;
+    if (i > 0 && !swapOff && (!s.flipWords || (effect === 'big' && prev !== 'circle'))) light = !light;
+    if (swapOff) light = s.startLight;
     prev = effect;
     const exitPick: 'zoom' | 'cut' = s.randomExit === 'cut' ? 'cut' : 'zoom';
     const prevEffect = i > 0 ? segs[i - 1].effect : null;
@@ -686,21 +923,38 @@ export function planRain(lines: LyricLine[], s: RainLyricsV1Settings, force?: Re
     // the circle; otherwise a pop (or whichever entry is switched on)
     const want: RainEntry = prevEffect === 'circle' ? 'scaleDown' : prevEffect === 'bars' ? 'stretch' : 'pop';
     const on = (e: RainEntry) => (e === 'pop' ? s.popOn : e === 'stretch' ? s.stretchOn : e === 'scaleDown' ? s.scaleDownOn : true);
-    const entry: RainEntry = on(want) ? want : (['pop', 'stretch', 'scaleDown'] as const).find((e) => on(e)) ?? 'none';
+    // never the entry the last big-word line had (two big lines never come in the same way in a row),
+    // unless it is the only one switched on
+    const lastBig = [...segs].reverse().find((g) => g.effect === 'big');
+    const ENTRIES = ['pop', 'stretch', 'scaleDown'] as const;
+    const onList = ENTRIES.filter((e) => on(e));
+    let entry: RainEntry = on(want) ? want : onList[0] ?? 'none';
+    // big lines back to back (big words only): the entries take turns, pop -> stretch -> scale down
+    if (effect === 'big' && prevEffect === 'big' && lastBig && onList.length > 1) {
+      const k = onList.indexOf(lastBig.entry as (typeof ENTRIES)[number]);
+      entry = onList[(k + 1) % onList.length];
+    } else if (effect === 'big' && lastBig && lastBig.entry === entry && onList.length > 1) {
+      const k = onList.indexOf(entry as (typeof ENTRIES)[number]);
+      entry = onList[(k + 1) % onList.length];
+    }
+    const variant = before && before.effect === effect ? before.variant + 1 : 0;
     segs.push({
       index: i,
       effect,
-      words: ws.map((w) => (effect === 'big' ? { ...w, parts: [w.text], partStarts: [w.start] } : { ...w, ...rainWordParts(w) })),
+      // big words and the basic effects that swap per word (or not at all) show whole words (no syllable steps)
+      words: ws.map((w) => (effect === 'big' || (isRainBasic(effect) && RAIN_BASIC_SWAP[effect] !== 'steps') ? { ...w, parts: [w.text], partStarts: [w.start] } : { ...w, ...rainWordParts(w) })),
       start: ws[0].start,
       until: Math.max(p.lineEnd, ws[ws.length - 1].start + RAIN_HOLD_SEC),
       exit: exitPick,
       entry,
       joined: false,
       light0: light,
+      variant,
     });
     // the line ends on this colour (it swaps on every word after the first)
-    if (s.flipWords) {
-      const steps = segs[segs.length - 1].words.reduce((a, w) => a + (w.parts?.length ?? 1), 0);
+    if (s.flipWords && s.swapMode !== 'off' && !rainNoSwap(effect)) {
+      const sg = segs[segs.length - 1];
+      const steps = isRainBasic(effect) ? sg.words.length : sg.words.reduce((a, w) => a + (w.parts?.length ?? 1), 0);
       if (steps % 2 === 0) light = !light;
     }
   });
@@ -748,12 +1002,48 @@ export function rainShownAt(seg: RainSeg, t: number): { n: number; landed: numbe
   return { n, landed, steps, part };
 }
 
-/** Background light at t inside a segment (swapping per word when flipWords). */
-export function rainLightAt(seg: RainSeg, s: Pick<RainLyricsV1Settings, 'flipWords'>, t: number): boolean {
-  if (!s.flipWords) return seg.light0;
-  const { steps } = rainShownAt(seg, t);
-  return Math.max(0, steps - 1) % 2 === 0 ? seg.light0 : !seg.light0;
+/** Effects that keep one background for the whole line (Word highlight, Stacked fade-in, Band). */
+export const rainNoSwap = (e: RainEffect) => isRainBasic(e) && RAIN_BASIC_SWAP[e] === 'none';
+
+/**
+ * Background light at t inside a segment: swapping per step when flipWords (the four original effects
+ * on every syllable step, the typography effects on every whole word), constant when the swap is per
+ * line or off.
+ */
+export function rainLightAt(seg: RainSeg, s: Pick<RainLyricsV1Settings, 'flipWords'> & { swapMode?: RainSwapMode }, t: number): boolean {
+  if (!s.flipWords || s.swapMode === 'off' || s.swapMode === 'line' || rainNoSwap(seg.effect)) return seg.light0;
+  const { steps, n } = rainShownAt(seg, t);
+  const k = isRainBasic(seg.effect) ? n : steps;
+  return Math.max(0, k - 1) % 2 === 0 ? seg.light0 : !seg.light0;
 }
+
+/** Sets the background swap (flipWords follows it). */
+export const rainSwapPatch = (m: RainSwapMode): Pick<RainLyricsV1Settings, 'swapMode' | 'flipWords'> => ({ swapMode: m, flipWords: m === 'word' });
+
+/**
+ * Effect mix chips: the patch that puts effect e in the mix (at its default weight) or takes it out
+ * (weight 0); null when it is the last effect in the mix (one always stays).
+ */
+export function rainMixToggle(s: RainLyricsV1Settings, e: RainEffect): Partial<RainLyricsV1Settings> | null {
+  const k = rainWeightKey(e);
+  if (s[k] > 0) {
+    const others = RAIN_WEIGHT_KEYS.filter((x) => x !== k && s[x] > 0).length;
+    if (others === 0) return null;
+    const patch: Partial<RainLyricsV1Settings> = { [k]: 0 };
+    if (s.only === e) patch.only = 'auto';
+    return patch;
+  }
+  return { [k]: RAIN_LYRICS_V1_DEFAULTS[k] } as Partial<RainLyricsV1Settings>;
+}
+
+/** The weight ("How often") key of an effect. */
+export function rainWeightKey(e: RainEffect): RainWeightKey {
+  if (isRainBasic(e)) return RAIN_BASIC_WEIGHT[e];
+  return e === 'random' ? 'wRandom' : e === 'big' ? 'wBig' : e === 'circle' ? 'wCircle' : 'wBars';
+}
+
+/** The effects in the mix (weight > 0), in panel order. */
+export const rainMixEffects = (s: RainLyricsV1Settings): RainEffect[] => RAIN_EFFECTS.filter((e) => s[rainWeightKey(e)] > 0);
 
 // ---- motion ------------------------------------------------------------------------------------------------
 
@@ -961,8 +1251,11 @@ export function rainLayoutCluster(
   key: number,
   measure: (text: string, px: number) => number
 ): RainCluster {
-  const big = (s.randomSize / 100) * H;
-  const maxRow = (s.randomRowWidth / 100) * W;
+  // sized on the height (the 16:9 reference), but never on more than 1.2x the width: a 9:16 frame laid
+  // the words out at a 16:9 size and wrapped them into a tall stack of single words running into the paw
+  // print; its rows may also take more of the (narrow) width
+  const big = (s.randomSize / 100) * Math.min(H, 1.2 * W);
+  const maxRow = Math.min(0.88 * W, (s.randomRowWidth / 100) * W * (W < H ? 1.45 : 1));
   const words: RainPlaced[] = [];
   let x = 0;
   let row = 0;
@@ -977,7 +1270,9 @@ export function rainLayoutCluster(
     const w = measure(text, px);
     const gap = 0.16 * Math.min(px, big);
     let nx = i === 0 ? 0 : x + gap;
-    if (i > 0 && (i === split || (nx + w - rowStart > maxRow && !small))) {
+    // (a small word may run a little past the row width, never far: a 9:16 row of big + small words ran
+    // off the side of the frame)
+    if (i > 0 && (i === split || nx + w - rowStart > maxRow * (small ? 1.15 : 1))) {
       row++;
       // the next row starts under the previous one, nudged right or left
       rowStart = (hash3(s.seed, key * 13 + row, 73) - 0.3) * big * 1.4;
@@ -1084,12 +1379,42 @@ export function rainClusterOrigin(
   const g = Math.pow(u, 0.7);
   const dir = (hash3(s.seed, seg.index, 76) - 0.5) * 0.5;
   const dist = (s.randomDrift / 100) * 0.045 * W;
-  x += Math.cos(dir) * dist * g;
+  // a random-words line right after another one slides the other way (never the same slide twice in a row)
+  const side = (seg.variant ?? 0) % 2 === 1 ? -1 : 1;
+  x += side * Math.cos(dir) * dist * g;
   y += Math.sin(dir) * dist * g * 0.4;
   // never past the frame edge, whatever the drift setting
-  if (box.x1 - box.x0 <= W * 0.99) x = Math.min(W * 0.995 - box.x1, Math.max(W * 0.005 - box.x0, x));
-  if (box.y1 - box.y0 <= H * 0.99) y = Math.min(H * 0.995 - box.y1, Math.max(H * 0.005 - box.y0, y));
+  // (3 % in from the sides: at 0.5 % a long last word ran to the very edge of a 9:16 frame; above the paw print)
+  const bw = box.x1 - box.x0;
+  const bh = box.y1 - box.y0;
+  if (bw <= W * 0.94) x = Math.min(W * 0.97 - box.x1, Math.max(W * 0.03 - box.x0, x));
+  else if (bw <= W * 0.99) x = Math.min(W * 0.995 - box.x1, Math.max(W * 0.005 - box.x0, x));
+  if (bh <= H * 0.85) y = Math.min(H * 0.88 - box.y1, Math.max(H * 0.03 - box.y0, y));
+  else if (bh <= H * 0.99) y = Math.min(H * 0.995 - box.y1, Math.max(H * 0.005 - box.y0, y));
   return { x, y };
+}
+
+/**
+ * A random-words line laid out to fit the frame: laid out again smaller while it is too big (smaller words
+ * can re-flow into other rows, so it is checked again, up to four times). `scale` = the size used / the set size.
+ */
+export function rainClusterFitted(
+  texts: string[],
+  W: number,
+  H: number,
+  s: Parameters<typeof rainLayoutCluster>[3],
+  key: number,
+  measure: (text: string, px: number) => number
+): { c: RainCluster; scale: number } {
+  let size = s.randomSize;
+  let c = rainLayoutCluster(texts, W, H, s, key, measure);
+  let fit = rainClusterFit(c, W, H);
+  for (let pass = 0; pass < 4 && fit < 0.995; pass++) {
+    size *= fit * 0.99;
+    c = rainLayoutCluster(texts, W, H, { ...s, randomSize: size }, key, measure);
+    fit = rainClusterFit(c, W, H);
+  }
+  return { c, scale: size / Math.max(1e-6, s.randomSize) };
 }
 
 /** Fit a random-word cluster: the scale (<= 1) that keeps the whole line inside 90 % x 78 % of the frame. */
@@ -1111,7 +1436,7 @@ export function rainBigFit(adv1: number, capEm: number, W: number, H: number, s:
 
 // ---- fonts -------------------------------------------------------------------------------------------------
 
-export const RAIN_LYRICS_V1_FONT_LOADS: readonly string[] = ['400 64px "Liberation Sans Narrow"', '400 96px "Op2 Big"', '400 96px "OPB Bebas Neue"', '500 48px "Onest"', '400 48px "Coolvetica"', '400 32px "Cadence Arial"'];
+export const RAIN_LYRICS_V1_FONT_LOADS: readonly string[] = ['400 64px "Liberation Sans Narrow"', '400 96px "Op2 Big"', '400 96px "OPB Bebas Neue"', '500 48px "Onest"', '400 48px "Coolvetica"', '400 32px "Cadence Arial"', RAIN_ITALIC_FACE.load];
 
 export function rainLyricsV1FontLoads(style: Pick<LyricStyleConfig, 'animationStyle' | 'rainLyricsV1'> | null | undefined): string[] {
   if (style?.animationStyle !== 'rain-lyrics-v1') return [];
@@ -1121,6 +1446,9 @@ export function rainLyricsV1FontLoads(style: Pick<LyricStyleConfig, 'animationSt
     [s.randomFont, RAIN_RANDOM_FONTS],
     [s.bigFont, RAIN_BIG_FONTS],
     [s.smallFont, RAIN_SMALL_FONTS],
+    [s.bxTallFont, RAIN_BIG_FONTS],
+    [s.bxSerif, RAIN_SERIF_FONTS],
+    [s.bxScript, RAIN_SCRIPT_FONTS],
   ] as const) {
     const f = (list as ReadonlyArray<{ id: string; load: string }>).find((x) => x.id === id);
     if (f) out.add(f.load);
@@ -1170,12 +1498,12 @@ export function rainWmRandomSpot(index: number, seed: number): RainSpot {
  * the words), never on the text, always inside the frame (flips above / below when it would leave it).
  * `w` / `h` = the handle's width / cap height. 'gaps' is not placed here (it sits in the middle of the frame).
  */
-export function rainWmSpot(place: Exclude<RainWmPlace, 'gaps'>, box: RainBox, w: number, h: number, W: number, H: number, index: number, seed: number): { x: number; y: number; spot: RainSpot } {
+export function rainWmSpot(place: Exclude<RainWmPlace, 'gaps'>, box: RainBox, w: number, h: number, W: number, H: number, index: number, seed: number, gapPx?: number): { x: number; y: number; spot: RainSpot } {
   let spot: RainSpot;
   if (place === 'random') spot = rainWmRandomSpot(index, seed);
   else if (place === 'jump') spot = index % 2 === 0 ? 'below-end' : 'below-start';
   else spot = place === 'end' ? 'below-end' : place === 'start' ? 'below-start' : 'below-centre';
-  const gap = 1.1 * h;
+  const gap = gapPx ?? 1.1 * h;
   const margin = Math.max(4, 0.03 * Math.min(W, H));
   const xOf = (sp: RainSpot) => (sp.endsWith('end') ? box.x1 - w / 2 : sp.endsWith('start') ? box.x0 + w / 2 : (box.x0 + box.x1) / 2);
   const yOf = (sp: RainSpot) => (sp.startsWith('below') ? box.y1 + gap + h / 2 : box.y0 - gap - h / 2);

@@ -1,0 +1,84 @@
+{
+ "result": {
+  "songs": [
+   {
+    "dt": 154424,
+    "id": 1367786494,
+    "al": {
+     "picUrl": "http://p1.music.126.net/bVybeG4IJZH3FkXjeIoMgw==/109951164101294071.jpg",
+     "name": "No Idea",
+     "tns": [],
+     "pic_str": "109951164101294071",
+     "id": 79407594,
+     "pic": 109951164101294071
+    },
+    "ar": [
+     {
+      "name": "Don Toliver",
+      "tns": [
+       "唐·托利弗"
+      ],
+      "alias": [],
+      "id": 14253161
+     }
+    ],
+    "name": "No Idea"
+   },
+   {
+    "dt": 154424,
+    "id": 1430468626,
+    "al": {
+     "picUrl": "http://p1.music.126.net/aT3XCC06YSzuKhJYG_bcjA==/109951164798489122.jpg",
+     "name": "Heaven Or Hell",
+     "tns": [],
+     "pic_str": "109951164798489122",
+     "id": 86463028,
+     "pic": 109951164798489122
+    },
+    "ar": [
+     {
+      "name": "Don Toliver",
+      "tns": [
+       "唐·托利弗"
+      ],
+      "alias": [],
+      "id": 14253161
+     }
+    ],
+    "name": "No Idea"
+   },
+   {
+    "dt": 195573,
+    "id": 1407884098,
+    "al": {
+     "picUrl": "http://p1.music.126.net/E64U1Y02zyjtxkbTXk36Mw==/109951164531018059.jpg",
+     "name": "No Idea (DJ Purpberry Chopped and Screwed)",
+     "tns": [],
+     "pic_str": "109951164531018059",
+     "id": 83922178,
+     "pic": 109951164531018059
+    },
+    "ar": [
+     {
+      "name": "Don Toliver",
+      "tns": [
+       "唐·托利弗"
+      ],
+      "alias": [],
+      "id": 14253161
+     }
+    ],
+    "name": "No Idea (DJ Purpberry Chopped and Screwed)"
+   }
+  ],
+  "songCount": 65
+ },
+ "code": 200,
+ "trp": {
+  "rules": [
+   "search_tab_song::1367786494::searchAlg$isGlobalQuality$1",
+   "search_tab_song::1407884098::searchAlg$isGlobalQuality$1",
+   "search_tab_song::1430468626::searchAlg$isGlobalQuality$1"
+  ]
+ }
+}

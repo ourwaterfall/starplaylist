@@ -144,7 +144,7 @@ const res = await page.evaluate(
     const frameUrls = [];
     for (let i = 0; i < times.length; i++) {
       const t = times[i];
-      const opts = { style: 'ourplaylist-v2', t, w: W, h: H, mode: 'export', lines, duration: 14 };
+      const opts = { style: 'ourplaylist-v2', t, w: W, h: H, mode: 'export', lyricLines: lines, duration: 14 };
       if (backend === 'canvas2d') window.__op2LiquidGlOff = true;
       const uOn = await sf.render({ ...opts, patch: on });
       const uOff = await sf.render({ ...opts, patch: off });

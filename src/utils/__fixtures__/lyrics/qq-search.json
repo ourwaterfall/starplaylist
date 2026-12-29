@@ -1,0 +1,45 @@
+{
+ "code": 0,
+ "data": {
+  "song": {
+   "list": [
+    {
+     "songmid": "004BcVZu2tGnhA",
+     "songname": "No Idea (Explicit)",
+     "singer": [
+      {
+       "name": "Don Toliver"
+      }
+     ],
+     "albumname": "No Idea (Explicit)",
+     "interval": 154
+    },
+    {
+     "songmid": "001wV5Jq1ATHkw",
+     "songname": "No Idea (Llusion Funk Remix)",
+     "singer": [
+      {
+       "name": "Llusion Funk"
+      },
+      {
+       "name": "Don Toliver"
+      }
+     ],
+     "albumname": "No Idea (Llusion Funk Remix)",
+     "interval": 116
+    },
+    {
+     "songmid": "001kRou631Rdja",
+     "songname": "No Idea (Dj Purpberry Chopped and Screwed)",
+     "singer": [
+      {
+       "name": "Don Toliver"
+      }
+     ],
+     "albumname": "No Idea (DJ Purpberry Chopped and Screwed) [Explicit]",
+     "interval": 195
+    }
+   ]
+  }
+ }
+}

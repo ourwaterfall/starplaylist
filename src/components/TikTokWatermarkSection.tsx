@@ -159,8 +159,8 @@ export function TikTokWatermarkControls(p: { style: LyricStyleConfig; onUpdateSt
           {tiktokWmCanHideOld(p.style.animationStyle) && (
             <div data-testid="tiktok-wm-hide-old">
               <PToggle
-                label="Hide the old handle and symbol"
-                hint="While Watermark v3 is on, this style's text handle and its bottom symbol are left out, so the stamp is the only mark."
+                label="Hide the old text handle"
+                hint="While Watermark v3 is on, this style's old text handle is left out so the stamp is the only handle. The bottom symbol has its own switch in Effects."
                 checked={wm.hideOld}
                 onChange={(on) => set('hideOld', on)}
               />

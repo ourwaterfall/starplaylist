@@ -28,6 +28,7 @@ import { finalizeSyncedLines, type FinalizeResult, type LrclibPayload } from './
 import { fitLrcToClip, parseSyncedLrc, relaxRushedLines, repairAlignedLines, type SyncLine } from './syncCore';
 import { alignTokenSequences, tokenSimilarity } from './lyricReconcile';
 import { alignExcerpt, placeLrcOnClip, type ExcerptResult } from './excerptAlign';
+import { expandRepeatMarks } from './lyricRepeats';
 
 export const ENGINE_VERSION = 'v3';
 
@@ -291,7 +292,8 @@ export function excerptFromLyrics(p: Pick<V3Params, 'rawLines' | 'durationSec' |
       }
     }
     // the whole lyrics first: the alignment finds the sung part itself (a pre-cut part can be the wrong one)
-    const plain = String(p.lrclib?.plainLyrics || p.fullLyrics || p.referenceText || '')
+    // repeats a sheet only marks ("(x2)", an empty "[Chorus]") are written out before alignment
+    const plain = expandRepeatMarks(String(p.lrclib?.plainLyrics || p.fullLyrics || p.referenceText || ''))
       .split(/\r?\n/)
       .map((l) => l.replace(/^\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]\s*/, '').trim())
       .filter((l) => l && !/^\[[^\]]*\]$/.test(l) && !/^\([^)]*\)$/.test(l));
@@ -337,7 +339,7 @@ export function finalizeSyncV3(p: V3Params): V3Result {
         const legacy = finalizeSyncLegacy(p);
         const lv3 = legacy.report.v3;
         if (lv3 && legacy.lines.length && sameWords(legacy.lines as LyricLine[], lines)) {
-          if (!p.analysis || (lv3.candidate !== 'ai-fit' && lv3.candidate !== 'none')) {
+          if (lv3.candidate !== 'ai-fit' && lv3.candidate !== 'none') {
             return { ...legacy, report: { ...legacy.report, v3: { ...lv3, candidate: `${lv3.candidate}+excerpt-words` } } };
           }
           // keep what the audio check found out about the AI's speed claim

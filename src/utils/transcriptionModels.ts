@@ -8,6 +8,7 @@
  *   gemini-transcribe-1  Interactions API, verbatim mode, word timestamps, custom vocabulary
  *   groq-whisper         Groq whisper-large-v3, verbose_json, word + segment timestamps
  *   whisperx             Replicate victor-upmeet/whisperx, align_output (forced alignment)
+ *   gpu-*                the user's own GPU server (scripts/stt-server): one common words + times reply
  */
 import { alignWords } from './songIdentify.ts';
 import { lyricWords } from './songVerify.ts';
@@ -204,6 +205,58 @@ export function parseWhisperxOutput(json: unknown): ModelTranscript {
   };
 }
 
+/**
+ * "https://<app>.modal.run <token>" (the STT_SERVER key) → { url, token }. The URL must be https
+ * (http only for localhost while testing); a trailing slash or /v1 is dropped.
+ */
+export function parseGpuServerSecret(raw: unknown): { url: string; token: string } | null {
+  const parts = String(raw ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  let url = parts[0].replace(/\/+$/, '').replace(/\/v1$/, '');
+  if (!/^https:\/\/[^\s/]+/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(url)) return null;
+  url = url.replace(/\/+$/, '');
+  return { url, token: parts[1] || '' };
+}
+
+/**
+ * The GPU server's reply → the common transcript. Shape (scripts/stt-server/modal_app.py):
+ * { model, text, language, words: [{ text|word, start, end, confidence? }], segments: [{ text, start, end }] }.
+ * Segments without words (VibeVoice gives who / when / what per segment) are spread over their words.
+ */
+export function parseGpuServerOutput(json: unknown, tag = 'gpu-server'): ModelTranscript {
+  const j = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
+  const raw: Array<{ text: string; start: number | null; end: number | null; confidence?: number }> = [];
+  for (const w of Array.isArray(j.words) ? (j.words as Array<Record<string, unknown>>) : []) {
+    const text = String(w.text ?? w.word ?? '').trim();
+    if (!text) continue;
+    const conf = Number(w.confidence ?? w.score);
+    raw.push({ text, start: parseOffset(w.start), end: parseOffset(w.end), ...(Number.isFinite(conf) && w.confidence !== undefined ? { confidence: conf } : {}) });
+  }
+  const segments: ModelSegment[] = [];
+  for (const sg of Array.isArray(j.segments) ? (j.segments as Array<Record<string, unknown>>) : []) {
+    const text = String(sg.text ?? sg.Content ?? '').trim();
+    const st = parseOffset(sg.start ?? sg.Start);
+    const en = parseOffset(sg.end ?? sg.End);
+    if (!text || st === null || en === null || en < st) continue;
+    segments.push({ text, start: st, end: en });
+  }
+  if (raw.length === 0) {
+    for (const sg of segments) {
+      const toks = sg.text.split(/\s+/).filter(Boolean);
+      toks.forEach((tok, k) => raw.push({ text: tok, start: sg.start + ((sg.end - sg.start) * k) / toks.length, end: sg.start + ((sg.end - sg.start) * (k + 1)) / toks.length }));
+    }
+  }
+  const timed = raw.filter((w) => w.start !== null || w.end !== null);
+  const words = timed.length ? dropHallucinatedWords(fillMissingTimes(raw)) : [];
+  return {
+    model: tag,
+    text: typeof j.text === 'string' && j.text.trim() ? j.text.trim() : words.map((w) => w.text).join(' '),
+    words,
+    segments,
+    language: typeof j.language === 'string' && j.language ? j.language : undefined,
+  };
+}
+
 /** Up to `max` vocabulary terms: title, artist, then the official lyrics' distinct words (rarer first). */
 export function buildCustomVocabulary(params: { title?: string; artist?: string; officialLyrics?: string }, max = 1000): string[] {
   const out: string[] = [];
@@ -282,6 +335,38 @@ function linesByPauses(t: ModelTranscript, gapSec = 0.7, maxWords = 10): TimedLi
   return out;
 }
 
+/** Narrow a full song's official lines to the contiguous section matching a short heard clip. */
+function narrowOfficialLines(lines: string[], heardTokens: string[]): string[] {
+  const lineWords = lines.map((l) => lyricWords(l));
+  const totalOff = lineWords.reduce((n, ws) => n + ws.length, 0);
+  if (totalOff <= Math.max(heardTokens.length * 1.8, heardTokens.length + 25)) return lines;
+  const bag = new Map<string, number>();
+  for (const t of heardTokens) {
+    const k = t.toLowerCase().replace(/[^a-z0-9']/g, '');
+    if (k) bag.set(k, (bag.get(k) || 0) + 1);
+  }
+  const scores = lineWords.map((ws) => {
+    let hit = 0;
+    for (const w of ws) if (bag.has(w)) hit++;
+    return ws.length ? hit / Math.sqrt(ws.length) : 0;
+  });
+  // Estimate how many official lines cover the heard word count (+ generous margin)
+  const avgPerLine = Math.max(2, totalOff / Math.max(1, lines.length));
+  const win = Math.min(lines.length, Math.max(6, Math.ceil((heardTokens.length / avgPerLine) * 1.6) + 4));
+  let bestStart = 0;
+  let bestScore = -1;
+  for (let i = 0; i <= lines.length - win; i++) {
+    let s = 0;
+    for (let k = 0; k < win; k++) s += scores[i + k];
+    if (s > bestScore) {
+      bestScore = s;
+      bestStart = i;
+    }
+  }
+  if (bestScore <= 0.5) return [];
+  return lines.slice(bestStart, Math.min(lines.length, bestStart + win));
+}
+
 /**
  * Cut the model's timed words into lines. With official lyrics, the heard word sequence is
  * aligned to the official word sequence and each heard word goes to the official line its match
@@ -291,7 +376,8 @@ function linesByPauses(t: ModelTranscript, gapSec = 0.7, maxWords = 10): TimedLi
 export function wordsToLines(t: ModelTranscript, officialText?: string): TimedLine[] {
   const ws = t.words.filter((w) => w.text.trim());
   if (ws.length === 0) return [];
-  const lines = officialText ? officialLines(officialText) : [];
+  const rawLines = officialText ? officialLines(officialText) : [];
+  const lines = rawLines.length ? narrowOfficialLines(rawLines, ws.map((w) => w.text)) : [];
   if (lines.length === 0) return linesByPauses({ ...t, words: ws });
   const offTokens: string[] = [];
   const offLine: number[] = [];

@@ -15,6 +15,7 @@ const napi = req(process.env.CANVAS_MOD || '@napi-rs/canvas');
 const { createCanvas, GlobalFonts } = napi;
 const F = new URL('../../public/fonts/', import.meta.url).pathname;
 GlobalFonts.registerFromPath(F + 'LiberationSansNarrow-Regular.ttf', 'Arial Narrow');
+GlobalFonts.registerFromPath(F + 'LiberationSansNarrow-Bold.ttf', 'Arial Narrow');
 GlobalFonts.registerFromPath(F + 'LiberationSansNarrow-Bold.ttf', 'Liberation Sans Narrow');
 GlobalFonts.registerFromPath(F + 'LiberationSans-Regular.woff2', 'Cadence Arial');
 GlobalFonts.registerFromPath(F + 'LiberationSans-Bold.woff2', 'Cadence Arial');
@@ -51,6 +52,19 @@ GlobalFonts.registerFromPath(F + 'LiberationSans-Bold.woff2', 'VibeyV1 Italic');
 GlobalFonts.registerFromPath(F + 'Mickten.woff2', 'Mickten');
 // primo v1 handle
 GlobalFonts.registerFromPath(F + 'CedarvilleCursive-Regular.ttf', 'Primo Hand');
+// ezret v1 lyric lines (italic serif choices) and the italic sans used by some line fonts
+GlobalFonts.registerFromPath(F + 'InstrumentSerif-Italic.woff2', 'Ezret Serif');
+GlobalFonts.registerFromPath(F + 'BodoniModa-MediumItalic.woff2', 'Ezret Bodoni');
+GlobalFonts.registerFromPath(F + 'DMSerifDisplay-Italic.woff2', 'Ezret DM Serif');
+GlobalFonts.registerFromPath(F + 'CrimsonPro-MediumItalic.woff2', 'Ezret Crimson');
+GlobalFonts.registerFromPath(F + 'EBGaramond-MediumItalic.woff2', 'Ezret Garamond');
+GlobalFonts.registerFromPath(F + 'Fraunces-SemiBoldItalic.woff2', 'Ezret Fraunces');
+GlobalFonts.registerFromPath(F + 'Cardo-Italic.woff2', 'Ezret Cardo');
+GlobalFonts.registerFromPath(F + 'PlayfairDisplay-MediumItalic.woff2', 'Op2 Playfair Italic');
+GlobalFonts.registerFromPath(F + 'CormorantGaramond-MediumItalic.woff2', 'Op2 Cormorant Italic');
+// sir.erok v2 (lyrics: Roboto; handle: Zilla Slab SemiBold)
+GlobalFonts.registerFromPath(F + 'Roboto-Typo-VF.woff2', 'TypoEdit Roboto');
+GlobalFonts.registerFromPath(F + 'ZillaSlab-600.woff2', 'Erok2 Slab');
 // fonts the user uploads in the app (never committed), for checks: EXTRA_FONTS="/path/a.otf=Family;/path/b.ttf=Other"
 for (const pair of (process.env.EXTRA_FONTS || '').split(';').filter(Boolean)) {
   const [path, family] = pair.split('=');
@@ -87,7 +101,9 @@ const media = {
 };
 // BEATS_JSON=/path/beats.json: the song's beats (s), for styles that cut on the beat (rincvz v1 holds)
 const beatsOpt = process.env.BEATS_JSON ? { beats: JSON.parse((await import('node:fs')).readFileSync(process.env.BEATS_JSON, 'utf8')) as number[] } : {};
-const renderLyricFrame = (o: Record<string, unknown>) => renderRaw({ ...media, ...beatsOpt, ...o } as never);
+// PEAKS_JSON=/path/peaks.json: normalised audio peaks (0..1) spread over DUR, for audio-reactive bars
+const peaksOpt = process.env.PEAKS_JSON ? { waveformPeaks: JSON.parse((await import('node:fs')).readFileSync(process.env.PEAKS_JSON, 'utf8')) as number[] } : {};
+const renderLyricFrame = (o: Record<string, unknown>) => renderRaw({ ...media, ...beatsOpt, ...peaksOpt, ...o } as never);
 if (process.env.RAW_OUT) {
   // raw RGBA frames at 1280x720 for ffmpeg (RAW_OUT=/tmp/x.rgba ... then ffmpeg -f rawvideo -pix_fmt rgba -s 1280x720)
   const { openSync, writeSync, closeSync } = await import('node:fs');
@@ -98,7 +114,7 @@ if (process.env.RAW_OUT) {
   const ctx = cv.getContext('2d');
   const total = Math.round((t1 - t0) * fps);
   for (let i = 0; i < total; i++) {
-    renderLyricFrame({ ctx, width: VW, height: VH, currentTimeSec: t0 + i / fps, durationSec: Number(process.env.DUR ?? 24), title: '', artist: '', lyrics, style: st, timingOffsetMs: 0, renderQuality: 'export' } as never);
+    renderLyricFrame({ ctx, width: VW, height: VH, currentTimeSec: t0 + i / fps, durationSec: Number(process.env.DUR ?? 24), title: '', artist: '', lyrics, style: st, timingOffsetMs: 0, renderQuality: process.env.RENDER_QUALITY || 'export' } as never);
     writeSync(fd, ctx.getImageData(0, 0, VW, VH).data);
   }
   closeSync(fd);
