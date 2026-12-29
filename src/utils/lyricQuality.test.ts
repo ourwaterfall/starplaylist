@@ -142,3 +142,26 @@ test('assessLyricsText counts only sung words', () => {
   assert.equal(a.words, 1);
   assert.equal(a.ok, false);
 });
+
+test('chooseVerifiedLines uses Shazam offset + synced LRC to slice the exact sung section of a clip', () => {
+  const lrc = [
+    '[00:10.00] Intro verse line one',
+    '[00:15.00] Intro verse line two',
+    '[01:10.00] Bridge line one here',
+    '[01:15.00] Bridge line two here',
+    '[01:20.00] Bridge line three here',
+  ].join('\n');
+  const plain = lrc.replace(/\[\d{2}:\d{2}\.\d{2}\]\s*/g, '');
+  const chosen = chooseVerifiedLines({
+    official: plain,
+    heard: '[Music]',
+    durationSec: 18,
+    officialDurationSec: 180,
+    syncedLyrics: lrc,
+    songSecAtClipStart: 69,
+    speedHint: 1,
+  });
+  assert.ok(chosen);
+  assert.equal(chosen!.how, 'sung-part');
+  assert.deepEqual(chosen!.lines, ['Bridge line one here', 'Bridge line two here', 'Bridge line three here']);
+});

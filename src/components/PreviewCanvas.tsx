@@ -2,19 +2,11 @@ import { onActiveBeats } from '../utils/beatStore';
 import { onActiveVocalOnsets } from '../utils/vocalOnsetStore';
 import { onSyllableTimingChange } from '../utils/syllableTiming';
 import React, { useEffect, useRef } from 'react';
-import { ourplaylistFontLoads } from '../utils/ourplaylistShared';
-import { vibeyV1FontLoads } from '../utils/vibeyV1Style';
-import { rincvzV1FontLoads } from '../utils/rincvzV1Style';
-import { sirErokV1FontLoads } from '../utils/sirErokV1Style';
-import { rainLyricsV1FontLoads } from '../utils/rainLyricsV1Style';
-import { ilhamV5FontLoads } from '../utils/ilhamV5Style';
-import { typographyEditV1FontLoads } from '../utils/typographyEditV1Style';
-import { typographyEditV2FontLoads } from '../utils/typographyEditV2Style';
-import { typographyEditV3FontLoads } from '../utils/typographyEditV3Style';
-import { typographyEditV4FontLoads } from '../utils/typographyEditV4Style';
-import { typographyEditV5FontLoads } from '../utils/typographyEditV5Style';
+import { loadFontsPaced } from '../utils/fontLoadQueue';
+import { fontsForAnimationStyle } from '../utils/styleFontLoads';
 import type { LyricProject } from '../types/studio';
 import { renderLyricFrame } from '../utils/canvasRenderer';
+import { getLivePreview, previewAnchor, previewClock } from '../utils/livePreview';
 import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
 import { computeEffectiveDurationSec } from '../utils/lyrics';
 import type { PreparedPhoto } from '../utils/photoBackdrop';
@@ -98,10 +90,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   const lastFrameCostMsRef = useRef<number>(0);
   const lastDrawTimestampRef = useRef<number>(0);
   const displayBoxRef = useRef<{ w: number; h: number }>({ w: 1280, h: 720 });
+  const compactRef = useRef(compact);
+  compactRef.current = compact;
   const lastBgReadyRef = useRef<boolean>(false);
   // slow-phone resolution governor (utils/previewGovernor.ts): smaller frames while they are slow
   const governorRef = useRef(initialGovernor());
   // scratch canvas for the governor's smaller frames (scaled onto the on-screen canvas)
+  // the running Style-panel preview (its token, and where a paused preview starts)
+  const previewRef = useRef<{ token: number; anchor: number } | null>(null);
   const smallRef = useRef<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null>(null);
 
   projectRef.current = project;
@@ -122,9 +118,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       const crispStyle = ['kenn-v1', 'natlusmd-v1', 'evxlyrics-v1'].includes(styleId);
       // sir.erok v1 / rain lyrics v1 only copy cached sprites (~5 ms a frame on a 4x-throttled phone
       // canvas), so they can afford a sharper buffer on HiDPI phones (still capped at the native size)
-      const spriteStyle = styleId === 'sir-erok-v1' || styleId === 'rain-lyrics-v1';
-      const dprCap = Math.min(window.devicePixelRatio || 1, spriteStyle ? 2 : crispStyle ? 1.6 : 1.35);
+      const spriteStyle = styleId === 'sir-erok-v1' || styleId === 'sir-erok-v2' || styleId === 'rain-lyrics-v1';
       const rect = el.getBoundingClientRect();
+      // the phone preview (compact) is small, so it can afford up to 2x: as sharp as the screen allows
+      // within ~1.2 MP, which keeps a full-screen or large preview from costing more than before
+      const budgetDpr = rect.width > 0 && rect.height > 0 ? Math.sqrt(1_200_000 / (rect.width * rect.height)) : 1;
+      const styleCap = spriteStyle ? 2 : crispStyle ? 1.6 : 1.35;
+      const dprCap = Math.min(window.devicePixelRatio || 1, compactRef.current ? Math.max(styleCap, Math.min(2, budgetDpr)) : styleCap);
       if (rect.width > 40 && rect.height > 40) {
         displayBoxRef.current = {
           w: Math.round(rect.width * dprCap),
@@ -139,51 +139,24 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     return () => ro.disconnect();
   }, [project.style?.animationStyle]);
 
+  // Load only the fonts needed by the active animation style through the paced queue so opening
+  // the editor or selecting all 50 random fonts never bursts simultaneous .woff2 requests.
+  const activeFontKey = fontsForAnimationStyle(project.style, 'preview').join('|');
   useEffect(() => {
-    if (typeof document === 'undefined' || !document.fonts?.load) return;
+    if (!activeFontKey || typeof document === 'undefined' || !document.fonts?.load) return;
     let active = true;
-    Promise.allSettled([
-      document.fonts.load('400 48px "Coolvetica"'),
-      document.fonts.load('400 96px "Coolvetica"'),
-      document.fonts.load('400 48px "Liberation Sans Narrow"'),
-      document.fonts.load('700 48px "Liberation Sans Narrow"'),
-      document.fonts.load('700 48px "Playfair Display"'),
-      document.fonts.load('400 48px "Berkshire Swash"'),
-      // kenn v1
-      document.fonts.load('800 48px "Onest"'),
-      document.fonts.load('700 48px "Onest"'),
-      document.fonts.load('400 48px "Onest"'),
-      document.fonts.load('400 96px "League Gothic"'),
-      document.fonts.load('400 96px "Allison"'),
-      // thunderclouds v1
-      document.fonts.load('400 64px "Liberation Sans Narrow"'),
-      document.fonts.load('400 64px "Thunder1 Hand"'),
-      // primo v1
-      document.fonts.load('400 62px "Primo Hand"'),
-      // ourplaylist v2
-      document.fonts.load('800 48px "Op2 Lines"'),
-      document.fonts.load('400 96px "Op2 Big"'),
-    ]).then(() => {
+    void loadFontsPaced(activeFontKey.split('|'), {
+      isCancelled: () => !active,
+      onEachLoaded: () => {
+        if (active) dirtyRef.current = true;
+      },
+    }).then(() => {
       if (active) dirtyRef.current = true;
     });
     return () => {
       active = false;
     };
-  }, []);
-
-  // ourplaylist v1 / v2: load the chosen big-word face (and the line faces) up front, repaint when in
-  // (vibey v1: its big / script / line / stack / fade faces the same way)
-  const ourFontKey = [...ourplaylistFontLoads(project.style), ...vibeyV1FontLoads(project.style), ...rincvzV1FontLoads(project.style), ...sirErokV1FontLoads(project.style), ...rainLyricsV1FontLoads(project.style), ...ilhamV5FontLoads(project.style), ...typographyEditV1FontLoads(project.style), ...typographyEditV2FontLoads(project.style), ...typographyEditV3FontLoads(project.style), ...typographyEditV4FontLoads(project.style), ...typographyEditV5FontLoads(project.style)].join('|');
-  useEffect(() => {
-    if (!ourFontKey || typeof document === 'undefined' || !document.fonts?.load) return;
-    let active = true;
-    Promise.allSettled(ourFontKey.split('|').map((f) => document.fonts.load(f))).then(() => {
-      if (active) dirtyRef.current = true;
-    });
-    return () => {
-      active = false;
-    };
-  }, [ourFontKey]);
+  }, [activeFontKey]);
 
   useEffect(() => {
     canvasExportRef.current = canvasRef.current;
@@ -213,11 +186,24 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       try {
         const p = projectRef.current;
         const playing = isPlayingRef.current;
-        const mediaTime = currentTimeRef.current;
+        // a Style-panel "Preview" runs: draw every frame; paused, it plays from the line at the
+        // playhead for its few seconds without moving the playhead (nothing is saved)
+        const lp = getLivePreview(now);
+        if (lp) {
+          if (previewRef.current?.token !== lp.token) {
+            const off = (p.timingOffsetMs || 0) / 1000;
+            previewRef.current = { token: lp.token, anchor: previewAnchor(Array.isArray(p.lyrics) ? p.lyrics : [], currentTimeRef.current - off) + off };
+          }
+          dirtyRef.current = true;
+        } else if (previewRef.current) {
+          previewRef.current = null;
+          dirtyRef.current = true;
+        }
+        const mediaTime = lp && !playing && previewRef.current ? previewClock(previewRef.current.anchor, lp, now) : currentTimeRef.current;
         const timeChanged = Math.abs(mediaTime - lastRenderedMediaTime) > 0.002;
         const warpActive = Boolean(p.style.fractalWarpEnabled && (p.style.fractalWarpMagnitude ?? 0) > 0);
         const deepGlowActive = Boolean(p.style.deepGlow?.enabled && (p.style.deepGlow.exposure ?? 1) > 0 && (p.style.deepGlow.radius ?? 0) > 0);
-        const rainActive = p.style.raindrops?.enabled === true;
+        const rainActive = p.style.raindrops?.enabled === true || p.style.galaxy?.enabled === true;
         const budget = computeAdaptivePreviewBudget(
           lastFrameCostMsRef.current,
           previewScaleRef.current,
@@ -310,6 +296,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             backdropPhotos: backdropPhotosRef?.current ?? null,
             isPlaying: playing,
             bgHint: true,
+            livePreview: true,
           });
           if (drawCtx !== ctx) {
             ctx.save();
@@ -361,12 +348,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     const base = ASPECT_BASE[project.aspectRatio] || ASPECT_BASE['16:9'];
     const stageVars = {
       '--stage-ratio': String(base.w / base.h),
-      '--stage-max-h': project.aspectRatio === '9:16' ? '46dvh' : '40dvh',
+      // the phone preview size the user picked (drag handle / S M L, see utils/stageSize.ts)
+      '--stage-max-h': project.aspectRatio === '9:16' ? 'var(--dock-h-tall, 46dvh)' : 'var(--dock-h, 40dvh)',
     } as React.CSSProperties;
     return (
       <div
         ref={containerRef}
-        className="w-full shrink-0 flex items-center justify-center px-3 pt-3 pb-3 relative overflow-hidden"
+        className="mobile-stage-pad w-full shrink-0 flex items-center justify-center px-3 pt-3 pb-3 relative overflow-hidden"
         style={stageVars}
       >
         <div className="mobile-preview-box stage-frame stage-frame-compact">

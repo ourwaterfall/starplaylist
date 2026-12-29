@@ -27,9 +27,15 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
+import { lineEndWordText, typingSchedule } from './wordFinisher';
+import { alternateScaleAt, alternateStepScale } from './sizeAlternator';
 
-/** v2 (2026-12-24): lyric reveal mode, and the first-word stretch is Intensity X / Y + Smoothness. */
-export const ILHAM_V5_VERSION = 2;
+/**
+ * v3 (2026-12-26): auto invert (the colours swap on every word, every syllable step and every
+ * word-finisher step) and the shared word finisher (typing / line-end).
+ * v2 (2026-12-24): lyric reveal mode, and the first-word stretch is Intensity X / Y + Smoothness.
+ */
+export const ILHAM_V5_VERSION = 3;
 
 // ---- colour combos --------------------------------------------------------------------------------
 
@@ -111,6 +117,8 @@ export type IlhamV5Mark = 'dash' | 'hyphen' | 'tilde' | 'none';
 export type IlhamV5WarpTarget = 'text' | 'video';
 /** How a line's lyrics appear: word by word (and syllable by syllable), the whole line at once, or chosen per line. */
 export type IlhamV5Reveal = 'auto' | 'word' | 'line';
+/** Auto invert: the colours swap on every word (with its syllables and word-finisher steps), or on every line. */
+export type IlhamV5InvertBy = 'word' | 'line';
 
 export interface IlhamV5Settings {
   v: number;
@@ -159,6 +167,16 @@ export interface IlhamV5Settings {
   syllableMark: IlhamV5Mark;
   /** Typewriter apostrophes and quotes shown curly (i’m, won’t), like the reference. */
   curlyQuotes: boolean;
+
+  /**
+   * Auto invert (default on): on every word the colours swap — background and video take the text
+   * colour, the text, glow, shadow, watermark and TikTok stamp take the background colour — and
+   * swap back on the next word. Each syllable as it types in and each word-finisher step swaps too.
+   * The first word is normal.
+   */
+  autoInvert: boolean;
+  /** Auto invert swaps on every word (with its syllables / word-finisher steps) or on every line. */
+  invertBy: IlhamV5InvertBy;
 
   /** Small then big on every step (reference), each step pops and settles, or no size change. */
   popMode: IlhamV5PopMode;
@@ -268,6 +286,8 @@ export const ILHAM_V5_DEFAULTS: IlhamV5Settings = {
   syllableMinSec: 0.3,
   syllableMark: 'dash',
   curlyQuotes: true,
+  autoInvert: true,
+  invertBy: 'word',
   popMode: 'alternate',
   popScale: 119,
   popSec: 0.03,
@@ -385,6 +405,8 @@ export function ilhamV5Settings(style: Pick<LyricStyleConfig, 'ilhamV5'> | null 
     syllableMinSec: n('syllableMinSec'),
     curlyQuotes: bool(r.curlyQuotes, D.curlyQuotes),
     syllableMark: oneOf(r.syllableMark, ['dash', 'hyphen', 'tilde', 'none'] as const, D.syllableMark),
+    autoInvert: bool(r.autoInvert, D.autoInvert),
+    invertBy: oneOf(r.invertBy, ['word', 'line'] as const, D.invertBy),
     popMode: oneOf(r.popMode, ['alternate', 'pop', 'off'] as const, D.popMode),
     popScale: n('popScale'),
     popSec: n('popSec'),
@@ -473,6 +495,12 @@ export interface IlhamV5Step {
   t: number;
   word: number;
   chars: number;
+  /**
+   * The word as shown at this step when a word finisher is typing ("per-", "perfect-",
+   * "perfection", or "perfection-" with Keep mark): `chars` is then the length of its syllables
+   * without the mark. Absent: the word is drawn from `chars` and the syllable mark as usual.
+   */
+  text?: string;
 }
 /** `word` of a step that shows the whole line at once (by-line reveal). */
 export const ILHAM_V5_WHOLE_LINE = -1;
@@ -519,6 +547,15 @@ export function ilhamV5RevealsByWord(mode: IlhamV5Reveal, starts: number[], hasW
 }
 
 export type IlhamV5StepFn = (parts: string[], start: number, end: number) => number[];
+
+/** The word finisher (wordFinisher.ts) as the plan applies it. */
+export interface IlhamV5FinisherPlan {
+  mode: 'none' | 'typing' | 'line-end';
+  /** The symbol ('-', '~', ...); '' when off. */
+  sym: string;
+  keepMark?: boolean;
+}
+
 const defaultStepFn: IlhamV5StepFn = (parts, start, end) => {
   const st = syllableSteps(parts, start, end, { minGap: ILHAM_V5_MIN_GAP * 2 });
   return parts.map((_, i) => {
@@ -557,10 +594,14 @@ export function ilhamV5ChunkWords<T>(words: T[], maxWords: number): T[][] {
  * syllables on, every syllable) is a step. A segment stays until the next one starts, or `holdSec`
  * after its last word (then it fades).
  */
-export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWords' | 'syllables' | 'holdSec'> & Partial<Pick<IlhamV5Settings, 'syllableMinLetters' | 'syllableMinSec' | 'reveal'>>, durationSec = 0, stepFn: IlhamV5StepFn = defaultStepFn): IlhamV5Seg[] {
+export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWords' | 'syllables' | 'holdSec'> & Partial<Pick<IlhamV5Settings, 'syllableMinLetters' | 'syllableMinSec' | 'reveal'>>, durationSec = 0, stepFn: IlhamV5StepFn = defaultStepFn, fin?: IlhamV5FinisherPlan): IlhamV5Seg[] {
   type Raw = { text: string; start: number; end: number; holdEnd?: number };
   const parts: Array<{ ws: Raw[]; timed: boolean }> = [];
   const mode: IlhamV5Reveal = s.reveal ?? 'word';
+  // the shared word finisher: "typing" replaces the syllable steps with the finisher's own steps
+  // ("per-" -> "perfect-" -> "perfection"), "line-end" puts the mark on each line's last word
+  const typing = fin && fin.mode === 'typing' && fin.sym ? { sym: fin.sym, keep: fin.keepMark === true } : null;
+  const lineEnd = fin && fin.mode === 'line-end' && fin.sym ? fin.sym : '';
   const sorted = (Array.isArray(lines) ? lines : []).filter((l) => l && typeof l.start === 'number' && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
   for (const line of sorted) {
     let words: Raw[] = (Array.isArray(line.words) ? line.words : [])
@@ -582,6 +623,10 @@ export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWor
       const last = words[words.length - 1];
       last.holdEnd = Math.max(last.holdEnd ?? Number.NEGATIVE_INFINITY, line.end);
     }
+    if (lineEnd && words.length) {
+      const lastW = words[words.length - 1];
+      lastW.text = lineEndWordText(lastW.text, lineEnd);
+    }
     for (const c of ilhamV5ChunkWords(words, s.maxWords)) if (c.length) parts.push({ ws: c, timed });
   }
 
@@ -589,7 +634,8 @@ export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWor
   let lastReveal = Number.NEGATIVE_INFINITY;
   parts.forEach(({ ws, timed }, i) => {
     const steps: IlhamV5Step[] = [];
-    const byWord = ilhamV5RevealsByWord(mode, ws.map((w) => w.start), timed);
+    // a typing word finisher types each word in by syllables, so the line always reveals word by word
+    const byWord = typing ? true : ilhamV5RevealsByWord(mode, ws.map((w) => w.start), timed);
     if (!byWord) {
       // the whole line at once, at its first word
       const start = Math.max(ws[0].start, lastReveal + ILHAM_V5_MIN_GAP);
@@ -604,6 +650,27 @@ export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWor
     const words = ws.map((w, wi) => {
       const start = Math.max(w.start, lastReveal + ILHAM_V5_MIN_GAP);
       const end = Math.max(start + 0.05, w.end);
+      if (typing) {
+        // the shared finisher's steps: every step but the last carries the mark, the last is the
+        // finished word (with the mark too when Keep mark is on); a one-syllable word lands whole
+        const sched = typingSchedule(w.text, start, end, typing.sym, typing.keep);
+        if (sched) {
+          let t0 = start;
+          sched.texts.forEach((txt, j) => {
+            const t = Math.max(sched.times[j] ?? start, lastReveal + ILHAM_V5_MIN_GAP);
+            if (j === 0) t0 = t;
+            const core = typing.sym && txt.endsWith(typing.sym) ? txt.slice(0, txt.length - typing.sym.length) : txt;
+            steps.push({ t, word: wi, chars: Array.from(core).length, text: txt });
+            lastReveal = t;
+          });
+          return { text: sched.texts[sched.texts.length - 1], start: t0, end };
+        }
+        const prev = steps[steps.length - 1];
+        const t = prev && start <= prev.t + 1e-9 ? prev.t + ILHAM_V5_MIN_GAP : start;
+        steps.push({ t, word: wi, chars: Array.from(w.text).length });
+        lastReveal = t;
+        return { text: w.text, start: t, end };
+      }
       const chunks = ilhamV5SplitsWord(s, w.text, end - start) ? ilhamV5Chunks(w.text) : [w.text];
       const times = chunks.length > 1 ? stepFn(chunks, start, end) : [start];
       chunks.forEach((c, j) => {
@@ -638,6 +705,48 @@ export function planIlhamV5(lines: LyricLine[], s: Pick<IlhamV5Settings, 'maxWor
     }
   }
   return segs;
+}
+
+// ---- auto invert ----------------------------------------------------------------------------------------
+
+/**
+ * The times the colours swap (auto invert): with Invert by = word every reveal step is one swap —
+ * each word, each syllable as it types in and each word-finisher step; with Invert by = line every
+ * line (each part of a long line) swaps at its start. Sorted song-wide; swaps closer than
+ * ILHAM_V5_MIN_GAP are dropped (two swaps in one frame would cancel and flicker). The first swap
+ * is the first word: it stays normal, the next word is inverted, and so on.
+ */
+export function ilhamV5InvertBeats(segs: readonly IlhamV5Seg[], invertBy: IlhamV5InvertBy): number[] {
+  const all: number[] = [];
+  for (const seg of segs) {
+    if (invertBy === 'line') all.push(seg.start);
+    else for (const st of seg.steps) all.push(st.t);
+  }
+  all.sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const t of all) {
+    if (!Number.isFinite(t)) continue;
+    if (!out.length || t - out[out.length - 1] >= ILHAM_V5_MIN_GAP - 1e-9) out.push(t);
+  }
+  return out;
+}
+
+/** Swaps so far at t (0 before the first beat). */
+export function ilhamV5InvertCount(beats: readonly number[], t: number): number {
+  let lo = 0;
+  let hi = beats.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (beats[m] <= t + 1e-9) lo = m + 1;
+    else hi = m;
+  }
+  return lo;
+}
+
+/** Inverted at t? The first word is normal, the next inverted, and so on (carries across lines). */
+export function ilhamV5InvertedAt(beats: readonly number[], t: number): boolean {
+  const n = ilhamV5InvertCount(beats, t);
+  return n > 0 && n % 2 === 0;
 }
 
 /** The segment on screen at t (-1 = none). */
@@ -709,8 +818,8 @@ const easeOutCubic = (x: number) => 1 - Math.pow(1 - clamp01(x), 3);
 /** Resting size of the block after step k (1 = small). */
 export function ilhamV5StepScale(s: Pick<IlhamV5Settings, 'popMode' | 'popScale' | 'startBig'>, k: number): number {
   if (s.popMode !== 'alternate' || k < 0) return 1;
-  const big = s.startBig ? k % 2 === 0 : k % 2 === 1;
-  return big ? s.popScale / 100 : 1;
+  // shared with the Text size alternator effect (sizeAlternator.ts)
+  return alternateStepScale({ small: 1, big: s.popScale / 100, startBig: s.startBig }, k);
 }
 
 /** Size of the block at `dt` s after step k landed. */
@@ -722,11 +831,7 @@ export function ilhamV5ScaleAt(s: Pick<IlhamV5Settings, 'popMode' | 'popScale' |
     if (s.popSec <= 0) return 1;
     return big + (1 - big) * easeOutCubic(dt / Math.max(0.01, s.popSec * 4));
   }
-  const cur = ilhamV5StepScale(s, k);
-  if (k <= 0) return cur;
-  const prev = ilhamV5StepScale(s, k - 1);
-  if (s.popSec <= 0 || dt >= s.popSec) return cur;
-  return prev + (cur - prev) * easeOutCubic(dt / s.popSec);
+  return alternateScaleAt({ small: 1, big, startBig: s.startBig, sec: s.popSec }, k, dt);
 }
 
 const STRETCH_MIN_SEC = 0.06;

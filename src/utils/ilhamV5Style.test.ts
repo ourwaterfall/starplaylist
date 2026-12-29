@@ -12,6 +12,9 @@ import {
   ilhamV5ExitAt,
   ilhamV5Face,
   ilhamV5FontLoads,
+  ilhamV5InvertBeats,
+  ilhamV5InvertCount,
+  ilhamV5InvertedAt,
   ilhamV5PartText,
   ilhamV5PreSmearAt,
   ilhamV5ResetToReference,
@@ -34,6 +37,7 @@ import {
   ILHAM_V5_WHOLE_LINE,
   ilhamV5Unit,
   planIlhamV5,
+  type IlhamV5InvertBy,
   type IlhamV5NumKey,
 } from './ilhamV5Style';
 import { ANIMATION_STYLES } from '../data/presets';
@@ -430,4 +434,71 @@ test('rows: long lines use 3-5 balanced rows up to the max, keep every word in o
       assert.ok(Math.max(...r5.rowW) <= 2.2 * Math.min(...r5.rowW), `balanced: ${r5.rowW.map((w) => w.toFixed(0)).join(' / ')}`);
     }
   }
+});
+
+test('auto invert: on by default, word by word; saved values are kept and broken ones fall back', () => {
+  assert.equal(ILHAM_V5_DEFAULTS.autoInvert, true);
+  assert.equal(ILHAM_V5_DEFAULTS.invertBy, 'word');
+  assert.equal(ilhamV5Settings(null).autoInvert, true);
+  assert.equal(ilhamV5Settings(style({})).invertBy, 'word');
+  assert.equal(ilhamV5Settings(style({ autoInvert: false })).autoInvert, false);
+  assert.equal(ilhamV5Settings(style({ invertBy: 'line' })).invertBy, 'line');
+  assert.equal(ilhamV5Settings(style({ invertBy: 'nope' })).invertBy, 'word');
+  assert.equal(ilhamV5Settings(style({ autoInvert: 'yes' })).autoInvert, true);
+});
+
+test('auto invert beats: every word, every syllable and every word-finisher step; first word normal, next inverted', () => {
+  const lyr = [line('i hate to see you cry', [0.033, 0.2, 0.433, 0.7, 0.933, 1.167], 1.55), line('my love is', [1.567, 1.833, 2.133], 2.6)];
+  const segs = planIlhamV5(lyr, ILHAM_V5_DEFAULTS, 0, evenSteps);
+  const beats = ilhamV5InvertBeats(segs, 'word');
+  assert.deepEqual(beats, segs.flatMap((g) => g.steps.map((st) => st.t)), 'every word step is a beat');
+  assert.equal(beats.length, 9);
+  // before the first word nothing is inverted; the first word stays normal, the next is inverted, ...
+  assert.equal(ilhamV5InvertCount(beats, 0), 0);
+  assert.equal(ilhamV5InvertedAt(beats, 0), false);
+  assert.deepEqual(beats.map((t) => ilhamV5InvertedAt(beats, t + 0.001)), [false, true, false, true, false, true, false, true, false]);
+  // parity carries across lines: after "cry" (6th beat) still inverted; "my" (7th beat) normal again; "love" (8th) inverted
+  assert.equal(ilhamV5InvertedAt(beats, 1.5), true, 'after "cry" (6th), before "my" (7th)');
+  assert.equal(ilhamV5InvertedAt(beats, beats[6] + 0.001), false, '"my" normal');
+  assert.equal(ilhamV5InvertedAt(beats, beats[7] + 0.001), true, '"love" inverted');
+  // by line: one beat per line
+  const byLine = ilhamV5InvertBeats(segs, 'line' as IlhamV5InvertBy);
+  assert.deepEqual(byLine, segs.map((g) => g.start));
+  assert.deepEqual(byLine.map((t) => ilhamV5InvertedAt(byLine, t + 0.001)), [false, true]);
+  // syllables count too: "inside" types in two steps ("in–" -> "inside"), each one a beat
+  const syl = planIlhamV5([line('dying inside', [2.5, 2.933], 3.45)], ILHAM_V5_DEFAULTS, 0, evenSteps);
+  const sb = ilhamV5InvertBeats(syl, 'word');
+  assert.equal(sb.length, 3, 'dying + two syllables of inside');
+  assert.deepEqual(sb.map((t) => ilhamV5InvertedAt(sb, t + 0.001)), [false, true, false]);
+  // beats closer than a frame are dropped (two swaps in one frame would cancel)
+  const tight = planIlhamV5([line('a b', [0.5, 0.5 + 0.005], 1)], { ...ILHAM_V5_DEFAULTS, reveal: 'word', syllables: false }, 0, evenSteps);
+  const tb = ilhamV5InvertBeats(tight, 'word');
+  assert.equal(tb.length, tight[0].steps.length);
+  for (let i = 1; i < tb.length; i++) assert.ok(tb[i] - tb[i - 1] >= 1 / 30 - 1e-9);
+});
+
+test('word finisher: typing steps type the word "per-" -> "perfect-" -> "perfection" and each step is an invert beat', () => {
+  const lyr = [line('you are perfection', [0.5, 0.8, 1.0], 2.2)];
+  const segs = planIlhamV5(lyr, ILHAM_V5_DEFAULTS, 0, evenSteps, { mode: 'typing', sym: '-', keepMark: false });
+  assert.equal(segs[0].byWord, true, 'a typing finisher always reveals word by word');
+  const steps = segs[0].steps;
+  const perf = steps.filter((st) => st.word === 2);
+  assert.deepEqual(perf.map((st) => st.text), ['per-', 'perfect-', 'perfection']);
+  assert.deepEqual(perf.map((st) => st.chars), [3, 7, 10], 'chars = the syllables without the mark');
+  assert.equal(segs[0].words[2].text, 'perfection', 'laid out as the finished word');
+  // every finisher step is an invert beat: "per-" normal, "perfect-" inverted, "perfection" normal
+  const beats = ilhamV5InvertBeats(segs, 'word');
+  assert.deepEqual(beats, steps.map((st) => st.t));
+  assert.deepEqual(perf.map((st) => ilhamV5InvertedAt(beats, st.t + 0.001)), [false, true, false]);
+  // keep mark: the finished word keeps the mark and is laid out with it
+  const keep = planIlhamV5(lyr, ILHAM_V5_DEFAULTS, 0, evenSteps, { mode: 'typing', sym: '-', keepMark: true });
+  assert.deepEqual(keep[0].steps.filter((st) => st.word === 2).map((st) => st.text), ['per-', 'perfect-', 'perfection-']);
+  assert.equal(keep[0].words[2].text, 'perfection-');
+  // a word too short to split lands whole, with no mark
+  assert.deepEqual(steps.filter((st) => st.word === 0).map((st) => st.text), [undefined]);
+  assert.equal(steps.find((st) => st.word === 0)!.chars, 3);
+  // line-end: the mark sits on each line's last word only
+  const end = planIlhamV5([line('you are perfection', [0.5, 0.8, 1.0], 2.2), line('my love is', [3, 3.5, 4], 5)], ILHAM_V5_DEFAULTS, 0, evenSteps, { mode: 'line-end', sym: '~' });
+  assert.deepEqual(end[0].words.map((w) => w.text), ['you', 'are', 'perfection~']);
+  assert.deepEqual(end[1].words.map((w) => w.text), ['my', 'love', 'is~']);
 });

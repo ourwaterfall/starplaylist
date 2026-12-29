@@ -1,13 +1,17 @@
 import React from 'react';
 import {
+  LOCAL_WHISPER_SIZES,
   PROVIDER_IDS,
   PROVIDER_LABELS,
   TRANSCRIPTION_MODELS,
   type ApiKeyProvider,
+  type LocalWhisperSize,
   type ProviderChoice,
   type SongProviderPrefs,
   type TranscriptionModelId,
 } from '../utils/songProviders';
+import { LOCAL_WHISPER_OPTIONS, describeLocalModel, isLowMemoryDevice } from '../utils/localWhisper';
+import { FreeModelsList } from './FreeModelsList';
 
 export interface SongProviderPickerProps {
   prefs: SongProviderPrefs;
@@ -110,6 +114,40 @@ export const SongProviderPicker: React.FC<SongProviderPickerProps> = ({ prefs, o
           {TRANSCRIPTION_MODELS.find((m) => m.id === prefs.transcription)?.detail}. Whatever model listens, the words are then put on the official lyrics and synced last.
         </span>
       </label>
+      <label className="block space-y-0.5">
+        <span className="text-[var(--text-muted)]">On-device model</span>
+        <select
+          className="ui-field w-full !h-8 text-xs"
+          aria-label="On-device model"
+          value={prefs.localModel}
+          disabled={disabled}
+          onChange={(e) => set({ localModel: e.target.value as LocalWhisperSize })}
+        >
+          {LOCAL_WHISPER_SIZES.map((size) => (
+            <option key={size} value={size}>
+              {LOCAL_WHISPER_OPTIONS[size].label}
+            </option>
+          ))}
+        </select>
+        <span className="block text-[var(--text-muted)] leading-snug">
+          Used by “On-device Whisper” and as the backup when the server can’t make the lyrics.{' '}
+          {describeLocalModel(prefs.localModel, { webgpu: typeof navigator !== 'undefined' && 'gpu' in navigator, lowMemory: isLowMemoryDevice() })}
+        </span>
+      </label>
+
+      <label className="inline-flex items-start gap-1.5 cursor-pointer">
+        <input type="checkbox" className="mt-0.5" checked={prefs.geminiTranscribe1} disabled={disabled} onChange={(e) => set({ geminiTranscribe1: e.target.checked })} />
+        <span className="leading-snug">
+          Gemini Transcribe 1 also votes in deep sync and “Add missing words” <span className="text-[var(--text-muted)]">(off by default; uses the app’s Gemini quota)</span>
+        </span>
+      </label>
+      <label className="inline-flex items-start gap-1.5 cursor-pointer">
+        <input type="checkbox" className="mt-0.5" checked={prefs.geminiFallback} disabled={disabled} onChange={(e) => set({ geminiFallback: e.target.checked })} data-testid="gemini-fallback" />
+        <span className="leading-snug">
+          Let Gemini transcribe <span className="text-[var(--text-muted)]">(on by default: Gemini’s free models listen next to Whisper and vote on every word; off: Gemini never transcribes or times your lyrics)</span>
+        </span>
+      </label>
+      <FreeModelsList prefs={prefs.freeSources} disabled={disabled} onChange={(freeSources) => set({ freeSources })} />
       <p className="text-[var(--text-muted)] leading-snug">
         Order: 1) find the song + its real lyrics, 2) prepare the lines, 3) word timing and sync.
       </p>

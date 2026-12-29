@@ -17,6 +17,7 @@ import { scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCan
 import { syllableTimingKey } from './syllableTiming';
 import { withResolvedWatermark } from './watermarkCreator';
 import { noteTikTokAnchor } from './tiktokWatermark';
+import { finisherText, wordFinisherSettings } from './wordFinisher';
 import {
   ILHAM_V5_GEOM,
   ILHAM_V5_WHOLE_LINE,
@@ -27,6 +28,8 @@ import {
   ilhamV5ExitAt,
   ilhamV5Face,
   ilhamV5FitRows,
+  ilhamV5InvertBeats,
+  ilhamV5InvertedAt,
   ilhamV5PartText,
   ilhamV5PreSmearAt,
   ilhamV5Rows,
@@ -40,8 +43,10 @@ import {
   ilhamV5Unit,
   planIlhamV5,
   type IlhamV5Face,
+  type IlhamV5InvertBy,
   type IlhamV5Seg,
   type IlhamV5Settings,
+  type IlhamV5Step,
 } from './ilhamV5Style';
 
 export interface IlhamV5FrameInput {
@@ -72,13 +77,25 @@ function settingsFor(style: LyricStyleConfig): IlhamV5Settings {
   return s;
 }
 
-let planCache: { lyrics: LyricLine[]; key: string; segs: IlhamV5Seg[] } | null = null;
-function planFor(lyrics: LyricLine[], s: IlhamV5Settings, durationSec: number): IlhamV5Seg[] {
-  const key = [s.reveal, s.maxWords, s.syllables, s.syllableMinLetters, s.syllableMinSec, s.holdSec, Math.round(durationSec * 10), syllableTimingKey()].join('|');
-  if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.segs;
-  const segs = planIlhamV5(lyrics, s, durationSec);
-  planCache = { lyrics, key, segs };
-  return segs;
+interface V5Plan {
+  segs: IlhamV5Seg[];
+  /** Auto-invert swap times, by word (every step) and by line. */
+  beats: Record<IlhamV5InvertBy, number[]>;
+}
+
+let planCache: { lyrics: LyricLine[]; key: string; plan: V5Plan } | null = null;
+function planFor(lyrics: LyricLine[], s: IlhamV5Settings, durationSec: number, style: LyricStyleConfig): V5Plan {
+  // the shared word finisher (typing steps / line-end mark) is part of the plan, like reveal and syllables
+  const f = wordFinisherSettings(style);
+  const sym = finisherText(f);
+  const fin = f.mode === 'none' || !sym ? null : { mode: f.mode, sym, keepMark: f.keepMark };
+  const finKey = fin ? `${fin.mode}|${fin.sym}|${fin.keepMark ? 'k' : '-'}|${syllableTimingKey()}` : '';
+  const key = [s.reveal, s.maxWords, s.syllables, s.syllableMinLetters, s.syllableMinSec, s.holdSec, Math.round(durationSec * 10), syllableTimingKey(), finKey].join('|');
+  if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
+  const segs = planIlhamV5(lyrics, s, durationSec, undefined, fin ?? undefined);
+  const plan: V5Plan = { segs, beats: { word: ilhamV5InvertBeats(segs, 'word'), line: ilhamV5InvertBeats(segs, 'line') } };
+  planCache = { lyrics, key, plan };
+  return plan;
 }
 
 const REF = 100;
@@ -126,6 +143,8 @@ const rgb = (h: string): Rgb => {
 };
 const css = (c: Rgb, a = 1) => `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${Math.max(0, Math.min(1, a)).toFixed(3)})`;
 const lum = (c: Rgb) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+/** '#RRGGBB' (the TikTok stamp's ink is a hex colour). */
+const hexOf = (c: Rgb) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase();
 
 // ---- background ------------------------------------------------------------------------------------------
 
@@ -140,7 +159,7 @@ function drawCover(ctx: Ctx, src: CanvasImageSource, sw: number, sh: number, W: 
   ctx.drawImage(src, (W - w) / 2, (H - h) / 2, w, h);
 }
 
-function drawBackground(ctx: Ctx, W: number, H: number, s: IlhamV5Settings, bg: Rgb, o: IlhamV5FrameInput, unit: number) {
+function drawBackground(ctx: Ctx, W: number, H: number, s: IlhamV5Settings, bg: Rgb, o: IlhamV5FrameInput, unit: number, inverted: boolean) {
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
@@ -155,7 +174,8 @@ function drawBackground(ctx: Ctx, W: number, H: number, s: IlhamV5Settings, bg: 
   if (src) {
     const canFilter = typeof (ctx as CanvasRenderingContext2D).filter === 'string';
     const blur = s.bgBlur * unit;
-    if (canFilter) (ctx as CanvasRenderingContext2D).filter = `${blur > 0.2 ? `blur(${blur.toFixed(1)}px) ` : ''}grayscale(${s.bgDesat}%) brightness(${Math.max(0.03, 1 - (s.bgDim / 100) * 0.9).toFixed(3)})`;
+    // auto invert: the video is the negative too (graded, then inverted)
+    if (canFilter) (ctx as CanvasRenderingContext2D).filter = `${blur > 0.2 ? `blur(${blur.toFixed(1)}px) ` : ''}grayscale(${s.bgDesat}%) brightness(${Math.max(0.03, 1 - (s.bgDim / 100) * 0.9).toFixed(3)})${inverted ? ' invert(100%)' : ''}`;
     if (blur > 0.2) {
       // blur pulls the edge colour in: draw a little bigger
       const pad = blur * 2;
@@ -168,11 +188,18 @@ function drawBackground(ctx: Ctx, W: number, H: number, s: IlhamV5Settings, bg: 
     } else drawCover(ctx, src.el, src.w, src.h, W, H);
     if (canFilter) (ctx as CanvasRenderingContext2D).filter = 'none';
     else {
+      if (inverted) {
+        // no canvas filter: the negative of the video is a difference blend against white
+        ctx.globalCompositeOperation = 'difference';
+        ctx.fillStyle = css([255, 255, 255]);
+        ctx.fillRect(0, 0, W, H);
+      }
       ctx.globalCompositeOperation = 'saturation';
       ctx.fillStyle = css([128, 128, 128], s.bgDesat / 100);
       ctx.fillRect(0, 0, W, H);
       ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = css([0, 0, 0], (s.bgDim / 100) * 0.9);
+      // darkening is a wash of black; its negative is the same wash of white
+      ctx.fillStyle = css(inverted ? [255, 255, 255] : [0, 0, 0], (s.bgDim / 100) * 0.9);
       ctx.fillRect(0, 0, W, H);
     }
     if (s.bgTint > 0) {
@@ -185,7 +212,7 @@ function drawBackground(ctx: Ctx, W: number, H: number, s: IlhamV5Settings, bg: 
   }
   if (s.vignette > 0) {
     const vg = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.3, W * 0.5, H * 0.5, Math.hypot(W, H) * 0.55);
-    const dark: Rgb = [0, 0, 0];
+    const dark: Rgb = inverted ? [255, 255, 255] : [0, 0, 0];
     vg.addColorStop(0, css(dark, 0));
     vg.addColorStop(1, css(dark, 0.6 * (s.vignette / 100)));
     ctx.fillStyle = vg;
@@ -391,19 +418,26 @@ export function renderIlhamV5Frame(o: IlhamV5FrameInput): void {
   const bg = rgb(col.bg);
   const ink = rgb(col.text);
 
-  drawBackground(ctx as Ctx, W, H, s, bg, o, unit);
+  const plan = planFor(o.lyrics || [], s, o.durationSec, o.style);
+  const segs = plan.segs;
+  // auto invert: on every word (with its syllables and word-finisher steps), or on every line, the
+  // colours swap — background, video, text, glow, shadow, watermark and the TikTok stamp all follow
+  const inverted = s.autoInvert && ilhamV5InvertedAt(plan.beats[s.invertBy], t);
+  const bgNow = inverted ? ink : bg;
+  const inkNow = inverted ? bg : ink;
 
-  const segs = planFor(o.lyrics || [], s, o.durationSec);
+  drawBackground(ctx as Ctx, W, H, s, bgNow, o, unit, inverted);
+
   const si = ilhamV5SegAt(segs, t);
   const textOut = (o.textCtx ?? ctx) as Ctx;
   // the warp's WebGL pass reads the text layer as premultiplied, so a soft see-through glow would come
   // out as a hard white rim: lyrics-only warp draws the letters without it
-  if (si >= 0) drawSegment(textOut, segs[si], si, t, o.textCtx ? { ...s, glow: 0 } : s, o.style, W, H, unit, ink);
+  if (si >= 0) drawSegment(textOut, segs[si], si, t, o.textCtx ? { ...s, glow: 0 } : s, o.style, W, H, unit, inkNow);
 
   // the handle, and (export) close to black at the end like the reference
   let edge = 1;
   if (o.exporting && s.clipFade && o.durationSec > 0) edge = smooth((o.durationSec - t) / 0.6);
-  drawWatermark(ctx as Ctx, W, H, s, ink, unit, 1);
+  drawWatermark(ctx as Ctx, W, H, s, inkNow, unit, 1);
   if (edge < 1) {
     for (const c of o.textCtx ? [ctx, o.textCtx] : [ctx]) {
       c.save();
@@ -444,8 +478,42 @@ function drawSegment(out: Ctx, seg: IlhamV5Seg, si: number, t: number, s: IlhamV
   // the whole line is new)
   const wholeLine = step.word === ILHAM_V5_WHOLE_LINE;
   const isNew = (i: number) => wholeLine || i === step.word;
-  const shown = L.words.map((w, i) => ilhamV5PartText(w, chars[i], s.syllableMark));
-  const oldText = L.words.map((w, i) => (wholeLine ? '' : i === step.word ? (prevChars[i] > 0 ? Array.from(w).slice(0, prevChars[i]).join('').replace(/[\s\-\u2013\u2014]+$/, '') : '') : shown[i]));
+  // the latest step of each word at k, and the step before it (word-finisher steps draw their own text)
+  const lastStep = seg.words.map(() => -1);
+  const prevStepOf = seg.words.map(() => -1);
+  for (let i = 0; i <= k && i < seg.steps.length; i++) {
+    const st = seg.steps[i];
+    if (st.word === ILHAM_V5_WHOLE_LINE || st.word < 0 || st.word >= seg.words.length) continue;
+    prevStepOf[st.word] = lastStep[st.word];
+    lastStep[st.word] = i;
+  }
+  // a finisher step's text prepared the way the laid-out word was (case, censor, curly quotes)
+  const prep = (raw: string) => {
+    const t = clean(ilhamV5Case(raw, s.textCase), style);
+    return s.curlyQuotes ? ilhamV5Curly(t) : t;
+  };
+  // a finisher step's syllables (its text without the mark), or null when the laid-out word no
+  // longer starts with them (a masked curse word is drawn whole, never half)
+  const stepShown = (st: IlhamV5Step | null | undefined, full: string): string | null => {
+    if (!st || st.text == null) return null;
+    const a = Array.from(st.text);
+    const core = prep(a.slice(0, Math.max(0, Math.min(st.chars, a.length))).join(''));
+    if (!core || !full.startsWith(core)) return null;
+    const t = prep(st.text);
+    return t === full ? full : t;
+  };
+  const shown = L.words.map((w, i) => {
+    if (wholeLine) return w;
+    const st = lastStep[i] >= 0 ? seg.steps[lastStep[i]] : null;
+    return stepShown(st, w) ?? ilhamV5PartText(w, chars[i], s.syllableMark);
+  });
+  const oldText = L.words.map((w, i) => {
+    if (wholeLine) return '';
+    if (i !== step.word) return shown[i];
+    const pst = prevStepOf[i] >= 0 ? seg.steps[prevStepOf[i]] : null;
+    if (pst && pst.text != null) return stepShown(pst, w) ?? '';
+    return prevChars[i] > 0 ? Array.from(w).slice(0, prevChars[i]).join('').replace(/[\s\-\u2013\u2014]+$/, '') : '';
+  });
 
   // rows of the finished line that have something to show; each row centred on what it shows
   const cx = (s.textX / 100) * W;
@@ -475,17 +543,24 @@ function drawSegment(out: Ctx, seg: IlhamV5Seg, si: number, t: number, s: IlhamV
       const full = measure(out, L.font, shown[i], L.spacing) * L.sx;
       if (A && B) {
         const before = oldText[i];
-        const bw = before ? measure(out, L.font, before, L.spacing) * L.sx : 0;
-        if (before) {
-          drawRun(A.ctx, before, x, y, L, fill, glow, shadow);
+        const shownA = Array.from(shown[i]);
+        const beforeA = Array.from(before);
+        // the part that was already there is their shared prefix: a finisher step replaces the
+        // mark with the next syllable ("per-" -> "perf-"), so the mark is not part of the old text
+        let p = 0;
+        if (isNew(i)) {
+          while (p < beforeA.length && p < shownA.length && beforeA[p] === shownA[p]) p++;
+        } else p = beforeA.length;
+        const kept = beforeA.slice(0, p).join('');
+        const added = isNew(i) ? shownA.slice(p).join('') : '';
+        const bw = kept ? measure(out, L.font, kept, L.spacing) * L.sx : 0;
+        if (kept) {
+          drawRun(A.ctx, kept, x, y, L, fill, glow, shadow);
           boxA = grow(boxA, x - reach, y - L.asc - reach, x + bw + reach, y + L.em * 0.3 + reach);
         }
-        if (isNew(i)) {
-          const added = Array.from(shown[i]).slice(Array.from(before).length).join('');
-          if (added) {
-            drawRun(B.ctx, added, x + bw, y, L, fill, glow, shadow);
-            boxB = grow(boxB, x + bw - reach, y - L.asc - reach, x + full + reach, y + L.em * 0.3 + reach);
-          }
+        if (added) {
+          drawRun(B.ctx, added, x + bw, y, L, fill, glow, shadow);
+          boxB = grow(boxB, x + bw - reach, y - L.asc - reach, x + full + reach, y + L.em * 0.3 + reach);
         }
       } else {
         // no offscreen canvas: draw straight onto the frame, no smear
@@ -515,7 +590,7 @@ function drawSegment(out: Ctx, seg: IlhamV5Seg, si: number, t: number, s: IlhamV
   }
   const xf = { cx, cy: top + blockH / 2, sx: sc * sxk, sy: sc * sy };
   const ex = ilhamV5ExitAt(s, seg, t);
-  if (s.wmShow && s.wmPos === 'lyrics') reportStamp(seg, si, cx, top, blockH, Math.max(...rowWidths), L, sc, ilhamV5Colors(s).text);
+  if (s.wmShow && s.wmPos === 'lyrics') reportStamp(seg, si, cx, top, blockH, Math.max(...rowWidths), L, sc, hexOf(ink));
   const u720 = unit;
   const smear = ilhamV5SmearAt(s, dt);
   const vertical = ilhamV5SmearVertical(s, si, k);

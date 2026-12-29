@@ -18,7 +18,7 @@ import type { RiriPlayerStyle, RiriSettings, RiriTint } from '../types/studio';
 import { RIRI_REAL_PLAYERS, ririPlayerGeometry, type Box, type RiriPlayerGeometry, type RiriRealPlayer } from './ririStyle';
 import { circle, makeCanvas, postProcess, rng, smallBlur, type AnyCanvas, type Ctx } from './ririDraw';
 import { DISC_R, drawDisc, drawSheen, TAU } from './ririCaseKit';
-import { getRiriClassicArt, getRiriClassicDisc } from './ririClassic';
+import { getRiriClassicArt, getRiriClassicDisc, preloadRiriClassic } from './ririClassic';
 
 export type { AnyCanvas } from './ririDraw';
 export { getRiriOrnament, type RiriOrnamentArt } from './ririOrnaments';
@@ -197,7 +197,7 @@ export function isRealPlayer(p: RiriPlayerStyle): p is RiriRealPlayer {
 
 /** Starts loading a player's images (only that player's); resolves when they are usable. */
 export function preloadRiriPlayer(player: RiriPlayerStyle): Promise<void> {
-  if (!isRealPlayer(player)) return Promise.resolve();
+  if (!isRealPlayer(player)) return preloadRiriClassic();
   const u = ASSET_URLS[player];
   const jobs = [loadImage(u.body).promise];
   if (u.hub) jobs.push(loadImage(u.hub).promise);
@@ -372,7 +372,7 @@ export function getRiriPlayerArt(
   if (!isRealPlayer(player)) {
     const c = getRiriClassicArt(s, pxPerDesign);
     if (!c) return null;
-    art = { geo, back: c.back, front: c.front, frontBox: geo.image, hub: null, glow: smallBlur(c.back, 8), k: c.k };
+    art = { geo, back: c.back, front: c.front, frontBox: c.frontBox, hub: null, glow: smallBlur(c.back, 8), k: c.k };
   } else {
     const spec = RIRI_REAL_PLAYERS[player];
     const urls = ASSET_URLS[player];

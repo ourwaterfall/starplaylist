@@ -9,8 +9,9 @@
  */
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { presetDefaults } from '../utils/styleSettings';
-import { lyricSet } from '../../scripts/style-frames/lyrics';
-import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
+import { line, lyricSet } from '../../scripts/style-frames/lyrics';
+import type { LyricAnimationStyle, LyricLine, LyricStyleConfig } from '../types/studio';
+import type { PreparedPhoto } from '../utils/photoBackdrop';
 
 interface FrameRequest {
   style: LyricAnimationStyle;
@@ -28,8 +29,17 @@ interface FrameRequest {
   warmup?: number;
   /** An image URL that stands in for the imported background video / photo. */
   bg?: string;
+  /** Also hand the bg image to the renderer as the first imported photo (the riri disc print). */
+  photo?: boolean;
   /** Export frame rate (export mode; motion blur spreads its sub-frames over one frame of it). Default 30. */
   fps?: number;
+  /** Song title / artist handed to the renderer (lyric intros write them). */
+  title?: string;
+  artist?: string;
+  /** Explicit lyric lines (overrides `lyrics`). */
+  lines?: Array<{ text: string; start: number; per?: number }>;
+  /** Real lyric lines with their own word times (e.g. an LRCLIB song), overriding `lines` / `lyrics`. */
+  lyricLines?: LyricLine[];
 }
 
 const bgImages = new Map<string, HTMLImageElement>();
@@ -45,6 +55,15 @@ async function bgImage(url?: string): Promise<HTMLImageElement | null> {
   return img;
 }
 
+/** The bg image as the app's PreparedPhoto (only what the renderers read: id, sharp, size). */
+function photoFrom(img: HTMLImageElement | null): PreparedPhoto[] | null {
+  if (!img || !img.naturalWidth) return null;
+  const soft = document.createElement('canvas');
+  soft.width = 64;
+  soft.height = 64;
+  return [{ id: 'harness-bg', sharp: img, soft, width: img.naturalWidth, height: img.naturalHeight }];
+}
+
 const canvas = document.createElement('canvas');
 document.body.style.margin = '0';
 document.body.style.background = '#222';
@@ -55,18 +74,20 @@ async function render(req: FrameRequest): Promise<string> {
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const lyrics = lyricSet(req.lyrics);
+  const lyrics = req.lyricLines ?? (req.lines ? req.lines.map((l) => line(l.text, l.start, l.per ?? 0.32)) : lyricSet(req.lyrics));
   const img = await bgImage(req.bg);
+  const photos = req.photo ? photoFrom(img) : null;
   const frame = (t: number) =>
     renderLyricFrame({
       ...(img ? { backdropImage: img, backdropVideo: img as unknown as HTMLVideoElement } : {}),
+      ...(photos ? { backdropPhotos: photos } : {}),
       ctx,
       width: req.w,
       height: req.h,
       currentTimeSec: t,
       durationSec: req.duration ?? 24,
-      title: '',
-      artist: '',
+      title: req.title ?? '',
+      artist: req.artist ?? '',
       lyrics,
       style,
       timingOffsetMs: 0,
@@ -197,7 +218,7 @@ async function mbStats() {
 
 declare global {
   interface Window {
-    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[]; mbStats: typeof mbStats };
+    styleFrames: { render: typeof render; bench: typeof bench; rainCheck: typeof rainCheck; loadAllFonts: typeof loadAllFonts; fonts: () => string[]; mbStats: typeof mbStats; galaxyStats: () => Promise<Record<string, unknown>> };
   }
 }
 window.styleFrames = {
@@ -206,6 +227,8 @@ window.styleFrames = {
   rainCheck,
   loadAllFonts,
   mbStats,
+  /** What the last frame's Galaxy particles did ('gpu' / 'cpu', layer, render size, ms). */
+  galaxyStats: async () => ({ ...(await import('../utils/galaxy')).galaxyStats }),
   fonts: () => Array.from(document.fonts).map((f) => `${f.family} ${f.weight} ${f.style} ${f.status}`),
 };
 document.title = 'style-frames ready';

@@ -13,6 +13,7 @@ import { MAX_TRANSCRIBE_CHUNK_BYTES } from './transcriptionPlan';
 import { cloneLines, describeVerify, fmtTime, newFixId, sanitizeTiming, verifyLyrics, type ReviewFix, type ReviewLine } from './lyricsReview';
 import type { ReviewEvent, ReviewReport } from '../server/lyricsReview';
 import type { Span } from './lyricCoverage';
+import { guardedFetch } from './rateGuard';
 
 export type { ReviewEvent, ReviewReport };
 
@@ -56,7 +57,7 @@ export function reviewSampleRate(durationSec: number): number {
 
 export async function runLyricsReviewClient(run: LyricsReviewRun): Promise<LyricsReviewOutcome> {
   const emit = run.onEvent;
-  const doFetch = run.fetchImpl ?? ((u: RequestInfo | URL, i?: RequestInit) => fetch(u, i));
+  const doFetch = run.fetchImpl ?? ((u: RequestInfo | URL, i?: RequestInit) => guardedFetch(u, i));
   const encode = run.encode ?? encodeAudioSliceToWav;
   const precision = run.precision === undefined ? runPrecisionOnBuffer : run.precision;
   const dur = Math.max(0.5, run.durationSec);

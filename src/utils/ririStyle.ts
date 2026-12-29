@@ -40,8 +40,12 @@ export const RIRI_DESIGN_H = 1080;
 export const RIRI_PIVOT = { x: 1315, y: 549 };
 /** Player shell box (hinge rail included). */
 export const RIRI_SHELL = { x: 1003, y: 230, w: 630, h: 625 };
-/** Disc centre and outer radius. */
-export const RIRI_DISC = { cx: 1333, cy: 537, r: 292 };
+/**
+ * Disc centre and radius, measured on the reference rest frame in design space: the disc's round
+ * window fills the shell, so its visible radius is the one clipped by the shell window (the bare
+ * rim reaches ~310 px at the top and bottom).
+ */
+export const RIRI_DISC = { cx: 1334.3, cy: 538, r: 306 };
 /** Lyric block: left edge, em size, row pitch, baseline of a single row, max row width. */
 export const RIRI_TEXT = { left: 242, em: 160, pitch: 178, baseline1: 622, maxRowW: 660, maxRows: 3 };
 /** Vertical watermark: centre of the text column, em at the default size (28). */
@@ -58,13 +62,13 @@ export interface Box {
   h: number;
 }
 
-/** Player picker order. 'classic' is the original drawn player of the first riri version. */
+/** Player picker order. 'classic' is the clear moulded Discman of the reference clips (the default). */
 export const RIRI_PLAYERS: ReadonlyArray<{ id: RiriPlayerStyle; label: string; hint: string }> = [
+  { id: 'classic', label: 'Reference', hint: 'The clear moulded Discman from the reference clips (default)' },
   { id: 'discman', label: 'Discman', hint: 'Brushed silver portable player, clear lid, chrome spindle' },
   { id: 'crystal', label: 'Crystal', hint: 'See-through clear plastic player, circuit board inside' },
   { id: 'jewel', label: 'CD case', hint: 'Clear jewel case, smoky tray, rosette hub' },
   { id: 'deck', label: 'Hi-fi deck', hint: 'Black brushed-metal top loader, chrome puck' },
-  { id: 'classic', label: 'Classic', hint: 'The original drawn riri player' },
 ];
 export const RIRI_PLAYER_IDS: readonly RiriPlayerStyle[] = RIRI_PLAYERS.map((p) => p.id);
 
@@ -115,7 +119,7 @@ export interface RiriPlayerGeometry {
 export function ririPlayerGeometry(player: RiriPlayerStyle): RiriPlayerGeometry {
   if (player === 'classic' || !(player in RIRI_REAL_PLAYERS)) {
     return {
-      body: { x: 1001, y: 230, w: 636, h: 625 },
+      body: { x: 1001, y: 230, w: 639, h: 621 },
       image: { x: 950, y: 200, w: 720, h: 690 },
       disc: { ...RIRI_DISC },
       hub: null,
@@ -136,7 +140,7 @@ export function ririPlayerGeometry(player: RiriPlayerStyle): RiriPlayerGeometry 
 
 const CLASSIC_CENTRE = { x: 1319, y: 542.5 };
 /**
- * The ornaments were drawn around the classic player (636 x 625). A taller player gets them scaled
+ * The ornaments were drawn around the classic player (639 x 621). A taller player gets them scaled
  * up about its own centre so the rules clear its hinge / edges: returns the centre and the scale.
  */
 export function ririOrnamentFit(player: RiriPlayerStyle): { cx: number; cy: number; s: number } {
@@ -240,7 +244,7 @@ export const RIRI_GLOW_DEFAULT = 50;
 
 export const RIRI_DEFAULTS: RiriSettings = {
   camV: RIRI_CAM_VERSION,
-  player: 'discman',
+  player: 'classic',
   tint: 'purple',
   tintColor: '#B07CC6',
   spinRpm: RIRI_MEASURED_RPM,

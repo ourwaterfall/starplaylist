@@ -1,0 +1,65 @@
+/**
+ * ourplaylist v2 Style tab, server-rendered (2026-12-26): every effect (the v20 Line sweep, Text
+ * spacing, Random font, Fade in text and the older ones) is a row of the shared EffectPicker with its
+ * own preview thumbnail, on / off switch and gear; no settings sheet is open at first; new projects
+ * show Line sweep + Text spacing on, an old save shows them off.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { OP2_EFFECT_ORDER, Ourplaylist2Panel } from './Ourplaylist2Panel';
+import { SettingsHost } from './styleControls';
+import { presetDefaults } from '../utils/styleSettings';
+import { OP2_ELEGANT_FONTS } from '../utils/op2TextFx';
+import type { LyricStyleConfig } from '../types/studio';
+
+const render = (op2: Record<string, unknown>) =>
+  renderToStaticMarkup(
+    <SettingsHost scope="ourplaylist-v2">
+      <Ourplaylist2Panel style={{ ...presetDefaults('ourplaylist-v2'), animationStyle: 'ourplaylist-v2', ourplaylist2: op2 } as unknown as LyricStyleConfig} onUpdateStyle={() => undefined} aspectRatio="9:16" />
+    </SettingsHost>
+  );
+const rowOf = (html: string, id: string) => new RegExp(`data-testid="op2-fx-row-${id}"[\\s\\S]*?(?=data-testid="op2-fx-row-|$)`).exec(html)?.[0] ?? '';
+
+test('every effect row: a preview thumbnail, a switch and a gear, all separate buttons; none open at first', () => {
+  const html = render(presetDefaults('ourplaylist-v2').ourplaylist2 as Record<string, unknown>);
+  assert.deepEqual(OP2_EFFECT_ORDER.slice(0, 4), ['sweep', 'spacing', 'font', 'fade']);
+  assert.equal(new Set(OP2_EFFECT_ORDER).size, OP2_EFFECT_ORDER.length);
+  for (const id of OP2_EFFECT_ORDER) {
+    const row = rowOf(html, id);
+    assert.ok(row.includes(`data-testid="op2-fx-toggle-${id}"`) && /role="switch"/.test(row), `${id} switch`);
+    assert.ok(row.includes(`data-testid="op2-fx-gear-${id}"`) && /aria-expanded="false"/.test(row), `${id} gear`);
+    assert.ok(row.includes(`data-testid="op2-fx-preview-${id}"`), `${id} preview`);
+    // settings stay mounted (hidden) so settings search finds them
+    assert.match(row, new RegExp(`data-testid="op2-fx-settings-${id}"[^>]*hidden=""|hidden=""[^>]*data-testid="op2-fx-settings-${id}"`), `${id} settings hidden`);
+  }
+  // the old one-section-per-effect layout is gone
+  for (const old of ['op2-liq2"', 'op2-strobe"', 'op2-script"', 'op2-star"']) assert.ok(!html.includes(`data-testid="${old}`), old);
+});
+
+test('new project: Line sweep and Text spacing on; an old save: off (keeps its look)', () => {
+  const fresh = render(presetDefaults('ourplaylist-v2').ourplaylist2 as Record<string, unknown>);
+  assert.match(rowOf(fresh, 'sweep'), /data-on="1"/);
+  assert.match(rowOf(fresh, 'spacing'), /data-on="1"/);
+  assert.match(rowOf(fresh, 'font'), /data-on="0"/);
+  assert.match(rowOf(fresh, 'fade'), /data-on="0"/);
+  const old = render({ v: 19 });
+  assert.match(rowOf(old, 'sweep'), /data-on="0"/);
+  assert.match(rowOf(old, 'spacing'), /data-on="0"/);
+});
+
+test('settings: essentials + a closed Advanced group; Random font lists its 50 faces as checkboxes', () => {
+  const html = render({ v: 20, fontRandOn: true, fontRandList: ['italianno', 'allura'] });
+  for (const id of ['sweep', 'spacing', 'font', 'fade']) assert.ok(html.includes(`data-testid="op2-${id}-advanced"`), `${id} advanced`);
+  assert.ok(html.includes('aria-label="Sweep on"') && html.includes('aria-label="How often (every N)"'));
+  // v21: a searchable list of 50 faces grouped Script / Serif italic / Display, a count, Select all / None, Only this
+  const list = /data-testid="op2-font-list"[\s\S]*?Pick from the selected faces/.exec(html)?.[0] ?? '';
+  assert.ok(html.includes('aria-label="Search fonts"'));
+  assert.ok(/data-testid="op2-font-count"[^>]*>2<!-- --> selected/.test(html) || html.includes('>2 selected<'), 'count');
+  for (const g of ['Script', 'Serif italic', 'Display']) assert.ok(list.includes(`<span>${g}</span>`), g);
+  assert.equal((list.match(/>Only this</g) ?? []).length, OP2_ELEGANT_FONTS.length);
+  for (const f of OP2_ELEGANT_FONTS) assert.ok(list.includes(`aria-label="${f.label}"`), f.label);
+  assert.equal((list.match(/type="checkbox"/g) ?? []).length, OP2_ELEGANT_FONTS.length);
+  assert.equal((list.match(/checked=""/g) ?? []).length, 2);
+});

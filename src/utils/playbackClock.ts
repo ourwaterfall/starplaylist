@@ -89,45 +89,106 @@ export function sampleWaveformEnergy(
 }
 
 /**
- * Smooth playhead for the live preview. `audio.currentTime` only advances in coarse steps on many
- * phones (Android Chrome: every ~20-60 ms, irregularly), so motion that reads it directly stutters:
- * a word gliding at a constant speed jumps, stops, jumps. This keeps a wall-clock anchor and predicts
- * the time between audio samples; small disagreements with the audio are folded in gently (no visible
- * jump), big ones (a seek, a stall) re-anchor at once. Pure: the caller keeps the returned clock.
+ * Smooth playhead for the live preview. `audio.currentTime` advances in coarse, irregular steps on
+ * many phones (Android Chrome: ~20-60 ms normally, 100-250 ms in battery saver / over Bluetooth) and
+ * can jitter by tens of ms, so motion that reads it directly stutters.
+ *
+ * The shown playhead is a rate-limited follower of the audio: every frame it moves by the wall-clock
+ * time that passed (x playbackRate) plus a small correction towards the audio. The correction is
+ * bounded, so the shown time never plays faster than 1.12x or slower than 0.5x of the audio's own
+ * speed: a disagreement is folded in over a few hundred ms instead of as a burst. Only a real
+ * discontinuity (a seek, coming back to a hidden tab, a long stall) re-anchors at once, which reads
+ * as a cut, not as fast-forward. It never steps backwards while playing (except a seek back), and it
+ * holds while the audio itself is stalled (buffering, seeking) instead of running ahead.
+ *
+ * The old version capped the prediction at 90 ms past the last audio sample: with 100-250 ms audio
+ * steps it froze for up to 160 ms, then jumped the whole way in one frame (measured up to 6.6x
+ * speed bursts), which was the "lyrics speed up then go back to normal" the user saw.
+ *
+ * Pure: the caller keeps the returned clock.
  */
 export interface SmoothClock {
-  anchorT: number;
-  anchorMs: number;
-  lastOut: number;
+  /** shown playhead at `nowMs` */
+  out: number;
+  nowMs: number;
+  /** last audio sample and the wall time it was seen */
+  sampleT: number;
+  sampleMs: number;
+  /** running estimate of how often the audio clock steps (s) */
+  interval: number;
+  lastRate: number;
 }
+
+export interface SmoothAudioOpts {
+  /** the audio is buffering / seeking: hold at its time instead of predicting past it */
+  stalled?: boolean;
+  /** shown time to continue from when there is no clock yet (e.g. coming back from the wall clock) */
+  seedT?: number;
+}
+
+/** A forward disagreement larger than this is a discontinuity (cut); smaller ones are slewed. */
+export const SMOOTH_SNAP_AHEAD_SEC = 0.35;
+/** The shown time may lag the audio by this much before it cuts back (a seek backwards). */
+export const SMOOTH_SNAP_BEHIND_SEC = 0.75;
+/** Bounds of the correction, as a fraction of the playback rate: speed stays within [0.5x, 1.12x]. */
+export const SMOOTH_MAX_SPEEDUP = 0.12;
+export const SMOOTH_MAX_SLOWDOWN = 0.5;
+const SMOOTH_TAU_SEC = 0.35;
 
 export function smoothAudioTime(
   clock: SmoothClock | null,
   sampleT: number,
   sampleChanged: boolean,
   nowMs: number,
-  rate = 1
+  rate = 1,
+  opts: SmoothAudioOpts = {}
 ): { clock: SmoothClock; t: number } {
   const r = Number.isFinite(rate) && rate > 0 ? rate : 1;
-  if (!clock || !Number.isFinite(clock.anchorT)) {
-    const c = { anchorT: sampleT, anchorMs: nowMs, lastOut: sampleT };
-    return { clock: c, t: sampleT };
+  const sT0 = Number.isFinite(sampleT) ? sampleT : 0;
+  if (!clock || !Number.isFinite(clock.out) || !Number.isFinite(clock.nowMs)) {
+    const seed = opts.seedT;
+    const out = typeof seed === 'number' && Number.isFinite(seed) && Math.abs(seed - sT0) <= SMOOTH_SNAP_AHEAD_SEC ? seed : sT0;
+    return { clock: { out, nowMs, sampleT: sT0, sampleMs: nowMs, interval: 0.1, lastRate: r }, t: out };
   }
-  let { anchorT, anchorMs } = clock;
-  let predicted = anchorT + ((nowMs - anchorMs) / 1000) * r;
+  let { sampleT: sT, sampleMs, interval } = clock;
   if (sampleChanged) {
-    const err = sampleT - predicted;
-    if (Math.abs(err) > 0.15) {
-      // seek / long stall: jump straight to the audio
-      return { clock: { anchorT: sampleT, anchorMs: nowMs, lastOut: sampleT }, t: sampleT };
-    }
-    // fold a tenth of the error in per sample: drift is corrected within ~1 s, invisibly
-    anchorT += err * 0.1;
-    predicted += err * 0.1;
+    const gap = (nowMs - sampleMs) / 1000;
+    if (gap > 0.004 && gap < 0.6) interval = interval * 0.85 + gap * 0.15;
+    sT = sT0;
+    sampleMs = nowMs;
   }
-  // never run far ahead of an audio clock that stopped advancing (buffering)
-  let t = Math.min(predicted, sampleT + 0.12);
+  const dtWall = Math.max(0, (nowMs - clock.nowMs) / 1000);
+  // how far past the last sample the audio may be predicted before we call it stalled
+  const maxLead = opts.stalled ? 0.03 : clamp(interval * 2 + 0.04, 0.1, 0.5);
+  const est = sT + Math.min(Math.max(0, (nowMs - sampleMs) / 1000) * r, maxLead);
+  const pred = clock.out + dtWall * r;
+  const err = est - pred;
+
+  if (sampleChanged && (err > SMOOTH_SNAP_AHEAD_SEC || err < -SMOOTH_SNAP_BEHIND_SEC)) {
+    // seek / back from a hidden tab / long stall: a clean cut to the audio
+    return { clock: { out: sT, nowMs, sampleT: sT, sampleMs, interval, lastRate: r }, t: sT };
+  }
+  const k = Math.min(1, dtWall / SMOOTH_TAU_SEC);
+  const corr = clamp(err * k, -SMOOTH_MAX_SLOWDOWN * r * dtWall, SMOOTH_MAX_SPEEDUP * r * dtWall);
+  let t = pred + corr;
+  // never run past an audio clock that stopped advancing (buffering)
+  t = Math.min(t, sT + maxLead);
   // never step backwards while playing (that reads as a twitch)
-  t = Math.max(clock.lastOut, t);
-  return { clock: { anchorT, anchorMs, lastOut: t }, t };
+  t = Math.max(clock.out, t);
+  return { clock: { out: t, nowMs, sampleT: sT, sampleMs, interval, lastRate: r }, t };
+}
+
+/**
+ * The hidden backdrop <video> (styles that draw the clip) follows the audio. It used to be re-seeked
+ * every frame it was more than 0.3 s off: on a budget phone a seek takes longer than that, so the
+ * video kept seeking, froze, jumped and seeked again (the backdrop stutter). Now: leave small drift
+ * alone, never seek while a seek is still running, and at most once per 1.5 s unless it is far off.
+ */
+export function backdropResyncAction(videoT: number, audioT: number, videoSeeking: boolean, msSinceLastSeek: number): 'none' | 'seek' {
+  if (!Number.isFinite(videoT) || !Number.isFinite(audioT)) return 'none';
+  const drift = Math.abs(videoT - audioT);
+  if (drift <= 0.3) return 'none';
+  if (videoSeeking) return 'none';
+  if (drift > 2) return msSinceLastSeek > 400 ? 'seek' : 'none';
+  return msSinceLastSeek > 1500 ? 'seek' : 'none';
 }

@@ -18,12 +18,20 @@ import type { LyricLine } from '../types/studio';
 import { analyzeVocalOnsets, type VocalOnset } from './audioRefine';
 import { deepSyncLines, describeDeepSync, type DeepReference, type DeepSyncReport } from './deepSync';
 import { balanceSourceWeights, describeImprove, type ImproveLine, type SyncCandidate } from './improveSync';
-import { providerAuthHeaders } from './providerClient';
+import { appendTranscriptionFlags, providerAuthHeaders } from './providerClient';
 import { isNetworkFetchError, isRetryableHttpStatus } from './transcriptionPlan';
 import { encodeMonoWav, vocalFocus } from './vocalFocus';
+import { cleanSttTranscript, isApproximateTiming, planSttWindows, stitchWindowTranscripts, type SttWindow } from './sttLadder';
+import { cloudflareAdapter } from './sttAdapters';
+import { browserWorkerUrl, directWorkerUrl } from './sttClient';
+import { workerFetch } from './sttLadder';
+import { buildWhisperPrompt, type ModelTranscript } from './transcriptionModels';
+import { guardedFetch } from './rateGuard';
 
 export interface FocusAudio {
   wav: Blob;
+  samples: Float32Array;
+  sampleRate: number;
   onsets: VocalOnset[];
   centreShare: number;
 }
@@ -38,10 +46,61 @@ export function makeFocusAudio(buffer: { numberOfChannels: number; sampleRate: n
     if (!r.samples.length) return null;
     const onsets = analyzeVocalOnsets(r.samples, r.sampleRate).onsets;
     const bytes = encodeMonoWav(r.samples, r.sampleRate);
-    return { wav: new Blob([bytes], { type: 'audio/wav' }), onsets, centreShare: r.centreShare };
+    return { wav: new Blob([bytes], { type: 'audio/wav' }), samples: r.samples, sampleRate: r.sampleRate, onsets, centreShare: r.centreShare };
   } catch {
     return null;
   }
+}
+
+/** Slice a mono Float32Array [startSec, endSec] into a 16-bit mono WAV Blob. */
+function sliceMonoToWav(samples: Float32Array, sampleRate: number, startSec: number, endSec: number): Blob {
+  const i0 = Math.max(0, Math.min(samples.length, Math.floor(startSec * sampleRate)));
+  const i1 = Math.max(i0 + 1, Math.min(samples.length, Math.ceil(endSec * sampleRate)));
+  return new Blob([encodeMonoWav(samples.subarray(i0, i1), sampleRate)], { type: 'audio/wav' });
+}
+
+/**
+ * Browser-side free acoustic word-timestamp candidates via the deployed Cloudflare Worker
+ * (`whisper-large-v3-turbo`, keyless) on the vocal-focus copy (and mix for short clips). Gives
+ * Deep Sync / Improve Sync real acoustic word timestamps to anchor Gemini even with no paid keys.
+ * Never throws; returns [] on any failure or outside a browser environment.
+ */
+export async function gatherFreeAcousticCandidates(p: {
+  focus: FocusAudio | null;
+  durationSec: number;
+  title?: string;
+  artist?: string;
+  lines?: ReadonlyArray<{ text?: string }>;
+  signal?: AbortSignal;
+  workerUrl?: string;
+  fetchFn?: typeof fetch;
+}): Promise<SyncCandidate[]> {
+  if (!p.focus || !p.focus.samples.length) return [];
+  const url = p.workerUrl ?? browserWorkerUrl();
+  if (!url) return [];
+  const fetchFn = workerFetch(p.fetchFn ?? ((u, i) => guardedFetch(u, i)), directWorkerUrl());
+  const dur = Math.max(0.5, p.durationSec);
+  const windows = planSttWindows(dur, 30, 2.5);
+  // Keep free browser gather snappy: cap very long tracks at 8 windows (~3.5 min)
+  if (!windows.length || windows.length > 8) return [];
+  const adapter = cloudflareAdapter('cf-whisper-turbo', { url, fetchFn, timeoutMs: 28_000 });
+  const lyricSample = (p.lines || []).map((l) => String(l.text || '').trim()).filter(Boolean).join('\n');
+  const prompt = buildWhisperPrompt({ title: p.title, artist: p.artist, officialLyrics: lyricSample }, 500);
+  const parts: Array<{ window: SttWindow; transcript: ModelTranscript | null }> = [];
+  for (const w of windows) {
+    if (p.signal?.aborted) break;
+    try {
+      const wav = sliceMonoToWav(p.focus.samples, p.focus.sampleRate, w.start, w.end);
+      const raw = await adapter.transcribe({ audio: wav, mime: 'audio/wav', prompt, durationSec: w.end - w.start, windowStart: w.start, signal: p.signal });
+      const clean = cleanSttTranscript(raw, w.end - w.start);
+      parts.push({ window: w, transcript: clean.words.length && !isApproximateTiming(clean) ? clean : null });
+    } catch {
+      parts.push({ window: w, transcript: null });
+    }
+  }
+  const stitched = stitchWindowTranscripts(parts, 'cf-whisper-turbo-focus');
+  if (!stitched.words.length) return [];
+  return [{ source: 'cf-whisper-turbo-focus', words: stitched.words.map((w) => ({ text: w.text, start: w.start, end: w.end })) }];
 }
 
 export interface DeepSyncRun<T extends ImproveLine> {
@@ -75,6 +134,10 @@ export interface DeepSyncRun<T extends ImproveLine> {
    * decide WHEN each word is sung.
    */
   keepWords?: boolean;
+  /** Extra timed candidates already gathered on the client (e.g. from the free STT ensemble). */
+  extraCandidates?: SyncCandidate[];
+  /** Optional async gatherer run in parallel with /api/improve-sync (e.g. browser Cloudflare Whisper on vocal-focus). */
+  gatherExtra?: (focus: FocusAudio | null) => Promise<SyncCandidate[]>;
 }
 
 export interface DeepSyncOutcome {
@@ -89,9 +152,11 @@ export interface DeepSyncOutcome {
 type GatherPayload = { error?: string; candidates?: SyncCandidate[]; skipped?: Array<{ source: string; reason: string }>; reference?: { syncedLyrics?: string | null; plainLyrics?: string | null } | null };
 
 async function postImprove(form: FormData, label: string, signal?: AbortSignal, onRetry?: (n: number) => void): Promise<GatherPayload> {
+  // every stage (close-up too) honours the user's Gemini switch (2026-12-26)
+  if (!form.has('noGemini') && !form.has('geminiTranscribe1')) appendTranscriptionFlags(form);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const resp = await fetch('/api/improve-sync', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal });
+      const resp = await guardedFetch('/api/improve-sync', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal });
       const ct = (resp.headers.get('content-type') || '').toLowerCase();
       if (ct.includes('text/html')) throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
       const payload = (await resp.json().catch(() => ({}))) as GatherPayload;
@@ -179,6 +244,7 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
     if (run.artist && !/^unknown artist$/i.test(run.artist)) form.append('artistHint', run.artist);
     if (run.lrclibId) form.append('lrclibId', String(run.lrclibId));
     if (run.effort) form.append('effort', run.effort);
+    appendTranscriptionFlags(form);
     return form;
   };
   stage('Listening with every model at once…', 0.1);
@@ -186,9 +252,22 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
   g.append('stage', 'gather');
   g.append('linesJson', toJson(run.lines));
   if (focus) g.append('vocalAudio', focus.wav, 'vocals.wav');
-  const gathered = await postImprove(g, 'Improve sync', run.signal, (n) => stage(`Reconnecting (${n}/3)…`, 0.2));
+  const seeded = (run.extraCandidates || []).filter((c) => Array.isArray(c.words) && c.words.length > 0);
+  const extraPromise = run.gatherExtra ? run.gatherExtra(focus).catch(() => [] as SyncCandidate[]) : Promise.resolve([] as SyncCandidate[]);
+  let gathered: GatherPayload;
+  let gatherErr: unknown = null;
+  try {
+    gathered = await postImprove(g, 'Improve sync', run.signal, (n) => stage(`Reconnecting (${n}/3)…`, 0.2));
+  } catch (err) {
+    if (run.signal?.aborted) throw err;
+    gatherErr = err;
+    gathered = { candidates: [], skipped: [{ source: 'server', reason: err instanceof Error ? err.message : String(err) }] };
+  }
+  const extraGathered = (await extraPromise).filter((c) => Array.isArray(c.words) && c.words.length > 0);
+  const combinedRaw = [...(gathered.candidates || []), ...seeded, ...extraGathered].filter((c) => Array.isArray(c.words) && c.words.length > 0);
+  if (!combinedRaw.length && gatherErr) throw gatherErr;
   // many Gemini passes share their say (5x effort): they never outvote the word-timestamp models
-  const candidates = balanceSourceWeights((gathered.candidates || []).filter((c) => Array.isArray(c.words) && c.words.length > 0));
+  const candidates = balanceSourceWeights(combinedRaw);
   const skipped = gathered.skipped || [];
   if (!candidates.length) return none(describeNoTiming(skipped), skipped);
   // Lyrics crammed in (2026-12-23): when the lines hold far more words than ANY model heard in this
@@ -211,7 +290,7 @@ export async function runDeepSync<T extends ImproveLine>(run: DeepSyncRun<T>): P
   stage(`Voting across ${candidates.length} timings…`, 0.58);
   const first = deepSyncLines({ lines, candidates, durationSec: run.durationSec, reference: hasRef ? reference : null, onsets: focus?.onsets ?? null, ...(run.keepWords ? { fixWords: false, repairText: false } : {}) });
   let all = candidates;
-  if (!run.skipCloseUp) {
+  if (!run.skipCloseUp && !gatherErr) {
     stage('Close-up pass on every line…', 0.66);
     const c = base();
     c.append('stage', 'closeup');
@@ -247,6 +326,15 @@ export function countLyricWords(ls: ReadonlyArray<{ words?: ReadonlyArray<unknow
  * the words; otherwise round 1 stands. A failed round 2 never loses round 1.
  */
 export async function runDeepSyncUltra<T extends ImproveLine>(run: DeepSyncRun<T>, opts: { roundMs?: number } = {}): Promise<DeepSyncOutcome> {
+  // Reuse browser-gathered acoustic candidates across rounds so we don't re-transcribe the same audio twice.
+  let cachedExtra: SyncCandidate[] | null = null;
+  const gatherOnce = run.gatherExtra
+    ? async (focus: FocusAudio | null) => {
+        if (cachedExtra !== null) return cachedExtra;
+        cachedExtra = await run.gatherExtra!(focus);
+        return cachedExtra;
+      }
+    : undefined;
   // each round has its own time budget and its own abort (linked to the caller's), so a slow round
   // 2 is stopped and round 1 is kept instead of the whole run timing out
   const round = async (lines: T[], label: string, p0: number): Promise<DeepSyncOutcome> => {
@@ -256,7 +344,7 @@ export async function runDeepSyncUltra<T extends ImproveLine>(run: DeepSyncRun<T
     if (run.signal?.aborted) ctrl.abort();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const work = runDeepSync({ ...run, lines, skipCloseUp: false, signal: ctrl.signal, onStage: (l, p) => run.onStage?.(`${label} · ${l}`, p0 + p * 0.5) });
+      const work = runDeepSync({ ...run, gatherExtra: gatherOnce, lines, skipCloseUp: false, signal: ctrl.signal, onStage: (l, p) => run.onStage?.(`${label} · ${l}`, p0 + p * 0.5) });
       if (!opts.roundMs) return await work;
       return await Promise.race([
         work,

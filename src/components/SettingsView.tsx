@@ -1,4 +1,5 @@
 import React from 'react';
+import { BuildBadge } from './BuildBadge';
 import { Check, LogOut } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { AspectRatio, LyricStyleConfig, ThemeId, ThemeMeta, UserPreferences } from '../types/studio';
@@ -285,13 +286,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div>
             <h2 className="ui-section-title">Song & lyrics providers</h2>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              Who finds the song, where its lyrics come from, and which model writes down the sung words. Auto finds the song first (Shazam → Genius → LRCLIB → Gemini web), then its lyrics (LRCLIB synced → Genius → Shazam → Gemini web), and does the word timing last.
+              Who finds the song, where its lyrics come from, and which model writes down the sung words (free models first by default; Gemini only when none of them can). Auto finds the song first (Shazam → Genius → LRCLIB → Gemini web), then its lyrics (LRCLIB synced → Genius → Shazam → Gemini web), and does the word timing last.
             </p>
           </div>
           <div className="ui-card !rounded-2xl p-4 sm:p-5">
             <SongProviderPicker
               prefs={songProviders}
-              keys={keys ? { groq: keys.groq?.available, replicate: keys.replicate?.available, genius: keys.genius?.available, openrouter: keys.openrouter?.available, sambanova: keys.sambanova?.available } : null}
+              keys={keys ? Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, Boolean(v?.available)])) : null}
               onChange={(next) => {
                 saveLocalProviderPrefs(next);
                 onUpdatePreferences({ songProviders: next });
@@ -320,6 +321,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ))}
           </div>
         </section>
+
+        <p className="text-[11px] text-[var(--text-muted)] flex items-center gap-2 pb-2">
+          App version <BuildBadge />
+        </p>
       </div>
     </main>
   );

@@ -1,0 +1,43 @@
+{
+ "ok": true,
+ "model": "@cf/openai/whisper-large-v3-turbo",
+ "result": {
+  "transcription_info": {
+   "language": "en",
+   "language_probability": 0.77880859375,
+   "duration": 12.6933125,
+   "duration_after_vad": 0.752
+  },
+  "text": "Oh",
+  "word_count": 1,
+  "segments": [
+   {
+    "start": 0,
+    "end": 0.34,
+    "text": " Oh",
+    "temperature": 0,
+    "avg_logprob": -0.7412109375,
+    "compression_ratio": 0.2,
+    "no_speech_prob": 0,
+    "words": [
+     {
+      "word": " Oh",
+      "start": 0,
+      "end": 0.34
+     }
+    ],
+    "word_count": 1
+   }
+  ],
+  "vtt": "WEBVTT\n\n00:00.000 --> 00:00.340\n Oh\n\n",
+  "usage": {
+   "prompt_tokens": 0,
+   "completion_tokens": 0,
+   "total_tokens": 0,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "neurons": 9.864869652102573
+  }
+ }
+}

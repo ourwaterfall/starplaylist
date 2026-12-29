@@ -28,10 +28,10 @@ const style = (patch: Record<string, unknown> = {}, id = 'kenn-v1') => ({ ...pre
 
 // ---- settings migration -------------------------------------------------------------------------
 
-test('old saves (no follow / glide / hideOld) open with Smooth, 0.35 s glide and the old marks hidden', () => {
+test('old saves (no follow / glide / hideOld) open with Smooth, the short 0.22 s glide and the old marks hidden', () => {
   const s = tiktokWmSettings(style({ tiktokWm: { size: 120, sweepDelay: 0.2 } }));
   assert.equal(s.follow, 'smooth');
-  assert.equal(s.glide, 0.35);
+  assert.equal(s.glide, 0.22);
   assert.equal(s.hideOld, true);
   assert.equal(s.size, 120);
   assert.equal(s.sweepDelay, 0.2);

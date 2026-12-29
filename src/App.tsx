@@ -1,6 +1,6 @@
 import { setActiveAudio } from './utils/beatStore';
 import { setActiveVocalAudio } from './utils/vocalOnsetStore';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -40,6 +40,7 @@ import type {
   CommunityPreset,
   ThemeId,
   UserPreferences,
+  LyricsTranslateSettings,
 } from './types/studio';
 import { DEFAULT_PREFERENCES, THEMES, createDemoProject } from './data/presets';
 import { exportFpsUpgradedThisSession, upgradeExportFpsDefault, upgradeExportFpsDefaultOnce } from './utils/exportFpsDefault';
@@ -91,7 +92,7 @@ import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore'
 import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
 import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
 import { isTransientError, requestPersistentStorage, starOutbox } from './stardb';
-import { advanceClockTime, smoothAudioTime, type SmoothClock } from './utils/playbackClock';
+import { advanceClockTime, backdropResyncAction, smoothAudioTime, type SmoothClock } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
 import {
   auth,
@@ -133,7 +134,8 @@ import {
   shazamSamplesFromAudioBuffer,
   type KeyStatus,
 } from './utils/providerClient';
-import { effectiveTranscriptionModel, identifyOrder, lyricsOrder, type SongProviderPrefs } from './utils/songProviders';
+import { effectiveTranscriptionModel, geminiTranscriptionAllowed, identifyOrder, lyricsOrder, type ApiKeyProvider, type SongProviderPrefs } from './utils/songProviders';
+import { guardedFetch, rateGuard } from './utils/rateGuard';
 import type { SongRunOverride } from './components/SongAgentPanel';
 
 // provider / transcription calls carry the sign-in so the server can use keys saved in Settings
@@ -168,6 +170,8 @@ import { classifyMediaFile, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
 import { LivePreviewPip, type PipCorner } from './components/LivePreviewPip';
+import { StageFullscreenExit, StageSizeBar } from './components/StageSizeBar';
+import { clampDock, clampPip, dockVars, loadDockH, loadPipW, saveDockH, savePipW } from './utils/stageSize';
 import { IceElectricStar, IceStarButton, IceTechText } from './components/ui/IceEffects';
 import { LyricsInspector } from './components/LyricsInspector';
 import { ImportModal } from './components/ImportModal';
@@ -183,7 +187,10 @@ import { ExportQueueHost } from './components/exportQueue/ExportQueueHost';
 import { BatchUploadView } from './components/batch/BatchUploadView';
 import { BatchQueueButton } from './components/batch/BatchQueueButton';
 import { useBatchState } from './components/batch/useBatchQueue';
-import { addFilesToBatch, attachBatchApp, describeSkippedFiles } from './utils/batchImport/browserBatch';
+import { addFilesToBatch, attachBatchApp, batchQueue, describeSkippedFiles } from './utils/batchImport/browserBatch';
+import { hasPinnedOfficialLyrics, loadAutoReview, repinAtSection, repinWithSong, runPinStage, saveAutoReview } from './utils/pinStage';
+import { applyTranslation, mergeTranslations, translateLines } from './utils/lyricTranslate';
+import { parseSongHintFromFileName } from './utils/songSearch';
 import { summarize as summarizeBatch } from './utils/batchImport/queueModel';
 import { applyStyle, copySettings, type SettingsGroupId } from './utils/settingsCopy';
 import { exportQueue, makeThumbnail } from './utils/exportQueue/browserQueue';
@@ -195,10 +202,13 @@ import { saveOrShareFile } from './utils/saveFile';
 import type { ImproveTarget, SyncEffort } from './utils/syncSettings';
 import { IMPROVE_TARGET_LABELS } from './utils/syncSettings';
 import { LyricsReviewPanel } from './components/LyricsReviewPanel';
-import { runLyricsReviewClient, LyricsReviewError } from './utils/lyricsReviewClient';
+import { runLyricsReviewClient, LyricsReviewError, type ReviewEvent } from './utils/lyricsReviewClient';
+import { ManualLyricsModal } from './components/ManualLyricsModal';
+import { runManualLyricsSync } from './utils/manualLyricsClient';
+import { heardWordsForPaste } from './utils/pasteHeardWords';
+import { describeRetime, retimeKeepingText, wipesLyrics } from './utils/lyricsTimingGuard';
 import { initialReviewState, reduceReviewEvent, type ReviewPanelState } from './utils/lyricsReviewState';
 import { undoFix as undoReviewFix, undoFixes as undoReviewFixes, type ReviewFix } from './utils/lyricsReview';
-import { loadAutoReview, saveAutoReview } from './utils/lyricsReviewSettings';
 
 // Apply the device's lyric display settings (hold) before the first frame is drawn.
 loadSyncSettings();
@@ -548,6 +558,7 @@ export default function App() {
   const lastClockMsRef = useRef<number>(0);
   const lastAudioSampleRef = useRef<number>(-1);
   const smoothClockRef = useRef<SmoothClock | null>(null);
+  const lastBackdropSeekMsRef = useRef<number>(-1e9);
   const audioStallStartMsRef = useRef<number>(0);
   const clearedProjectIdsRef = useRef<Set<string>>(new Set());
 
@@ -572,7 +583,8 @@ export default function App() {
   // a separate cache key so the night-graded copy of another style is never reused.
   // primo v1 (CD case) puts its first photo on a disc the same way
   // thunderclouds v1 puts its first photo on its CD the same way
-  const discMode = activeProject?.style.animationStyle === 'riri-v1' || activeProject?.style.animationStyle === 'primo-v1' || activeProject?.style.animationStyle === 'thunderclouds-v1';
+  // sir.erok v2 puts its CD image / first photo on its disc the same way
+  const discMode = isCdImageStyle(activeProject?.style.animationStyle);
   const discStyleRef = useRef<{ riri: boolean; ids: string[] }>({ riri: false, ids: [] });
   discStyleRef.current = { riri: discMode, ids: activeProject?.style.backgroundPhotoIds ?? [] };
   // the disc picture: the style's own CD image, else its first background photo (cdImage.ts)
@@ -664,7 +676,11 @@ export default function App() {
     const nextActiveId = matched.line?.id || null;
     if (nextActiveId !== activeLineIdRef.current) {
       activeLineIdRef.current = nextActiveId;
-      setActiveLineId(nextActiveId);
+      // A line change re-renders the studio (inspector + timeline highlight). As an urgent update
+      // that blocked the main thread for 100-400 ms on budget phones exactly when the new line's
+      // entry animation plays, so the animation skipped ahead in one or two frames ("lyrics speed
+      // up then go back to normal"). As a transition React renders it in small slices between frames.
+      startTransition(() => setActiveLineId(nextActiveId));
     }
   }, []);
 
@@ -1109,7 +1125,7 @@ export default function App() {
           }
           // community uploads made before the database existed: re-upload them under the same id
           const oldCommunity = await readFirestoreCommunityForMigration(uidNow).catch(() => [] as CommunityPreset[]);
-          if (userRef.current?.uid !== uidNow) return;
+          if (userRef.current?.uid !== uidNow || oldCommunity.length === 0) return;
           const live = await listCommunityPresets().catch(() => null as CommunityPreset[] | null);
           const liveIds = new Set((live ?? []).map((c) => c.id));
           const doneIds = readMigratedIds(uidNow);
@@ -1176,11 +1192,13 @@ export default function App() {
 
         if (toUpload.length > 0) {
           const dedupUpload = new Map(toUpload.map((proj) => [proj.id, proj]));
-          await Promise.all(
-            Array.from(dedupUpload.values()).map((proj) =>
-              saveCloudProject(nextUser.uid, proj).catch((err) => queueProjectSave(nextUser.uid, proj.id, err))
-            )
-          );
+          for (const proj of dedupUpload.values()) {
+            if (rateGuard.pausedFor() > 0) {
+              queueProjectSave(nextUser.uid, proj.id, new Error('rate limited'));
+              continue;
+            }
+            await saveCloudProject(nextUser.uid, proj).catch((err) => queueProjectSave(nextUser.uid, proj.id, err));
+          }
         }
 
         const nextList = Array.from(merged.values()).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -1203,13 +1221,23 @@ export default function App() {
         writeLocalProjectsSnapshot(nextList, resolvedActiveId, nextUser.uid);
         setSyncState('saved');
 
-        // Auto-backup / auto-heal any projects with local audio so audio stays permanently in Cloud Storage
+        // Auto-backup / auto-heal any unpublished projects with local audio (paced, max 3 per boot,
+        // skipping projects that already have both publicSongId and mediaId so login never fires a
+        // burst of HEAD /api/public-media/:id checks).
         const creatorLabel = nextUser.displayName || 'Creator';
+        let healedChecks = 0;
         for (const proj of nextList) {
           if (proj.sourceType === 'demo') continue;
+          if (proj.publicSongId && proj.mediaId) continue;
+          if (rateGuard.pausedFor() > 0 || healedChecks >= 3) break;
           const stored = await loadLocalMediaBlob(proj.id, proj.mediaId);
           if (!stored?.blob) continue;
 
+          if (healedChecks > 0) {
+            await new Promise((r) => window.setTimeout(r, 600));
+            if (rateGuard.pausedFor() > 0) break;
+          }
+          healedChecks += 1;
           const existingPub = proj.publicSongId
             ? fetchedPublicSongs.find((s) => s.id === proj.publicSongId)
             : undefined;
@@ -1318,15 +1346,18 @@ export default function App() {
           return next;
         });
       },
-      () => undefined
+      () => undefined,
+      { skipInitial: true }
     );
 
-    // This account's presets from the database: read again every 2 min and when the tab comes
-    // back (with a 30s cooldown so quick app switches on mobile don't burst the preview proxy).
+    // This account's presets from the database: read again every 3 min and when the tab comes
+    // back (staggered with a 60s cooldown so quick app switches on mobile don't burst the proxy).
     let presetsStopped = false;
     let lastPresetFetchAt = Date.now();
+    let presetFocusTimer: number | undefined;
     const refreshPresets = async (force = false) => {
-      if (!force && Date.now() - lastPresetFetchAt < 30_000) return;
+      if (presetsStopped || rateGuard.pausedFor() > 0) return;
+      if (!force && Date.now() - lastPresetFetchAt < 60_000) return;
       lastPresetFetchAt = Date.now();
       try {
         const list = await presetApi.listPresets();
@@ -1339,14 +1370,23 @@ export default function App() {
     };
     const presetTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void refreshPresets(true);
-    }, 120_000);
+    }, 180_000);
     const onPresetFocus = () => {
-      if (document.visibilityState === 'visible') void refreshPresets(false);
+      if (presetFocusTimer !== undefined) {
+        window.clearTimeout(presetFocusTimer);
+        presetFocusTimer = undefined;
+      }
+      if (document.visibilityState !== 'visible') return;
+      presetFocusTimer = window.setTimeout(() => {
+        presetFocusTimer = undefined;
+        void refreshPresets(false);
+      }, 4000);
     };
     document.addEventListener('visibilitychange', onPresetFocus);
     const unsubPresets = () => {
       presetsStopped = true;
       window.clearInterval(presetTimer);
+      if (presetFocusTimer !== undefined) window.clearTimeout(presetFocusTimer);
       document.removeEventListener('visibilitychange', onPresetFocus);
     };
 
@@ -1401,7 +1441,8 @@ export default function App() {
       },
       () => {
         setSyncState(isCloudStorageMissing() ? 'local' : 'error');
-      }
+      },
+      { skipInitial: true }
     );
 
     return () => {
@@ -1412,13 +1453,14 @@ export default function App() {
   }, [authReady, user, showToast, publishMergedPresets]);
 
   // Community preset library: only poll while signed in (the sign-in screen doesn't show it),
-  // every 2 min with a 30s focus cooldown to avoid tripping preview-proxy rate limits.
+  // staggered after login and every 3 min with a 60s focus cooldown to avoid tripping proxy limits.
   useEffect(() => {
     if (!authReady || !user) return;
     let stopped = false;
     let failures = 0;
     let lastLoadAt = 0;
     let timer: number | undefined;
+    let focusTimer: number | undefined;
     const schedule = (delayMs: number) => {
       if (stopped) return;
       if (timer !== undefined) window.clearTimeout(timer);
@@ -1426,12 +1468,17 @@ export default function App() {
         if (document.visibilityState === 'visible') {
           void load(true);
         } else {
-          schedule(120_000);
+          schedule(180_000);
         }
       }, delayMs);
     };
     const load = async (force = false) => {
-      if (!force && Date.now() - lastLoadAt < 30_000) return;
+      if (stopped) return;
+      if (rateGuard.pausedFor() > 0) {
+        schedule(Math.max(30_000, rateGuard.pausedFor() + 2000));
+        return;
+      }
+      if (!force && Date.now() - lastLoadAt < 60_000) return;
       lastLoadAt = Date.now();
       try {
         const list = await listCommunityPresets();
@@ -1439,7 +1486,7 @@ export default function App() {
         failures = 0;
         setCommunityPresets(list);
         setCommunityError(null);
-        schedule(120_000);
+        schedule(180_000);
       } catch (err) {
         if (stopped) return;
         failures += 1;
@@ -1456,14 +1503,24 @@ export default function App() {
         schedule(backoff);
       }
     };
-    void load(true);
+    // Stagger initial fetch past the post-signin burst
+    schedule(2200);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void load(false);
+      if (focusTimer !== undefined) {
+        window.clearTimeout(focusTimer);
+        focusTimer = undefined;
+      }
+      if (document.visibilityState !== 'visible') return;
+      focusTimer = window.setTimeout(() => {
+        focusTimer = undefined;
+        void load(false);
+      }, 5600);
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
+      if (focusTimer !== undefined) window.clearTimeout(focusTimer);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [authReady, user]);
@@ -1797,7 +1854,12 @@ export default function App() {
             const sampleChanged = Math.abs(t - lastAudioSampleRef.current) > 0.001;
             // smooth playhead: audio.currentTime advances in coarse, uneven steps on phones, which
             // made gliding words stutter; predict between samples and fold the audio in gently
-            const sm = smoothAudioTime(smoothClockRef.current, t, sampleChanged, now, playbackRateRef.current);
+            // stalled: buffering / seeking audio holds the playhead instead of being predicted past
+            const stalled = audio.seeking || audio.readyState < 3;
+            const sm = smoothAudioTime(smoothClockRef.current, t, sampleChanged, now, playbackRateRef.current, {
+              stalled,
+              seedT: currentTimeRef.current,
+            });
             smoothClockRef.current = sm.clock;
             currentTimeRef.current = sm.t;
             if (sampleChanged) {
@@ -1816,8 +1878,12 @@ export default function App() {
               }
             }
             const vid = backdropVideoRef.current;
-            if (vid && usesVideoBackdrop && Math.abs(vid.currentTime - t) > 0.3) {
-              vid.currentTime = t;
+            if (vid && usesVideoBackdrop && vid.readyState >= 1) {
+              const plan = backdropResyncAction(vid.currentTime, t, vid.seeking, now - lastBackdropSeekMsRef.current);
+              if (plan === 'seek') {
+                lastBackdropSeekMsRef.current = now;
+                vid.currentTime = t;
+              }
             }
           } else if (
             audio.readyState >= 3 &&
@@ -1834,6 +1900,8 @@ export default function App() {
           lastClockMsRef.current = now;
           const step = advanceClockTime(currentTimeRef.current, deltaSec, dur, playbackRateRef.current);
           currentTimeRef.current = step.nextTimeSec;
+          // the audio clock follower restarts from the shown time when the audio comes back
+          smoothClockRef.current = null;
           if (step.ended || now - lastNotifyMs > 32) {
             notifyTime(step.nextTimeSec);
             lastNotifyMs = now;
@@ -2284,6 +2352,8 @@ export default function App() {
       if (!current) return;
       const snapshot: LyricStyleConfig = { ...current.style, backgroundPhotoIds: [] };
       delete snapshot.customBackdropDataUrl;
+      // "Translate lyrics" is one song's setting, never every new upload's (2026-12-28)
+      delete snapshot.lyricsTranslate;
       setPreferences((prev) => ({ ...prev, defaultStyle: snapshot, updatedAt: Date.now() }));
     }, 420);
   }, []);
@@ -2295,6 +2365,21 @@ export default function App() {
       queueDefaultStyleSync();
     },
     [updateActiveProject, queueDefaultStyleSync]
+  );
+
+  // "Translate lyrics" (2026-12-27): the setting lives in the style map (follows style switches) and
+  // the translations on the lines; the official lyrics themselves are never replaced
+  const handleTranslateLyrics = useCallback(
+    async (cfg: LyricsTranslateSettings): Promise<string> => {
+      updateActiveProject((p) => ({ ...p, style: { ...p.style, lyricsTranslate: { ...cfg } } }));
+      if (!cfg.on) return 'Showing the original lyrics.';
+      const proj = projectsRef.current.find((p) => p.id === activeProjectIdRef.current);
+      if (!proj || !proj.lyrics.length) return '';
+      const r = await translateLines(proj.lyrics, cfg.to, (u, i) => guardedFetch(u, i));
+      if (r.translated) updateActiveProject((p) => ({ ...p, lyrics: mergeTranslations(p.lyrics, r.lines) }));
+      return r.translated ? `${r.translated} line${r.translated === 1 ? '' : 's'} translated (${r.provider}). The original lyrics are kept.` : 'Already translated.';
+    },
+    [updateActiveProject]
   );
 
   const handleSwitchStyle = useCallback(
@@ -2557,7 +2642,6 @@ export default function App() {
         initialProject.sourceFileName
       );
 
-      if (initialProject.lyrics.length > 0) pendingAutoReviewRef.current = initialProject.id;
       showToast(
         initialProject.lyrics.length > 0
           ? `"${initialProject.title}" ready — ${initialProject.lyrics.length} synced lines`
@@ -3233,7 +3317,7 @@ export default function App() {
       let lastErr: unknown;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const resp = await fetch('/api/refine-timing', {
+          const resp = await guardedFetch('/api/refine-timing', {
             method: 'POST',
             headers: { Accept: 'application/json' },
             body: buildRefineForm(),
@@ -3268,7 +3352,6 @@ export default function App() {
         throw new Error('Failed to re-sync lyrics.');
       }
 
-      pushHistory();
       const effectiveDur = computeEffectiveDurationSec(activeProject.durationSec, activeProject.lyrics);
       // Repair + LRCLIB human line anchors (tempo-scaled for sped-up edits) + reveal lead.
       const syncPrefs = loadSyncSettings();
@@ -3285,17 +3368,27 @@ export default function App() {
         previousLines: activeProject.lyrics,
       });
       // clean lyrics: no [ ] ( ) { } or tags in what is saved / shown (lyricClean.ts)
-      const aligned = cleanLyricLinesBrackets(finalized.lines.length > 0 ? finalized.lines : normalizeLyricLines(payload.result.lines, effectiveDur));
+      const candidate = cleanLyricLinesBrackets(finalized.lines.length > 0 ? finalized.lines : normalizeLyricLines(payload.result.lines, effectiveDur));
+      // Re-sync only moves words in time: the user's lines and words stay exactly (2026-12-26: an
+      // empty or low-confidence AI answer used to replace or wipe the lyrics). Where the new timing
+      // does not match, the old timing stays; one undo step puts everything back.
+      const before = activeProject.lyrics;
+      const guarded = retimeKeepingText(before, candidate, { durationSec: effectiveDur });
+      if (!guarded.report.applied) {
+        showToast(`Re-sync: ${describeRetime(guarded.report)}. Your lyrics were not changed.`, guarded.report.reason === 'unchanged' ? 'info' : 'error');
+        return;
+      }
+      const aligned = guarded.lines;
+      pushHistory(before);
       if (finalized.lines.length > 0) setAppliedRevealLead(activeProject.id, syncPrefs.revealLeadMs);
-      if (aligned.length > 0) clearedProjectIdsRef.current.delete(activeProject.id);
-      updateActiveProject((p) => ({ ...p, lyrics: aligned }));
+      clearedProjectIdsRef.current.delete(activeProject.id);
+      updateActiveProject((p) => (p.id === activeProject.id ? { ...p, lyrics: aligned } : p));
       const v3 = finalized.report.v3;
-      const restored = finalized.report.reconcile?.applied ? finalized.report.reconcile.wordsAdded : 0;
       showToast(
         [
           finalized.report.lrcAnchoredLines > 0 ? `Re-synced lyrics · ${finalized.report.lrcAnchoredLines} lines anchored to LRCLIB timing` : 'Re-synced lyrics with AI precision',
           finalized.report.speed && Math.abs(finalized.report.speed - 1) > 0.02 ? `${finalized.report.speed.toFixed(2)}x speed` : '',
-          restored ? `${restored} missing ${restored === 1 ? 'word' : 'words'} restored` : '',
+          describeRetime(guarded.report),
           v3.confidence < 0.6 && v3.warnings[0] ? v3.warnings[0] : '',
         ]
           .filter(Boolean)
@@ -3329,6 +3422,11 @@ export default function App() {
     },
     [handleUpdatePreferences]
   );
+  // keep this device's copy in step with the synced picks (deep sync / add-missing-words and the
+  // on-device model size read it)
+  useEffect(() => {
+    saveLocalProviderPrefs(songProviderPrefs);
+  }, [songProviderPrefs]);
   const [apiKeyStatus, setApiKeyStatus] = useState<KeyStatus | null>(null);
   useEffect(() => {
     if (!user?.uid) {
@@ -3336,15 +3434,21 @@ export default function App() {
       return undefined;
     }
     let alive = true;
-    void fetchKeyStatus().then((k) => {
-      if (alive) setApiKeyStatus(k);
-    });
+    const timer = window.setTimeout(() => {
+      if (!alive || rateGuard.pausedFor() > 0) return;
+      void fetchKeyStatus().then((k) => {
+        if (alive) setApiKeyStatus(k);
+      });
+    }, 1200);
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
   }, [user?.uid]);
   const apiKeyAvailable = useMemo(
-    () => (apiKeyStatus ? { groq: apiKeyStatus.groq?.available, replicate: apiKeyStatus.replicate?.available, genius: apiKeyStatus.genius?.available } : null),
+    // every key the server knows about (2026-12-25: was groq / replicate / genius only, so a picked
+    // Deepgram / ElevenLabs / Cohere / HF / GPU-server model silently fell back)
+    () => (apiKeyStatus ? (Object.fromEntries(Object.entries(apiKeyStatus).map(([k, v]) => [k, Boolean(v?.available)])) as Partial<Record<ApiKeyProvider, boolean>>) : null),
     [apiKeyStatus]
   );
   const apiKeyAvailableRef = useRef(apiKeyAvailable);
@@ -3454,7 +3558,18 @@ export default function App() {
         // of generating its own lyrics and guessing"): the official words of the part this audio sings
         // are timed to the audio word by word (/api/refine-timing keeps every given word); the AI only
         // decides WHEN each word is sung. The transcript path below runs only when this cannot apply.
-        const verifiedChoice = confirmed && verifiedText ? chooseVerifiedLines({ official: verifiedText, heard: heardUsable, durationSec: audio.durationSec, officialDurationSec: lrclib?.duration ?? null }) : null;
+        const verifiedChoice =
+          confirmed && verifiedText
+            ? chooseVerifiedLines({
+                official: verifiedText,
+                heard: heardUsable,
+                durationSec: audio.durationSec,
+                officialDurationSec: lrclib?.duration ?? null,
+                syncedLyrics: lrclib?.syncedLyrics ?? null,
+                songSecAtClipStart: found.providers?.shazam?.songSecAtClipStart ?? null,
+                speedHint: found.providers?.shazam?.speed ?? null,
+              })
+            : null;
         let verifiedTimed: Array<{ text?: string; section?: string; start?: number; end?: number; words?: Array<{ text?: string; start?: number; end?: number }> }> | null = null;
         let verifiedLrclib: LrclibPayload | null = null;
         if (verifiedChoice) {
@@ -3470,14 +3585,18 @@ export default function App() {
             if (songTitle) form.append('titleHint', songTitle);
             if (songArtist) form.append('artistHint', songArtist);
             if (lrclib?.id) form.append('lrclibId', String(lrclib.id));
-            const resp = await fetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form });
-            const data = (await resp.json().catch(() => null)) as { result?: { lines?: Array<{ text?: string; start?: number; end?: number; words?: Array<{ text: string; start: number; end: number }> }> }; lrclib?: LrclibPayload | null } | null;
-            const got = (data?.result?.lines || []).map((l) => ({ ...l, words: (l.words || []).map((w) => ({ text: String(w.text || ''), start: Number(w.start), end: Number(w.end) })) }));
-            const enforced = resp.ok && got.length ? enforceOfficialWords(got, verifiedChoice.lines, effectiveDur) : null;
-            if (enforced && assessTimedLyrics(enforced.lines, { durationSec: effectiveDur }).ok) {
-              verifiedTimed = enforced.lines;
-              verifiedLrclib = data?.lrclib || null;
-            } else console.warn('Verified lyrics timing did not check out; listening to the audio instead.');
+            const resp = await guardedFetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form });
+            const data = (await resp.json().catch(() => null)) as { code?: string; result?: { lines?: Array<{ text?: string; start?: number; end?: number; words?: Array<{ text: string; start: number; end: number }> }> }; lrclib?: LrclibPayload | null } | null;
+            if (resp.status === 402 || data?.code === 'billing') {
+              console.info('Verified lyrics AI timing unavailable (credits depleted); continuing.');
+            } else {
+              const got = (data?.result?.lines || []).map((l) => ({ ...l, words: (l.words || []).map((w) => ({ text: String(w.text || ''), start: Number(w.start), end: Number(w.end) })) }));
+              const enforced = resp.ok && got.length ? enforceOfficialWords(got, verifiedChoice.lines, effectiveDur) : null;
+              if (enforced && assessTimedLyrics(enforced.lines, { durationSec: effectiveDur }).ok) {
+                verifiedTimed = enforced.lines;
+                verifiedLrclib = data?.lrclib || null;
+              } else console.warn('Verified lyrics timing did not check out; listening to the audio instead.');
+            }
           } catch (err) {
             console.warn('Verified lyrics timing skipped:', err instanceof Error ? err.message : String(err));
           }
@@ -3508,8 +3627,9 @@ export default function App() {
           form.append('verifiedOnly', 'true');
           if (audio.energyHints) form.append('energyHints', audio.energyHints);
           form.append('quality', loadSyncSettings().quality);
-          // the transcription model the user picked (falls back to Gemini without its key)
+          // the transcription model the user picked ("Free models first" when its key is missing)
           form.append('transcriptionModel', effectiveTranscriptionModel(songProviderPrefs, apiKeyAvailable || {}));
+          form.append('allowGemini', geminiTranscriptionAllowed(songProviderPrefs) ? '1' : '0');
           return form;
         };
 
@@ -3519,7 +3639,7 @@ export default function App() {
           let lastUnaryErr: unknown;
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
-              const fb = await fetch('/api/transcribe', {
+              const fb = await guardedFetch('/api/transcribe', {
                 method: 'POST',
                 headers: { Accept: 'application/json' },
                 body: buildAgentForm(),
@@ -3574,7 +3694,7 @@ export default function App() {
         };
         const runAgentStream = async (): Promise<AgentEnv> => {
           const authHeaders = await providerAuthHeaders();
-          const resp = await fetch('/api/transcribe-stream', {
+          const resp = await guardedFetch('/api/transcribe-stream', {
             method: 'POST',
             headers: { Accept: 'text/event-stream, application/json', ...authHeaders },
             body: buildAgentForm(),
@@ -3730,6 +3850,38 @@ export default function App() {
           throw new Error(`${songTitle ? `Found "${songTitle}", but t` : 'T'}he lyrics could not be heard clearly enough. Your lyrics were not changed.`);
         }
 
+        // the same last stage as every import (2026-12-27: this editor path never pinned): find the song
+        // for sure, pin its official lyrics on the timing above, auto-review; the reason shows when it can't
+        let pinStatusNote = '';
+        try {
+          setSongAgentStage('Checking the song and pinning its official lyrics…');
+          const before = finalized.lines as LyricLine[];
+          const pin = await runPinStage({
+            fetchFn: (url, init) => guardedFetch(url, init),
+            lines: before,
+            heardLines: before,
+            heardText: found.transcript || '',
+            durationSec: effectiveDur,
+            fileName: activeProject.sourceFileName || '',
+            titleHint: override?.title || undefined,
+            artistHint: override?.artist || undefined,
+            shazamSamples,
+            pipelineSong: songTitle ? { title: songTitle, artist: songArtist, confidence: confidence === 'verified' ? 0.9 : confidence === 'likely' ? 0.65 : 0.3 } : null,
+            wordsAreOfficial,
+            officialText: sungOfficial || null,
+            analysis,
+            parseFileName: parseSongHintFromFileName,
+            newId: () => createSafeId('line'),
+            onStage: (l) => setSongAgentStage(l),
+          });
+          if (pin.lines.length && assessTimedLyrics(pin.lines, { durationSec: effectiveDur }).ok) finalized.lines = pin.lines;
+          saveAutoReview(projectId, { note: pin.review.note, count: pin.review.count, song: pin.song, before, savedAt: Date.now(), status: pin.status });
+          pinStatusNote = pin.status;
+          console.info(`Song pin (Find & sync): ${pin.status}`);
+        } catch (err) {
+          console.warn('Song pin (Find & sync) skipped:', err instanceof Error ? err.message : String(err));
+        }
+
         pushHistory();
         clearedProjectIdsRef.current.delete(projectId);
         updateActiveProject((p) => ({
@@ -3741,7 +3893,6 @@ export default function App() {
           ...(confirmed && lrclib?.albumName && !p.album ? { album: String(lrclib.albumName).slice(0, 160) } : {}),
         }));
         setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
-        pendingAutoReviewRef.current = projectId;
 
         // 5: remember and show what it found
         const info: SongMatchInfo = {
@@ -3770,7 +3921,7 @@ export default function App() {
         showToast(
           `${verificationLine}${verifiedTimed ? ' · official lyrics, timed to your audio' : correctedLines ? ` · ${correctedLines} words corrected from the official lyrics` : ''} · ${finalized.lines.length} lines${
             confirmed && finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''
-          }`
+          }${pinStatusNote ? `\n${pinStatusNote}` : ''}`
         );
       } catch (err) {
         showToast(formatFetchErrorMessage(err, 'song agent'), 'error');
@@ -3916,6 +4067,85 @@ export default function App() {
       })
     );
   }, []);
+
+  // Batch cards (2026-12-27): Undo the automatic pin + review, or pin the right song's lyrics.
+  const handleUndoReview = useCallback(
+    (projectId: string, itemId: string) => {
+      const saved = loadAutoReview(projectId);
+      if (!saved?.before?.length) {
+        showToast('Nothing to undo for this song on this device');
+        return;
+      }
+      updateProjectsById([projectId], (p) => ({ ...p, lyrics: saved.before }));
+      const it = batchQueue().get(itemId);
+      batchQueue().patchResult(itemId, { review: { count: it?.review?.count ?? saved.count, note: it?.review?.note ?? saved.note, undone: true }, lineCount: saved.before.length });
+      showToast('Auto-review undone');
+    },
+    [showToast, updateProjectsById]
+  );
+
+  const handleCorrectSong = useCallback(
+    async (projectId: string, itemId: string, title: string, artist: string) => {
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!proj) throw new Error('Open the project once, then try again.');
+      const res = await repinWithSong({ fetchFn: (u, i) => guardedFetch(u, i), projectId, current: proj.lyrics, durationSec: proj.durationSec, title, artist, newId: () => createSafeId('ln') });
+      if (!res.song?.pinned) throw new Error(res.reference ? 'Found the lyrics, but they do not match what is sung here.' : 'No lyrics found for that song on the free lyric sites.');
+      updateProjectsById([projectId], (p) => ({ ...p, title: title.slice(0, 160), artist: (artist || p.artist).slice(0, 160), lyrics: res.lines }));
+      saveAutoReview(projectId, { note: res.review.note, count: res.review.count, song: res.song, before: res.before, savedAt: Date.now() });
+      batchQueue().patchResult(itemId, {
+        title,
+        artist: artist || proj.artist,
+        lineCount: res.lines.length,
+        song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, lyricsSource: res.song.lyricsSource, pinned: res.song.pinned, section: res.song.section, sectionChoices: res.song.sectionChoices },
+        review: { count: res.review.count, note: res.review.note },
+      });
+      showToast(`Pinned the lyrics of “${title}”`);
+    },
+    [showToast, updateProjectsById]
+  );
+
+  const handleTranslateProjects = useCallback(
+    async (projectIds: string[], cfg: LyricsTranslateSettings): Promise<string> => {
+      let n = 0;
+      let failed = 0;
+      for (const id of projectIds) {
+        const proj = projectsRef.current.find((p) => p.id === id);
+        if (!proj) continue;
+        try {
+          const r = await applyTranslation(proj, cfg, (u, i) => guardedFetch(u, i));
+          updateProjectsById([id], (p) => ({ ...p, style: { ...p.style, lyricsTranslate: { ...cfg } }, lyrics: mergeTranslations(p.lyrics, r.project.lyrics) }));
+          n++;
+        } catch {
+          updateProjectsById([id], (p) => ({ ...p, style: { ...p.style, lyricsTranslate: { ...cfg } } }));
+          failed++;
+        }
+      }
+      return cfg.on ? `Translation on for ${n} ${n === 1 ? 'video' : 'videos'}${failed ? ` (${failed} could not be translated right now)` : ''}.` : `Translation off for ${projectIds.length} ${projectIds.length === 1 ? 'video' : 'videos'}.`;
+    },
+    [updateProjectsById]
+  );
+
+  // "Wrong section?" on a batch card: the lyrics of the picked place in the song, on the heard timing
+  const handlePickSection = useCallback(
+    async (projectId: string, itemId: string, choice: { songSecAtClipStart: number; speed: number }) => {
+      const proj = projectsRef.current.find((p) => p.id === projectId);
+      if (!proj) throw new Error('Open the project once, then try again.');
+      const saved = loadAutoReview(projectId);
+      const title = saved?.song?.title || proj.title;
+      const artist = saved?.song?.artist || proj.artist;
+      const res = await repinAtSection({ fetchFn: (u: string, i?: RequestInit) => guardedFetch(u, i), projectId, current: proj.lyrics, durationSec: proj.durationSec, title, artist, section: choice, newId: () => createSafeId('ln') });
+      if (!res.song?.pinned) throw new Error('Those lyrics could not be placed here.');
+      updateProjectsById([projectId], (p) => ({ ...p, lyrics: res.lines }));
+      saveAutoReview(projectId, { note: res.review.note, count: res.review.count, song: res.song, before: res.before, savedAt: Date.now(), status: res.status });
+      batchQueue().patchResult(itemId, {
+        lineCount: res.lines.length,
+        song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, lyricsSource: res.song.lyricsSource, pinned: res.song.pinned, section: res.song.section, sectionChoices: res.song.sectionChoices },
+        review: { count: res.review.count, note: res.review.note },
+      });
+      showToast(`Lyrics from ${res.song.section ? `${Math.floor(res.song.section.fromSec / 60)}:${String(Math.round(res.song.section.fromSec % 60)).padStart(2, '0')}` : 'the picked part'} of the song`);
+    },
+    [showToast, updateProjectsById]
+  );
 
   const handleApplyStylesToProjects = useCallback(
     (choice: Map<string, LyricAnimationStyle>) => {
@@ -4137,7 +4367,7 @@ export default function App() {
         let payload: { error?: string; result?: { lines?: unknown[]; playbackSpeed?: number }; lrclib?: LrclibPayload | null } = {};
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            const resp = await fetch('/api/ai-resync', { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+            const resp = await guardedFetch('/api/ai-resync', { method: 'POST', headers: { Accept: 'application/json' }, body: form });
             const ct = (resp.headers.get('content-type') || '').toLowerCase();
             if (ct.includes('text/html')) throw new Error('Your session returned a web page instead of the sync API. Please refresh and try again.');
             payload = (await resp.json().catch(() => ({}))) as typeof payload;
@@ -4184,12 +4414,23 @@ export default function App() {
           scopeIds: scopeLineId ? [scopeLineId] : null,
         });
         let nextLyrics = normalizeLyricLines(merged.lines, effectiveDur);
+        // pinned official lyrics: the AI only re-times them (it never brings back non-official words)
+        const pinnedOfficial = hasPinnedOfficialLyrics(loadAutoReview(projectId), before);
+        if (pinnedOfficial) {
+          const guarded = retimeKeepingText(before, nextLyrics, { durationSec: effectiveDur });
+          if (!guarded.report.applied) {
+            showToast(`AI Resync: ${describeRetime(guarded.report)}. The pinned official lyrics were not changed.`, guarded.report.reason === 'unchanged' ? 'info' : 'error');
+            return;
+          }
+          nextLyrics = guarded.lines;
+        }
         // finish to the end: lyrics that stop part-way get the rest from every model
-        if (!scopeLineId) {
+        if (!scopeLineId && !pinnedOfficial) {
           const done = await completeLyricsToEnd(projectId, nextLyrics, audio, effectiveDur, { title: known?.title || activeProject.title, artist: known?.artist || activeProject.artist, fileName: activeProject.sourceFileName, language: activeProject.language }, (l) => setAiResyncStage(l));
           nextLyrics = done.lines;
         }
         nextLyrics = cleanLyricLinesBrackets(nextLyrics);
+        if (wipesLyrics(before, nextLyrics)) throw new Error('The AI result would have removed most of your lyrics, so nothing was changed.');
         pushHistory(before);
         clearedProjectIdsRef.current.delete(projectId);
         updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: nextLyrics } : p));
@@ -4272,9 +4513,16 @@ export default function App() {
       const official = known?.confirmed ? await fetchKnownOfficial(projectId) : '';
       const choice = official ? chooseVerifiedLines({ official, heard: before.map((l) => l.text).join('\n'), durationSec: effectiveDur }) : null;
       const officialSung = choice ? choice.lines : [];
-      const doWords = target === 'words' || target === 'all';
-      const doMissing = target === 'missing' || target === 'all';
-      const doTiming = target === 'timing' || target === 'all';
+      // 'All' and 'Timing' only move words in time: the user's lyrics text is never deleted or
+      // replaced (2026-12-26: "it either removes all of the lyrics or just doesn't work at all").
+      // Accuracy / Missing lines are the explicit word-editing targets (guarded against wiping).
+      // pinned official lyrics (pin stage): every target only re-times them (no word edits / added lines)
+      const pinnedOfficial = hasPinnedOfficialLyrics(loadAutoReview(projectId), before);
+      const timingOnly = target === 'all' || target === 'timing' || pinnedOfficial;
+      const doWords = target === 'words' && !pinnedOfficial;
+      const doMissing = target === 'missing' && !pinnedOfficial;
+      if (pinnedOfficial && (target === 'words' || target === 'missing')) notes.push('official lyrics pinned: words kept, timing only');
+      const doTiming = timingOnly;
       const steps = [doWords, doMissing, doTiming].filter(Boolean).length;
       let step = 0;
       const progress = (p: number) => setImproveProgress((cur) => Math.max(cur, Math.min(0.95, 0.05 + ((step + p) / steps) * 0.9)));
@@ -4309,6 +4557,7 @@ export default function App() {
             lrclibId: known?.lrclibId,
             referenceText: official ? sungPartOfLyrics(official, before.map((l) => l.text).join('\n')) : null,
             keepWords: false,
+            skipPrecision: doTiming,
             effort,
             signal: ctrl.signal,
             onStage: stage,
@@ -4388,8 +4637,29 @@ export default function App() {
       setImproveProgress(0.96);
       const led = syncPrefs.revealLeadMs ? applyRevealLead(lines, syncPrefs.revealLeadMs, effectiveDur) : lines;
       // locked lines stay exactly as they were (words, timing and id)
-      const nextLyrics = cleanLyricLinesBrackets(hasLocked ? normalizeLyricLines(mergeWithLockedLines(before, led, { durationSec: effectiveDur }).lines as LyricLine[], effectiveDur) : normalizeLyricLines(led, effectiveDur));
-      if (!assessTimedLyrics(nextLyrics).ok && assessTimedLyrics(before).ok) throw new Error('The models could not hear the lyrics clearly enough. Your lyrics were not changed.');
+      const candidate = cleanLyricLinesBrackets(hasLocked ? normalizeLyricLines(mergeWithLockedLines(before, led, { durationSec: effectiveDur }).lines as LyricLine[], effectiveDur) : normalizeLyricLines(led, effectiveDur));
+      let nextLyrics: LyricLine[];
+      let guardNote = '';
+      if (timingOnly) {
+        // the new timing goes onto the user's own lines, only where it matched (else old timing kept)
+        const guarded = retimeKeepingText(before, candidate, { durationSec: effectiveDur });
+        if (!guarded.report.applied) {
+          const why = describeRetime(guarded.report);
+          setImproveProgress(1);
+          setImproveSummary({ projectId, text: `${title}: ${why}` });
+          showToast(`${title}: ${why}. Your lyrics were not changed.`, guarded.report.reason === 'unchanged' ? 'info' : 'error');
+          return;
+        }
+        nextLyrics = guarded.lines;
+        guardNote = describeRetime(guarded.report);
+      } else {
+        if (wipesLyrics(before, candidate) || (!assessTimedLyrics(candidate).ok && assessTimedLyrics(before).ok)) {
+          setImproveProgress(1);
+          showToast(`${title}: the models' result would have removed most of your lyrics, so nothing was changed.`, 'error');
+          return;
+        }
+        nextLyrics = candidate;
+      }
       const change = timingChange(before, nextLyrics);
       pushHistory(before);
       clearedProjectIdsRef.current.delete(projectId);
@@ -4397,7 +4667,7 @@ export default function App() {
       setAppliedRevealLead(projectId, syncPrefs.revealLeadMs);
       setImproveProgress(1);
       const headline = `${title}: ${describeTimingChange(change)}${change.wordsChanged ? ' · words changed' : ''}`;
-      setImproveSummary({ projectId, text: [headline, ...notes.filter(Boolean)].join(' · ') + (aiSources.length ? ` (${aiSources.join(', ')})` : '') });
+      setImproveSummary({ projectId, text: [headline, guardNote, ...notes.filter(Boolean)].filter(Boolean).join(' · ') + (aiSources.length ? ` (${aiSources.join(', ')})` : '') });
       showToast(`${headline} (Undo to go back)`);
       if (change.moved || change.wordsChanged) celebrate();
     } catch (err) {
@@ -4498,15 +4768,14 @@ export default function App() {
   // Review agent (/api/lyrics-review) streams every step; each fix is applied to the lyrics as it
   // happens and the preview jumps to it. One undo step for the whole review, plus Undo all / per fix.
   const [review, setReview] = useState<ReviewPanelState | null>(null);
-  const [autoReview, setAutoReview] = useState<boolean>(() => loadAutoReview());
+  const [manualLyricsOpen, setManualLyricsOpen] = useState(false);
   const reviewAbortRef = useRef<AbortController | null>(null);
   const reviewLiveTimerRef = useRef<number | null>(null);
-  const pendingAutoReviewRef = useRef<string | null>(null);
   const reviewBusy = review?.status === 'running';
-  const handleLyricsReview = useCallback(async (opts: { auto?: boolean } = {}) => {
+  const handleLyricsReview = useCallback(async () => {
     if (!activeProject || reviewBusy || missingBusy || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
     if (!activeProject.lyrics.length) {
-      if (!opts.auto) showToast('There are no lyrics to review yet. Generate or paste the lyrics first.', 'error');
+      showToast('There are no lyrics to review yet. Generate or paste the lyrics first.', 'error');
       return;
     }
     const projectId = activeProject.id;
@@ -4538,6 +4807,15 @@ export default function App() {
       const known = loadSongMatch(projectId);
       const trusted = Boolean(known && (known.confirmed || known.confidence === 'likely'));
       const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+      const onEvent = (e: ReviewEvent) => {
+        setReview((st) => (st ? reduceReviewEvent(st, e) : st));
+        if (e.type === 'lines') applyLive(normalizeLyricLines(cleanLyricLinesBrackets(e.lines as LyricLine[]), effectiveDur));
+        // the preview jumps to each change as it is made (a little before it, so it is heard)
+        if (e.type === 'fix' && e.fix.kind !== 'retime') {
+          handleSeek(Math.max(0, e.fix.at - 0.6));
+          setSelectedLineId(e.fix.lineId);
+        }
+      };
       const out = await runLyricsReviewClient({
         lines: before,
         audioBuffer: audio.audioBuffer,
@@ -4547,15 +4825,7 @@ export default function App() {
         artist: trusted ? known!.artist : activeProject.artist,
         lrclibId: trusted ? known!.lrclibId : undefined,
         signal: ctrl.signal,
-        onEvent: (e) => {
-          setReview((st) => (st ? reduceReviewEvent(st, e) : st));
-          if (e.type === 'lines') applyLive(normalizeLyricLines(cleanLyricLinesBrackets(e.lines as LyricLine[]), effectiveDur));
-          // the preview jumps to each change as it is made (a little before it, so it is heard)
-          if (e.type === 'fix' && e.fix.kind !== 'retime') {
-            handleSeek(Math.max(0, e.fix.at - 0.6));
-            setSelectedLineId(e.fix.lineId);
-          }
-        },
+        onEvent,
       });
       if (reviewLiveTimerRef.current !== null) {
         window.clearTimeout(reviewLiveTimerRef.current);
@@ -4586,6 +4856,112 @@ export default function App() {
     }
   }, [activeProject, aiResyncBusy, handleSeek, improveBusy, isRefining, loadActiveAudioForAgent, missingBusy, pushHistory, reviewBusy, showToast, songAgentBusy, updateActiveProject]);
 
+  // Manual lyrics (Jan 2026): the user pastes the song's full lyrics in Studio; the agent times
+  // every word to the vocals (AI word timing + on-device precision), verifies the edit against
+  // the singing (the Lyrics Review agent) and completes it. The
+  // pasted words and line breaks are kept exactly; the review panel shows every step and fix.
+  // One undo step (and Undo all in the panel) puts the project's previous lyrics back.
+  const handleManualLyrics = useCallback(async (text: string) => {
+    if (!activeProject) {
+      showToast('Open a project with its song first, then paste the lyrics.', 'error');
+      return;
+    }
+    // never a silent no-op: say what is still running (the sheet stays open with the text)
+    const busyWith = reviewBusy ? 'the AI Review' : missingBusy ? 'Add missing words' : improveBusy ? 'Improve sync' : aiResyncBusy ? 'AI Resync' : songAgentBusy ? 'Find song + sync' : isRefining ? 'Re-sync' : '';
+    if (busyWith) {
+      showToast(`Wait for ${busyWith} to finish (or cancel it), then tap Verify & sync again.`, 'error');
+      return;
+    }
+    const projectId = activeProject.id;
+    const before = activeProject.lyrics;
+    const ctrl = new AbortController();
+    reviewAbortRef.current = ctrl;
+    setManualLyricsOpen(false);
+    setReview(initialReviewState(before, 'manual'));
+    let latest: LyricLine[] | null = null;
+    const applyLive = (lines: LyricLine[]) => {
+      latest = lines;
+      if (reviewLiveTimerRef.current !== null) return;
+      reviewLiveTimerRef.current = window.setTimeout(() => {
+        reviewLiveTimerRef.current = null;
+        const next = latest;
+        if (next && !ctrl.signal.aborted) updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: next } : p));
+      }, 320);
+    };
+    const sig = (ls: ReadonlyArray<LyricLine>) =>
+      ls.map((l) => `${l.text}|${Math.round(l.start * 1000)}|${Math.round(l.end * 1000)}|${l.words.map((w) => `${w.text}@${Math.round(w.start * 1000)}-${Math.round(w.end * 1000)}`).join(',')}`).join('\n');
+    try {
+      const audio = await loadActiveAudioForAgent();
+      if (!audio.audioBuffer) throw new Error('This project has no audio in this browser. Import the song first.');
+      const hints = (() => {
+        try {
+          return JSON.parse(audio.energyHints || '{}') as { vocalPhrases?: Array<{ start: number; end: number }> };
+        } catch {
+          return {};
+        }
+      })();
+      const known = loadSongMatch(projectId);
+      const trusted = Boolean(known && (known.confirmed || known.confidence === 'likely'));
+      const effectiveDur = Math.max(activeProject.durationSec, audio.durationSec);
+      const onEvent = (e: ReviewEvent) => {
+        setReview((st) => (st ? reduceReviewEvent(st, e) : st));
+        // the pasted words stay exactly as pasted: only normalized, never bracket-cleaned
+        if (e.type === 'lines') applyLive(normalizeLyricLines(e.lines as LyricLine[], effectiveDur));
+        if (e.type === 'fix' && e.fix.kind !== 'retime') {
+          handleSeek(Math.max(0, e.fix.at - 0.6));
+          setSelectedLineId(e.fix.lineId);
+        }
+      };
+      const out = await runManualLyricsSync({
+        text,
+        audioBuffer: audio.audioBuffer,
+        durationSec: effectiveDur,
+        vocalPhrases: hints.vocalPhrases,
+        energyHints: audio.energyHints,
+        fileName: 'track.wav',
+        title: trusted ? known!.title : activeProject.title,
+        artist: trusted ? known!.artist : activeProject.artist,
+        lrclibId: trusted ? known!.lrclibId : undefined,
+        beforeLines: before,
+        signal: ctrl.signal,
+        onEvent,
+        heard: (signal) => heardWordsForPaste({ audioBuffer: audio.audioBuffer!, durationSec: effectiveDur, prefs: songProviderPrefs, title: trusted ? known!.title : activeProject.title, artist: trusted ? known!.artist : activeProject.artist, signal }),
+      });
+      if (reviewLiveTimerRef.current !== null) {
+        window.clearTimeout(reviewLiveTimerRef.current);
+        reviewLiveTimerRef.current = null;
+      }
+      // normalizeLyricLines must never cost a pasted line: fall back to the raw timed lines
+      let finalLines = normalizeLyricLines(out.lines as LyricLine[], effectiveDur);
+      if (finalLines.length < out.lines.length) finalLines = (out.lines as LyricLine[]).map((l) => ({ ...l, words: l.words.map((w) => ({ ...w })) }));
+      if (finalLines.length && sig(finalLines) !== sig(before)) {
+        pushHistory(before);
+        clearedProjectIdsRef.current.delete(projectId);
+        updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: finalLines } : p));
+      } else {
+        updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: before } : p));
+      }
+      setReview((st) => (st ? { ...st, lines: out.lines, report: out.report, status: 'done', progress: 100, listening: null } : st));
+      showToast(`Pasted lyrics: ${finalLines.length} ${finalLines.length === 1 ? 'line' : 'lines'} on the timeline · timed with ${out.methodLabel} (Undo to go back)`);
+    } catch (err) {
+      if (reviewLiveTimerRef.current !== null) {
+        window.clearTimeout(reviewLiveTimerRef.current);
+        reviewLiveTimerRef.current = null;
+      }
+      // nothing half-done stays: the lyrics go back to what they were
+      updateActiveProject((p) => (p.id === projectId ? { ...p, lyrics: before } : p));
+      if (ctrl.signal.aborted) {
+        setReview((st) => (st ? { ...st, status: 'cancelled', listening: null, lines: before } : st));
+      } else {
+        const msg = err instanceof LyricsReviewError ? err.message : formatFetchErrorMessage(err, 'Paste lyrics');
+        setReview((st) => (st ? { ...st, status: 'error', listening: null, lines: before, error: st.error || { message: msg, code: err instanceof LyricsReviewError ? err.code : 'unknown', ...(err instanceof LyricsReviewError && err.retryAfterSec ? { retryAfterSec: err.retryAfterSec } : {}) } } : st));
+        showToast(`Paste lyrics: ${msg}`, 'error');
+      }
+    } finally {
+      if (reviewAbortRef.current === ctrl) reviewAbortRef.current = null;
+    }
+  }, [activeProject, aiResyncBusy, handleSeek, improveBusy, isRefining, loadActiveAudioForAgent, missingBusy, pushHistory, reviewBusy, showToast, songAgentBusy, songProviderPrefs, updateActiveProject]);
+
   const handleReviewUndoFix = useCallback((fix: ReviewFix) => {
     if (!activeProject || !review) return;
     pushHistory();
@@ -4596,6 +4972,17 @@ export default function App() {
 
   const handleReviewUndoAll = useCallback(() => {
     if (!activeProject || !review) return;
+    // Manual lyrics: the whole run (pasted words, timing, fixes) is one step; Undo all puts the
+    // project's lyrics from before the paste back exactly as they were.
+    if (review.engine === 'manual' || review.report?.engine === 'manual') {
+      if (review.status === 'running') return;
+      pushHistory();
+      const next = normalizeLyricLines(review.before.map((l) => ({ ...l, words: l.words.map((w) => ({ ...w })) })) as LyricLine[], activeProject.durationSec);
+      updateActiveProject((p) => (p.id === activeProject.id ? { ...p, lyrics: next } : p));
+      setReview((st) => (st ? { ...st, undone: st.fixes.map((f) => f.id), lines: st.before } : st));
+      showToast('Manual lyrics: every change was taken back.');
+      return;
+    }
     const live = review.fixes.filter((f) => !review.undone.includes(f.id));
     if (!live.length) return;
     pushHistory();
@@ -4604,21 +4991,6 @@ export default function App() {
     setReview((st) => (st ? { ...st, undone: st.fixes.map((f) => f.id), lines: next } : st));
     showToast('AI Review: every change was taken back.');
   }, [activeProject, pushHistory, review, showToast, updateActiveProject]);
-
-  const handleAutoReviewChange = useCallback((on: boolean) => {
-    setAutoReview(on);
-    saveAutoReview(on);
-  }, []);
-
-  // after every lyrics generation (import, Find song + sync), the review runs by itself when switched on
-  useEffect(() => {
-    const pending = pendingAutoReviewRef.current;
-    if (!pending || !autoReview || !activeProject || activeProject.id !== pending || !activeProject.lyrics.length) return;
-    if (reviewBusy || missingBusy || improveBusy || aiResyncBusy || songAgentBusy || isRefining) return;
-    pendingAutoReviewRef.current = null;
-    const t = window.setTimeout(() => void handleLyricsReview({ auto: true }), 900);
-    return () => window.clearTimeout(t);
-  }, [activeProject, aiResyncBusy, autoReview, handleLyricsReview, improveBusy, isRefining, missingBusy, reviewBusy, songAgentBusy]);
 
   const handleTriggerRefine = useCallback(() => {
     void handleRefineWithAi();
@@ -4712,6 +5084,68 @@ export default function App() {
     }
   });
   const pipOn = livePreview && phoneStudioOpen;
+  // phone preview size (docked height / floating width), remembered on this device, and full screen
+  const [dockH, setDockH] = useState(loadDockH);
+  const [pipW, setPipW] = useState(loadPipW);
+  const [stageFull, setStageFull] = useState(false);
+  const handleDockH = useCallback((h: number) => {
+    const v = clampDock(h);
+    setDockH(v);
+    saveDockH(v);
+  }, []);
+  const handlePipW = useCallback((w: number) => {
+    const v = clampPip(w);
+    setPipW(v);
+    savePipW(v);
+  }, []);
+  // Full screen: the stage covers the page (CSS, always works, also inside the AI Studio frame) and,
+  // where the browser allows it, real full screen turned sideways for a wide video. Leaving the
+  // browser's full screen (back button / swipe) closes ours too.
+  const nativeFullRef = useRef(false);
+  const openStageFull = useCallback(() => {
+    setStageFull(true);
+    const el = mobileStageRef.current as (HTMLDivElement & { requestFullscreen?: (o?: FullscreenOptions) => Promise<void> }) | null;
+    const wide = activeProject?.aspectRatio === '16:9' || activeProject?.aspectRatio === '4:3';
+    try {
+      const req = el?.requestFullscreen?.({ navigationUI: 'hide' });
+      if (req && typeof req.then === 'function') {
+        req
+          .then(() => {
+            nativeFullRef.current = true;
+            const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+            if (wide && o?.lock) o.lock('landscape').catch(() => undefined);
+          })
+          .catch(() => undefined);
+      }
+    } catch {
+      /* not allowed here: the CSS full screen still shows */
+    }
+  }, [activeProject?.aspectRatio]);
+  const closeStageFull = useCallback(() => {
+    setStageFull(false);
+    if (nativeFullRef.current) {
+      nativeFullRef.current = false;
+      try {
+        (screen.orientation as ScreenOrientation & { unlock?: () => void })?.unlock?.();
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+      } catch {
+        /* already out */
+      }
+    }
+  }, []);
+  useEffect(() => {
+    const onChange = () => {
+      if (!document.fullscreenElement && nativeFullRef.current) {
+        nativeFullRef.current = false;
+        setStageFull(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+  useEffect(() => {
+    if (!phoneStudioOpen) closeStageFull();
+  }, [phoneStudioOpen, closeStageFull]);
   const handlePipCorner = useCallback((c: PipCorner) => {
     setPipCorner(c);
     try {
@@ -4806,6 +5240,7 @@ export default function App() {
         onShiftAll={handleShiftAll}
         onStretchAll={handleStretchAll}
         onUpdateStyle={handleUpdateStyle}
+        onTranslateLyrics={handleTranslateLyrics}
         onSwitchStyle={handleSwitchStyle}
         onResetStyle={handleResetStyle}
         backgroundPhotos={backdropPhotosRef.current}
@@ -4838,9 +5273,8 @@ export default function App() {
         onAiFindAndSync={(override) => void handleAiFindAndSync(override)}
         onAddMissingWords={() => void handleAddMissingWords()}
         onLyricsReview={() => void handleLyricsReview()}
+        onManualLyrics={() => setManualLyricsOpen(true)}
         reviewBusy={reviewBusy}
-        autoReview={autoReview}
-        onAutoReviewChange={handleAutoReviewChange}
         missingBusy={missingBusy}
         missingStage={missingStage}
         missingProgress={missingProgress}
@@ -5402,9 +5836,11 @@ export default function App() {
             <div ref={phoneScrollRef} className={`phone-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scroll ${pipOn ? 'has-pip' : ''}`}>
               <div
                 ref={mobileStageRef}
-                data-corner={pipOn ? pipCorner : undefined}
+                data-corner={pipOn && !stageFull ? pipCorner : undefined}
                 data-testid="mobile-stage"
-                className={`mobile-stage stage-bg z-20 border-b border-[var(--border-subtle)] shadow-[0_12px_24px_-20px_rgba(0,0,0,0.9)] ${pipOn ? 'is-pip' : ''}`}
+                data-size={stageFull ? 'full' : pipOn ? `pip-${pipW}` : `dock-${dockH}`}
+                style={{ '--dock-h': dockVars(dockH).h, '--dock-h-tall': dockVars(dockH).tall, '--dock-w': dockVars(dockH).w, '--pip-w': `${pipW}vw` } as React.CSSProperties}
+                className={`mobile-stage stage-bg z-20 border-b border-[var(--border-subtle)] shadow-[0_12px_24px_-20px_rgba(0,0,0,0.9)] ${stageFull ? 'is-full' : pipOn ? 'is-pip' : ''}`}
               >
                 <PreviewCanvas
                   compact
@@ -5418,8 +5854,13 @@ export default function App() {
                 />
                 {renderTransport()}
                 {renderTimeline()}
-                {pipOn && (
+                {!pipOn && !stageFull && <StageSizeBar stageRef={mobileStageRef} dockH={dockH} onDockH={handleDockH} onFullscreen={openStageFull} />}
+                {stageFull && <StageFullscreenExit onExit={closeStageFull} />}
+                {pipOn && !stageFull && (
                   <LivePreviewPip
+                    pipW={pipW}
+                    onPipW={handlePipW}
+                    onFullscreen={openStageFull}
                     stageRef={mobileStageRef}
                     isPlaying={isPlaying}
                     onTogglePlay={() => void handleTogglePlay()}
@@ -5483,6 +5924,10 @@ export default function App() {
           onExportProjects={handleExportProjects}
           onPublishBundle={handlePublishBundle}
           onGoToProjects={() => goToSection('projects')}
+          onUndoReview={handleUndoReview}
+          onCorrectSong={handleCorrectSong}
+          onTranslateProjects={handleTranslateProjects}
+          onPickSection={handlePickSection}
         />
       )}
 
@@ -5496,6 +5941,7 @@ export default function App() {
           onSaveCurrentStyleAsDefault={() => {
             const cleanStyle = { ...activeProject.style };
             delete cleanStyle.customBackdropDataUrl;
+            delete cleanStyle.lyricsTranslate;
             handleUpdatePreferences({
               defaultStyle: cleanStyle,
               defaultAspectRatio: activeProject.aspectRatio,
@@ -5533,6 +5979,16 @@ export default function App() {
             handleSeek(Math.max(0, t - 0.4));
             if (lineId) setSelectedLineId(lineId);
           }}
+        />
+      )}
+      {manualLyricsOpen && (
+        <ManualLyricsModal
+          open={manualLyricsOpen}
+          onClose={() => setManualLyricsOpen(false)}
+          onSubmit={(text) => void handleManualLyrics(text)}
+          hasMedia={hasLocalMedia || Boolean(activeProject?.mediaId)}
+          projectTitle={activeProject?.title}
+          existingLines={activeProject?.lyrics.length ?? 0}
         />
       )}
 

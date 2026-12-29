@@ -9,6 +9,8 @@
  * (computers) decode at a time even when 3 songs are being worked on; the rest of each song's work
  * (song search, transcription, sync, all network) runs fully side by side.
  */
+import { applyTranslation, loadTranslateDefault } from '../lyricTranslate';
+import { rateGuard } from '../rateGuard';
 import type { LyricProject, LyricStyleConfig } from '../../types/studio';
 import type { ApiKeyProvider, SongProviderPrefs } from '../songProviders';
 import { runImportPipeline } from '../importPipeline';
@@ -162,7 +164,8 @@ function isPhone(): boolean {
   return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (typeof mem === 'number' && mem <= 4);
 }
 
-const decodeSlots = new ByteBudget(isPhone() ? 160 * 1024 * 1024 : 600 * 1024 * 1024, 4);
+// up to 5 songs at once (MAX_CONCURRENCY): a phone still decodes only what fits its memory budget
+const decodeSlots = new ByteBudget(isPhone() ? 160 * 1024 * 1024 : 600 * 1024 * 1024, 5);
 
 let handlers: BatchAppHandlers | null = null;
 
@@ -207,6 +210,8 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
         // The same queue item always makes the same project (Dec 2026): a retry, or a run that
         // starts again after a reload, replaces its project instead of adding a duplicate.
         projectId: batchProjectId(item.id),
+        // tries left: a rate limit / busy AI is retried by the queue before lower-quality fallbacks
+        deferRescueForRetry: item.attempts < (instance?.getState().settings.maxAttempts ?? 3),
       },
       {
         onProgress: (p) => ctx.report({ progress: p }),
@@ -230,6 +235,17 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       if (from) project = copySettings(from, project, live.settingsCopy.groups);
     }
     if (live.styleId) project = applyStyle(project, live.styleId);
+    // "Translate new songs to …" (batch-wide default, off unless turned on): never blocks the save
+    const tr = loadTranslateDefault();
+    if (tr.on && project.lyrics.length) {
+      ctx.report({ stage: 'Translating the lyrics…' });
+      try {
+        project = (await withTimeout(applyTranslation(project, tr), 25_000, 'Translating')).project;
+      } catch (err) {
+        project = { ...project, style: { ...project.style, lyricsTranslate: tr } };
+        console.warn('Batch translate skipped:', err instanceof Error ? err.message : String(err));
+      }
+    }
     // the project is in the list at once; a device store that never answers can't hold the slot
     await withTimeout(h.saveProject(project, res.mediaBlob), 90_000, 'Saving the project');
     return {
@@ -239,7 +255,10 @@ export const pipelineRunner: BatchRunner = async (item: BatchItem, file: File, c
       lineCount: res.lineCount,
       wordCount: res.wordCount,
       durationSec: project.durationSec,
-      warning: res.warnings?.length ? res.warnings.join(' ') : null,
+      ...(res.quality ? { quality: { level: res.quality.level, note: res.quality.note, ...(res.quality.tried?.length ? { tried: res.quality.tried } : {}) } } : {}),
+      ...(project.transcribedBy ? { provider: project.transcribedBy } : {}),
+      ...(res.song ? { song: { title: res.song.title, artist: res.song.artist, confidence: res.song.confidence, signals: res.song.signals, ...(res.song.lyricsSource ? { lyricsSource: res.song.lyricsSource } : {}), ...(res.song.pinned ? { pinned: res.song.pinned } : {}), ...(res.song.lyricsSynced ? { lyricsSynced: true } : {}), ...(res.song.note ? { note: res.song.note } : {}), ...(res.song.alternatives?.length ? { alternatives: res.song.alternatives } : {}), ...(res.song.section ? { section: res.song.section } : {}), ...(res.song.sectionChoices?.length ? { sectionChoices: res.song.sectionChoices } : {}) } } : {}),
+      ...(res.review ? { review: { count: res.review.count, note: res.review.note } } : {}),
     };
   } catch (err) {
     // the pipeline's own classified failure carries its reason, wait time and whether to retry
@@ -264,8 +283,15 @@ let instance: BatchQueue | null = null;
 
 export function batchQueue(): BatchQueue {
   if (!instance) {
-    // a manual Retry may follow added credits / a new key: Gemini is asked again
-    instance = new BatchQueue({ files: idbFileStore, persist: lsPersist, onManualRetry: () => resetGeminiGate() });
+    instance = new BatchQueue({
+      files: idbFileStore,
+      persist: lsPersist,
+      pausedUntil: () => rateGuard.pausedUntil(),
+      // the pause lives in memory only (never saved), ends on its own timer, and "Start now" ends it
+      pauseControl: { subscribe: (fn) => rateGuard.subscribe(fn), clear: () => rateGuard.clear() },
+      // a manual Retry may follow added credits / a new key: Gemini is asked again
+      onManualRetry: () => resetGeminiGate(),
+    });
   }
   return instance;
 }
@@ -281,7 +307,10 @@ export function attachBatchApp(next: BatchAppHandlers | null): void {
     window.addEventListener('pagehide', () => batchQueue().flush());
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') batchQueue().flush();
+      // back in view: phones throttle timers in hidden tabs, so look at the queue again now
+      else batchQueue().retick();
     });
+    window.addEventListener('online', () => batchQueue().retick());
   }
 }
 let flushHooked = false;

@@ -1,5 +1,6 @@
 /**
- * The picture printed on the spinning disc of the CD styles (primo v1 CD, thunderclouds v1, riri v1).
+ * The picture printed on the spinning disc of the CD styles (primo v1 CD, thunderclouds v1, riri v1,
+ * sir.erok v2).
  *
  * Order, first one that exists:
  *  1. the style's own "CD image" (`cdImageId` in its nested settings: a photo stored on the device);
@@ -15,17 +16,18 @@
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 
-export const CD_IMAGE_STYLES: readonly LyricAnimationStyle[] = ['primo-v1', 'thunderclouds-v1', 'riri-v1'];
+export const CD_IMAGE_STYLES: readonly LyricAnimationStyle[] = ['primo-v1', 'thunderclouds-v1', 'riri-v1', 'sir-erok-v2'];
 
 export function isCdImageStyle(id: string | undefined | null): boolean {
   return (CD_IMAGE_STYLES as readonly string[]).includes(String(id));
 }
 
-type CdField = 'primo' | 'thunder1' | 'riri';
+type CdField = 'primo' | 'thunder1' | 'riri' | 'sirErokV2';
 function fieldOf(id: string | undefined | null): CdField | null {
   if (id === 'primo-v1') return 'primo';
   if (id === 'thunderclouds-v1') return 'thunder1';
   if (id === 'riri-v1') return 'riri';
+  if (id === 'sir-erok-v2') return 'sirErokV2';
   return null;
 }
 
@@ -40,7 +42,7 @@ export function cdImageIdOf(style: Partial<LyricStyleConfig> | null | undefined)
 /** Every CD image id a style map holds (any CD style's nested settings), for "is this photo still used". */
 export function cdImageIdsIn(style: Partial<LyricStyleConfig> | null | undefined): string[] {
   const out: string[] = [];
-  for (const f of ['primo', 'thunder1', 'riri'] as const) {
+  for (const f of ['primo', 'thunder1', 'riri', 'sirErokV2'] as const) {
     const nested = (style as Record<string, unknown> | null | undefined)?.[f] as { cdImageId?: unknown } | undefined;
     if (typeof nested?.cdImageId === 'string' && nested.cdImageId) out.push(nested.cdImageId);
   }

@@ -1,0 +1,166 @@
+{
+ "type": "Line",
+ "KpoeTools": "1.7-1-ConvertTTMLtoJSON-DOMParser",
+ "metadata": {
+  "source": "Apple",
+  "sourceUrl": "https://lrc.red/s/USRC11000876",
+  "title": "Cannibal",
+  "artist": "Kesha",
+  "album": "Cannibal (Expanded Edition)",
+  "songWriters": [
+   "Pebe Sebert",
+   "Mathieu Jomphe",
+   "Joshua Coleman",
+   "Kesha Sebert"
+  ],
+  "agents": {
+   "v1": {
+    "type": "person",
+    "name": "Kesha",
+    "alias": "v1"
+   }
+  },
+  "songParts": [
+   {
+    "name": "Verse",
+    "time": 7734,
+    "duration": 15072,
+    "divIndex": 0
+   },
+   {
+    "name": "PreChorus",
+    "time": 22806,
+    "duration": 14396,
+    "divIndex": 1
+   },
+   {
+    "name": "Chorus",
+    "time": 37425,
+    "duration": 29256,
+    "divIndex": 2
+   },
+   {
+    "name": "Verse",
+    "time": 66920,
+    "duration": 15329,
+    "divIndex": 3
+   },
+   {
+    "name": "PreChorus",
+    "time": 81822,
+    "duration": 14398,
+    "divIndex": 4
+   },
+   {
+    "name": "Chorus",
+    "time": 96621,
+    "duration": 29054,
+    "divIndex": 5
+   },
+   {
+    "name": "Bridge",
+    "time": 125978,
+    "duration": 29514,
+    "divIndex": 6
+   },
+   {
+    "name": "Chorus",
+    "time": 155523,
+    "duration": 29499,
+    "divIndex": 7
+   },
+   {
+    "name": "Outro",
+    "time": 186259,
+    "duration": 5378,
+    "divIndex": 8
+   }
+  ],
+  "language": "en",
+  "totalDuration": "3:14.253"
+ },
+ "lyrics": [
+  {
+   "time": 7734,
+   "duration": 2187,
+   "text": "I have a heart, I swear I do",
+   "element": {
+    "key": "L1",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  },
+  {
+   "time": 9721,
+   "duration": 2005,
+   "text": "But just not, baby, when it comes to you",
+   "element": {
+    "key": "L2",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  },
+  {
+   "time": 11396,
+   "duration": 2294,
+   "text": "I get so hungry when you say you love me",
+   "element": {
+    "key": "L3",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  },
+  {
+   "time": 13545,
+   "duration": 1814,
+   "text": "Hush, if you know what's good for you",
+   "element": {
+    "key": "L4",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  },
+  {
+   "time": 15359,
+   "duration": 1920,
+   "text": "I think you're hot, I think you're cool",
+   "element": {
+    "key": "L5",
+    "singer": "v1",
+    "songPartIndex": 0
+   }
+  }
+ ],
+ "cached": "Database",
+ "processingTime": {
+  "timeElapsed": 6,
+  "lastProcessed": 1798385321428,
+  "totalElapsedMs": 6,
+  "winnerSource": "apple",
+  "sourcesStatus": {
+   "apple": {
+    "status": "OK"
+   },
+   "deezer": {
+    "status": "SKIP"
+   },
+   "lyricsplus": {
+    "status": "SKIP"
+   },
+   "qq": {
+    "status": "SKIP"
+   },
+   "spotify": {
+    "status": "SKIP"
+   }
+  },
+  "selectedSongMetadata": {
+   "source": "lrc.red",
+   "title": "Cannibal",
+   "artist": "Kesha",
+   "album": "Cannibal (Expanded Edition)",
+   "duration": 194.253,
+   "songISRC": "USRC11000876"
+  }
+ }
+}

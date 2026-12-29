@@ -11,6 +11,7 @@ import { extractSseFrames } from './transcribeStream';
 import type { ShazamSample } from './shazamSignature';
 import type { CrossVerdict, ProviderCandidate, ProviderId, SongProviderPrefs } from './songProviders';
 import { providerAuthHeaders } from './providerClient';
+import { guardedFetch } from './rateGuard';
 
 /** What the providers found (Shazam / Genius / LRCLIB / Gemini) and where the lyrics came from. */
 export interface ProviderReport {
@@ -280,7 +281,7 @@ export async function identifySong(params: {
     }
     params.signal?.addEventListener('abort', onParentAbort, { once: true });
     try {
-      const resp = await fetch('/api/identify-song?stream=1', {
+      const resp = await guardedFetch('/api/identify-song?stream=1', {
         method: 'POST',
         headers: { Accept: 'text/event-stream, application/json', ...auth },
         body: form,
@@ -314,7 +315,7 @@ export async function identifySong(params: {
 
 /** One exact LRCLIB track (when the user picks a different match). */
 export async function fetchLrclibTrack(id: number): Promise<IdentifiedSong['lrclib']> {
-  const resp = await fetch(`/api/lrclib?id=${encodeURIComponent(String(id))}`, { headers: { Accept: 'application/json' } });
+  const resp = await guardedFetch(`/api/lrclib?id=${encodeURIComponent(String(id))}`, { headers: { Accept: 'application/json' } });
   if (!resp.ok) return null;
   const payload = (await resp.json().catch(() => ({}))) as { track?: IdentifiedSong['lrclib'] };
   return payload.track || null;

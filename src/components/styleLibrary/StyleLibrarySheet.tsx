@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronLeft, Library, Pause, Play, Search, Sparkles, X } from 'lucide-react';
 import type { LyricAnimationStyle } from '../../types/studio';
 import {
-  STYLE_FAMILIES,
+  pickerFamilies,
   exampleForStyle,
   libraryItems,
   matchesLibraryQuery,
@@ -14,6 +14,9 @@ import { StylePreview } from './StylePreview';
 import { scheduler } from './previewEngine';
 import { StyleThumb } from './StyleThumb';
 import { suspendPreview } from '../../utils/previewSuspend';
+
+/** The families the library offers (hidden styles left out). */
+const FAMILIES = pickerFamilies();
 
 interface StyleLibrarySheetProps {
   open: boolean;
@@ -129,7 +132,7 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
   );
   const sections = useMemo(
     () =>
-      STYLE_FAMILIES.map((f) => ({ family: f, items: visible.filter((i) => i.family.id === f.id) })).filter(
+      FAMILIES.map((f) => ({ family: f, items: visible.filter((i) => i.family.id === f.id) })).filter(
         (s) => s.items.length > 0
       ),
     [visible]
@@ -176,7 +179,7 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
                 <Library className="w-4 h-4 text-[var(--accent)]" /> Style library
               </h2>
               <p className="text-[11px] text-[var(--text-muted)] leading-tight mt-0.5">
-                {items.length} styles in {STYLE_FAMILIES.length} families · tap a card to play it
+                {items.length} styles in {FAMILIES.length} families · tap a card to play it
               </p>
             </div>
             <button
@@ -209,7 +212,7 @@ export const StyleLibrarySheet: React.FC<StyleLibrarySheetProps> = ({ open, acti
           </div>
           <div className="flex gap-1.5 overflow-x-auto px-3 pb-2.5 studio-scroll" role="tablist" aria-label="Style families">
             <FamilyChip label="All" count={items.length} active={family === 'all'} onClick={() => setFamily('all')} />
-            {STYLE_FAMILIES.map((f) => (
+            {FAMILIES.map((f) => (
               <FamilyChip
                 key={f.id}
                 label={f.name}

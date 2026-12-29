@@ -15,6 +15,7 @@
  */
 import { normalizeSongText, nameSimilarity } from './lyricsAgent.ts';
 import { parseSyncedLrc } from './syncCore.ts';
+import { DEFAULT_FREE_SOURCE_PREFS, normalizeFreeSourcePrefs, type FreeSourcePrefs } from './sttProviders.ts';
 
 /* ------------------------------------------ Types ----------------------------------------- */
 
@@ -35,17 +36,50 @@ export const AUTO_IDENTIFY_ORDER: ProviderId[] = ['shazam', 'genius', 'lrclib', 
 /** Auto order for the song's actual lyrics (synced LRCLIB first). */
 export const AUTO_LYRICS_ORDER: ProviderId[] = ['lrclib', 'genius', 'shazam', 'gemini'];
 
-export type TranscriptionModelId = 'gemini' | 'gemini-transcribe-1' | 'groq-whisper' | 'openrouter-whisper' | 'whisperx' | 'local-whisper' | 'deepgram' | 'assemblyai' | 'elevenlabs-scribe' | 'ovh-whisper';
+export type TranscriptionModelId =
+  | 'free-auto'
+  | 'gemini'
+  | 'gemini-transcribe-1'
+  | 'groq-whisper'
+  | 'groq-whisper-turbo'
+  | 'cohere-transcribe'
+  | 'hf-whisper-large-v3-turbo'
+  | 'hf-whisper-large-v3'
+  | 'hf-qwen3-asr'
+  | 'hf-parakeet'
+  | 'openrouter-whisper'
+  | 'whisperx'
+  | 'local-whisper'
+  | 'deepgram'
+  | 'assemblyai'
+  | 'elevenlabs-scribe'
+  | 'ovh-whisper'
+  | 'gpu-whisper'
+  | 'gpu-cohere'
+  | 'gpu-vibevoice'
+  | 'gpu-vocalparse'
+  | 'gpu-align';
 
 export interface TranscriptionModelInfo {
   id: TranscriptionModelId;
   label: string;
   detail: string;
-  /** Key it needs (env name); null = works with the app's Gemini key. */
+  /** Key it needs (env name); null = needs no key of the user's own. */
   needsKey: ApiKeyProvider | null;
 }
 
-export type ApiKeyProvider = 'groq' | 'replicate' | 'genius' | 'openrouter' | 'sambanova' | 'deepgram' | 'assemblyai' | 'elevenlabs';
+export type ApiKeyProvider =
+  | 'groq'
+  | 'replicate'
+  | 'genius'
+  | 'openrouter'
+  | 'sambanova'
+  | 'deepgram'
+  | 'assemblyai'
+  | 'elevenlabs'
+  | 'cohere'
+  | 'huggingface'
+  | 'gpuserver';
 
 export const API_KEY_ENV: Record<ApiKeyProvider, string> = {
   groq: 'GROQ_API_KEY',
@@ -56,20 +90,44 @@ export const API_KEY_ENV: Record<ApiKeyProvider, string> = {
   deepgram: 'DEEPGRAM_API_KEY',
   assemblyai: 'ASSEMBLYAI_API_KEY',
   elevenlabs: 'ELEVENLABS_API_KEY',
+  cohere: 'COHERE_API_KEY',
+  huggingface: 'HF_TOKEN',
+  // "https://<your-app>.modal.run <token>" (URL, a space, then the token you set on the server)
+  gpuserver: 'STT_SERVER',
 };
 
+/**
+ * Picker order (2026-12-25, the user: "replace the gemini transcribe with all of these models"):
+ * free and unlimited first, Gemini last. "Free models first" is the default.
+ */
 export const TRANSCRIPTION_MODELS: TranscriptionModelInfo[] = [
-  { id: 'gemini', label: 'Gemini (default)', detail: 'The current Gemini transcription + word sync', needsKey: null },
-  { id: 'gemini-transcribe-1', label: 'Gemini Transcribe 1', detail: 'Verbatim, word timestamps, song words as vocabulary', needsKey: null },
-  { id: 'groq-whisper', label: 'Groq Whisper large-v3', detail: 'Whisper with word + segment timestamps (needs GROQ_API_KEY)', needsKey: 'groq' },
-  { id: 'openrouter-whisper', label: 'OpenRouter Whisper large-v3', detail: 'Whisper with word timestamps through OpenRouter (needs OPENROUTER_API_KEY)', needsKey: 'openrouter' },
+  { id: 'free-auto', label: 'Free models together (default)', detail: 'Gemini’s free models + Whisper turbo on Cloudflare (+ Nova-3 / the next free model) hear each part side by side and vote on every word; Hugging Face, OVH, your keyed free models and on-device Whisper step in when one is busy. Pick and order them under Models', needsKey: null },
+  { id: 'local-whisper', label: 'On-device Whisper (free, no limits)', detail: 'Runs on this phone / computer: no key, no quota. Pick its size in Settings → On-device model (first use downloads it once)', needsKey: null },
+  { id: 'groq-whisper', label: 'Groq Whisper large-v3', detail: 'Whisper with word + segment timestamps (free Groq key: 100 requests / 2 h of audio a day)', needsKey: 'groq' },
+  { id: 'groq-whisper-turbo', label: 'Groq Whisper large-v3-turbo', detail: 'Faster Whisper, word timestamps, its own free Groq limit on top of large-v3 (same GROQ_API_KEY)', needsKey: 'groq' },
+  { id: 'cohere-transcribe', label: 'Cohere Transcribe 2 (free trial key)', detail: 'Top open ASR model, word timestamps, 14 languages (free trial key: 20 a minute, 1,000 a month; trial keys are not for commercial use)', needsKey: 'cohere' },
   { id: 'elevenlabs-scribe', label: 'ElevenLabs Scribe (free monthly)', detail: 'Very strong on sung vocals, word timestamps (needs ELEVENLABS_API_KEY; free plan, no card)', needsKey: 'elevenlabs' },
   { id: 'deepgram', label: 'Deepgram Nova-3 (free $200 credit)', detail: 'Word timestamps, song words as key terms (needs DEEPGRAM_API_KEY; no card)', needsKey: 'deepgram' },
   { id: 'assemblyai', label: 'AssemblyAI (free $50 credit)', detail: 'Word timestamps, word boost from the song (needs ASSEMBLYAI_API_KEY; no card)', needsKey: 'assemblyai' },
+  { id: 'hf-whisper-large-v3-turbo', label: 'Hugging Face · Whisper large-v3-turbo', detail: 'openai/whisper-large-v3-turbo through Hugging Face Inference Providers (needs HF_TOKEN; Hugging Face PRO includes $2 a month, free accounts pay per use)', needsKey: 'huggingface' },
+  { id: 'hf-whisper-large-v3', label: 'Hugging Face · Whisper large-v3', detail: 'openai/whisper-large-v3 through Hugging Face Inference Providers (needs HF_TOKEN)', needsKey: 'huggingface' },
+  { id: 'hf-qwen3-asr', label: 'Hugging Face · Qwen3-ASR 1.7B', detail: 'Qwen/Qwen3-ASR-1.7B through Hugging Face Inference Providers (needs HF_TOKEN; word times only when the provider returns them)', needsKey: 'huggingface' },
+  { id: 'hf-parakeet', label: 'Hugging Face · Parakeet TDT 0.6B v3', detail: 'nvidia/parakeet-tdt-0.6b-v3 through Hugging Face Inference Providers (needs HF_TOKEN; word times only when the provider returns them)', needsKey: 'huggingface' },
   { id: 'ovh-whisper', label: 'OVH Whisper large-v3 (free, no key)', detail: 'Free Whisper with word timestamps, no sign-up; slow limit of about 2 requests a minute', needsKey: null },
-  { id: 'local-whisper', label: 'On-device Whisper (free, no limits)', detail: 'Runs on this phone / computer: no key, no quota (first use downloads the model, ~80 MB)', needsKey: null },
+  { id: 'gpu-whisper', label: 'My GPU server · Whisper large-v3', detail: 'Your own Modal server (scripts/stt-server): whisper-large-v3 with word timestamps (needs STT_SERVER)', needsKey: 'gpuserver' },
+  { id: 'gpu-cohere', label: 'My GPU server · Cohere Transcribe 2', detail: 'Your own Modal server: cohere-transcribe-2.0 open weights with word timestamps (needs STT_SERVER)', needsKey: 'gpuserver' },
+  { id: 'gpu-vibevoice', label: 'My GPU server · VibeVoice-ASR', detail: 'Your own Modal server: microsoft/VibeVoice-ASR (segment times, words spread inside each; needs STT_SERVER)', needsKey: 'gpuserver' },
+  { id: 'gpu-vocalparse', label: 'My GPU server · VocalParse (singing)', detail: 'Your own Modal server: singing transcription with note lengths (best on Chinese singing; needs STT_SERVER)', needsKey: 'gpuserver' },
+  { id: 'gpu-align', label: 'My GPU server · align to the official lyrics', detail: 'Your own Modal server: Montreal Forced Aligner (Cohere aligner as backup) times the official lyrics against the audio - needs the song’s lyrics and STT_SERVER', needsKey: 'gpuserver' },
+  { id: 'openrouter-whisper', label: 'OpenRouter Whisper large-v3', detail: 'Whisper with word timestamps through OpenRouter (needs OPENROUTER_API_KEY; paid)', needsKey: 'openrouter' },
   { id: 'whisperx', label: 'WhisperX (large-v3 + alignment)', detail: 'Forced-aligned word timestamps on Replicate (needs REPLICATE_API_TOKEN)', needsKey: 'replicate' },
+  { id: 'gemini', label: 'Gemini (old default)', detail: 'The Gemini transcription + word sync that used to be the default (uses the app’s Gemini quota)', needsKey: null },
+  { id: 'gemini-transcribe-1', label: 'Gemini Transcribe 1 (opt-in)', detail: 'Verbatim, word timestamps, song words as vocabulary (uses the app’s Gemini quota)', needsKey: null },
 ];
+
+/** On-device Whisper sizes (transformers.js, onnx-community *_timestamped builds with word times). */
+export type LocalWhisperSize = 'tiny' | 'base' | 'small' | 'medium' | 'large-v3-turbo';
+export const LOCAL_WHISPER_SIZES: LocalWhisperSize[] = ['tiny', 'base', 'small', 'medium', 'large-v3-turbo'];
 
 export interface SongProviderPrefs {
   /** Who decides which song it is. */
@@ -80,18 +138,64 @@ export interface SongProviderPrefs {
   enabled: Record<ProviderId, boolean>;
   /** Who writes down the sung words (with timings) before the official-lyrics sync. */
   transcription: TranscriptionModelId;
+  /** On-device Whisper size (default base, the ~80 MB one the app always used). */
+  localModel: LocalWhisperSize;
+  /** Opt-in: Gemini Transcribe 1 also votes in deep sync / add-missing-words (off by default). */
+  geminiTranscribe1: boolean;
+  /**
+   * "Let Gemini transcribe" - ON by default again since 2026-12-26 (the user: "add back the Gemini
+   * transcribe - the songs work but cannot transcribe"): Gemini's free models join the ensemble
+   * next to the Whisper models, time the lyrics and may vote in deep sync. Off: no Gemini call
+   * transcribes (the free non-Gemini models only).
+   */
+  geminiFallback: boolean;
+  /** The Models list: which free sources are on, the speech-to-text order, how many listen at once. */
+  freeSources: FreeSourcePrefs;
+  /**
+   * 2 once the one-time move off the old Gemini default ran (2026-12-25): prefs saved while Gemini
+   * was the default move to "Free models first" once; a later deliberate Gemini pick is kept.
+   * 3 (2026-12-26): "Let Gemini transcribe" turned ON for every save from before version 3 (an
+   * older "off" was the old default, not a choice we can tell apart); from 3 on the user's
+   * choice is kept.
+   */
+  defaultsVersion: number;
 }
+
+export const TRANSCRIPTION_DEFAULTS_VERSION = 3;
 
 export const DEFAULT_SONG_PROVIDER_PREFS: SongProviderPrefs = {
   identify: 'auto',
   lyrics: 'auto',
   enabled: { shazam: true, genius: true, lrclib: true, gemini: true },
-  transcription: 'gemini',
+  transcription: 'free-auto',
+  localModel: 'base',
+  geminiTranscribe1: false,
+  geminiFallback: true,
+  freeSources: DEFAULT_FREE_SOURCE_PREFS,
+  defaultsVersion: TRANSCRIPTION_DEFAULTS_VERSION,
 };
 
 const isProvider = (x: unknown): x is ProviderId => typeof x === 'string' && (PROVIDER_IDS as string[]).includes(x);
 const isChoice = (x: unknown): x is ProviderChoice => x === 'auto' || isProvider(x);
 const isModel = (x: unknown): x is TranscriptionModelId => TRANSCRIPTION_MODELS.some((m) => m.id === x);
+
+/**
+ * The one-time move off the Gemini default: a save from before version 2 that says "gemini" or
+ * "gemini-transcribe-1" (or nothing) was the old default, almost never a deliberate pick, so it
+ * becomes "free-auto". From version 2 on, whatever the user picked is kept.
+ */
+export function migrateTranscriptionDefault(saved: unknown, savedVersion: unknown): TranscriptionModelId {
+  const v = Number(savedVersion) || 0;
+  if (!isModel(saved)) return 'free-auto';
+  if (v < 2 && (saved === 'gemini' || saved === 'gemini-transcribe-1')) return 'free-auto';
+  return saved;
+}
+
+/** "Let Gemini transcribe": ON unless a version-3+ save turned it off. */
+export function migrateGeminiFallback(saved: unknown, savedVersion: unknown): boolean {
+  if ((Number(savedVersion) || 0) < 3) return true;
+  return typeof saved === 'boolean' ? saved : true;
+}
 
 /** Whatever was saved (older saves, other devices, hand edits) → valid prefs. */
 export function normalizeProviderPrefs(raw: unknown): SongProviderPrefs {
@@ -106,8 +210,22 @@ export function normalizeProviderPrefs(raw: unknown): SongProviderPrefs {
     identify: isChoice(r.identify) ? r.identify : 'auto',
     lyrics: isChoice(r.lyrics) ? r.lyrics : 'auto',
     enabled,
-    transcription: isModel(r.transcription) ? r.transcription : 'gemini',
+    transcription: migrateTranscriptionDefault(r.transcription, r.defaultsVersion),
+    localModel: (LOCAL_WHISPER_SIZES as unknown[]).includes(r.localModel) ? (r.localModel as LocalWhisperSize) : 'base',
+    geminiTranscribe1: r.geminiTranscribe1 === true,
+    geminiFallback: migrateGeminiFallback(r.geminiFallback, r.defaultsVersion),
+    freeSources: normalizeFreeSourcePrefs(r.freeSources),
+    defaultsVersion: TRANSCRIPTION_DEFAULTS_VERSION,
   };
+}
+
+/**
+ * May Gemini transcribe or time lyrics? Yes by default ("Let Gemini transcribe" is on since
+ * 2026-12-26), or when the user picked a Gemini model; no when they turned it off.
+ */
+export function geminiTranscriptionAllowed(prefs: Pick<SongProviderPrefs, 'transcription' | 'geminiFallback'> | null | undefined): boolean {
+  if (!prefs) return false;
+  return prefs.transcription === 'gemini' || prefs.transcription === 'gemini-transcribe-1' || prefs.geminiFallback === true;
 }
 
 /** Providers to try for identification, in order. A specific choice is used on its own. */
@@ -122,12 +240,72 @@ export function lyricsOrder(prefs: SongProviderPrefs): ProviderId[] {
   return AUTO_LYRICS_ORDER.filter((p) => prefs.enabled[p]);
 }
 
-/** The chosen transcription model, or Gemini when its key is missing. */
+/** The chosen transcription model, or "Free models first" when its key is missing. */
 export function effectiveTranscriptionModel(prefs: SongProviderPrefs, keys: Partial<Record<ApiKeyProvider, boolean>>): TranscriptionModelId {
   const m = TRANSCRIPTION_MODELS.find((x) => x.id === prefs.transcription);
-  if (!m) return 'gemini';
-  if (m.needsKey && !keys[m.needsKey]) return 'gemini';
+  if (!m) return 'free-auto';
+  if (m.needsKey && !keys[m.needsKey]) return 'free-auto';
   return m.id;
+}
+
+/**
+ * "Free models first" (2026-12-25): every keyed free model in this order, the next one when one is
+ * out of quota or fails, the no-key OVH Whisper last; Gemini only after all of them. With the
+ * song's official lyrics in hand, the user's GPU server aligns those lyrics first (best timing).
+ */
+export const FREE_TRANSCRIPTION_ORDER: TranscriptionModelId[] = [
+  'gpu-align',
+  'groq-whisper',
+  'groq-whisper-turbo',
+  'cohere-transcribe',
+  'elevenlabs-scribe',
+  'deepgram',
+  'assemblyai',
+  'gpu-whisper',
+  'hf-whisper-large-v3-turbo',
+  'hf-whisper-large-v3',
+  'ovh-whisper',
+];
+
+/** The free models to try, in order: only those with their key, minus any still cooling down. */
+export function freeRotationOrder(
+  keys: Partial<Record<ApiKeyProvider, boolean>>,
+  opts: { hasOfficialLyrics?: boolean; coolingDown?: (m: TranscriptionModelId) => boolean } = {}
+): TranscriptionModelId[] {
+  return FREE_TRANSCRIPTION_ORDER.filter((id) => {
+    if (id === 'gpu-align' && !opts.hasOfficialLyrics) return false;
+    const info = TRANSCRIPTION_MODELS.find((m) => m.id === id);
+    if (!info) return false;
+    if (info.needsKey && !keys[info.needsKey]) return false;
+    return !opts.coolingDown?.(id);
+  });
+}
+
+/** Out of quota / rate-limited (429, 402, "quota", "rate limit"): skip that model for a while. */
+export function isQuotaError(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return status === 429 || status === 402 || /\b(429|402)\b|quota|rate.?limit|too many requests|insufficient credit|exceeded|throttl/i.test(msg);
+}
+
+/**
+ * Remembers which model hit its free limit so the next song goes straight to the next model
+ * (per model + key, default 15 min; the server says how long when it sends retry-after).
+ */
+export class QuotaCooldown {
+  private until = new Map<string, number>();
+  constructor(private now: () => number = Date.now) {}
+  mark(model: string, key = '', ms = 15 * 60_000): void {
+    this.until.set(`${model}:${key}`, this.now() + Math.max(1000, ms));
+  }
+  active(model: string, key = ''): boolean {
+    const t = this.until.get(`${model}:${key}`) || 0;
+    if (t && t <= this.now()) this.until.delete(`${model}:${key}`);
+    return t > this.now();
+  }
+  clear(): void {
+    this.until.clear();
+  }
 }
 
 /* ----------------------------------- Candidates & agreement ------------------------------- */
@@ -539,4 +717,16 @@ export const PIPELINE_STAGES = [
  * When the default Gemini transcription fails (quota, rate limit, outage) the server tries these
  * in turn, each only when its key is set (2026-12-23: "make sure it always works").
  */
-export const TRANSCRIPTION_FALLBACKS: TranscriptionModelId[] = ['groq-whisper', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'];
+export const TRANSCRIPTION_FALLBACKS: TranscriptionModelId[] = [
+  'groq-whisper',
+  'groq-whisper-turbo',
+  'cohere-transcribe',
+  'elevenlabs-scribe',
+  'deepgram',
+  'assemblyai',
+  'gpu-whisper',
+  'hf-whisper-large-v3-turbo',
+  'hf-whisper-large-v3',
+  'openrouter-whisper',
+  'ovh-whisper',
+];

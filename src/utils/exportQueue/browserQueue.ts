@@ -11,9 +11,10 @@
  */
 import { getExportDimensions, renderLyricFrame } from '../canvasRenderer';
 import { ExportQueueManager, type EnqueueItem, type QueueCommand } from './queueManager';
-import { indexedDbQueueStorage, memoryQueueStorage, resilientQueueStorage } from './queueStore';
+import { indexedDbQueueStorage, refusingQueueStorage, resilientQueueStorage, type StorageTrouble } from './queueStore';
+import { stashFetch, stashUpload } from './mediaStash';
 import { getJob, isPendingStatus, summarize, type ExportJob, type ProgressUpdate, type QueueState } from './queueModel';
-import { loadJobInputs } from './jobInputs';
+import { loadJobInputs, recoverSongBlob } from './jobInputs';
 import { listenForOpenQueue, notificationPermission, registerQueueServiceWorker, requestNotificationPermission, showSystemNotification } from './notify';
 import type { LyricProject } from '../../types/studio';
 import type { PreparedPhoto } from '../photoBackdrop';
@@ -70,8 +71,12 @@ export interface QueueUiState {
   permission: ReturnType<typeof notificationPermission>;
   /** False while another tab runs the queue. */
   isRunnerTab: boolean;
-  /** IndexedDB unavailable: the queue only lasts until the page closes. */
+  /** Some queue files are kept in memory (and on the server) for this visit only. */
   memoryOnly: boolean;
+  /** Why (null = storage is fine): refused (blocked in this frame / private mode), full, or slow. */
+  storageTrouble: StorageTrouble | null;
+  /** Running inside another site's frame (AI Studio's preview). */
+  embedded: boolean;
   /** Download links made for finished videos (by job id). */
   links: Record<string, DownloadLinkState>;
   /** Finished videos waiting for one tap on the "Save video" bar (the browser blocked the auto save). */
@@ -101,13 +106,20 @@ class BrowserExportQueue {
   constructor() {
     const idb = indexedDbQueueStorage();
     // IndexedDB with bounded waits and a memory safety net: a store that refuses or hangs must never
-    // stop a video from being added, rendered or saved (it then lasts for this session only).
-    const storage = idb
-      ? resilientQueueStorage(idb, (reason) => {
-          console.warn('[export queue] storage unavailable, keeping exports for this session only:', reason);
-          this.setUi({ memoryOnly: true });
-        })
-      : memoryQueueStorage();
+    // stop a video from being added, rendered or saved. Songs it refuses also get a short-lived copy
+    // on the app's server, so a reload or a Retry can still find them.
+    const backup = { put: (key: string, blob: Blob) => stashUpload(key, blob), get: (key: string) => stashFetch(key) };
+    const storage = resilientQueueStorage(
+      idb ?? refusingQueueStorage(),
+      (reason, kind) => {
+        console.warn(`[export queue] storage ${kind}, keeping files in memory for this visit:`, reason);
+        // "full" beats "slow"; "refused" beats both (it is the one the user can do something about)
+        const rank = { slow: 0, full: 1, refused: 2 } as const;
+        const cur = this.ui.storageTrouble;
+        this.setUi({ memoryOnly: true, storageTrouble: cur && rank[cur] >= rank[kind] ? cur : kind });
+      },
+      { backup }
+    );
     this.ui = {
       panelOpen: false,
       focusJobId: null,
@@ -116,6 +128,8 @@ class BrowserExportQueue {
       permission: notificationPermission(),
       isRunnerTab: true,
       memoryOnly: !idb,
+      storageTrouble: idb ? null : 'refused',
+      embedded: isEmbeddedFrame(),
       links: {},
       saveReady: [],
     };
@@ -275,7 +289,17 @@ class BrowserExportQueue {
   // ----- the render -----
 
   private async execute(job: ExportJob, ctx: Parameters<ConstructorParameters<typeof ExportQueueManager>[1]>[1]) {
-    const inputs = await loadJobInputs(job, ctx.getBlob, ctx.signal);
+    const inputs = await loadJobInputs(job, ctx.getBlob, ctx.signal, async (j) => {
+      const key = j.inputs.mediaKey;
+      if (!key) return null;
+      const blob = await recoverSongBlob(j.snapshot, key);
+      if (blob) {
+        console.info(`[export queue] found the song for "${j.projectTitle}" again (the queue's copy was gone)`);
+        // keep it under the job's key so the other variants of this song find it straight away
+        await this.manager.restoreInput(key, blob);
+      }
+      return blob;
+    });
     try {
       if (ctx.signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
       const { width, height } = getExportDimensions(job.settings.aspectRatio, job.settings.resolution);

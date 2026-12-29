@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  parseGpuServerOutput,
+  parseGpuServerSecret,
   buildCustomVocabulary,
   buildWhisperPrompt,
   fillMissingTimes,
@@ -191,4 +193,60 @@ test('parseGeminiTranscribe falls back to timed segments when word_info offsets 
   assert.deepEqual(t.words.map((w) => w.text), ['sing', 'along', 'now']);
   assert.equal(t.words[0].start, 2.0);
   assert.ok(Math.abs(t.words[2].end - 3.5) < 1e-9);
+});
+
+/* ----------------------- My GPU server (2026-12-25) ----------------------- */
+
+test('GPU server secret: "URL token" → url + token; https only (http for localhost)', () => {
+  assert.deepEqual(parseGpuServerSecret('https://me--cadence-stt-web.modal.run/ tok_12345678'), { url: 'https://me--cadence-stt-web.modal.run', token: 'tok_12345678' });
+  assert.deepEqual(parseGpuServerSecret('https://x.modal.run/v1'), { url: 'https://x.modal.run', token: '' });
+  assert.deepEqual(parseGpuServerSecret('http://localhost:8000 abc'), { url: 'http://localhost:8000', token: 'abc' });
+  assert.equal(parseGpuServerSecret('http://evil.example.com tok'), null);
+  assert.equal(parseGpuServerSecret(''), null);
+});
+
+test('GPU server reply: words (text or word) → common transcript; segments only → words spread inside', () => {
+  const t = parseGpuServerOutput({ model: 'gpu-whisper', language: 'en', words: [{ text: 'hello', start: 0.5, end: 0.9 }, { word: 'world', start: 1, end: 1.4, confidence: 0.8 }], segments: [] }, 'gpu-whisper');
+  assert.equal(t.model, 'gpu-whisper');
+  assert.deepEqual(t.words.map((w) => w.text), ['hello', 'world']);
+  assert.equal(t.words[1].confidence, 0.8);
+  assert.equal(t.language, 'en');
+  const v = parseGpuServerOutput({ words: [], segments: [{ text: 'one two three four', start: 2, end: 4 }] }, 'gpu-vibevoice');
+  assert.equal(v.words.length, 4);
+  assert.equal(v.words[0].start, 2);
+  assert.equal(v.words[3].end, 4);
+  assert.equal(v.segments.length, 1);
+  assert.equal(parseGpuServerOutput(null).words.length, 0);
+});
+
+test('wordsToLines on a short clip against a full song sheet keeps clip line structure intact', () => {
+  const fullSong = [
+    ...Array.from({ length: 20 }, (_, i) => `verse one filler words number ${i}`),
+    'Silver frost upon the meadow',
+    'Calling out your name in thunder',
+    ...Array.from({ length: 20 }, (_, i) => `outro filler words number ${i}`),
+  ].join('\n');
+  const clip: ModelTranscript = {
+    model: 'cf-whisper-turbo',
+    text: 'Silver frost upon the meadow Calling out your name in thunder',
+    segments: [],
+    words: [
+      ['Silver', 0.2, 0.6],
+      ['frost', 0.7, 1.0],
+      ['upon', 1.1, 1.4],
+      ['the', 1.5, 1.7],
+      ['meadow', 1.8, 2.3],
+      ['Calling', 2.8, 3.2],
+      ['out', 3.3, 3.5],
+      ['your', 3.6, 3.8],
+      ['name', 3.9, 4.2],
+      ['in', 4.3, 4.5],
+      ['thunder', 4.6, 5.1],
+    ].map(([text, start, end]) => ({ text: text as string, start: start as number, end: end as number })),
+  };
+  const lines = wordsToLines(clip, fullSong);
+  assert.deepEqual(
+    lines.map((l) => l.text),
+    ['Silver frost upon the meadow', 'Calling out your name in thunder']
+  );
 });

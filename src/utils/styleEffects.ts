@@ -25,6 +25,7 @@ import { riri3Settings } from './riri3Style';
 import { vibeyV1Settings } from './vibeyV1Style';
 import { rincvzV1Settings } from './rincvzV1Style';
 import { sirErokV1Settings } from './sirErokV1Style';
+import { sirErokV2Settings } from './sirErokV2Style';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { ourplaylistSettings } from './ourplaylistStyle';
@@ -33,6 +34,7 @@ import { ilhamFxSettings } from './ilhamFx';
 import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
 import { raindropSettings } from './raindrops';
+import { galaxySettings } from './galaxy';
 import { ilhamV5Settings } from './ilhamV5Style';
 import { typographyEditV1Settings } from './typographyEditV1Style';
 import { typographyEditV2Settings } from './typographyEditV2Style';
@@ -40,12 +42,12 @@ import { typographyEditV3Settings } from './typographyEditV3Style';
 import { typographyEditV4Settings } from './typographyEditV4Style';
 import { typographyEditV5Settings } from './typographyEditV5Style';
 import { tiktokWmSettings } from './tiktokWatermark';
-
+import { ezretV1Settings } from './ezretV1Style';
 type Style = LyricStyleConfig;
 type Obj = Record<string, unknown>;
-
 /** Nested settings fields: how to read the full (filled-in) settings object. */
 const NESTED: Record<string, (s: Style) => Obj> = {
+  ezretV1: (s) => ezretV1Settings(s) as unknown as Obj,
   evx: (s) => evxSettings(s) as unknown as Obj,
   natlus: (s) => natlusSettings(s) as unknown as Obj,
   kenn: (s) => kennSettings(s) as unknown as Obj,
@@ -56,6 +58,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   vibeyV1: (s) => vibeyV1Settings(s) as unknown as Obj,
   rincvzV1: (s) => rincvzV1Settings(s) as unknown as Obj,
   sirErokV1: (s) => sirErokV1Settings(s) as unknown as Obj,
+  sirErokV2: (s) => sirErokV2Settings(s) as unknown as Obj,
   rainLyricsV1: (s) => rainLyricsV1Settings(s) as unknown as Obj,
   ilhamV5: (s) => ilhamV5Settings(s) as unknown as Obj,
   typographyEditV1: (s) => typographyEditV1Settings(s) as unknown as Obj,
@@ -70,6 +73,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   deepGlow: (s) => normalizeDeepGlow(s.deepGlow) as unknown as Obj,
   finisher: (s) => wordFinisherSettings(s) as unknown as Obj,
   raindrops: (s) => raindropSettings(s) as unknown as Obj,
+  galaxy: (s) => galaxySettings(s) as unknown as Obj,
   tiktokWm: (s) => tiktokWmSettings(s) as unknown as Obj,
 };
 
@@ -202,6 +206,14 @@ const RAIN: StyleEffect = {
   label: 'Raindrops',
   hint: 'Rain on a window in front of the video (Raindrops v1, v2 or v3).',
   parts: [{ path: 'raindrops.enabled', off: false, on: true }],
+};
+
+/** Galaxy particles: a shared starfield on every style (galaxy.ts, the React Bits "Galaxy" shader). */
+const GALAXY: StyleEffect = {
+  id: 'galaxy',
+  label: 'Galaxy particles',
+  hint: 'A twinkling starfield galaxy you fly through, behind or over the lyrics.',
+  parts: [{ path: 'galaxy.enabled', off: false, on: true }],
 };
 
 /** Each style's own effect switches (the shared ones every style has are added below). */
@@ -374,6 +386,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('watermark', 'Watermark', 'The credit, small, bottom left.', 'typographyEditV5.wmShow'),
   ],
   'ilham-v5': [
+    toggle('invert', 'Auto invert', 'Background, video and text swap light / dark on every word.', 'ilhamV5.autoInvert'),
     toggle('type', 'Smooth type-in', 'Each new word or syllable smears in sideways for a frame.', 'ilhamV5.typeOn'),
     toggle('syllables', 'Syllable by syllable', 'Long words type in part by part ("in–" then "inside").', 'ilhamV5.syllables'),
     toggle('pop', 'Small then big', 'The line switches between a small and a bigger size on every word.', 'ilhamV5.popMode', 'alternate', 'off'),
@@ -395,6 +408,21 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('blocks', 'Grey blocks', 'Small grey blocks flicker now and then.', 'sirErokV1.blocks', 100),
     amount('vignette', 'Vignette', 'The white background darkens toward the corners.', 'sirErokV1.vignette', 100),
     toggle('watermark', 'End handle', 'Your handle alone on black after the last line.', 'sirErokV1.wmShow'),
+  ],
+  // the main switches of its effect picker (styleFx/sirErokV2.ts), so it also gets the shared ones (Raindrops)
+  'sir-erok-v2': [
+    amount('wordKick', 'Word blur on arrival (optional)', 'Off: words pop in with one clean cut. On: a soft blur as each word arrives.', 'sirErokV2.wordKick', 60),
+    amount('swing', 'Text rotate-swing', 'The text block swings around its centre like your clip.', 'sirErokV2.swing', 100),
+    amount('sway', 'Text sideways sway', 'The text drifts left and right.', 'sirErokV2.sway', 100),
+    amount('persp', 'Text tilted in 3D', 'The text plane is turned toward you on the left.', 'sirErokV2.persp', 100),
+    toggle('frameCam', 'Camera movement (riri v1)', 'riri v1’s measured camera moves the whole frame for the entire video.', 'sirErokV2.frameCam'),
+    toggle('moveGlow', 'Glow on camera moves', 'A glow burst on every camera move (riri v1’s camera glow).', 'sirErokV2.moveGlow'),
+    toggle('camera', 'CD movement (your motion clip)', 'The CD glides along the loop measured on your motion clip.', 'sirErokV2.camOn'),
+    amount('spin', 'CD spin', 'Your CD image spins clockwise on the disc.', 'sirErokV2.spin', 130),
+    toggle('handle', 'Handle above the case', 'The slab-serif "@sir.erok" handle above the jewel case.', 'sirErokV2.handleShow'),
+    toggle('wave', 'Audio bars under the case', 'A dashed baseline whose bars pulse with the audio.', 'sirErokV2.waveShow'),
+    amount('intro', 'Ring / iris intro and outro', 'A glowing ring opens the video and closes it.', 'sirErokV2.introSec', 0.8),
+    toggle('wait', 'Black until the first lyric', 'After the intro the scene cuts in with the first word.', 'sirErokV2.waitFirst'),
   ],
   'rain-lyrics-v1': [
     toggle('flipWords', 'Colour swap on every word', 'Cloud grey and black swap on every word.', 'rainLyricsV1.flipWords'),
@@ -423,6 +451,21 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('wobble', 'Wobbly giant letters', 'The giant letters waver slightly, like printed ink.', 'rincvzV1.wobble', 100),
     amount('glitch', 'Break-up before cuts', 'Now and then the frame before a cut breaks into slices.', 'rincvzV1.glitch', 30),
     toggle('watermark', 'Watermark', 'Your handle, small, under the end of a finished line.', 'rincvzV1.wmShow'),
+  ],
+  'ezret-v1': [
+    toggle('flip', 'Colour flip on every piece', 'The light and dark screens swap on every word and syllable.', 'ezretV1.flip'),
+    amount('type', 'Typed serif lines', 'The lyric in a small serif, typed letter by letter on the light screen.', 'ezretV1.wType', 100),
+    amount('fill', 'Outlined word fill-in', 'The whole word outlined, the syllable being sung filled in solid.', 'ezretV1.wFill', 100),
+    amount('slam', 'Giant slam words', 'Huge condensed capitals on the dark screen, one word at a time.', 'ezretV1.wSlam', 100),
+    toggle('grow', 'Growing slam words', 'A slam word grows from its first syllable ("PA" becomes "PAPA").', 'ezretV1.grow'),
+    amount('stretch', 'Landing stretch', 'Words stretch tall for a moment as they land.', 'ezretV1.stretch', 100),
+    amount('blur', 'Landing smear', 'A quick motion smear as each word lands.', 'ezretV1.blur', 100),
+    amount('halo', 'Light-screen glow', 'A soft glow around the letters on the light screen.', 'ezretV1.halo', 100),
+    amount('flicker', 'Background flicker', 'The background brightness flickers from frame to frame.', 'ezretV1.flicker', 9),
+    amount('weave', 'Camera weave', 'A tiny hand-held drift on the whole frame.', 'ezretV1.weave', 100),
+    toggle('endFade', 'Fade out at the end', 'The last screen fades to black.', 'ezretV1.endFade', 0.35, 0),
+    toggle('watermark', 'Watermark', 'Your handle, small, under the start of a finished line.', 'ezretV1.wmShow'),
+    DEEP_GLOW,
   ],
   'vibey-v1': [
     toggle('flipOnWords', 'Colour swap on words', 'The two colours swap on every word.', 'vibeyV1.flipOnWords'),
@@ -539,9 +582,9 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
   ],
 };
 
-/** Every style's effect switches, in the order they show (Raindrops last, on every style). */
+/** Every style's effect switches, in the order they show (Galaxy particles, then Raindrops last, on every style). */
 export const STYLE_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = Object.fromEntries(
-  Object.entries(OWN_EFFECTS).map(([id, list]) => [id, [...(list ?? []), RAIN]])
+  Object.entries(OWN_EFFECTS).map(([id, list]) => [id, [...(list ?? []), GALAXY, RAIN]])
 ) as Partial<Record<LyricAnimationStyle, StyleEffect[]>>;
 
 export function effectsFor(id: LyricAnimationStyle | string | undefined): StyleEffect[] {
@@ -605,7 +648,9 @@ const KEEP_NESTED: Record<string, string[]> = {
   riri3: ['wmText', 'bgMediaId', 'bgMediaKind', 'bgMediaName'],
   vibeyV1: ['wmText'],
   rincvzV1: ['wmText', 'seed'],
+  ezretV1: ['wmText', 'seed'],
   sirErokV1: ['wmText', 'seed'],
+  sirErokV2: ['handleText'],
   rainLyricsV1: ['wmText', 'seed'],
   ilhamV5: ['wmText', 'seed'],
   typographyEditV1: ['wmText', 'seed'],
@@ -650,6 +695,10 @@ export function resetStyleLook(style: Style): Style {
     if (field === 'rainLyricsV1') for (const f of ['randomFont', 'bigFont', 'smallFont']) if (typeof src[f] === 'string' && (src[f] as string).startsWith('custom:')) kept[f] = src[f];
     if (field === 'rincvzV1') {
       if (typeof src.smallFont === 'string' && src.smallFont.startsWith('custom:')) kept.smallFont = src.smallFont;
+      if (typeof src.bigFont === 'string' && src.bigFont.startsWith('custom:')) kept.bigFont = src.bigFont;
+    }
+    if (field === 'ezretV1') {
+      if (typeof src.lineFont === 'string' && src.lineFont.startsWith('custom:')) kept.lineFont = src.lineFont;
       if (typeof src.bigFont === 'string' && src.bigFont.startsWith('custom:')) kept.bigFont = src.bigFont;
     }
     if (Object.keys(kept).length === 0) continue;

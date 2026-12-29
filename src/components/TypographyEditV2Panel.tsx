@@ -8,7 +8,7 @@ import type { UserFont } from '../utils/fontStore';
 import { TYPO_V2_DEFAULTS, TYPO_V2_FACES, TYPO_V2_PALETTES, TYPO_V2_SPEC, typographyEditV2Settings } from '../utils/typographyEditV2Style';
 import { TypoEditPanel, col, grid, seg, sl, tg, type PanelSection } from './TypoEditPanelKit';
 
-const SECTIONS: PanelSection[] = [
+export const SECTIONS: PanelSection[] = [
   { group: 'colours', title: 'Colours', testId: 'typo2-colours', items: [grid(col('bg', 'Corners'), col('bg2', 'Centre glow'), col('text', 'Words'), col('accent', 'Extruded word'), col('accent2', 'Red word'))] },
   {
     group: 'text',

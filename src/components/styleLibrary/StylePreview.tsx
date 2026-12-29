@@ -84,7 +84,7 @@ export const StylePreview: React.FC<StylePreviewProps> = ({
       io.observe(box);
     }
     scheduler.add(player);
-    void loadLibraryMedia();
+    void loadLibraryMedia(styleId);
     return () => {
       ro?.disconnect();
       io?.disconnect();

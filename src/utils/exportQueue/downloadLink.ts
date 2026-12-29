@@ -5,6 +5,7 @@
  */
 
 import { getFirebaseIdToken } from '../../firebase';
+import { guardedFetch } from '../rateGuard';
 
 async function authHeader(): Promise<Record<string, string>> {
   try {
@@ -25,7 +26,7 @@ async function readError(resp: Response, fallback: string): Promise<string> {
 
 export async function uploadForDownloadLink(file: File, onProgress?: (pct: number) => void): Promise<{ url: string; expiresAt: number }> {
   const headers = await authHeader();
-  const start = await fetch('/api/export-file', {
+  const start = await guardedFetch('/api/export-file', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify({ name: file.name, type: file.type, size: file.size }),
@@ -40,7 +41,7 @@ export async function uploadForDownloadLink(file: File, onProgress?: (pct: numbe
     let ok = false;
     for (let attempt = 0; attempt < 3 && !ok; attempt++) {
       try {
-        const r = await fetch(`/api/export-file/${encodeURIComponent(id)}/chunk?index=${index}`, {
+        const r = await guardedFetch(`/api/export-file/${encodeURIComponent(id)}/chunk?index=${index}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/octet-stream', ...headers },
           body: piece,
@@ -58,7 +59,7 @@ export async function uploadForDownloadLink(file: File, onProgress?: (pct: numbe
     if (!ok) throw new Error(lastErr || 'Upload failed.');
     onProgress?.(Math.min(99, Math.round(((off + piece.size) / file.size) * 100)));
   }
-  const fin = await fetch(`/api/export-file/${encodeURIComponent(id)}/finish`, { method: 'POST', headers });
+  const fin = await guardedFetch(`/api/export-file/${encodeURIComponent(id)}/finish`, { method: 'POST', headers });
   if (!fin.ok) throw new Error(await readError(fin, 'Could not finish the upload'));
   onProgress?.(100);
   return (await fin.json()) as { url: string; expiresAt: number };

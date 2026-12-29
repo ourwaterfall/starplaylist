@@ -18,16 +18,8 @@ import { presetDefaults } from '../../utils/styleSettings';
 import { BACKDROP_PRESETS } from '../../data/presets';
 import { preparePhoto, type PreparedPhoto } from '../../utils/photoBackdrop';
 import { onMovingBackdropUpdate } from '../../utils/movingBackdrop';
-import { VIBEY_V1_FONT_LOADS } from '../../utils/vibeyV1Style';
-import { RINCVZ_V1_FONT_LOADS } from '../../utils/rincvzV1Style';
-import { SIR_EROK_V1_FONT_LOADS } from '../../utils/sirErokV1Style';
-import { RAIN_LYRICS_V1_FONT_LOADS } from '../../utils/rainLyricsV1Style';
-import { ILHAM_V5_FONT_LOADS } from '../../utils/ilhamV5Style';
-import { TYPO_V1_FONT_LOADS } from '../../utils/typographyEditV1Style';
-import { TYPO_V2_FONT_LOADS } from '../../utils/typographyEditV2Style';
-import { TYPO_V3_FONT_LOADS } from '../../utils/typographyEditV3Style';
-import { TYPO_V4_FONT_LOADS } from '../../utils/typographyEditV4Style';
-import { TYPO_V5_FONT_LOADS } from '../../utils/typographyEditV5Style';
+import { loadFontsPaced } from '../../utils/fontLoadQueue';
+import { fontsForAnimationStyle } from '../../utils/styleFontLoads';
 
 // ---------------------------------------------------------------------------------------------
 // Shared example media (lazy, loaded once): fonts + bundled backdrop photos
@@ -60,57 +52,30 @@ async function photoFrom(url: string, id: string): Promise<PreparedPhoto | null>
   }
 }
 
-/** Fonts the styles draw with (the same set the editor preview waits for, plus the serif / narrow faces). */
-const FONT_LOADS = [
-  '400 48px "Coolvetica"',
-  '400 48px "Liberation Sans Narrow"',
-  '700 48px "Liberation Sans Narrow"',
-  '700 48px "Playfair Display"',
-  '400 48px "Berkshire Swash"',
-  '700 48px "Fraunces"',
-  '800 48px "Onest"',
-  '700 48px "Onest"',
-  '400 48px "Onest"',
-  '400 96px "League Gothic"',
-  // thunderclouds v2 (Italianno line + serif handle) and v1 (handwritten handle)
-  '400 96px "Thunder Script"',
-  '700 32px "Thunder Serif"',
-  '400 64px "Thunder1 Hand"',
-  // vibey v1 (Bebas big words, Fraunces Soft fade rows, slanted Liberation Sans Bold lines)
-  ...VIBEY_V1_FONT_LOADS,
-  // rincvz v1 (Onest lines, League Gothic giant words)
-  ...RINCVZ_V1_FONT_LOADS,
-  // sir.erok v1 (Vogue / Bodoni Moda, Bebas end handle) and rain lyrics v1 (Arial Narrow, Bebas, Onest)
-  ...SIR_EROK_V1_FONT_LOADS,
-  ...RAIN_LYRICS_V1_FONT_LOADS,
-  // typography edit v1-v5 (Roboto, Old Standard, Oswald, Bebas, Allison signature)
-  ...TYPO_V1_FONT_LOADS,
-  ...TYPO_V2_FONT_LOADS,
-  ...TYPO_V3_FONT_LOADS,
-  ...TYPO_V4_FONT_LOADS,
-  ...TYPO_V5_FONT_LOADS,
-  // ilham v5 (Arial Narrow / Liberation Sans Narrow lyrics, Arial handle)
-  ...ILHAM_V5_FONT_LOADS,
-];
-
-export function loadLibraryMedia(): Promise<LibraryMedia> {
+function loadBackdropMediaOnce(): Promise<LibraryMedia> {
   if (mediaPromise) return mediaPromise;
   mediaPromise = (async () => {
-    const fontsReady =
-      typeof document !== 'undefined' && document.fonts?.load
-        ? Promise.allSettled(FONT_LOADS.map((f) => document.fonts.load(f)))
-        : Promise.resolve([]);
     // One night-city photo (the bundled "Midnight Rain" backdrop) for every media style.
     const [image, photo] = await Promise.all([
       loadImage(BACKDROP_PRESETS[0].url),
       photoFrom(BACKDROP_PRESETS[0].url, 'library_photo_1'),
-      fontsReady,
     ]);
     media = { image, photos: photo ? [photo] : [] };
     scheduler.markAllDirty();
     return media;
   })();
   return mediaPromise;
+}
+
+export function loadLibraryMedia(styleId?: LyricAnimationStyle): Promise<LibraryMedia> {
+  const backdropPromise = loadBackdropMediaOnce();
+  if (styleId) {
+    const fonts = fontsForAnimationStyle(previewStyleFor(styleId), 'preview');
+    void loadFontsPaced(fonts, {
+      onEachLoaded: () => scheduler.markAllDirty(),
+    });
+  }
+  return backdropPromise;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -290,6 +255,7 @@ export function styleUsesExampleMedia(style: LyricStyleConfig): boolean {
     style.animationStyle === 'riri-v1' ||
     style.animationStyle === 'primo-v1' ||
     style.animationStyle === 'thunderclouds-v1' ||
+    style.animationStyle === 'sir-erok-v2' ||
     style.animationStyle === 'ourplaylist-v1' ||
     style.animationStyle === 'riri-v3'
   );

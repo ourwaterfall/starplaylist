@@ -12,7 +12,9 @@ import type { Riri3Settings } from '../utils/riri3Style';
 import type { Thunder1Settings } from '../utils/thunder1Style';
 import type { VibeyV1Settings } from '../utils/vibeyV1Style';
 import type { RincvzV1Settings } from '../utils/rincvzV1Style';
+import type { EzretV1Settings } from '../utils/ezretV1Style';
 import type { SirErokV1Settings } from '../utils/sirErokV1Style';
+import type { SirErokV2Settings } from '../utils/sirErokV2Style';
 import type { RainLyricsV1Settings } from '../utils/rainLyricsV1Style';
 import type { IlhamV5Settings } from '../utils/ilhamV5Style';
 import type { TypographyEditV1Settings } from '../utils/typographyEditV1Style';
@@ -86,7 +88,9 @@ export type LyricAnimationStyle =
   | 'vibey-v1'
   | 'rincvz-v1'
   | 'sir-erok-v1'
-  | 'rain-lyrics-v1';
+  | 'sir-erok-v2'
+  | 'rain-lyrics-v1'
+  | 'ezret-v1';
 
 export type BackdropMode = 'image' | 'gradient' | 'solid' | 'video';
 
@@ -177,11 +181,28 @@ export interface LyricLine {
   words: LyricWord[];
   /** Checked by the user: AI Resync keeps its words and timing exactly. */
   locked?: boolean;
+  /**
+   * Heard in the audio but not in the song's official lyrics (a spoken intro, an ad-lib, a voice-over
+   * in an edit): added from the transcription and tagged "heard" in the editor so it can be deleted.
+   */
+  heard?: boolean;
+  /** "Translate lyrics": this line in `translationLang` (display only; `text` stays the original). */
+  translation?: string;
+  translationLang?: string;
+}
+
+/** "Translate lyrics" (per project; carried across style switches). */
+export interface LyricsTranslateSettings {
+  on: boolean;
+  /** Target language (ISO 639-1, e.g. "en"). */
+  to: string;
+  /** What the video shows. */
+  show: 'original' | 'translated' | 'both';
 }
 
 /**
  * riri v1: which CD-player artwork carries the spinning disc. discman / crystal / jewel / deck are
- * the photo-real players; classic is the original drawn player of the first riri version.
+ * the photo-real players; classic is the clear moulded Discman of the reference clips (the default).
  * (Saved settings that name a removed CD case design open on the nearest realistic player.)
  */
 export type RiriPlayerStyle = 'discman' | 'crystal' | 'jewel' | 'deck' | 'classic';
@@ -327,6 +348,101 @@ export interface IlhamFxSettings {
  * Deep Glow settings, kept NESTED in one field (`style.deepGlow`) so Firestore's
  * 80-key style map limit is strictly respected across all 5 styles.
  */
+/** Galaxy particles: natural star colours (hue shift + saturation) or a palette of up to 4 colours. */
+export type GalaxyColorMode = 'natural' | 'palette';
+/** Galaxy particles: fly into the galaxy ('forward') or out of it ('backward'). */
+export type GalaxyDirection = 'forward' | 'backward';
+/** Galaxy particles: see-through stars over the video, or a solid background colour behind the stars. */
+export type GalaxyBackdrop = 'transparent' | 'solid';
+/** Galaxy particles: where the stars sit, behind the lyrics or over everything. */
+export type GalaxyLayer = 'behind' | 'over';
+/** Galaxy particles: how the stars mix with the frame. */
+export type GalaxyBlend = 'normal' | 'screen' | 'add' | 'lighten';
+/**
+ * Galaxy particles: the source's mouse interaction, made a function of the video time (a video has no
+ * mouse): 'centre' = auto-centre repulsion, 'orbit' = a repel point circling the focal point.
+ */
+export type GalaxyRepel = 'off' | 'centre' | 'orbit';
+/** Galaxy particles: the source's click warp, made time based (every lyric line, or every N seconds). */
+export type GalaxyWarp = 'off' | 'lines' | 'interval';
+/** Galaxy particles: render resolution (pixel budget; 'full' = the frame size). */
+export type GalaxyQuality = 'low' | 'medium' | 'high' | 'full';
+
+/**
+ * Galaxy particles (every style): a port of the React Bits "Galaxy" WebGL2 shader, kept NESTED in one
+ * field (`style.galaxy`) for the Firestore 80-key style map cap. Missing fields use GALAXY_DEFAULTS
+ * (galaxy.ts); off by default. Each style keeps its own copy (it lives in that style's settings).
+ */
+export interface GalaxySettings {
+  enabled: boolean;
+  /** 0.1 - 3: how many stars (uDensity). */
+  density: number;
+  /** 0 - 3: twinkle / drift / flight speed (speed). */
+  speed: number;
+  /** 0 - 3: how fast the camera flies through the layers (starSpeed). */
+  starSpeed: number;
+  direction: GalaxyDirection;
+  /** Off = stars hold still (disableAnimation). */
+  animate: boolean;
+  /** 0 - 360 deg (uHueShift). */
+  hueShift: number;
+  /** 0 - 3 (uSaturation; 0 = white stars, like the source default). */
+  saturation: number;
+  /** 0 - 2 (glowIntensity: star glow and flare gain). */
+  glow: number;
+  /** 0 - 3 (starSize). */
+  starSize: number;
+  /** 0 - 3 (flareIntensity: the cross-shaped rays on the biggest stars). */
+  flare: number;
+  /** 0 - 1 (uTwinkleIntensity). */
+  twinkle: number;
+  /** -2 - 2 rad / s (rotationSpeed). */
+  rotationSpeed: number;
+  /** -180 - 180 deg: fixed turn of the whole field (the source's rotation vector). */
+  tilt: number;
+  /** 0 - 100 %: the focal point (uFocal), from the left. */
+  focalX: number;
+  /** 0 - 100 %: the focal point (uFocal), from the top. */
+  focalY: number;
+  /** 2 - 8 star layers (uLayers). */
+  layers: number;
+  colorMode: GalaxyColorMode;
+  /** 1 - 4 palette colours used (uColorCount). */
+  colorCount: number;
+  color1: string;
+  color2: string;
+  color3: string;
+  color4: string;
+  repel: GalaxyRepel;
+  /** 0 - 10 (repulsionStrength / autoCenterRepulsion). */
+  repelStrength: number;
+  /** 0 - 1 turns / s: how fast the 'orbit' repel point circles. */
+  orbitSpeed: number;
+  /** 0 - 50 %: radius of the orbit. */
+  orbitSize: number;
+  /** 0 - 100 %: slow drift of the whole field (the source's mouse-follow parallax, on a timer). */
+  sway: number;
+  warp: GalaxyWarp;
+  /** 1 - 30 s between warp bursts ('interval'). */
+  warpEvery: number;
+  /** 0.2 - 1.6: warp burst strength (the source's click adds 1). */
+  warpStrength: number;
+  /** Warp-in reveal at the start of the video (intro). */
+  intro: boolean;
+  /** 0.3 - 8 s (the source: 2.2 s). */
+  introSec: number;
+  /** 0 - 100 % (uOpacity). */
+  opacity: number;
+  backdrop: GalaxyBackdrop;
+  /** Light mode: dark ink stars (uMode 2 / 3). */
+  light: boolean;
+  /** Solid background colour (#RRGGBB, uBackground). */
+  background: string;
+  layer: GalaxyLayer;
+  blend: GalaxyBlend;
+  quality: GalaxyQuality;
+}
+
 export type RaindropQuality = 'half' | 'full';
 /** v1: shader rain on glass (the original effect). v2: big lens drops with trails (KiraKiraAyu/RainEffect look). v3: raindrop-fx (SardineFish). */
 export type RaindropVersion = 'v1' | 'v2' | 'v3';
@@ -557,14 +673,20 @@ export interface LyricStyleConfig {
   fractalWarpScreenSpace?: boolean;
   /** riri v1 settings (nested on purpose, see RiriSettings). Missing fields use the defaults. */
   riri?: Partial<RiriSettings>;
+  /** "Translate lyrics" (a project setting kept in the style map, one nested key; see lyricTranslate.ts). */
+  lyricsTranslate?: LyricsTranslateSettings;
   /** riri v3 settings (nested in ONE field for the Firestore 80-key cap; see riri3Style.ts). */
   riri3?: Partial<Riri3Settings>;
   /** vibey v1 settings (nested in ONE field for the Firestore 80-key cap; see vibeyV1Style.ts). */
   vibeyV1?: Partial<VibeyV1Settings>;
   /** rincvz v1 settings (nested in ONE field for the Firestore 80-key cap; see rincvzV1Style.ts). */
   rincvzV1?: Partial<RincvzV1Settings>;
+  /** ezret v1 settings (nested in ONE field for the Firestore 80-key cap; see ezretV1Style.ts). */
+  ezretV1?: Partial<EzretV1Settings>;
   /** sir.erok v1 settings (nested in ONE field for the Firestore 80-key cap; see sirErokV1Style.ts). */
   sirErokV1?: Partial<SirErokV1Settings>;
+  /** sir.erok v2 settings (nested in ONE field for the Firestore 80-key cap; see sirErokV2Style.ts). */
+  sirErokV2?: Partial<SirErokV2Settings>;
   /** rain lyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see rainLyricsV1Style.ts). */
   rainLyricsV1?: Partial<RainLyricsV1Settings>;
   /** ilham v5 settings (nested in ONE field for the Firestore 80-key cap; see ilhamV5Style.ts). */
@@ -587,8 +709,16 @@ export interface LyricStyleConfig {
   raindrops?: Partial<RaindropSettings>;
   /** Motion blur (every style; frame blending after f0e/blur), nested in ONE field; see motionBlur.ts. Off by default. */
   motionBlur?: Partial<MotionBlurSettings>;
+  /** Galaxy particles (every style; a layered starfield galaxy, see galaxy.ts), nested in ONE field. Off by default. */
+  galaxy?: Partial<GalaxySettings>;
   /** TikTok watermark (glass circle + note + @username) on the styles in TIKTOK_WM_STYLES (nested, see tiktokWatermark.ts). */
   tiktokWm?: Partial<import('../utils/tiktokWatermark').TikTokWmSettings>;
+  /** Lyric intro before the first line (Primo v1 / v2; lyricIntro.ts). */
+  lyricIntro?: Partial<import('../utils/lyricIntro').LyricIntroSettings>;
+  /** Word explode + Vertical bars + 'Hide symbols while on' (Primo v2; ourplaylist v2 keeps its own in ourplaylist2.wordFx; wordFx.ts). */
+  wordFx?: Partial<import('../utils/wordFx').WordFxSettings>;
+  /** 2026-12-29 Text size alternator (Primo v2; ourplaylist v2 keeps its own in ourplaylist2.sizeAlt; sizeAlternator.ts). */
+  sizeAlt?: Partial<import('../utils/sizeAlternator').SizeAltSettings>;
   /** ilham v1 glow / ilham v2 settings (nested on purpose, see IlhamFxSettings). */
   ilhamFx?: Partial<IlhamFxSettings>;
   /** ourplaylist v1 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylistStyle.ts). */
@@ -637,6 +767,14 @@ export interface LyricProject {
    * style's settings; switching styles stores `style` here and loads the target's own entry.
    */
   styleSettings?: Partial<Record<LyricAnimationStyle, LyricStyleConfig>>;
+  /**
+   * Set when the AI could not fully transcribe the song and a fallback made the lyrics (partial
+   * transcription, LRCLIB lyrics, estimated timing, or an empty timeline to fill in). See
+   * src/utils/transcribeRescue.ts. Absent for a normal, full-quality result.
+   */
+  transcriptQuality?: { level: 'partial' | 'lrclib' | 'low' | 'placeholder'; source: string; note: string; reason?: string; tried?: string[] };
+  /** Which speech model made the lyrics, e.g. "Whisper (Cloudflare)" (shown as a small badge). */
+  transcribedBy?: string;
   createdAt: number;
   updatedAt: number;
 }

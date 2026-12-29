@@ -1,0 +1,37 @@
+{
+ "data": [
+  {
+   "id": 685888382,
+   "title": "No Idea",
+   "duration": 154,
+   "artist": {
+    "name": "Don Toliver"
+   },
+   "album": {
+    "title": "No Idea"
+   }
+  },
+  {
+   "id": 902532702,
+   "title": "No Idea",
+   "duration": 154,
+   "artist": {
+    "name": "Don Toliver"
+   },
+   "album": {
+    "title": "Heaven Or Hell"
+   }
+  },
+  {
+   "id": 2676251312,
+   "title": "NO IDEA #jerseyclub (Ziahfyah & Indo2x Remix)",
+   "duration": 156,
+   "artist": {
+    "name": "Don Toliver"
+   },
+   "album": {
+    "title": "NO IDEA #jerseyclub (Ziahfyah & Indo2x Remix)"
+   }
+  }
+ ]
+}

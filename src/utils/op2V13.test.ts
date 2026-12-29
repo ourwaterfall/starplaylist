@@ -216,7 +216,7 @@ test('fill-in: plain words never fill part way, the fill only grows, every finis
 
 test('fill-in in the renderer: "cannibal" fills by its syllables and stays full; one-syllable "up" is full at once', () => {
   const lines = [mk('a', 'go on', 0, 0.4), mk('b', 'cannibal up', 1, 0.9)];
-  const style = { ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: OP2_VERSION, fillUnfilled: 'outline', stretchOn: false } } as LyricStyleConfig;
+  const style = { ...presetDefaults('ourplaylist-v2'), ourplaylist2: { v: OP2_VERSION, fillUnfilled: 'outline', stretchOn: false, spacingOn: false } } as LyricStyleConfig;
   const plan = buildOp2Plan(lines, ourplaylist2Settings(style), 12);
   const big = plan.lines.find((l) => l.big)!;
   const fillAt = (t: number) => frame(style, lines, t).texts.filter((x) => x.text.length > 1 && x.text !== '@').length;

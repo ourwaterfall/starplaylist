@@ -1,6 +1,7 @@
 import { normalizeThemeId } from '../theme/accentThemes';
 import { lineLayoutText } from './wordFinisher';
 import { cleanLyricLinesBrackets } from './lyricClean';
+import { dropTranslationLines } from './lyricLanguage';
 import { knownStyleId, packStyleSettingsForCloud, presetDefaults, resolveStyleId } from './styleSettings';
 import type {
   AspectRatio,
@@ -297,6 +298,9 @@ export interface RawLyricLineInput {
   text?: string;
   section?: string;
   locked?: boolean;
+  heard?: boolean;
+  translation?: string;
+  translationLang?: string;
   start?: number | string;
   end?: number | string;
   startSec?: number | string;
@@ -330,6 +334,9 @@ export function normalizeLyricLines(
         text: String(line?.text ?? '').trim().slice(0, MAX_LINE_TEXT_LENGTH),
         section: line?.section ? String(line.section).trim().slice(0, 48) : undefined,
         locked: line?.locked === true,
+        heard: line?.heard === true,
+        translation: typeof line?.translation === 'string' && line.translation.trim() ? String(line.translation).trim().slice(0, MAX_LINE_TEXT_LENGTH) : undefined,
+        translationLang: typeof line?.translationLang === 'string' && /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(line.translationLang) ? String(line.translationLang) : undefined,
         start,
         end,
         words: rawWords,
@@ -364,6 +371,8 @@ export function normalizeLyricLines(
       text: line.text,
       ...(line.section ? { section: line.section } : {}),
       ...(line.locked ? { locked: true } : {}),
+      ...(line.heard ? { heard: true } : {}),
+      ...(line.translation && line.translationLang ? { translation: line.translation, translationLang: line.translationLang } : {}),
       start,
       end,
       words: normalizeWordTimings(line.text, start, end, line.words),
@@ -391,7 +400,11 @@ export function sanitizeLoadedLyricLines(rawLyrics: unknown, durationSecHint?: n
     : 0;
   const effectiveDuration = Math.max(hint, maxRawEnd, 1);
   // saved projects from before clean lyrics: no brackets / tags once loaded (lyricClean.ts)
-  return cleanLyricLinesBrackets(normalizeLyricLines(entries, effectiveDuration));
+  const cleaned = cleanLyricLinesBrackets(normalizeLyricLines(entries, effectiveDuration));
+  // projects imported before 2026-12-28 can hold translation lines of other lines (an English song with
+  // squeezed / echoed Chinese lines): removed on load; genuine mixed-language lines stay (lyricLanguage.ts)
+  const kept = dropTranslationLines(cleaned);
+  return kept.dropped && kept.lines.length ? kept.lines : cleaned;
 }
 
 /** Effective track duration that never truncates valid lyric lines. */
@@ -1409,7 +1422,9 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     'riri3',
     'vibeyV1',
     'rincvzV1',
+    'ezretV1',
     'sirErokV1',
+    'sirErokV2',
     'rainLyricsV1',
     'ilhamV5',
     'typographyEditV1',
@@ -1421,6 +1436,7 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     'rain',
     'deepGlow',
     'raindrops',
+    'galaxy',
     'tiktokWm',
     'activeColor',
     'solidColor',
@@ -1627,7 +1643,7 @@ export function capStyleKeysForCloud(safe: Record<string, unknown>, max = CLOUD_
   }
   if (Object.keys(safe).length > max) {
     const keys = Object.keys(safe);
-    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'vibeyV1', 'rincvzV1', 'sirErokV1', 'rainLyricsV1', 'ilhamV5', 'typographyEditV1', 'typographyEditV2', 'typographyEditV3', 'typographyEditV4', 'typographyEditV5', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity', 'tiktokWm', 'watermarkText', 'watermarkCreator']);
+    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'vibeyV1', 'rincvzV1', 'ezretV1', 'sirErokV1', 'sirErokV2', 'rainLyricsV1', 'ilhamV5', 'typographyEditV1', 'typographyEditV2', 'typographyEditV3', 'typographyEditV4', 'typographyEditV5', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity', 'tiktokWm', 'watermarkText', 'watermarkCreator']);
     const droppable = keys.filter((k) => !keep.has(k));
     let excess = keys.length - max;
     for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {
@@ -1816,7 +1832,9 @@ export function sanitizePreferencesForCloud(prefs: UserPreferences, ownerId: str
       k !== 'customBackdropDataUrl' &&
       k !== 'filmGrain' &&
       k !== 'styleSettings' &&
-      k !== 'backgroundPhotoIds'
+      k !== 'backgroundPhotoIds' &&
+      // one song's "Translate lyrics" is not a default for new uploads (2026-12-28)
+      k !== 'lyricsTranslate'
     ) {
       safeStyle[k] = v;
     }

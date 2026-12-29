@@ -1,0 +1,45 @@
+{
+ "resultCount": 5,
+ "results": [
+  {
+   "trackId": 1502319171,
+   "trackName": "No Idea",
+   "artistName": "Don Toliver",
+   "collectionName": "Heaven Or Hell",
+   "trackTimeMillis": 154424,
+   "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/a5/c2/a5/a5c2a541-9f56-7c98-eb01-3c3198267851/075679823908.jpg/100x100bb.jpg"
+  },
+  {
+   "trackId": 201274830,
+   "trackName": "Naughty Girl",
+   "artistName": "Beyoncé",
+   "collectionName": "Dangerously in Love",
+   "trackTimeMillis": 208573,
+   "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/03/c5/d4/mzi.ldvrmhxt.jpg/100x100bb.jpg"
+  },
+  {
+   "trackId": 1868454606,
+   "trackName": "Let's Get Naughtier",
+   "artistName": "Didier",
+   "collectionName": "Let's Get Naughtier - Single",
+   "trackTimeMillis": 250313,
+   "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/b9/fe/0f/b9fe0f55-2fd6-af1c-0f4e-d66881363435/8721465427783.png/100x100bb.jpg"
+  },
+  {
+   "trackId": 1819054441,
+   "trackName": "Naughtier",
+   "artistName": "D HUX",
+   "collectionName": "Naughtier - Single",
+   "trackTimeMillis": 153625,
+   "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/6f/44/29/6f442914-4306-92c5-a374-7ade9afbc63d/artwork.jpg/100x100bb.jpg"
+  },
+  {
+   "trackId": 1884964158,
+   "trackName": "Naughtier",
+   "artistName": "Bew",
+   "collectionName": "V.A",
+   "trackTimeMillis": 323810,
+   "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/29/ea/f0/29eaf058-1ce4-aca9-f55d-a35648e6f873/663918912539.jpg/100x100bb.jpg"
+  }
+ ]
+}

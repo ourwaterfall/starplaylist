@@ -13,6 +13,7 @@ import { DEEP_GLOW_MAX_EXPOSURE, DEEP_GLOW_MAX_RADIUS, DEEP_GLOW_MAX_SMOOTH, DEE
 import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN } from './fractalRidges';
 import { FX_FADE_OUT_MAX } from './ilhamFx';
 import { SYMBOL_OPTIONS } from '../data/presets';
+import { GALAXY_SLIDERS, type GalaxySlider } from './galaxy';
 import { RAINDROP_SLIDERS, RAINDROP_V2_SLIDERS, RAINDROP_V3_SLIDERS, RAINDROP_VERSIONS, RAINDROP_WATER_SLIDERS, type RaindropSlider } from './raindrops';
 
 type Style = LyricStyleConfig;
@@ -179,6 +180,93 @@ const RAIN: EffectSetting[] = [
   ]),
 ];
 
+const galSl = (k: string) => {
+  const r = GALAXY_SLIDERS.find((x) => x.key === k) as GalaxySlider;
+  return sl(`galaxy.${r.key}`, r.label, r.min, r.max, r.unit ?? '', r.step, r.digits);
+};
+const isPalette = is('galaxy.colorMode', 'palette');
+const galColor = (n: number) => when(col(`galaxy.color${n}`, `Colour ${n}`), (st: Style) => isPalette(st) && Number(readPath(st, 'galaxy.colorCount')) >= n);
+/** Galaxy particles, essentials (shown when the gear opens). */
+export const GALAXY_MAIN: EffectSetting[] = [
+  galSl('density'),
+  galSl('glow'),
+  galSl('starSize'),
+  galSl('twinkle'),
+  galSl('speed'),
+  galSl('starSpeed'),
+  seg('galaxy.colorMode', 'Colours', [
+    ['natural', 'Natural'],
+    ['palette', 'Palette'],
+  ]),
+  when(galSl('hueShift'), isNot('galaxy.colorMode', 'palette')),
+  when(galSl('saturation'), isNot('galaxy.colorMode', 'palette')),
+  when(galSl('colorCount'), isPalette),
+  galColor(1),
+  galColor(2),
+  galColor(3),
+  galColor(4),
+  galSl('opacity'),
+  seg('galaxy.layer', 'Layer', [
+    ['behind', 'Behind lyrics'],
+    ['over', 'Over everything'],
+  ]),
+  when(
+    seg('galaxy.blend', 'Blend', [
+      ['screen', 'Screen'],
+      ['normal', 'Normal'],
+      ['add', 'Add'],
+      ['lighten', 'Lighten'],
+    ]),
+    (st: Style) => readPath(st, 'galaxy.backdrop') !== 'solid' && !readPath(st, 'galaxy.light')
+  ),
+];
+/** Galaxy particles, the closed Advanced group under the essentials. */
+export const GALAXY_MORE: EffectSetting[] = [
+  seg('galaxy.direction', 'Direction', [
+    ['forward', 'Forward'],
+    ['backward', 'Backward'],
+  ]),
+  tg('galaxy.animate', 'Animate'),
+  galSl('flare'),
+  galSl('layers'),
+  galSl('rotationSpeed'),
+  galSl('tilt'),
+  galSl('focalX'),
+  galSl('focalY'),
+  seg('galaxy.repel', 'Repulsion', [
+    ['off', 'Off'],
+    ['centre', 'Centre'],
+    ['orbit', 'Orbit'],
+  ]),
+  when(galSl('repelStrength'), isNot('galaxy.repel', 'off')),
+  when(galSl('orbitSpeed'), is('galaxy.repel', 'orbit')),
+  when(galSl('orbitSize'), is('galaxy.repel', 'orbit')),
+  when(galSl('sway'), is('galaxy.repel', 'off')),
+  seg('galaxy.warp', 'Warp bursts', [
+    ['off', 'Off'],
+    ['lines', 'Every line'],
+    ['interval', 'Every N s'],
+  ]),
+  when(galSl('warpEvery'), is('galaxy.warp', 'interval')),
+  when(galSl('warpStrength'), isNot('galaxy.warp', 'off')),
+  tg('galaxy.intro', 'Warp-in intro'),
+  when(galSl('introSec'), truthy('galaxy.intro')),
+  seg('galaxy.backdrop', 'Background', [
+    ['transparent', 'See-through'],
+    ['solid', 'Solid colour'],
+  ]),
+  tg('galaxy.light', 'Light mode (dark stars)'),
+  when(col('galaxy.background', 'Background colour'), is('galaxy.backdrop', 'solid')),
+  seg('galaxy.quality', 'Quality', [
+    ['low', 'Low'],
+    ['medium', 'Medium'],
+    ['high', 'High'],
+    ['full', 'Full'],
+  ]),
+];
+/** Galaxy particles: every uniform of the React Bits "Galaxy" shader as a setting (galaxy.ts). */
+const GALAXY: EffectSetting[] = [...GALAXY_MAIN, ...GALAXY_MORE];
+
 /** Shared effect ids that mean the same thing on every style that has them. */
 const SHARED: Record<string, EffectSetting[]> = {
   finisher: FINISHER,
@@ -188,6 +276,7 @@ const SHARED: Record<string, EffectSetting[]> = {
   ridges: RIDGES,
   fadeOut: FX_FADE,
   rain: RAIN,
+  galaxy: GALAXY,
 };
 
 // ---- per-style ------------------------------------------------------------------------------------
@@ -404,6 +493,7 @@ const VIBEY1: Record<string, EffectSetting[]> = {
 };
 
 const ILHAM5: Record<string, EffectSetting[]> = {
+  invert: [seg('ilhamV5.invertBy', 'Invert by', [['word', 'Word'], ['line', 'Line']])],
   type: [
     seg('ilhamV5.reveal', 'Lyrics appear', [['auto', 'Auto'], ['word', 'Every word'], ['line', 'By line']]),
     sl('ilhamV5.typeSec', 'Smear time', 0.01, 0.4, ' s', 0.005, 3),
@@ -508,6 +598,31 @@ const RINCVZ1: Record<string, EffectSetting[]> = {
   wobble: [pct('rincvzV1.wobble', 'Amount', 1, 300)],
   glitch: [pct('rincvzV1.glitch', 'Share of cuts', 1, 100)],
   watermark: [pct('rincvzV1.wmSize', 'Size', 40, 300), sl('rincvzV1.wmEverySec', 'Again after (0 = once)', 0, 120, ' s', 1, 0)],
+};
+
+const EZRET1: Record<string, EffectSetting[]> = {
+  type: [
+    pct('ezretV1.wType', 'How often', 1, 100),
+    pct('ezretV1.smallSize', 'Size', 60, 160),
+    pct('ezretV1.wordSpacing', 'Word spacing', 0, 40),
+    pct('ezretV1.textY', 'Height', 30, 170),
+    seg('ezretV1.lineCase', 'Letter case', [
+      ['asis', 'As typed'],
+      ['lower', 'lowercase'],
+    ]),
+  ],
+  fill: [
+    pct('ezretV1.wFill', 'How often', 1, 100),
+    pct('ezretV1.outlineWidth', 'Outline width', 30, 300),
+  ],
+  flip: [sl('ezretV1.transDur', 'Cut time', 0.02, 0.2, ' s', 0.01, 2)],
+  stretch: [pct('ezretV1.stretch', 'Amount', 1, 200)],
+  blur: [pct('ezretV1.blur', 'Amount', 1, 200)],
+  slam: [pct('ezretV1.wSlam', 'How often', 1, 100), pct('ezretV1.bigSize', 'Height', 60, 110), pct('ezretV1.bigWidth', 'Letter width', 70, 140)],
+  halo: [pct('ezretV1.halo', 'Amount', 1, 200)],
+  flicker: [sl('ezretV1.flicker', 'Amount', 1, 25, '%', 0.5, 1)],
+  weave: [pct('ezretV1.weave', 'Amount', 1, 300)],
+  watermark: [pct('ezretV1.wmSize', 'Size', 50, 200), sl('ezretV1.wmHold', 'Again after (0 = once)', 0, 1, ' s', 0.01, 2)],
 };
 
 const SIREROK1: Record<string, EffectSetting[]> = {
@@ -786,6 +901,20 @@ const EVX: Record<string, EffectSetting[]> = {
   ],
 };
 
+const SIREROK2: Record<string, EffectSetting[]> = {
+  wordKick: [pct('sirErokV2.wordKick', 'Blur', 0, 200), sl('sirErokV2.rowLen', 'Longest row', 2, 10, ' em', 0.1, 1), sl('sirErokV2.maxWords', 'Max words on screen', 1, 10, '', 1, 0), sl('sirErokV2.maxRows', 'Max rows', 1, 5, '', 1, 0)],
+  moveGlow: [sl('sirErokV2.moveGlowStrength', 'Strength', 0, 100, '%', 1, 0)],
+  swing: [pct('sirErokV2.swing', 'Swing', 0, 300), sl('sirErokV2.swingSpeed', 'Speed', 0.25, 3, 'x', 0.05, 2)],
+  sway: [pct('sirErokV2.sway', 'Sway', 0, 300)],
+  persp: [pct('sirErokV2.persp', '3D turn', 0, 250), sl('sirErokV2.textRoll', 'Roll', -15, 15, '°', 0.5, 1)],
+  frameCam: [pct('sirErokV2.frameCamStrength', 'Strength', 0, 200), pct('sirErokV2.frameCamSpeed', 'Speed', 25, 200)],
+  camera: [pct('sirErokV2.camAmount', 'Amplitude', 0, 300), sl('sirErokV2.camSpeed', 'Speed', 0.25, 3, 'x', 0.05, 2), pct('sirErokV2.camStrength', 'Camera strength', 0, 200)],
+  spin: [sl('sirErokV2.spin', 'Speed', 0, 400, '°/s', 1, 0)],
+  handle: [pct('sirErokV2.handleSize', 'Size', 40, 220), tg('sirErokV2.handleHideAt', 'Without the "@"')],
+  wave: [pct('sirErokV2.waveAmp', 'Height', 0, 250)],
+  intro: [sl('sirErokV2.introSec', 'Length', 0, 2, ' s', 0.05, 2)],
+};
+
 const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSetting[]>>> = {
   'kinetic-flip': CLASSIC,
   editorial: CLASSIC,
@@ -801,7 +930,9 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'riri-v3': RIRI3,
   'vibey-v1': VIBEY1,
   'rincvz-v1': RINCVZ1,
+  'ezret-v1': EZRET1,
   'sir-erok-v1': SIREROK1,
+  'sir-erok-v2': SIREROK2,
   'rain-lyrics-v1': RAINLYRICS1,
   'ilham-v5': ILHAM5,
   'typography-edit-v1': TYPO1,
@@ -821,6 +952,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
  * tests can tell a deliberate gap from a forgotten one).
  */
 export const NO_SETTINGS = new Set<string>([
+  'sir-erok-v2:wait',
   'typography-edit-v5:tunnel',
   'typography-edit-v5:bigStar',
   'kinetic-flip:sheen',
@@ -849,6 +981,8 @@ export const NO_SETTINGS = new Set<string>([
   'rincvz-v1:flip',
   'rincvz-v1:holdFlips',
   'rincvz-v1:tilde',
+  'ezret-v1:grow',
+  'ezret-v1:endFade',
   'rain-lyrics-v1:flipWords',
   'ourplaylist-v2:flipOnWords',
   'primo-v1:sticker',

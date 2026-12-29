@@ -16,7 +16,8 @@
  * Nothing here throws for a missing key or a failed model: the lines it was given come back.
  */
 import type { LyricLine } from '../types/studio';
-import { runDeepSync, runDeepSyncUltra } from './deepSyncClient';
+import { gatherFreeAcousticCandidates, runDeepSync, runDeepSyncUltra } from './deepSyncClient';
+import type { SyncCandidate } from './improveSync';
 import { describePrecision, runPrecisionOnBuffer } from './precisionSync';
 import type { SyncEffort } from './syncSettings';
 
@@ -34,6 +35,10 @@ export interface PolishRun {
   /** Verified lyrics: timing only, the words stay exactly. */
   keepWords: boolean;
   effort: SyncEffort;
+  /** Pre-gathered acoustic word-timestamp candidates to vote alongside the server models. */
+  extraCandidates?: SyncCandidate[];
+  /** Skip the precision audio pass (e.g. when a subsequent timing step will run it once at the end). */
+  skipPrecision?: boolean;
   signal?: AbortSignal;
   onStage?: (label: string, progress: number) => void;
 }
@@ -63,6 +68,7 @@ export async function polishLyrics(run: PolishRun): Promise<PolishOutcome> {
   let aiSummary = '';
   let aiSources: string[] = [];
   if (lines.length) {
+    const canGatherBrowser = typeof window !== 'undefined' && !run.extraCandidates?.length;
     const args = {
       audio: run.audio,
       audioBuffer: run.audioBuffer,
@@ -74,8 +80,20 @@ export async function polishLyrics(run: PolishRun): Promise<PolishOutcome> {
       referenceText: run.keepWords ? null : run.referenceText || null,
       lines,
       keepWords: run.keepWords,
+      extraCandidates: run.extraCandidates,
+      gatherExtra: canGatherBrowser
+        ? (focus: Parameters<typeof gatherFreeAcousticCandidates>[0]['focus']) =>
+            gatherFreeAcousticCandidates({
+              focus,
+              durationSec: run.durationSec,
+              title: run.title,
+              artist: run.artist,
+              lines,
+              signal: run.signal,
+            })
+        : undefined,
       signal: run.signal,
-      onStage: (l: string, p: number) => say(l, p * 0.62),
+      onStage: (l: string, p: number) => say(l, p * (run.skipPrecision ? 0.96 : 0.62)),
     };
     try {
       const outcome =
@@ -94,7 +112,7 @@ export async function polishLyrics(run: PolishRun): Promise<PolishOutcome> {
     }
   }
   let audioSummary = '';
-  if (run.audioBuffer && lines.length) {
+  if (!run.skipPrecision && run.audioBuffer && lines.length) {
     try {
       const prec = await runPrecisionOnBuffer(run.audioBuffer, lines, EFFORT_PLAN[run.effort].precision, {
         signal: run.signal,
@@ -108,6 +126,6 @@ export async function polishLyrics(run: PolishRun): Promise<PolishOutcome> {
       if (run.signal?.aborted) throw err;
       audioSummary = 'audio: skipped';
     }
-  } else if (!run.audioBuffer) audioSummary = 'audio: no decoded audio in this browser';
+  } else if (!run.skipPrecision && !run.audioBuffer) audioSummary = 'audio: no decoded audio in this browser';
   return { lines, aiChanged, aiSummary, aiSources, audioSummary };
 }

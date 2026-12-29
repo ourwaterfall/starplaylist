@@ -6,10 +6,12 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { PRIMO_DEFAULTS, primoSettings, type PrimoCaseLook, type PrimoReveal, type PrimoSettings, type PrimoSpinDir, type PrimoWmFont } from '../utils/primoStyle';
+import { PRIMO_DEFAULTS, primoSettings, type PrimoCaseLook, type PrimoSettings, type PrimoSpinDir, type PrimoWmFont } from '../utils/primoStyle';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
-import { PColor, PSeg, PSlider, PToggle, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { PColor, PSeg, PSlider, PToggle, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
+import { StyleFxSection } from './StyleFxSection';
+import { PRIMO_FX } from '../utils/styleFx/primo';
 import { creatorHandle } from '../utils/watermarkCreator';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
@@ -52,6 +54,13 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
 
   return (
     <div data-testid="primo-section" className="contents">
+      <StyleFxSection
+        adapter={PRIMO_FX}
+        style={style}
+        onUpdateStyle={onUpdateStyle}
+        testId="primo-fx"
+        rowExtra={(id) => (id === 'fx:camera' ? <ResetBtn keys={['camera', 'camAmount', 'camSpeed', 'motionBlur', 'camGlow', 'textGlow']} label="Camera" /> : null)}
+      />
       {/* ---- Disc picture ---- */}
       <PSection group="background" title="CD image" testId="primo-cd-image">
         <CdImagePicker
@@ -106,26 +115,6 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
           <PSlider label="Left edge" value={s.textX} min={0} max={900} onChange={(v) => set({ textX: v })} />
           <PSlider label="Up / down" value={s.textY} min={-400} max={400} onChange={(v) => set({ textY: v })} />
         </Row>
-        <div className="space-y-1">
-          <Label>Word appears</Label>
-          <PSeg<PrimoReveal>
-            label="Word appears"
-            value={s.reveal}
-            options={[
-              ['smear', 'Smear in'],
-              ['fade', 'Fade in'],
-              ['type', 'Instant'],
-            ]}
-            onChange={(v) => set({ reveal: v })}
-          />
-        </div>
-        <Row>
-          <PSlider label="Word in time" value={s.revealMs} min={0} max={600} unit="ms" onChange={(v) => set({ revealMs: v })} />
-          <PSlider label="Side smear" value={s.hSmear} min={0} max={100} onChange={(v) => set({ hSmear: v })} />
-        </Row>
-        <PToggle label="Block slides to stay centred on a new row" checked={s.recentre} onChange={(v) => set({ recentre: v })}>
-          <PSlider label="Slide motion blur" value={s.vSmear} min={0} max={100} onChange={(v) => set({ vSmear: v })} />
-        </PToggle>
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
@@ -179,25 +168,6 @@ export const PrimoPanel: React.FC<Props> = ({ style, onUpdateStyle, photoId, thu
       </PSection>
 
       {/* ---- Camera ---- */}
-      <PSection group="motion" title="Camera" testId="primo-camera" action={<ResetBtn keys={['camera', 'camAmount', 'camSpeed', 'motionBlur', 'camGlow', 'textGlow']} label="Camera" />}>
-        <PToggle label="Camera movement" checked={s.camera} onChange={(v) => set({ camera: v })}>
-          <>
-            <p className={panelHint}>The slow zoom, tilt and drift measured from the reference (one loop every 4.6 s). 100 = reference.</p>
-            <Row>
-              <PSlider label="Amount" value={s.camAmount} min={0} max={300} unit="%" onChange={(v) => set({ camAmount: v })} />
-              <PSlider label="Speed" value={s.camSpeed} min={25} max={300} unit="%" onChange={(v) => set({ camSpeed: v })} />
-            </Row>
-            <PAdvanced label="Blur & glow">
-              <PSlider label="Motion blur" value={s.motionBlur} min={0} max={100} onChange={(v) => set({ motionBlur: v })} />
-              <Row>
-                <PSlider label="Move glow" value={s.camGlow} min={0} max={100} onChange={(v) => set({ camGlow: v })} />
-                <PSlider label="Lyric glow" value={s.textGlow} min={0} max={100} onChange={(v) => set({ textGlow: v })} />
-              </Row>
-            </PAdvanced>
-            <p className={panelHint}>The CD and the lyrics bloom on every camera move, like riri v1 (50 = its reference strength).</p>
-          </>
-        </PToggle>
-      </PSection>
 
       {/* ---- Watermark ---- */}
       <PSection group="watermark" testId="primo-watermark" action={<ResetBtn keys={['wmFont', 'wmSize', 'wmOpacity', 'wmColor']} label="Watermark" />}>

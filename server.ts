@@ -23,7 +23,9 @@ import { createPool } from './src/server/presetDb.ts';
 import { createPresetRoutes } from './src/server/presetRoutes.ts';
 import { createProjectRoutes } from './src/server/projectRoutes.ts';
 import { createExportFileRoutes } from './src/server/exportFiles.ts';
-import { ensureFreshDist, isDistFresh, mountGzipStaticDist } from './src/server/staticServe.ts';
+import { createExportMediaStash } from './src/server/exportMediaStash.ts';
+import { clearGzipCache, distBuilderFor, isDistFresh, mountGzipStaticDist } from './src/server/staticServe.ts';
+import { hasDist } from './src/server/distBuild.ts';
 import { mergeWindowTimes, planLineWindows, validateWindowAnswer, type WindowLine } from './src/utils/lineWindowRefine.ts';
 import {
   buildLyricsSyncSnippet,
@@ -32,10 +34,42 @@ import {
   type StreamedLyricLine,
 } from './src/utils/songSearch.ts';
 import { serverAudioMime } from './src/utils/uploadMedia.ts';
-import { humanizeAiError } from './src/utils/aiErrors.ts';
+import { GeminiBillingGuard, humanizeAiError, isBillingAiError, isPermanentAiError } from './src/utils/aiErrors.ts';
 import { parseModelJson } from './src/utils/modelJson.ts';
 import { disableInteractionsSdkRetries } from './src/server/sdkRetries.ts';
-import { buildModelChain, generationConfigFor, isLastResortModel, usualModels, withModelFallback } from './src/utils/modelFallback.ts';
+import {
+  buildModelChain,
+  generationConfigFor,
+  isLastResortModel,
+  LYRICS_FALLBACK_MODEL,
+  LYRICS_LAST_RESORT_MODEL,
+  prioritizeAvailableModels,
+  usualModels,
+  withModelFallback,
+  wordSyncAttemptTimeoutMs,
+  wordSyncThinkingLevel,
+} from './src/utils/modelFallback.ts';
+import { ModelCooldownTracker } from './src/utils/realtimeSync.ts';
+import {
+  finishReasonOf,
+  isRateLimitReason,
+  lrcToClipLines,
+  parseLenientLyrics,
+  parseLrcText,
+  planSegments,
+  plainLyricsToClipLines,
+  rescuePrompt,
+  runRescueLadder,
+  stitchSegments,
+  synthesizeTimings,
+  withEvenWords,
+  alignOfficialToHeard,
+  officialLinesFromLrclib,
+  tidyTimings,
+  type RescueStep,
+  type Span,
+  type TranscriptQuality,
+} from './src/utils/transcribeRescue.ts';
 import {
   applyGroundedCorrections,
   buildVerificationSnippet,
@@ -71,10 +105,14 @@ import {
   API_KEY_ENV,
   TRANSCRIPTION_FALLBACKS,
   TRANSCRIPTION_MODELS,
+  QuotaCooldown,
+  freeRotationOrder,
+  isQuotaError,
   identifyOrder,
   lyricsOrder,
   normalizeProviderPrefs,
   sameSong,
+  type ApiKeyProvider,
   type ProviderCandidate,
   type TranscriptionModelId,
 } from './src/utils/songProviders.ts';
@@ -85,6 +123,12 @@ import { sungPartOfLyrics } from './src/utils/sungSection.ts';
 import { cleanLyricsText, cleanTimedLines, isPlaceholderLyrics } from './src/utils/lyricQuality.ts';
 import { geminiWordPasses } from './src/server/wordPasses.ts';
 import { createLyricsReviewRouter } from './src/server/lyricsReviewRoute.ts';
+import { createFreeSttRouter } from './src/server/freeSttRoutes.ts';
+import { createKeylessSttRouter } from './src/server/keylessSttRoutes.ts';
+import { createTranslateRouter } from './src/server/translateRoutes.ts';
+import { createMoreLyricsRouter } from './src/server/moreLyricsSources.ts';
+import { createLyricsDiagRouter } from './src/server/lyricsDiag.ts';
+import { resolveGeminiKeyFromEnv } from './src/server/geminiKey.ts';
 import type { ReviewDeps } from './src/server/lyricsReview.ts';
 import { buildCheckPrompt, buildListenPrompt, CHECK_SCHEMA, CHECK_SYSTEM, checkPieces, LISTEN_SCHEMA, LISTEN_SYSTEM, parseCheckAnswer, parseListenAnswer } from './src/server/lyricsReviewPrompts.ts';
 import { lrcToPlainText } from './src/utils/lyricsAgent.ts';
@@ -98,9 +142,32 @@ import {
   shazamRecognize,
 } from './src/server/songProviders.ts';
 import { createApiKeyRoutes, createApiKeyStore } from './src/server/apiKeys.ts';
-import { transcribeAssemblyAi, transcribeDeepgram, transcribeElevenLabs, transcribeGeminiTranscribe1, transcribeGroqWhisper, transcribeOpenRouterWhisper, transcribeOvhWhisper, transcribeWhisperx } from './src/server/transcriptionModels.ts';
+import {
+  GPU_SERVER_ROUTES,
+  HF_ASR_MODELS,
+  transcribeAssemblyAi,
+  transcribeCohere,
+  transcribeDeepgram,
+  transcribeElevenLabs,
+  transcribeGeminiTranscribe1,
+  transcribeGpuServer,
+  transcribeGroqWhisper,
+  transcribeGroqWhisperTurbo,
+  transcribeHuggingFace,
+  transcribeOpenRouterWhisper,
+  transcribeOvhWhisper,
+  transcribeWhisperx,
+} from './src/server/transcriptionModels.ts';
 
 dotenv.config();
+// The Gemini key (2026-12-26): AI Studio injects GEMINI_API_KEY from its Secrets panel; some setups
+// name it API_KEY / GOOGLE_API_KEY. A placeholder copied from .env.example ("MY_GEMINI_API_KEY") is
+// no key at all: treat it as missing so the app says so instead of sending it to Google.
+{
+  const resolvedGeminiKey = resolveGeminiKeyFromEnv(process.env);
+  if (resolvedGeminiKey) process.env.GEMINI_API_KEY = resolvedGeminiKey;
+  else delete process.env.GEMINI_API_KEY;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -393,10 +460,24 @@ const LYRICS_ALIGNMENT_SCHEMA = {
   required: ['title', 'artist', 'genre', 'language', 'mood', 'bpm', 'isIdentified', 'lines'],
 } as const;
 
+const geminiBillingGuard = new GeminiBillingGuard(
+  () => Date.now(),
+  () => process.env.GEMINI_API_KEY || ''
+);
+
 /** Sends a readable AI failure (with Retry-After for a rate limit). */
 function sendAiError(res: express.Response, err: unknown, label: string): void {
   const h = humanizeAiError(err);
-  console.warn(`${label}: ${h.code} (${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)})`);
+  if (h.code === 'billing') {
+    const first = geminiBillingGuard.noteError(err);
+    if (first) {
+      console.info(`${label}: Gemini prepayment credits depleted — pausing Gemini calls for 5m until credits or API key are updated.`);
+    }
+  } else if (h.code === 'rate_limit' || h.code === 'no_key') {
+    console.info(`${label}: ${h.code} (${h.message})`);
+  } else {
+    console.warn(`${label}: ${h.code} (${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)})`);
+  }
   if (res.headersSent) return;
   if (h.retryAfterSec) res.setHeader('Retry-After', String(h.retryAfterSec));
   res.status(h.status).json({ error: h.message, code: h.code, retryable: h.retryable, ...(h.retryAfterSec ? { retryAfterSec: h.retryAfterSec } : {}) });
@@ -797,25 +878,42 @@ async function geminiWordSync(params: {
   const plans = wav && quality === 'precise' ? planAudioChunks(durationSec, params.chunkSec ?? 60, params.overlapSec ?? 6) : [{ index: 0, startSec: 0, endSec: durationSec }];
   const chunked = plans.length > 1;
 
-  const runChunk = async (plan: ChunkPlan): Promise<IndexedWordTime[]> => {
+  const runChunk = async (plan: ChunkPlan, outerSignal?: AbortSignal): Promise<IndexedWordTime[]> => {
     const data = chunked
       ? Buffer.from(sliceWav(new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength), plan.startSec, plan.endSec)).toString('base64')
       : audio.toString('base64');
-    const interaction = await retryWithFallback(HELIUM_MODELS, 'Word sync', (model) =>
-      withSamplingFallback(quality === 'precise' ? 'high' : 'low', (generation_config) =>
-        ai.interactions.create({
-          model,
-          system_instruction:
-            'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema, with millisecond word timings measured from the start of the given audio.',
-          input: [
-            { type: 'audio', data, mime_type: chunked ? 'audio/wav' : mimeType },
-            { type: 'text', text: buildWordSyncPrompt({ numbered, chunk: plan, totalSec: durationSec, isChunked: chunked }) },
-          ],
-          generation_config: generationConfigFor(model, generation_config),
-          response_format: { type: 'text', mime_type: 'application/json', schema: WORD_SYNC_SCHEMA },
-          store: false,
-        })
-      )
+    const orderedModels = prioritizeAvailableModels(HELIUM_MODELS, (m) => wordSyncCooldown.isCoolingDown(m));
+    const interaction = await retryWithFallback(
+      orderedModels,
+      'Word sync',
+      (model) => {
+        const timeoutMs = wordSyncAttemptTimeoutMs(model, 'chunk');
+        const attemptSignal = outerSignal
+          ? AbortSignal.any([outerSignal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs);
+        const thinking = wordSyncThinkingLevel(model, 'chunk');
+        return withSamplingFallback(thinking, (generation_config) =>
+          ai.interactions.create(
+            {
+              model,
+              system_instruction:
+                'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema, with millisecond word timings measured from the start of the given audio.',
+              input: [
+                { type: 'audio', data, mime_type: chunked ? 'audio/wav' : mimeType },
+                { type: 'text', text: buildWordSyncPrompt({ numbered, chunk: plan, totalSec: durationSec, isChunked: chunked }) },
+              ],
+              generation_config: generationConfigFor(model, generation_config),
+              response_format: { type: 'text', mime_type: 'application/json', schema: WORD_SYNC_SCHEMA },
+              store: false,
+            },
+            { signal: attemptSignal, timeout: timeoutMs }
+          )
+        );
+      },
+      {
+        signal: outerSignal,
+        onUnavailable: (model) => wordSyncCooldown.markFailure(model, Date.now(), 60_000),
+      }
     );
     const text = interaction.output_text;
     if (!text) return [];
@@ -827,21 +925,38 @@ async function geminiWordSync(params: {
     }
   };
 
+  if (geminiBillingGuard.isPaused()) {
+    throw geminiBillingGuard.createPausedError();
+  }
+
   // Three chunks in flight cuts fine-timing latency dramatically while staying gentle on rate limits.
   const results: Array<{ plan: ChunkPlan; words: IndexedWordTime[] }> = [];
   let done = 0;
   for (let k = 0; k < plans.length; k += 3) {
     const batch = plans.slice(k, k + 3);
+    let fatalErr: unknown = null;
     const out = await Promise.all(
       batch.map(async (plan) => {
+        const chunkCtrl = new AbortController();
+        const chunkTimer = setTimeout(() => chunkCtrl.abort(new Error('Word sync chunk budget exceeded')), 38_000);
         try {
-          return { plan, words: await runTimed(runChunk(plan), 22000, [] as IndexedWordTime[]) };
+          return { plan, words: await runChunk(plan, chunkCtrl.signal) };
         } catch (err) {
-          console.warn(`Word sync chunk ${plan.index} failed:`, err instanceof Error ? err.message : String(err));
+          if (isPermanentAiError(err)) {
+            geminiBillingGuard.noteError(err);
+            if (!fatalErr) fatalErr = err;
+            return { plan, words: [] as IndexedWordTime[] };
+          }
+          if (!chunkCtrl.signal.aborted) {
+            console.warn(`Word sync chunk ${plan.index} failed:`, err instanceof Error ? err.message : String(err));
+          }
           return { plan, words: [] as IndexedWordTime[] };
+        } finally {
+          clearTimeout(chunkTimer);
         }
       })
     );
+    if (fatalErr) throw fatalErr;
     results.push(...out);
     done += batch.length;
     const partialTimes = stitchIndexedChunks(results, tokens.length, durationSec);
@@ -882,17 +997,27 @@ async function geminiWordSync(params: {
     const retry: Array<{ plan: ChunkPlan; words: IndexedWordTime[] }> = [];
     for (let k = 0; k < retryPlans.length; k += 3) {
       const batch = retryPlans.slice(k, k + 3);
+      let fatalRetryErr: unknown = null;
       retry.push(
         ...(await Promise.all(
           batch.map(async (plan) => {
+            const retryCtrl = new AbortController();
+            const retryTimer = setTimeout(() => retryCtrl.abort(new Error('Word sync retry chunk budget exceeded')), 34_000);
             try {
-              return { plan, words: await runTimed(runChunk(plan), 22000, [] as IndexedWordTime[]) };
-            } catch {
+              return { plan, words: await runChunk(plan, retryCtrl.signal) };
+            } catch (err) {
+              if (isPermanentAiError(err)) {
+                geminiBillingGuard.noteError(err);
+                if (!fatalRetryErr) fatalRetryErr = err;
+              }
               return { plan, words: [] as IndexedWordTime[] };
+            } finally {
+              clearTimeout(retryTimer);
             }
           })
         ))
       );
+      if (fatalRetryErr) throw fatalRetryErr;
     }
     const retryTimes = stitchIndexedChunks(retry, tokens.length, durationSec);
     const retryFound = retryTimes.filter(Boolean).length;
@@ -912,7 +1037,9 @@ async function geminiWordSync(params: {
       outLines = r.lines;
       refinedLines = r.refinedLines;
     } catch (err) {
-      console.warn('Close-up line pass skipped:', err instanceof Error ? err.message : String(err));
+      if (!isBillingAiError(err)) {
+        console.warn('Close-up line pass skipped:', err instanceof Error ? err.message : String(err));
+      }
     }
   }
   return {
@@ -946,7 +1073,7 @@ async function geminiLineWindowPass(params: {
     .slice(0, params.maxLines ?? 80);
   const answers = new Map<number, Array<{ start: number; end: number } | null>>();
   const deadline = Date.now() + (params.budgetMs ?? 45_000);
-  const runOne = async (win: (typeof windows)[number]) => {
+  const runOne = async (win: (typeof windows)[number], outerSignal?: AbortSignal) => {
     const line = lines[win.line];
     const numbered = line.words.map((w, k) => `${k}: ${w.text}`).join('\n');
     const data = Buffer.from(sliceWav(bytes, win.startSec, win.endSec)).toString('base64');
@@ -959,20 +1086,37 @@ async function geminiLineWindowPass(params: {
       '',
       numbered,
     ].join('\n');
-    const interaction = await retryWithFallback(HELIUM_MODELS, 'Close-up word sync', (model) =>
-      withSamplingFallback('high', (generation_config) =>
-        ai.interactions.create({
-          model,
-          system_instruction: 'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema.',
-          input: [
-            { type: 'audio', data, mime_type: 'audio/wav' },
-            { type: 'text', text: prompt },
-          ],
-          generation_config: generationConfigFor(model, generation_config),
-          response_format: { type: 'text', mime_type: 'application/json', schema: LINE_WINDOW_SCHEMA },
-          store: false,
-        })
-      )
+    const orderedModels = prioritizeAvailableModels(HELIUM_MODELS, (m) => wordSyncCooldown.isCoolingDown(m));
+    const interaction = await retryWithFallback(
+      orderedModels,
+      'Close-up word sync',
+      (model) => {
+        const timeoutMs = wordSyncAttemptTimeoutMs(model, 'closeup');
+        const attemptSignal = outerSignal
+          ? AbortSignal.any([outerSignal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs);
+        const thinking = wordSyncThinkingLevel(model, 'closeup');
+        return withSamplingFallback(thinking, (generation_config) =>
+          ai.interactions.create(
+            {
+              model,
+              system_instruction: 'You are a forced-alignment engine for sung vocals. You output only JSON matching the schema.',
+              input: [
+                { type: 'audio', data, mime_type: 'audio/wav' },
+                { type: 'text', text: prompt },
+              ],
+              generation_config: generationConfigFor(model, generation_config),
+              response_format: { type: 'text', mime_type: 'application/json', schema: LINE_WINDOW_SCHEMA },
+              store: false,
+            },
+            { signal: attemptSignal, timeout: timeoutMs }
+          )
+        );
+      },
+      {
+        signal: outerSignal,
+        onUnavailable: (model) => wordSyncCooldown.markFailure(model, Date.now(), 60_000),
+      }
     );
     const text = interaction.output_text;
     if (!text) return;
@@ -985,32 +1129,61 @@ async function geminiLineWindowPass(params: {
     const ok = validateWindowAnswer(parsed, line.words.length, win, line);
     if (ok) answers.set(win.line, ok);
   };
+  let stopPermanent = false;
   for (let k = 0; k < windows.length; k += 4) {
-    if (Date.now() > deadline) break;
+    if (stopPermanent || Date.now() > deadline || geminiBillingGuard.isPaused()) break;
     await Promise.all(
-      windows.slice(k, k + 4).map((w) =>
-        runTimed(runOne(w).catch(() => undefined), 18_000, undefined)
-      )
+      windows.slice(k, k + 4).map(async (w) => {
+        const winCtrl = new AbortController();
+        const winTimer = setTimeout(() => winCtrl.abort(new Error('Close-up window budget exceeded')), 24_000);
+        try {
+          await runOne(w, winCtrl.signal);
+        } catch (err) {
+          if (isPermanentAiError(err)) {
+            geminiBillingGuard.noteError(err);
+            stopPermanent = true;
+          }
+        } finally {
+          clearTimeout(winTimer);
+        }
+      })
     );
   }
   return { ...mergeWindowTimes(lines, answers), answeredLines: Array.from(answers.keys()).sort((a, b) => a - b) };
 }
 
+const wordSyncCooldown = new ModelCooldownTracker();
+
 /**
  * Try each model in the chain; fail fast to the next model on error, retrying only the last usual
  * model once. Gemini 3.8 Flash (the last resort) runs once, only after those retries are used up.
  */
-async function retryWithFallback<T>(chain: string[], label: string, make: (model: string) => Promise<T>): Promise<T> {
+async function retryWithFallback<T>(
+  chain: string[],
+  label: string,
+  make: (model: string) => Promise<T>,
+  opts?: { signal?: AbortSignal; onUnavailable?: (model: string, err: unknown) => void }
+): Promise<T> {
+  if (geminiBillingGuard.isPaused()) {
+    throw geminiBillingGuard.createPausedError();
+  }
   const usual = usualModels(chain);
-  return withModelFallback(
-    chain,
-    (model) => {
-      if (isLastResortModel(model)) return make(model);
-      const isLast = model === usual[usual.length - 1];
-      return runWithRetry(() => make(model), isLast ? 2 : 1);
-    },
-    label
-  );
+  try {
+    return await withModelFallback(
+      chain,
+      (model) => {
+        if (isLastResortModel(model)) return make(model);
+        const isLast = model === usual[usual.length - 1];
+        return runWithRetry(() => make(model), isLast ? 2 : 1);
+      },
+      label,
+      (msg) => console.log(msg),
+      opts
+    );
+  } catch (err) {
+    geminiBillingGuard.noteError(err);
+    throw err;
+  }
 }
 
 async function runWithRetry<T>(fn: () => Promise<T>, attempts = 2): Promise<T> {
@@ -1212,7 +1385,9 @@ async function finishWithLrclibAndWordSync(params: {
       });
       if (synced) result = { ...data, lines: synced.lines, syncMeta: { ...(data.syncMeta as object), wordSync: synced.syncMeta } };
     } catch (err) {
-      console.warn('Word-sync pass skipped:', err instanceof Error ? err.message : String(err));
+      if (!isBillingAiError(err)) {
+        console.warn('Word-sync pass skipped:', err instanceof Error ? err.message : String(err));
+      }
     }
   }
   const lrclib = await lrclibPromise;
@@ -1330,7 +1505,7 @@ async function runPickedTranscription(params: {
   onStage: (label: string) => void;
 }): Promise<{ parsed: ReturnType<typeof transcriptToParsed>; transcript: ModelTranscript } | { error: string } | null> {
   const info = TRANSCRIPTION_MODELS.find((m) => m.id === params.model);
-  if (!info || info.id === 'gemini' || info.id === 'local-whisper') return null;
+  if (!info || info.id === 'gemini' || info.id === 'local-whisper' || info.id === 'free-auto') return null;
   const key = info.needsKey ? await apiKeyStore.resolve(info.needsKey, params.uid) : info.id === 'ovh-whisper' ? 'anonymous' : process.env.GEMINI_API_KEY;
   if (!key) return { error: `${info.label} needs ${info.needsKey ? API_KEY_ENV[info.needsKey] : 'a key'} — using the default Gemini transcription instead.` };
   const common = {
@@ -1360,13 +1535,23 @@ async function runPickedTranscription(params: {
                   ? await transcribeElevenLabs(common)
                   : info.id === 'ovh-whisper'
                     ? await transcribeOvhWhisper({ ...common, apiKey: '' })
-                    : await transcribeWhisperx(common);
+                    : info.id === 'groq-whisper-turbo'
+                      ? await transcribeGroqWhisperTurbo(common)
+                      : info.id === 'cohere-transcribe'
+                        ? await transcribeCohere(common)
+                        : info.id in HF_ASR_MODELS
+                          ? await transcribeHuggingFace(common, info.id as keyof typeof HF_ASR_MODELS)
+                          : info.id in GPU_SERVER_ROUTES
+                            ? await transcribeGpuServer(common, info.id as keyof typeof GPU_SERVER_ROUTES)
+                            : await transcribeWhisperx(common);
     const parsed = transcriptToParsed(transcript, { officialLyrics: params.officialLyrics, title: params.title, artist: params.artist });
     if (parsed.lines.length === 0) return { error: `${info.label} heard no sung words — using the default Gemini transcription instead.` };
     return { parsed, transcript };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const status = (err as { status?: number } | null)?.status;
+    // out of free quota: the next song skips this model and goes straight to the next free one
+    if (isQuotaError(err)) freeQuotaCooldown.mark(info.id, key.slice(-12), status === 402 ? 60 * 60_000 : 15 * 60_000);
     const isExpectedLimit =
       status === 402 ||
       status === 429 ||
@@ -1384,6 +1569,45 @@ async function runPickedTranscription(params: {
             : `${info.label} failed (${msg.slice(0, 140)}) — using the default Gemini transcription instead.`;
     return { error: friendly };
   }
+}
+
+/** Models that ran out of free quota recently (per model + key), skipped by "Free models first". */
+const freeQuotaCooldown = new QuotaCooldown();
+
+/** Which keys this user has (env or saved), for the free rotation. */
+async function keyAvailability(uid: string | null): Promise<Partial<Record<ApiKeyProvider, boolean>>> {
+  const out: Partial<Record<ApiKeyProvider, boolean>> = {};
+  await Promise.all(
+    (Object.keys(API_KEY_ENV) as ApiKeyProvider[]).map(async (p) => {
+      out[p] = Boolean(await apiKeyStore.resolve(p, uid).catch(() => undefined));
+    })
+  );
+  return out;
+}
+
+/**
+ * "Free models first" (2026-12-25, the user: "replace the gemini transcribe with all of these
+ * models ... so I have more quota"): every free model the user has a key for, one after another,
+ * the next one as soon as one is out of quota or fails; models that just hit their limit are
+ * skipped for a while. Returns null when none of them produced timed words (→ Gemini last).
+ */
+async function runFreeRotation(params: Omit<Parameters<typeof runPickedTranscription>[0], 'model'>): Promise<{ parsed: ReturnType<typeof transcriptToParsed>; transcript: ModelTranscript; model: TranscriptionModelId; tried: string[] } | { error: string; tried: string[] }> {
+  const keys = await keyAvailability(params.uid);
+  const keyTail = async (m: TranscriptionModelId) => {
+    const info = TRANSCRIPTION_MODELS.find((x) => x.id === m);
+    const k = info?.needsKey ? (await apiKeyStore.resolve(info.needsKey, params.uid).catch(() => '')) || '' : 'anonymous';
+    return k.slice(-12);
+  };
+  const tails = new Map<TranscriptionModelId, string>();
+  for (const m of freeRotationOrder(keys, { hasOfficialLyrics: Boolean(params.officialLyrics.trim()) })) tails.set(m, await keyTail(m));
+  const order = freeRotationOrder(keys, { hasOfficialLyrics: Boolean(params.officialLyrics.trim()), coolingDown: (m) => freeQuotaCooldown.active(m, tails.get(m) || '') });
+  const tried: string[] = [];
+  for (const model of order) {
+    const r = await runPickedTranscription({ ...params, model });
+    if (r && 'parsed' in r) return { ...r, model, tried };
+    tried.push(`${model}: ${r && 'error' in r ? r.error.replace(/ — using (the )?default( Gemini)? transcription instead\.?/, '') : 'not available'}`);
+  }
+  return { error: order.length ? 'Every free model is out of quota or failed — using Gemini.' : 'No free model key is set yet (add one in Settings → API keys) — using Gemini.', tried };
 }
 
 /**
@@ -1423,6 +1647,162 @@ async function transcriptionBackup(req: express.Request, onStage?: (label: strin
     }
   }
   return null;
+}
+
+
+/* ------------------------- Rescue ladder: every song gets lyrics ------------------------- */
+
+/** Vocal phrase windows from the client's energy hints JSON ([] when none). */
+function vocalPhrasesFromHints(raw: string): Span[] {
+  if (!raw) return [];
+  try {
+    const eh = JSON.parse(raw) as { vocalPhrases?: Array<{ start: number; end: number }> };
+    return (eh.vocalPhrases || []).filter((p) => Number.isFinite(p?.start) && Number.isFinite(p?.end)).slice(0, 400);
+  } catch {
+    return [];
+  }
+}
+
+/** One plain-text Gemini listen (no JSON schema: a refusal-prone schema is not needed here). */
+async function rescueListen(model: string, audioB64: string, mimeType: string, prompt: string): Promise<string> {
+  const interaction = await runTimedOrThrow(
+    ai.interactions.create({
+      model,
+      input: [
+        { type: 'audio', data: audioB64, mime_type: mimeType },
+        { type: 'text', text: prompt },
+      ],
+      generation_config: generationConfigFor(model, { thinking_level: 'low' }),
+      store: false,
+    } as never),
+    30_000,
+    `Rescue listen (${model})`
+  );
+  const text = String((interaction as { output_text?: string }).output_text || '').trim();
+  if (!text) throw new Error(`empty answer (${finishReasonOf(interaction) || 'no finish reason'})`);
+  return text;
+}
+
+/** At most this many extra Gemini calls per request for the rescue (on top of the normal path). */
+const RESCUE_MAX_CALLS = 4;
+
+/**
+ * When the normal transcription of a song (or part) gave nothing usable - an empty / refused
+ * answer (RECITATION / SAFETY is common for copyrighted lyrics), JSON that could not be read, or an
+ * error - this tries, in order: a re-worded plain-text ask on another model, the audio cut into
+ * short segments stitched by offset, the stage-1 transcript with estimated timing, and the song's
+ * LRCLIB lyrics fitted to the clip. Null only when all of them gave nothing.
+ */
+async function rescueTranscription(p: {
+  audio: Buffer;
+  mimeType: string;
+  durationSec: number;
+  energyHintsRaw: string;
+  transcript: string;
+  lrclib: LrclibTrack | null;
+  languageHint: string;
+  title: string;
+  artist: string;
+  reason: string;
+  allowAi: boolean;
+  onStage?: (label: string) => void;
+}): Promise<{ result: Record<string, unknown>; quality: TranscriptQuality } | null> {
+  const phrases = vocalPhrasesFromHints(p.energyHintsRaw);
+  const b64 = p.audio.toString('base64');
+  const wav = parseWavHeader(new Uint8Array(p.audio.buffer, p.audio.byteOffset, p.audio.byteLength));
+  const steps: RescueStep[] = [];
+  if (p.allowAi) {
+    steps.push({
+      source: 'rephrased',
+      minCalls: 1,
+      run: async (ctx) => {
+        p.onStage?.('Trying a simpler listening pass…');
+        // best model first: after a refusal / empty / unreadable answer the strongest model gets the
+        // re-worded ask; when the strongest model was the problem (unavailable, timeout) the next one does
+        const modelTrouble = /\b(404|5\d\d)\b|model_missing|busy|timeout|unavailable|not found|overloaded/i.test(p.reason);
+        const model = modelTrouble ? LYRICS_FALLBACK_MODEL : HELIUM_MODELS[0];
+        const text = await ctx.call(() => rescueListen(model, b64, p.mimeType, rescuePrompt({ durationSec: p.durationSec, languageHint: p.languageHint })));
+        return parseLenientLyrics(text, p.durationSec, phrases)?.lines || null;
+      },
+    });
+    if (wav && p.durationSec >= 8) {
+      steps.push({
+        source: 'segments',
+        minCalls: 1,
+        run: async (ctx) => {
+          const segs = planSegments(p.durationSec, 25, Math.min(3, ctx.remaining()));
+          p.onStage?.(`Listening in ${segs.length} short ${segs.length === 1 ? 'piece' : 'pieces'}…`);
+          const parts = await Promise.all(
+            segs.map(async (seg, index) => {
+              try {
+                const piece = Buffer.from(sliceWav(new Uint8Array(p.audio.buffer, p.audio.byteOffset, p.audio.byteLength), seg.start, seg.end));
+                const segDur = seg.end - seg.start;
+                const text = await ctx.call(() =>
+                  rescueListen(index % 2 ? LYRICS_LAST_RESORT_MODEL : LYRICS_FALLBACK_MODEL, piece.toString('base64'), 'audio/wav', rescuePrompt({ durationSec: segDur, languageHint: p.languageHint, segment: { index, total: segs.length } }))
+                );
+                return { offsetSec: seg.start, endSec: seg.end, lines: parseLenientLyrics(text, segDur)?.lines || [] };
+              } catch (err) {
+                console.warn(`Rescue segment ${index + 1}/${segs.length} failed:`, err instanceof Error ? err.message.slice(0, 160) : String(err));
+                return { offsetSec: seg.start, endSec: seg.end, lines: [] };
+              }
+            })
+          );
+          return stitchSegments(parts, p.durationSec);
+        },
+      });
+    }
+  }
+  if (p.transcript.trim()) {
+    steps.push({
+      source: 'transcript',
+      minCalls: 0,
+      run: async () => synthesizeTimings(cleanLyricsText(p.transcript).split(/\r?\n/), p.durationSec, phrases),
+    });
+  }
+  if (p.lrclib?.syncedLyrics) {
+    steps.push({
+      source: 'lrclib-synced',
+      minCalls: 0,
+      run: async () => lrcToClipLines(parseLrcText(p.lrclib?.syncedLyrics), p.durationSec, p.lrclib?.duration, phrases)?.lines || null,
+    });
+  }
+  if (p.lrclib?.plainLyrics) {
+    steps.push({ source: 'lrclib-plain', minCalls: 0, run: async () => plainLyricsToClipLines(p.lrclib?.plainLyrics, p.durationSec, phrases) });
+  }
+  if (!steps.length) return null;
+  const outcome = await runRescueLadder(steps, {
+    durationSec: p.durationSec,
+    maxCalls: RESCUE_MAX_CALLS,
+    reason: p.reason,
+    rateLimited: isRateLimitReason(p.reason),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    log: (m) => console.info(m),
+  });
+  if (!outcome) return null;
+  // heard words + the song's LRCLIB lyrics: the official words go on the heard timing (only when
+  // enough words match, so a wrong song never replaces what was heard)
+  let rescuedLines = tidyTimings(outcome.lines, p.durationSec, phrases);
+  if (['rephrased', 'segments', 'transcript'].includes(outcome.quality.source)) {
+    const official = officialLinesFromLrclib(p.lrclib);
+    const aligned = official.length ? alignOfficialToHeard(rescuedLines, official, p.durationSec, { phrases }) : null;
+    if (aligned) {
+      rescuedLines = aligned.lines;
+      outcome.quality.note = `${outcome.quality.note} Words corrected with the song's lyrics from LRCLIB.`;
+      console.info(`Rescue: LRCLIB words applied (${Math.round(aligned.matchRatio * 100)}% of heard words matched, lines ${aligned.officialRange[0] + 1}-${aligned.officialRange[1] + 1})`);
+    }
+  }
+  const parsed = postProcessAlignedResult(
+    {
+      title: p.lrclib?.trackName || p.title || '',
+      artist: p.lrclib?.artistName || p.artist || '',
+      isIdentified: Boolean(p.lrclib?.trackName || p.title),
+      lines: rescuedLines.map(withEvenWords),
+    },
+    p.durationSec
+  ) as Record<string, unknown> & { syncMeta?: object; lines?: unknown[] };
+  if (!Array.isArray(parsed.lines) || !parsed.lines.length) return null;
+  console.info(`Transcription rescued via ${outcome.quality.source} (reason: ${p.reason || 'unknown'}; ${outcome.calls} extra call(s); tried: ${outcome.tried.join(' | ') || '-'})`);
+  return { result: { ...parsed, syncMeta: { ...(parsed.syncMeta || {}), rescue: outcome.quality } }, quality: outcome.quality };
 }
 
 const app = express();
@@ -1488,6 +1868,12 @@ const exportFileRoutes = createExportFileRoutes({
   verifyUser: adminApp ? (req) => verifyBearerUser(req, false) : undefined,
 });
 app.use(exportFileRoutes.router);
+
+// ---- Backup copy of queued exports' songs, for browsers that will not keep them (AI Studio's frame)
+const exportMediaStash = createExportMediaStash({
+  verifyUser: adminApp ? (req) => verifyBearerUser(req, false) : undefined,
+});
+app.use(exportMediaStash.router);
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY), db: presetRoutes.status() });
@@ -1686,8 +2072,117 @@ app.post('/api/detect-video-lyrics', express.json({ limit: '6mb' }), async (req,
   }
 });
 
+/**
+ * May Gemini transcribe for this request? (2026-12-26, the user: "I don't want Gemini to
+ * transcribe"). The app sends allowGemini=1 only when the user picked a Gemini model or turned the
+ * Gemini fallback on; an old client that sends no model at all still gets the old Gemini path.
+ */
+function geminiTranscribeAllowed(req: express.Request): boolean {
+  const model = String(req.body?.transcriptionModel || 'gemini');
+  if (model === 'gemini' || model === 'gemini-transcribe-1') return true;
+  return String(req.body?.allowGemini || '') === '1';
+}
+
+/** Gemini word passes / agent listens are off for this request (the app's noGemini flag). */
+function geminiPassesOff(req: express.Request): boolean {
+  return String(req.body?.noGemini || '') === '1';
+}
+
+/**
+ * With Gemini off and every non-Gemini model failed: the song's LRCLIB lyrics fitted to the clip
+ * (no AI call), or null (→ the client's own rescue: on-device Whisper, LRCLIB, editable timeline).
+ */
+async function rescueWithoutGemini(req: express.Request, lrclib: LrclibTrack | null, reason: string): Promise<{ result: Record<string, unknown>; quality: TranscriptQuality } | null> {
+  const file = req.file;
+  if (!file?.buffer?.length) return null;
+  const fileName = String(req.body?.fileName || file.originalname || 'track').slice(0, 200);
+  return rescueTranscription({
+    audio: file.buffer,
+    mimeType: normalizeMimeType(req.body?.mimeType || file.mimetype, fileName),
+    durationSec: Math.max(1, Math.min(7200, Number(req.body?.durationSec) || 180)),
+    energyHintsRaw: String(req.body?.energyHints || '').slice(0, 64000),
+    transcript: '',
+    lrclib,
+    languageHint: String(req.body?.languageHint || '').slice(0, 64),
+    title: String(req.body?.titleHint || '').slice(0, 160),
+    artist: String(req.body?.artistHint || '').slice(0, 160),
+    reason,
+    allowAi: false,
+  }).catch(() => null);
+}
+
+/** 502 that says no non-Gemini model could make the lyrics (the client then rescues on the device). */
+function noNonGeminiModel(res: express.Response, detail: string): void {
+  res.status(502).json({ error: `No Whisper model could transcribe this audio (${detail.slice(0, 200)}). Gemini is off in Settings → Transcription.`, code: 'no_model' });
+}
+
+/**
+ * The one-shot request (/api/transcribe, the fallback when the stream drops) honours the picked
+ * model and "Free models first" too (2026-12-25): their result, or null → the Gemini path.
+ */
+async function firstChoiceTranscription(req: express.Request): Promise<{ result: unknown; model: TranscriptionModelId } | null> {
+  const requested = String(req.body?.transcriptionModel || 'gemini') as TranscriptionModelId;
+  if (requested === 'gemini' || requested === 'local-whisper' || !TRANSCRIPTION_MODELS.some((m) => m.id === requested)) return null;
+  const file = req.file;
+  if (!file?.buffer?.length) return null;
+  const fileName = String(req.body?.fileName || file.originalname || 'track').slice(0, 200);
+  const mimeType = normalizeMimeType(req.body?.mimeType || file.mimetype, fileName);
+  const durationSec = Math.max(1, Math.min(7200, Number(req.body?.durationSec) || 180));
+  const existing = String(req.body?.existingLyrics || '').trim().slice(0, 15000);
+  const draftOnly = readLyricsKind(req.body?.lyricsSource, Boolean(existing), String(req.body?.videoReferenceUsed || '') === 'true') === 'draft';
+  const params = {
+    uid: await optionalUid(req).catch(() => null),
+    audio: file.buffer,
+    mimeType,
+    fileName,
+    title: String(req.body?.titleHint || '').slice(0, 160),
+    artist: String(req.body?.artistHint || '').slice(0, 160),
+    officialLyrics: draftOnly ? '' : existing,
+    language: String(req.body?.languageHint || '').slice(0, 40),
+    onStage: () => undefined,
+  };
+  let model: TranscriptionModelId = requested;
+  let out: Awaited<ReturnType<typeof runPickedTranscription>> = requested === 'free-auto' ? null : await runPickedTranscription({ ...params, model: requested }).catch(() => null);
+  if (!out || !('parsed' in out)) {
+    const rot = await runFreeRotation(params).catch(() => null);
+    if (!rot || !('parsed' in rot)) return null;
+    model = rot.model;
+    out = { parsed: rot.parsed, transcript: rot.transcript };
+  }
+  const parsed = postProcessAlignedResult(out.parsed, durationSec) as { syncMeta?: object };
+  return { result: { ...parsed, syncMeta: { ...(parsed.syncMeta || {}), transcriptionModel: model } }, model };
+}
+
 app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
+  // what the rescue ladder needs when the normal path gives nothing (filled in as it runs)
+  let rescueCtx: Parameters<typeof rescueTranscription>[0] | null = null;
+  const sendRescued = async (reason: string): Promise<boolean> => {
+    if (!rescueCtx || res.headersSent) return false;
+    const rescued = await rescueTranscription({ ...rescueCtx, reason, allowAi: rescueCtx.allowAi && !isRateLimitReason(reason) }).catch((e) => {
+      console.warn('Rescue ladder crashed:', e instanceof Error ? e.message : String(e));
+      return null;
+    });
+    if (!rescued || res.headersSent) return false;
+    res.json({ result: rescued.result, lrclib: rescueCtx.lrclib, stageUsed: `rescue_${rescued.quality.source}`, rescue: rescued.quality });
+    return true;
+  };
   try {
+    const first = await firstChoiceTranscription(req).catch(() => null);
+    if (first) {
+      res.json({ result: first.result, lrclib: null, stageUsed: `model_${first.model}` });
+      return;
+    }
+    if (!geminiTranscribeAllowed(req)) {
+      const t = String(req.body?.titleHint || '').trim();
+      const lr = t ? await runTimed(fetchLrclib(t, String(req.body?.artistHint || '')), 4500, null).catch(() => null) : null;
+      const rescued = await rescueWithoutGemini(req, lr, 'every non-Gemini model failed');
+      if (rescued) {
+        res.json({ result: rescued.result, lrclib: lr, stageUsed: `rescue_${rescued.quality.source}`, rescue: rescued.quality });
+        return;
+      }
+      noNonGeminiModel(res, 'every free model failed or is out of quota');
+      return;
+    }
     if (!process.env.GEMINI_API_KEY) {
       const backup = await transcriptionBackup(req);
       if (backup) {
@@ -1787,6 +2282,19 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     }
 
     const [earlyLrclib, earlyItunes] = await Promise.all([lrclibLookupPromise, itunesLookupPromise]);
+    rescueCtx = {
+      audio: file.buffer,
+      mimeType,
+      durationSec,
+      energyHintsRaw: rawEnergyHints,
+      transcript: transcriptKind === 'transcript' || (verbatimTranscript && !draftOnly) ? verbatimTranscript : '',
+      lrclib: earlyLrclib,
+      languageHint,
+      title: earlyItunes?.title || earlyLrclib?.trackName || titleHint,
+      artist: earlyItunes?.artist || earlyLrclib?.artistName || artistHint,
+      reason: '',
+      allowAi: true,
+    };
 
     // Stage 2: Song recognition + precision musical timestamp alignment with gemini-helium
     const promptLines = buildAlignmentPromptLines({
@@ -1834,7 +2342,11 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
 
     const rawOutput = alignmentInteraction.output_text;
     if (!rawOutput) {
-      res.status(502).json({ error: 'The AI returned an empty transcription. Please try again with a clearer vocal track.' });
+      // usually a refusal (RECITATION / SAFETY) for copyrighted lyrics: the rescue ladder takes over
+      const why = `empty alignment answer (${finishReasonOf(alignmentInteraction) || 'no finish reason'})`;
+      console.warn(`Transcribe: ${why}`);
+      if (await sendRescued(why)) return;
+      res.status(502).json({ error: `The AI returned no lyrics for this audio (${finishReasonOf(alignmentInteraction) || 'empty answer'}), and no fallback found any.`, code: 'empty_output' });
       return;
     }
 
@@ -1842,8 +2354,17 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
     try {
       parsed = postProcessAlignedResult(parseModelJson(rawOutput), durationSec);
     } catch {
-      res.status(502).json({ error: 'Could not parse AI timing output. Please try transcribing again.' });
-      return;
+      // not JSON: read LRC / timestamped / plain lines out of it before giving up on the answer
+      const lenient = parseLenientLyrics(rawOutput, durationSec, vocalPhrasesFromHints(rawEnergyHints));
+      if (lenient) {
+        console.warn(`Transcribe: alignment answer was not JSON; read ${lenient.lines.length} line(s) as ${lenient.format}`);
+        parsed = postProcessAlignedResult({ lines: lenient.lines.map(withEvenWords) }, durationSec);
+        if (!lenient.timed) (parsed as { syncMeta?: object }).syncMeta = { ...((parsed as { syncMeta?: object }).syncMeta || {}), rescue: { level: 'low', source: 'transcript', note: 'Words were heard, but their timing is estimated. Use Improve sync or edit the lyrics.', reason: 'unreadable JSON' } };
+      } else {
+        if (await sendRescued('unreadable alignment JSON')) return;
+        res.status(502).json({ error: 'Could not read the AI timing output, and no fallback found lyrics.', code: 'bad_output' });
+        return;
+      }
     }
 
     if (verifiedOnly) dropUnverifiedIdentity(parsed, titleHint, artistHint);
@@ -1875,6 +2396,8 @@ app.post('/api/transcribe', upload.single('audio'), async (req, res) => {
       res.json({ result: backup.result, lrclib: null, stageUsed: `backup_${backup.model}` });
       return;
     }
+    const h0 = humanizeAiError(err);
+    if (h0.code !== 'no_key' && h0.code !== 'bad_key' && h0.code !== 'billing' && h0.code !== 'too_large' && (await sendRescued(`${h0.code}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200)))) return;
     sendAiError(res, err, 'Transcribe API error');
   }
 });
@@ -1954,6 +2477,36 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
   const seenUrls = new Map<string, SearchSource>();
   const seenQueries = new Set<string>();
   const allThoughts: string[] = [];
+  // what the rescue ladder needs when the normal path gives nothing (filled in as it runs)
+  let rescueCtx: Parameters<typeof rescueTranscription>[0] | null = null;
+  const sendRescued = async (reason: string): Promise<boolean> => {
+    if (!rescueCtx || clientClosed) return false;
+    const rescued = await rescueTranscription({
+      ...rescueCtx,
+      reason,
+      allowAi: rescueCtx.allowAi && !isRateLimitReason(reason),
+      onStage: (label) => sendEvent('stage', { step: 'align', status: 'active', label, progress: 80 }),
+    }).catch((e) => {
+      console.warn('Rescue ladder crashed:', e instanceof Error ? e.message : String(e));
+      return null;
+    });
+    if (!rescued || clientClosed) return false;
+    const lines = (rescued.result.lines as StreamedLyricLine[] | undefined) || [];
+    sendEvent('stage', { step: 'align', status: 'done', label: rescued.quality.note, progress: 98 });
+    sendEvent('result', {
+      result: rescued.result,
+      lrclib: rescueCtx.lrclib,
+      stageUsed: `rescue_${rescued.quality.source}`,
+      rescue: rescued.quality,
+      sources: Array.from(seenUrls.values()),
+      searchQueries: Array.from(seenQueries.values()),
+      thoughtSummary: '',
+      progress: 100,
+    });
+    void lines;
+    if (!res.writableEnded) res.end();
+    return true;
+  };
 
   try {
     // Start instant parallel LRCLIB + iTunes lookup right away while Stage 1 listens
@@ -2003,10 +2556,9 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     // A transcription model the user picked in the app (Gemini Transcribe 1 / Groq Whisper /
     // WhisperX): its timed words, cut into the official lyrics' lines, go straight to the final
     // sync step (the client then puts the official words on them: official words, heard timings).
-    const pickedModel = String(req.body.transcriptionModel || 'gemini') as TranscriptionModelId;
-    if (pickedModel !== 'gemini') {
-      const picked = await runPickedTranscription({
-        model: pickedModel,
+    const requestedModel = String(req.body.transcriptionModel || 'gemini') as TranscriptionModelId;
+    if (requestedModel !== 'gemini') {
+      const pickParams = {
         uid: await optionalUid(req),
         audio: file.buffer,
         mimeType,
@@ -2015,8 +2567,28 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         artist: artistHint,
         officialLyrics: existingLyrics && !draftOnly ? existingLyrics : '',
         language: languageHint,
-        onStage: (label) => sendEvent('stage', { step: 'transcribe', status: 'active', label, progress: 24 }),
-      });
+        onStage: (label: string) => sendEvent('stage', { step: 'transcribe', status: 'active', label, progress: 24 }),
+      };
+      let pickedModel: TranscriptionModelId = requestedModel;
+      let picked: Awaited<ReturnType<typeof runPickedTranscription>>;
+      if (requestedModel === 'free-auto') {
+        const rot = await runFreeRotation(pickParams);
+        if ('parsed' in rot) {
+          pickedModel = rot.model;
+          picked = { parsed: rot.parsed, transcript: rot.transcript };
+        } else picked = { error: rot.error };
+      } else {
+        picked = await runPickedTranscription({ ...pickParams, model: requestedModel });
+        // the picked model is out of quota / failed: the free models next, Gemini only after them
+        if (!picked || 'error' in picked) {
+          if (picked) sendEvent('stage', { step: 'transcribe', status: 'active', label: picked.error.replace(/ — using (the )?default( Gemini)? transcription instead\.?/, ' — trying the free models…'), progress: 22 });
+          const rot = await runFreeRotation(pickParams);
+          if ('parsed' in rot) {
+            pickedModel = rot.model;
+            picked = { parsed: rot.parsed, transcript: rot.transcript };
+          }
+        }
+      }
       if (picked && 'parsed' in picked) {
         const label = TRANSCRIPTION_MODELS.find((m) => m.id === pickedModel)?.label || pickedModel;
         sendEvent('stage', { step: 'transcribe', status: 'done', label: `${label}: ${picked.transcript.words.length} words with timestamps`, progress: 60 });
@@ -2045,6 +2617,21 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
         return;
       }
       if (picked && 'error' in picked) sendEvent('stage', { step: 'transcribe', status: 'active', label: picked.error, progress: 22 });
+    }
+
+    // Gemini off (the default, 2026-12-26): no Gemini listen. LRCLIB lyrics fitted to the clip when
+    // the song is known, else an error event the client answers with its own rescue.
+    if (!geminiTranscribeAllowed(req)) {
+      const lr = await fastLrclibPromise.catch(() => null);
+      const rescued = await rescueWithoutGemini(req, lr, 'every non-Gemini model failed');
+      if (rescued && !clientClosed) {
+        sendEvent('stage', { step: 'align', status: 'done', label: rescued.quality.note, progress: 98 });
+        sendEvent('result', { result: rescued.result, lrclib: lr, stageUsed: `rescue_${rescued.quality.source}`, rescue: rescued.quality, sources: Array.from(seenUrls.values()), searchQueries: Array.from(seenQueries.values()), thoughtSummary: '', progress: 100 });
+      } else {
+        sendEvent('error', { error: 'No Whisper model could transcribe this audio. Gemini is off in Settings → Transcription.', code: 'no_model', retryable: false });
+      }
+      if (!res.writableEnded) res.end();
+      return;
     }
 
     // Stage 1: Verbatim vocal transcription with free-tier gemini-3.5-transcribe (v1beta)
@@ -2357,6 +2944,19 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     });
 
     const quality = readQuality(req.body.quality);
+    rescueCtx = {
+      audio: file.buffer,
+      mimeType,
+      durationSec,
+      energyHintsRaw: rawEnergyHints,
+      transcript: transcriptKind === 'transcript' || (verbatimTranscript && !draftOnly) ? verbatimTranscript : '',
+      lrclib: earlyLrclib,
+      languageHint,
+      title: resolvedTitle,
+      artist: resolvedArtist,
+      reason: '',
+      allowAi: true,
+    };
 
     const alignPromptLines = buildAlignmentPromptLines({
       durationSec,
@@ -2421,6 +3021,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     });
 
     const outputParts: string[] = [];
+    let streamFinishReason = '';
     let streamedChars = 0;
     let lastProgressTick = 66;
     let lastEmitMs = 0;
@@ -2488,6 +3089,8 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
             sendEvent('thought', { step: 'align', text: `${summaryText}\n` });
           }
         }
+      } else if (evType === 'interaction.completed' || evType === 'error' || evType === 'interaction.failed') {
+        streamFinishReason = finishReasonOf(ev) || streamFinishReason;
       }
     }
 
@@ -2495,8 +3098,14 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
 
     const rawOutput = outputParts.join('').trim();
     if (!rawOutput) {
+      // usually a refusal (RECITATION / SAFETY) for copyrighted lyrics: the rescue ladder takes over
+      const why = `empty alignment answer (${streamFinishReason || 'no finish reason'})`;
+      console.warn(`Transcribe stream: ${why}`);
+      if (await sendRescued(why)) return;
       sendEvent('error', {
-        error: 'The AI returned an empty transcription. Please try again with a clearer vocal track.',
+        error: `The AI returned no lyrics for this audio (${streamFinishReason || 'empty answer'}), and no fallback found any.`,
+        code: 'empty_output',
+        retryable: true,
       });
       res.end();
       return;
@@ -2506,11 +3115,17 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
     try {
       parsed = postProcessAlignedResult(parseModelJson(rawOutput), durationSec);
     } catch {
-      sendEvent('error', {
-        error: 'Could not parse AI timing output. Please try transcribing again.',
-      });
-      res.end();
-      return;
+      const lenient = parseLenientLyrics(rawOutput, durationSec, vocalPhrasesFromHints(rawEnergyHints));
+      if (lenient) {
+        console.warn(`Transcribe stream: alignment answer was not JSON; read ${lenient.lines.length} line(s) as ${lenient.format}`);
+        parsed = postProcessAlignedResult({ lines: lenient.lines.map(withEvenWords) }, durationSec);
+        if (!lenient.timed) (parsed as { syncMeta?: object }).syncMeta = { ...((parsed as { syncMeta?: object }).syncMeta || {}), rescue: { level: 'low', source: 'transcript', note: 'Words were heard, but their timing is estimated. Use Improve sync or edit the lyrics.', reason: 'unreadable JSON' } };
+      } else {
+        if (await sendRescued('unreadable alignment JSON')) return;
+        sendEvent('error', { error: 'Could not read the AI timing output, and no fallback found lyrics.', code: 'bad_output', retryable: true });
+        res.end();
+        return;
+      }
     }
 
     if (verifiedOnly) dropUnverifiedIdentity(parsed, resolvedTitle, resolvedArtist);
@@ -2595,6 +3210,7 @@ app.post('/api/transcribe-stream', upload.single('audio'), async (req, res) => {
       }
     }
     const h = humanizeAiError(err);
+    if (!clientClosed && h.code !== 'no_key' && h.code !== 'bad_key' && h.code !== 'billing' && h.code !== 'too_large' && (await sendRescued(`${h.code}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 200)))) return;
     sendEvent('error', { error: h.message, status: h.status, code: h.code, retryable: h.retryable, ...(h.retryAfterSec ? { retryAfterSec: h.retryAfterSec } : {}) });
     if (!res.writableEnded) res.end();
   } finally {
@@ -3259,7 +3875,137 @@ app.post('/api/identify-song', upload.single('audio'), async (req, res) => {
 
 // LRCLIB lookup for the client (Re-sync of an existing project). `id` fetches one exact track
 // (the song the user picked in "AI: find song + sync").
+/**
+ * Groq whisper-large-v3 for the app's Whisper ladder (2026-12-26): one ~30 s window in, its timed
+ * words out. Only when GROQ_API_KEY (or the user's saved Groq key) is set; a 429 stays a 429 so
+ * the app moves to the next service.
+ */
+app.post('/api/stt/groq', upload.single('audio'), async (req, res) => {
+  const file = req.file;
+  if (!file?.buffer?.length) {
+    res.status(400).json({ error: 'Attach the audio.' });
+    return;
+  }
+  const uid = await optionalUid(req).catch(() => null);
+  const key = await apiKeyStore.resolve('groq', uid).catch(() => undefined);
+  if (!key) {
+    res.status(503).json({ error: 'GROQ_API_KEY is not set on the server.', code: 'no_key' });
+    return;
+  }
+  try {
+    const transcript = await transcribeGroqWhisper({
+      audio: file.buffer,
+      mimeType: normalizeMimeType(req.body?.mimeType || file.mimetype, file.originalname || 'audio.wav'),
+      fileName: file.originalname || 'audio.wav',
+      language: String(req.body?.language || '').slice(0, 40),
+      prompt: String(req.body?.prompt || '').slice(0, 900),
+      apiKey: key,
+    });
+    res.json({ transcript });
+  } catch (err) {
+    const status = (err as { status?: number } | null)?.status;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (isQuotaError(err)) freeQuotaCooldown.mark('groq-whisper', key.slice(-12), 15 * 60_000);
+    res.status(status === 429 || isQuotaError(err) ? 429 : 502).json({ error: msg.slice(0, 200) });
+  }
+});
+
+/**
+ * The free transcription ensemble's server side (2026-12-26): Gemini's free models in rotation per
+ * window, keyed free models with the user's own key, the Models list status, and the free lyric /
+ * song search (NetEase, QQ, Kugou, lyrics.ovh, iTunes, Deezer, MusicBrainz). See freeSttRoutes.ts.
+ */
+const EXISTING_MODEL_KEY: Record<string, string> = { 'groq-whisper': 'groq', 'groq-whisper-turbo': 'groq', deepgram: 'deepgram', assemblyai: 'assemblyai', 'elevenlabs-scribe': 'elevenlabs', 'cohere-transcribe': 'cohere' };
+app.use(
+  createFreeSttRouter({
+    upload,
+    fetchFn: (url, init) => fetch(url, init),
+    sttWorkerUrl: process.env.STT_WORKER_URL || process.env.VITE_STT_WORKER_URL || undefined,
+    hasGeminiKey: () => Boolean(process.env.GEMINI_API_KEY),
+    listGeminiModels: async () => {
+      const pager = await runTimedOrThrow(ai.models.list({ config: { pageSize: 200 } }), 10_000, 'Gemini models.list');
+      const out: Array<{ name: string; supportedActions?: string[] }> = [];
+      for await (const m of pager) {
+        out.push({ name: String(m.name || ''), supportedActions: (m as { supportedActions?: string[] }).supportedActions });
+        if (out.length > 400) break;
+      }
+      return out;
+    },
+    geminiGenerate: async ({ model, prompt, audioBase64, mimeType }) => {
+      const resp = await runTimedOrThrow(
+        ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: audioBase64 } }, { text: prompt }] }],
+          config: { temperature: 0, responseMimeType: 'application/json' },
+        }),
+        45_000,
+        `Gemini window transcription (${model})`
+      );
+      return { text: String(resp.text || ''), finishReason: String(resp.candidates?.[0]?.finishReason || resp.promptFeedback?.blockReason || '') };
+    },
+    uid: (req) => optionalUid(req),
+    resolveKey: async (name, uid) => ((Object.keys(API_KEY_ENV) as string[]).includes(name) ? apiKeyStore.resolve(name as ApiKeyProvider, uid) : process.env[name] || undefined),
+    runExistingModel: async (id, p) => {
+      const common = { audio: p.audio, mimeType: normalizeMimeType(p.mimeType, p.fileName), fileName: p.fileName, language: p.language, prompt: p.prompt || undefined, apiKey: p.apiKey };
+      const out =
+        id === 'groq-whisper'
+          ? await transcribeGroqWhisper(common)
+          : id === 'groq-whisper-turbo'
+            ? await transcribeGroqWhisperTurbo(common)
+            : id === 'deepgram'
+              ? await transcribeDeepgram(common)
+              : id === 'assemblyai'
+                ? await transcribeAssemblyAi(common)
+                : id === 'elevenlabs-scribe'
+                  ? await transcribeElevenLabs(common)
+                  : await transcribeCohere(common);
+      return out;
+    },
+    existingModelKey: EXISTING_MODEL_KEY,
+    log: (m) => console.info(m),
+  })
+);
+// More keyless speech-to-text models + lyric sources (2026-12-27): keylessSttRoutes.ts, moreLyricsSources.ts
+app.use(createKeylessSttRouter({ upload, fetchFn: (url, init) => fetch(url, init), log: (m) => console.info(m) }));
+app.use(createMoreLyricsRouter({ fetchFn: (url, init) => fetch(url, init) }));
+app.use(createTranslateRouter({ fetchFn: (url, init) => fetch(url, init) }));
+// live check of every lyric / song source from THIS server (the deployed egress), for the user's browser
+app.use(createLyricsDiagRouter({ fetchFn: (url, init) => fetch(url, init), root: __dirname }));
+
+/** LRCLIB full-text search by a few heard lyric words: the best few tracks with lyrics. */
+async function searchLrclibByLyrics(q: string): Promise<LrclibTrack[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const resp = await fetch(`https://lrclib.net/api/search?${new URLSearchParams({ q }).toString()}`, { headers: { 'User-Agent': LRCLIB_UA, Accept: 'application/json' }, signal: controller.signal });
+    if (!resp.ok) return [];
+    const list = (await resp.json()) as LrclibTrack[];
+    return (Array.isArray(list) ? list : [])
+      .filter((x) => x && !(x as { instrumental?: boolean }).instrumental && (x.syncedLyrics || x.plainLyrics))
+      .sort((a, b) => Number(Boolean(b.syncedLyrics)) - Number(Boolean(a.syncedLyrics)))
+      .slice(0, 5)
+      .map((x) => ({
+        id: x.id,
+        trackName: x.trackName,
+        artistName: x.artistName,
+        albumName: x.albumName,
+        duration: x.duration,
+        syncedLyrics: typeof x.syncedLyrics === 'string' ? x.syncedLyrics.slice(0, 60000) : null,
+        plainLyrics: typeof x.plainLyrics === 'string' ? x.plainLyrics.slice(0, 30000) : null,
+      }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 app.get('/api/lrclib', async (req, res) => {
+  const lyricsQ = String(req.query.lyrics || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (lyricsQ) {
+    res.json({ tracks: lyricsQ.split(' ').length >= 4 ? await searchLrclibByLyrics(lyricsQ) : [] });
+    return;
+  }
   const title = String(req.query.title || '').trim().slice(0, 160);
   const artist = String(req.query.artist || '').trim().slice(0, 160);
   const idNum = Number(req.query.id);
@@ -3332,6 +4078,9 @@ app.post('/api/refine-timing', upload.single('audio'), async (req, res) => {
     try {
       result = await geminiWordSync({ audio: file.buffer, mimeType, lines: knownLines, durationSec, quality });
     } catch (err) {
+      // Permanent errors (depleted prepayment credits, bad/missing key, permission) will fail the
+      // line-level Gemini fallback identically — stop immediately instead of firing another doomed call.
+      if (isPermanentAiError(err)) throw err;
       console.warn('Indexed word sync failed, using line-level pass:', err instanceof Error ? err.message : String(err));
     }
 
@@ -3484,6 +4233,10 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
     const skipped: Array<{ source: string; reason: string }> = [];
 
     if (stage === 'closeup') {
+      if (geminiPassesOff(req)) {
+        res.json({ candidates, skipped: [{ source: 'gemini-closeup', reason: 'Gemini is off in Settings → Transcription.' }] });
+        return;
+      }
       if (!process.env.GEMINI_API_KEY) {
         res.json({ candidates, skipped: [{ source: 'gemini-closeup', reason: 'GEMINI_API_KEY is not configured on the server.' }] });
         return;
@@ -3513,17 +4266,19 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
     // independent votes. A source without its key is skipped like the others.
     const extraPasses: Array<{ source: string; model: Parameters<typeof runPickedTranscription>[0]['model']; audio: Buffer; mime: string; name: string; lyrics: string }> = [];
     const effortName = String(req.body.effort || '');
+    const allowGeminiTranscribe1 = String(req.body.geminiTranscribe1 || '') === '1';
     if (vocal?.buffer?.length) {
       extraPasses.push({ source: 'groq-whisper-focus', model: 'groq-whisper', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
       extraPasses.push({ source: 'whisperx-focus', model: 'whisperx', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
       // 5x effort (2026-12-24): Powerful / Ultra Max also hear the isolated vocals with every other
       // model that has a key (each one more independent vote; a model without its key is skipped)
       if (effortName === 'power' || effortName === 'ultra') {
-        for (const m of ['deepgram', 'elevenlabs-scribe', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'] as const) {
+        for (const m of ['groq-whisper-turbo', 'cohere-transcribe', 'deepgram', 'elevenlabs-scribe', 'assemblyai', 'gpu-whisper', 'gpu-cohere', 'hf-whisper-large-v3-turbo', 'openrouter-whisper', 'ovh-whisper'] as const) {
           extraPasses.push({ source: `${m}-focus`, model: m, audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
         }
       }
-      if (effortName === 'ultra') extraPasses.push({ source: 'gemini-transcribe-1-focus', model: 'gemini-transcribe-1', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
+      // Gemini Transcribe 1 is opt-in since 2026-12-25 (Settings → "Gemini Transcribe 1 also votes")
+      if (effortName === 'ultra' && allowGeminiTranscribe1) extraPasses.push({ source: 'gemini-transcribe-1-focus', model: 'gemini-transcribe-1', audio: vocal.buffer, mime: 'audio/wav', name: 'vocals.wav', lyrics: '' });
     }
     extraPasses.push({ source: 'groq-whisper-plain', model: 'groq-whisper', audio: file.buffer, mime: mimeType, name: fileName, lyrics: '' });
     for (const x of extraPasses) {
@@ -3564,10 +4319,13 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         .map((l) => l.replace(/\[[^\]]*\]/g, '').trim())
         .filter(Boolean)
         .join('\n');
-    for (const model of ['groq-whisper', 'whisperx', 'gemini-transcribe-1', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'ovh-whisper'] as const) {
+    const deepModels: TranscriptionModelId[] = ['groq-whisper', 'groq-whisper-turbo', 'cohere-transcribe', 'whisperx', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'gpu-whisper', 'gpu-cohere', 'gpu-align', 'hf-whisper-large-v3-turbo', 'openrouter-whisper', 'ovh-whisper'];
+    if (allowGeminiTranscribe1) deepModels.splice(3, 0, 'gemini-transcribe-1');
+    for (const model of deepModels) {
       // Whisper: the official lyrics as its prompt / vocabulary when found, else none; Gemini reads
       // the current lines as a text hint (it does not copy them the way a Whisper prompt does)
-      const prompt = model === 'gemini-transcribe-1' ? refPlain || officialLyrics : refPlain;
+      // the GPU aligner times the official words themselves (the lyric check's reference, else the current lines)
+      const prompt = model === 'gemini-transcribe-1' || model === 'gpu-align' ? refPlain || officialLyrics : refPlain;
       jobs.push(
         (async () => {
           const r = await runTimed(
@@ -3581,7 +4339,7 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         })()
       );
     }
-    if (process.env.GEMINI_API_KEY) {
+    if (process.env.GEMINI_API_KEY && !geminiPassesOff(req)) {
       const sheet = lines.map((l) => ({ text: l.text, start: l.start, end: l.end }));
       const flat = (r: Awaited<ReturnType<typeof geminiWordSync>>) => (r ? r.lines.flatMap((l) => l.words).filter((_, k) => r.timed[k]) : []);
       // Powerful / Ultra Max (2026-12-24): more Gemini word passes, each on its own audio windows, so
@@ -3634,7 +4392,9 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
     const artist = String(req.body.artistHint || '').trim().slice(0, 160);
     const officialLyrics = String(req.body.officialLyrics || '').slice(0, 20000);
     const language = String(req.body.language || '').slice(0, 20);
-    const models = ['gemini-transcribe-1', 'groq-whisper', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'openrouter-whisper', 'whisperx', 'ovh-whisper'] as const;
+    // Gemini Transcribe 1 only when the user opted in (2026-12-25); every free model with a key votes
+    const models: TranscriptionModelId[] = ['groq-whisper', 'groq-whisper-turbo', 'cohere-transcribe', 'elevenlabs-scribe', 'deepgram', 'assemblyai', 'gpu-whisper', 'gpu-cohere', 'hf-whisper-large-v3-turbo', 'openrouter-whisper', 'whisperx', 'ovh-whisper'];
+    if (String(req.body.geminiTranscribe1 || '') === '1') models.unshift('gemini-transcribe-1');
     const results: Array<{ source: string; lines: unknown[] }> = [];
     const skipped: Array<{ source: string; reason: string }> = [];
     // the lyrics already in the project for this stretch (times relative to it): the agent pass
@@ -3651,6 +4411,10 @@ app.post('/api/fill-missing', upload.single('audio'), async (req, res) => {
     // the expert lyric editor hears the stretch with the lines it already has, writes every word
     // that is sung (the missing ones included), then the word pass times each word.
     const agentPass = async (): Promise<void> => {
+      if (geminiPassesOff(req)) {
+        skipped.push({ source: 'gemini-agent', reason: 'Gemini is off in Settings → Transcription' });
+        return;
+      }
       if (!process.env.GEMINI_API_KEY) {
         skipped.push({ source: 'gemini-agent', reason: 'no Gemini key on the server' });
         return;
@@ -3868,7 +4632,9 @@ app.post('/api/ai-resync', upload.single('audio'), async (req, res) => {
         const synced = await geminiWordSync({ audio: file.buffer, mimeType, lines: editedLines, durationSec, quality: 'precise' });
         if (synced) result = { ...(result as object), lines: synced.lines, syncMeta: { wordSync: synced.syncMeta } };
       } catch (err) {
-        console.warn('AI Resync word pass skipped:', err instanceof Error ? err.message : String(err));
+        if (!isBillingAiError(err)) {
+          console.warn('AI Resync word pass skipped:', err instanceof Error ? err.message : String(err));
+        }
       }
     }
     const speed = Number(edited.playbackSpeed);
@@ -4067,6 +4833,14 @@ app.get('/api/public-media/:mediaId', async (req, res) => {
   }
 });
 
+// Front-end bundle state (is dist/ built from the current code, last build error): diagnoses a
+// preview that shows "Rate exceeded." or an old version.
+app.get('/api/build-status', (_req, res) => {
+  const st = distBuilderFor(__dirname, path.resolve(__dirname, 'dist')).status();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ...st, devModules: process.env.CADENCE_DEV_MODULES === '1', fresh: isDistFresh(__dirname, path.resolve(__dirname, 'dist')) });
+});
+
 // Prevent unmatched /api/* routes from falling through to SPA HTML
 app.all('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
@@ -4105,38 +4879,64 @@ app.use((err: unknown, req: express.Request, res: express.Response, _next: expre
 
 async function start() {
   const distPath = path.resolve(__dirname, 'dist');
-  const distIndex = path.join(distPath, 'index.html');
-  const alreadyFresh = isProd ? fs.existsSync(distIndex) : isDistFresh(__dirname, distPath);
 
-  if (alreadyFresh) {
-    mountGzipStaticDist(app, distPath);
+  // Opt-in only: Vite's dev server sends the app as ~380 separate modules, which trips the AI
+  // Studio preview proxy ("Rate exceeded."). It is never used as a fallback any more.
+  if (process.env.CADENCE_DEV_MODULES === '1') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({ server: { middlewareMode: true, allowedHosts: true }, appType: 'spa' });
+    app.use(vite.middlewares);
   } else {
-    const staticRouter = express.Router();
-    let ready = false;
-    const prep = (async () => {
-      const rebuilt = await ensureFreshDist(__dirname, distPath);
-      if (rebuilt) {
-        mountGzipStaticDist(staticRouter, distPath);
-      } else {
-        const { createServer: createViteServer } = await import('vite');
-        const vite = await createViteServer({
-          server: { middlewareMode: true, allowedHosts: true },
-          appType: 'spa',
-        });
-        staticRouter.use(vite.middlewares);
-      }
-      ready = true;
-    })().catch((err) => {
-      console.error('Failed to prepare frontend bundle:', err);
-      ready = true;
+    const builder = distBuilderFor(__dirname, distPath);
+    const startedWithBundle = hasDist(distPath);
+    const needsBuild = isProd ? !startedWithBundle : !isDistFresh(__dirname, distPath);
+    let prep: Promise<unknown> = Promise.resolve();
+    if (needsBuild) {
+      // one build at start-up (single flight + lock file); a failure keeps the last good bundle
+      prep = builder
+        .ensure()
+        .then((r) => {
+          if (r.built) clearGzipCache();
+        })
+        .catch((err) => console.error('Failed to prepare frontend bundle:', err));
+    }
+    let prepDone = !needsBuild;
+    void prep.finally(() => {
+      prepDone = true;
     });
+    // Page requests wait for the start-up build (briefly when an older bundle exists, so a quick
+    // build still serves the new code), and never hold the proxy's connections for minutes.
     app.use((req, res, next) => {
-      if (ready) {
-        staticRouter(req, res, next);
-        return;
-      }
-      void prep.then(() => staticRouter(req, res, next));
+      const gate = async () => {
+        if (!prepDone) {
+          const waitMs = startedWithBundle ? 45_000 : 90_000;
+          await Promise.race([prep, new Promise((r) => setTimeout(r, waitMs))]);
+        }
+        if (hasDist(distPath)) {
+          next();
+          return;
+        }
+        const st = builder.status();
+        res
+          .status(503)
+          .setHeader('Cache-Control', 'no-store')
+          .setHeader('Retry-After', '30')
+          .type('text/html; charset=utf-8')
+          .send(
+            `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="30"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Building studio…</title></head><body style="background:#0A0E15;color:#F2F7FC;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box"><div style="max-width:520px"><p>${
+              st.phase === 'failed' ? 'The app bundle could not be built yet. Retrying automatically every 30 s.' : 'Building the app bundle… this page refreshes by itself in 30 s.'
+            }</p>${st.error ? `<pre style="white-space:pre-wrap;font-size:12px;opacity:.7">${String(st.error).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c] as string).slice(0, 1200)}</pre>` : ''}</div></body></html>`
+          );
+        // no bundle at all: try again in the background (the builder spaces failed tries 2 min apart)
+        if (prepDone && st.phase !== 'building') {
+          prep = builder.ensure().then((r) => {
+            if (r.built) clearGzipCache();
+          });
+        }
+      };
+      void gate().catch(next);
     });
+    mountGzipStaticDist(app, distPath);
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {

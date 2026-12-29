@@ -5,10 +5,12 @@
 import React from 'react';
 import { Shuffle } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatEntryMode, type NatInvertBy, type NatMotionMode, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
-import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
+import { NATLUS_PALETTES, natlusColors, natlusSettings, type NatlusPaletteId, type NatlusSettings } from '../utils/natlusStyle';
+import { PColor, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import type { UserFont } from '../utils/fontStore';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { StyleFxSection } from './StyleFxSection';
+import { NATLUS_FX } from '../utils/styleFx/natlus';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
@@ -27,6 +29,7 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, 
   const setColour = (patch: Partial<NatlusSettings>) => set({ ...cur, ...patch, palette: 'custom' });
   return (
     <div data-testid="natlus-section" className="contents">
+      <StyleFxSection adapter={NATLUS_FX} style={style} onUpdateStyle={onUpdateStyle} testId="natlus-fx" />
       <PSection group="colours" testId="natlus-colours">
         <PaletteGrid
           label="natlusmd palette"
@@ -41,24 +44,6 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, 
           <PColor label="Text on light" value={cur.textOnLight} onChange={(v) => setColour({ textOnLight: v })} />
         </div>
         <PToggle label="First phrase on the light colour" checked={s.startLight} onChange={(v) => set({ startLight: v })} />
-        <PToggle label="Auto invert" checked={s.autoInvert} onChange={(v) => set({ autoInvert: v })} />
-        {s.autoInvert && (
-          <>
-            <span className="text-[11px] text-[var(--text-muted)]">Invert by</span>
-            <PSeg<NatInvertBy>
-              label="Invert by"
-              value={s.invertBy}
-              options={[
-                ['line', 'Line'],
-                ['word', 'Word'],
-              ]}
-              onChange={(v) => set({ invertBy: v })}
-            />
-          </>
-        )}
-        <PAdvanced>
-          <PSlider label="Flip ahead of the words" value={s.flipLeadMs} min={0} max={500} unit=" ms" onChange={(v) => set({ flipLeadMs: v })} />
-        </PAdvanced>
       </PSection>
 
       <PSection group="text" testId="natlus-text">
@@ -68,12 +53,7 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, 
           <PSlider label="Spread" value={s.spread} min={40} max={200} unit="%" onChange={(v) => set({ spread: v })} />
         </div>
         <PAdvanced>
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="Fade out" value={s.outMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ outMs: v })} />
-            <PSlider label="Softness" value={s.softness} min={0} max={100} unit="%" onChange={(v) => set({ softness: v })} />
-            <PSlider label="Flicker" value={s.flicker} min={0} max={100} unit="%" onChange={(v) => set({ flicker: v })} />
-            <PSlider label="Grain" value={s.grain} min={0} max={100} unit="%" onChange={(v) => set({ grain: v })} />
-          </div>
+          <PSlider label="Softness" value={s.softness} min={0} max={100} unit="%" onChange={(v) => set({ softness: v })} />
         </PAdvanced>
         <div className="space-y-1">
           <label htmlFor="natlus-case" className="text-[11px] text-[var(--text-muted)]">
@@ -92,64 +72,6 @@ export const NatlusPanel: React.FC<Props> = ({ style, onUpdateStyle, userFonts, 
           </select>
         </div>
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
-      </PSection>
-
-      <PSection group="motion" testId="natlus-motion">
-        <div className="grid grid-cols-2 gap-3">
-          <PSlider label="Movement" value={s.drift} min={0} max={300} unit="%" onChange={(v) => set({ drift: v })} />
-          <PSlider label="Lean" value={s.lean} min={0} max={100} unit="%" onChange={(v) => set({ lean: v })} />
-        </div>
-        <span className="text-[11px] text-[var(--text-muted)]">How words move</span>
-        <PSeg<NatMotionMode>
-          label="How words move"
-          value={s.motion}
-          options={[
-            ['converge', 'Every word its own way'],
-            ['glide', 'Rows glide one way'],
-          ]}
-          onChange={(v) => set({ motion: v })}
-        />
-        <div className="space-y-1">
-          <label htmlFor="natlus-entry" className="text-[11px] text-[var(--text-muted)]">
-            Words come in
-          </label>
-          <select
-            id="natlus-entry"
-            value={s.entry}
-            onChange={(e) => set({ entry: e.target.value as NatEntryMode })}
-            className="w-full h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-          >
-            <option value="slide">Smooth slide (reference)</option>
-            <option value="fade">Fade</option>
-            <option value="strobe">Strobe + slide (old v2)</option>
-          </select>
-        </div>
-        {s.entry !== 'strobe' && (
-          <PSlider label="Fade in" value={s.fadeMs} min={0} max={1500} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
-        )}
-        <PToggle label="Long words come in by syllables" checked={s.syllables} onChange={(v) => set({ syllables: v })} />
-        <p className={panelHint}>Every word its own way: each word drifts in from its own direction and keeps settling into the cluster while the next words come in. Movement sets how far they travel.</p>
-        <PToggle label="Blurred echoes at the edges" checked={s.echo} onChange={(v) => set({ echo: v })} />
-        {s.echo && (
-          <PAdvanced label="Echo fine-tuning">
-            <div className="grid grid-cols-2 gap-3">
-              <PSlider label="Echo blur" value={s.echoBlur} min={0} max={300} unit="%" onChange={(v) => set({ echoBlur: v })} />
-              <PSlider label="Echo strength" value={s.echoStrength} min={0} max={100} unit="%" onChange={(v) => set({ echoStrength: v })} />
-            </div>
-          </PAdvanced>
-        )}
-      </PSection>
-
-      <PSection group="motion" title="Instrumental gaps" order={60} testId="natlus-gaps">
-        <PToggle label='"..." in instrumental gaps' checked={s.dots} onChange={(v) => set({ dots: v })} />
-        {s.dots && (
-          <PAdvanced>
-            <div className="grid grid-cols-2 gap-3">
-              <PSlider label="Shortest gap" value={s.gapMin} min={0.3} max={10} step={0.1} digits={1} unit=" s" onChange={(v) => set({ gapMin: v })} />
-              <PSlider label="Flip every" value={s.gapFlipSec} min={0} max={10} step={0.05} digits={2} unit=" s" onChange={(v) => set({ gapFlipSec: v })} />
-            </div>
-          </PAdvanced>
-        )}
       </PSection>
 
       <PSection group="watermark" testId="natlus-watermark">

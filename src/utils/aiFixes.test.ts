@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { GoogleGenAI } from '@google/genai';
-import { humanizeAiError, isPermanentAiError, isQuietSkipReason, readRetryAfterSec } from './aiErrors';
+import { GeminiBillingGuard, humanizeAiError, isBillingAiError, isPermanentAiError, isQuietSkipReason, readRetryAfterSec } from './aiErrors';
 import { ModelJsonError, parseModelJson } from './modelJson';
 import { batchProjectId, describeSkippedFiles, planBatchAdd } from './batchImport/browserBatch';
 import { isPermanentError, MAX_CONCURRENCY, MAX_FILES_PER_UPLOAD, MAX_INTERRUPTIONS, restoreBatch, sanitizeBatchSettings } from './batchImport/queueModel';
@@ -54,11 +54,31 @@ test('aiErrors: missing / refused keys, depleted credits and content refusals ar
   assert.equal(dh.status, 402);
   assert.equal(dh.retryable, false);
   assert.equal(isPermanentAiError(depleted), true);
+  assert.equal(isBillingAiError(depleted), true);
+  assert.equal(isBillingAiError(new Error('429 quota')), false);
   assert.equal(isPermanentError(depleted), true);
   assert.equal(isPermanentAiError(new Error('503 UNAVAILABLE')), false);
   assert.equal(isPermanentAiError(new Error('429 quota')), false);
   assert.equal(isQuietSkipReason('not available'), true);
   assert.equal(isQuietSkipReason('503 overloaded'), false);
+
+  let now = 10_000;
+  let key = 'key-a';
+  const guard = new GeminiBillingGuard(() => now, () => key, 60_000);
+  assert.equal(guard.isPaused(), false);
+  assert.equal(guard.noteError(new Error('503 UNAVAILABLE')), false);
+  assert.equal(guard.isPaused(), false);
+  assert.equal(guard.noteError(depleted), true);
+  assert.equal(guard.isPaused(), true);
+  assert.equal(guard.noteError(depleted), false, 'second 402 inside cooldown does not re-trigger first-transition log');
+  assert.equal(guard.createPausedError().status, 402);
+  // Updating the API key clears the cooldown immediately
+  key = 'key-b';
+  assert.equal(guard.isPaused(), false);
+  // Cooldown also expires after cooldownMs
+  assert.equal(guard.noteError(depleted), true);
+  now += 61_000;
+  assert.equal(guard.isPaused(), false);
 });
 
 test('deep sync: "no timing" never lists keyless optional models or raw JSON', () => {
@@ -106,11 +126,15 @@ test('batch: one pick adds at most 50 supported files; the rest are counted, not
   assert.equal(planBatchAdd(files.slice(0, 50)).overLimit, 0);
 });
 
-test('batch: at most 3 songs are worked on at once', () => {
-  assert.equal(MAX_CONCURRENCY, 3);
-  assert.equal(sanitizeBatchSettings({ concurrency: 4 }).concurrency, 3);
-  assert.equal(sanitizeBatchSettings({ concurrency: 50 }).concurrency, 3);
+test('batch: up to 5 songs at once, 5 by default (2026-12-27); old saves move to 5 once', () => {
+  assert.equal(MAX_CONCURRENCY, 5);
+  assert.equal(sanitizeBatchSettings({ concurrency: 3 }).concurrency, 3);
+  assert.equal(sanitizeBatchSettings({ concurrency: 50 }).concurrency, 5);
+  assert.equal(sanitizeBatchSettings({}).concurrency, 5);
   assert.equal(sanitizeBatchSettings({ concurrency: 1 }).concurrency, 1);
+  // a queue saved by the 1-2 control (no concurrencyV) starts at 5; a choice made with the 1-5 control is kept
+  assert.equal(restoreBatch({ v: 1, items: [], settings: { concurrency: 2 } }).settings.concurrency, 5);
+  assert.equal(restoreBatch({ v: 1, items: [], settings: { concurrency: 2, concurrencyV: 2 } }).settings.concurrency, 2);
 });
 
 // ---------- crash-loop guard ----------

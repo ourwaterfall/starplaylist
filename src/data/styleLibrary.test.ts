@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ANIMATION_STYLES } from './presets';
 import {
+  HIDDEN_STYLES,
   STYLE_EXAMPLES,
   STYLE_FAMILIES,
   buildExampleLyrics,
@@ -25,7 +26,8 @@ test('the library lists only real presets, each once', () => {
   const ids = STYLE_FAMILIES.flatMap((f) => f.styles.map((s) => s.id));
   assert.equal(new Set(ids).size, ids.length);
   for (const id of ids) assert.ok(ANIMATION_STYLES.some((p) => p.id === id), `${id} is not a preset`);
-  assert.equal(libraryItems().length, ANIMATION_STYLES.length);
+  assert.equal(libraryItems({ includeHidden: true }).length, ANIMATION_STYLES.length);
+  assert.equal(libraryItems().length, ANIMATION_STYLES.length - HIDDEN_STYLES.size);
 });
 
 test('families have unique ids, a name, a tagline and example lyrics', () => {

@@ -5,7 +5,7 @@
  * on all of those audios or video to audio at once and if one fails it retries".
  *
  * Every picked audio / video file is one queue item, and becomes its own project when it finishes.
- * Items run side by side (a concurrency cap, 3 by default), each through the same import pipeline as
+ * Items run side by side (a concurrency cap, 5 by default since 2026-12-27), each through the same import pipeline as
  * the single Import window, with its own lyrics hints, sync effort and video style. A failed try
  * is retried automatically with exponential backoff (3 tries by default), then waits for a manual
  * retry; one item failing never stops the others. Nothing here touches the DOM, timers or storage
@@ -101,6 +101,14 @@ export interface BatchItem {
   lineCount?: number;
   wordCount?: number;
   durationSec?: number;
+  /** Set when a fallback made the lyrics: "Partial" / "From LRCLIB" / "Low confidence" / "Add lyrics". */
+  quality?: { level: 'partial' | 'lrclib' | 'low' | 'placeholder'; note: string; tried?: string[] };
+  /** The speech model that made the lyrics, e.g. "Whisper (Cloudflare)". */
+  provider?: string;
+  /** The song as identified (title, artist, 0..1 confidence, which signals agreed, lyrics source). */
+  song?: { title: string; artist: string; confidence: number; signals: string[]; lyricsSource?: string; pinned?: string; lyricsSynced?: boolean; note?: string; alternatives?: Array<{ title: string; artist: string; confidence: number }>; section?: { songSecAtClipStart: number; speed: number; fromSec: number; toSec: number; how: string }; sectionChoices?: Array<{ songSecAtClipStart: number; speed: number; label: string; preview: string }> } | null;
+  /** The automatic review after the song: how many fixes, and the one-line note. */
+  review?: { count: number; note: string; undone?: boolean } | null;
   startedAt?: number;
   finishedAt?: number;
   /** Times the app closed (reload / phone ran out of memory) while this item was being worked on. */
@@ -116,7 +124,7 @@ export interface BatchItem {
 }
 
 export interface BatchSettings {
-  /** How many songs the AI works on at once (1-3; the rest wait their turn). */
+  /** How many songs the AI works on at once (1-5; the rest wait their turn). */
   concurrency: number;
   /** Tries per item before it waits for a manual retry (1-5). */
   maxAttempts: number;
@@ -124,11 +132,20 @@ export interface BatchSettings {
   baseDelayMs: number;
   /** Longest wait between tries. */
   maxDelayMs: number;
+  /** 2 = the "At once" choice was made with the 1-5 control (older saves start at the new default, 5). */
+  concurrencyV?: number;
 }
 
 export const MIN_CONCURRENCY = 1;
-/** At most 3 songs are worked on (audio read + transcription + sync) at the same time. */
-export const MAX_CONCURRENCY = 3;
+/**
+ * Up to 5 songs are worked on at the same time (2026-12-27, the user: "fix it so it can transcribe 5
+ * audios at once"). The "Rate exceeded." bursts of 2026-12-26 (3 songs x 3 parts x several model
+ * windows) are held off below the songs: every same-origin /api request goes through the rate
+ * guard (at most DEFAULT_MAX_CONCURRENT_API in flight, paced, one pause per burst), AI calls share
+ * AI_SLOTS, and each model rotates on its own 429. So 5 songs share the same request budget that
+ * 2 did; songs decode, fingerprint and sync on the device side by side while waiting their turn.
+ */
+export const MAX_CONCURRENCY = 5;
 /** Most files one pick / drop adds to the queue. */
 export const MAX_FILES_PER_UPLOAD = 50;
 /** An item the app closed on this many times is set aside as failed instead of starting again. */
@@ -143,7 +160,7 @@ export const AUTO_RESUME_MS = 5 * 60_000;
 export const RATE_LIMIT_THROTTLE_MS = 2 * 60_000;
 
 export const DEFAULT_BATCH_SETTINGS: BatchSettings = {
-  concurrency: 3,
+  concurrency: 5,
   maxAttempts: 3,
   baseDelayMs: 4000,
   maxDelayMs: 60_000,
@@ -157,6 +174,7 @@ export function sanitizeBatchSettings(raw: unknown): BatchSettings {
   };
   return {
     concurrency: num(v.concurrency, DEFAULT_BATCH_SETTINGS.concurrency, MIN_CONCURRENCY, MAX_CONCURRENCY),
+    concurrencyV: 2,
     maxAttempts: num(v.maxAttempts, DEFAULT_BATCH_SETTINGS.maxAttempts, 1, 5),
     baseDelayMs: num(v.baseDelayMs, DEFAULT_BATCH_SETTINGS.baseDelayMs, 0, 120_000),
     maxDelayMs: num(v.maxDelayMs, DEFAULT_BATCH_SETTINGS.maxDelayMs, 0, 600_000),
@@ -311,7 +329,10 @@ export function restoreBatch(raw: unknown): PersistedBatch {
       options: { ...defaultItemOptions('fastest'), ...(r.options || {}) },
     });
   }
-  return { v: 1, items, settings: sanitizeBatchSettings(v.settings) };
+  // a queue saved with the old 1-2 "At once" control (before 2026-12-27) starts at the new default once
+  const rawSettings = (v.settings && typeof v.settings === 'object' ? v.settings : {}) as Partial<BatchSettings>;
+  const settings = sanitizeBatchSettings(rawSettings.concurrencyV === 2 ? rawSettings : { ...rawSettings, concurrency: DEFAULT_BATCH_SETTINGS.concurrency });
+  return { v: 1, items, settings };
 }
 
 export function defaultItemOptions(syncEffort: SyncEffort): BatchItemOptions {

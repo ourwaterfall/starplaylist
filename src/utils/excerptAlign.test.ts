@@ -194,3 +194,74 @@ test('an official word heard as something else between two matched words takes t
   assert.ok(!words.some((w) => /pizza/i.test(w.text)), 'the misheard word is not shown');
   assert.ok(Math.abs(frost!.start - heardPizza.start) < 0.02, `frost at ${frost!.start}, heard at ${heardPizza.start}`);
 });
+
+test('a single trailing syllable at clip end does not drag in an unsung next line or crush earlier anchors', () => {
+  // Clip sings lines 12..15 cleanly, then catches one stray word "Hold" 0.2 s before clip end matching line 16 (not sung)
+  const extraLrc = `${LRC}\n[01:18.00] Hold the lantern high tonight\n[01:22.00] `;
+  const extEntries = parseSyncedLrc(extraLrc);
+  const extRef = refLinesFromEntries(extEntries);
+  const extWords = refWordsOf(extRef);
+  const heard = extWords
+    .filter((w) => w.line >= 12 && w.line <= 15)
+    .map((w) => ({ text: w.text, start: (w.t as number) - 62, end: (w.t as number) - 61.7 }));
+  // clip ends at 16.2 s; add one trailing stray word at 16.0 s matching line 16 word 0 ("Hold")
+  heard.push({ text: 'Hold', start: 16.0, end: 16.15 });
+  const r = alignExcerpt({ heardLines: [{ text: '', start: 0, end: 0, words: heard }], durationSec: 16.2, entries: extEntries });
+  assert.ok(r);
+  assert.deepEqual(
+    r!.lines.map((l) => l.refLine),
+    [12, 13, 14, 15]
+  );
+  // Last anchored word of line 15 stays at its real acoustic timestamp (~14.5 s), never crushed backwards
+  const lastLine = r!.lines[r!.lines.length - 1];
+  const expectedLast = heard[heard.length - 2].start;
+  assert.ok(Math.abs(lastLine.words[lastLine.words.length - 1].start - expectedLast) < 0.15);
+});
+
+test('a mild speed-up (1.085x) over 25+ s is detected even when line-start words are misheard', () => {
+  const speed = 1.085;
+  const scale = 1 / speed;
+  // Mishear the FIRST word of lines 4..9 so only mid/end words match cleanly
+  const heard = refWords
+    .filter((w) => w.line >= 3 && w.line <= 10)
+    .map((w) => {
+      const t = scale * ((w.t as number) - 22);
+      const isFirst = w === refWords.find((x) => x.line === w.line);
+      return { text: isFirst && w.line >= 4 ? 'mumble' : w.text, start: t, end: t + 0.25 };
+    });
+  const r = alignExcerpt({ heardLines: [{ text: '', start: 0, end: 0, words: heard }], durationSec: 32, entries });
+  assert.ok(r);
+  assert.ok(r!.speed && Math.abs(r!.speed - speed) < 0.04, `detected speed ${r!.speed} vs ${speed}`);
+});
+
+test('a multi-syllable official word split into 4-5 misheard words still gets the heard onset via gapHeard', () => {
+  const longLrc = [
+    '[00:00.00] Welcome home tonight',
+    '[00:04.00] Supercalifragilistic so far away',
+    '[00:08.00] Sing it loud again',
+  ].join('\n');
+  const e = parseSyncedLrc(longLrc);
+  const heard: W[] = [
+    { text: 'Welcome', start: 0.0, end: 0.5 },
+    { text: 'home', start: 0.6, end: 1.0 },
+    { text: 'tonight', start: 1.1, end: 1.6 },
+    // 5 misheard short words starting at 3.55 s for the 1 long official word "Supercalifragilistic"
+    { text: 'there', start: 3.55, end: 3.7 },
+    { text: 'aint', start: 3.75, end: 3.9 },
+    { text: 'no', start: 3.95, end: 4.1 },
+    { text: 'bar', start: 4.15, end: 4.35 },
+    { text: 'out', start: 4.4, end: 4.6 },
+    { text: 'so', start: 5.0, end: 5.3 },
+    { text: 'far', start: 5.4, end: 5.7 },
+    { text: 'away', start: 5.8, end: 6.2 },
+    { text: 'Sing', start: 8.0, end: 8.3 },
+    { text: 'it', start: 8.35, end: 8.5 },
+    { text: 'loud', start: 8.6, end: 8.9 },
+    { text: 'again', start: 9.0, end: 9.5 },
+  ];
+  const r = alignExcerpt({ heardLines: [{ text: '', start: 0, end: 0, words: heard }], durationSec: 12, entries: e });
+  assert.ok(r);
+  const longWord = r!.lines[1].words[0];
+  assert.equal(longWord.text, 'Supercalifragilistic');
+  assert.ok(Math.abs(longWord.start - 3.55) < 0.05, `expected 3.55 got ${longWord.start}`);
+});

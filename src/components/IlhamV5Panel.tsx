@@ -6,28 +6,13 @@
 import React from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
-import {
-  ILHAM_V5_AUTO_MIN_GAP,
-  ILHAM_V5_COMBOS,
-  ILHAM_V5_FONTS,
-  ILHAM_V5_SPEC,
-  ilhamV5Colors,
-  ilhamV5ResetToReference,
-  ilhamV5Settings,
-  type IlhamV5Case,
-  type IlhamV5Mark,
-  type IlhamV5NumKey,
-  type IlhamV5PopMode,
-  type IlhamV5Reveal,
-  type IlhamV5Settings,
-  type IlhamV5SmearDir,
-  type IlhamV5WarpTarget,
-  type IlhamV5WmPos,
-} from '../utils/ilhamV5Style';
+import { ILHAM_V5_COMBOS, ILHAM_V5_FONTS, ILHAM_V5_SPEC, ilhamV5Colors, ilhamV5ResetToReference, ilhamV5Settings, type IlhamV5Case, type IlhamV5NumKey, type IlhamV5Settings, type IlhamV5WarpTarget, type IlhamV5WmPos } from '../utils/ilhamV5Style';
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PSection, CensorToggle } from './styleControls';
 import { FacePicker } from './FacePicker';
 import { creatorHandle } from '../utils/watermarkCreator';
+import { StyleFxSection } from './StyleFxSection';
+import { ILHAM_V5_FX } from '../utils/styleFx/ilhamV5';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 
 interface Props {
@@ -89,125 +74,15 @@ export const IlhamV5Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
       </PSection>
 
       {/* ---------------- type-in ---------------- */}
-      <PSection group="motion" title="Type-in" order={5} testId="ilhamv5-type" keywords="smear smooth type in blur syllable dash reveal auto every word by line">
-        <PSeg<IlhamV5Reveal>
-          label="Lyrics appear"
-          value={s.reveal}
-          options={[
-            ['auto', 'Auto'],
-            ['word', 'Every word'],
-            ['line', 'By line'],
-          ]}
-          onChange={(v) => set({ reveal: v })}
-        />
-        <p className={panelHint} data-testid="ilhamv5-reveal-hint">
-          {s.reveal === 'word'
-            ? 'Every word (and syllable) types in on its own beat.'
-            : s.reveal === 'line'
-              ? 'The whole line appears at once, with the same smear and small / big pop.'
-              : `Auto picks per line: word by word when the line has its own word timings and its words are at least ${ILHAM_V5_AUTO_MIN_GAP.toFixed(2)} s apart (on average, the middle gap); otherwise the whole line appears at once (only the line was timed, or it is sung too fast to read word by word).`}
-        </p>
-        {tg(
-          'typeOn',
-          'Smooth type-in (smear)',
-          <>
-            <Grid>
-              {sl('typeSec', 'Smear time', ' s', 3)}
-              {sl('typePre', 'Smear before next word', ' s', 3)}
-              {sl('typeSmear', 'New word smear', '%')}
-              {sl('lineSmear', 'Line smear', '%')}
-              {sl('typeFade', 'New word fade', '%')}
-            </Grid>
-            <PSeg<IlhamV5SmearDir>
-              label="Smear direction"
-              value={s.smearDir}
-              options={[
-                ['horizontal', 'Sideways'],
-                ['vertical', 'Up / down'],
-                ['mixed', 'Mixed'],
-              ]}
-              onChange={(v) => set({ smearDir: v })}
-            />
-          </>
-        )}
-        {tg(
-          'syllables',
-          'Type syllable by syllable',
-          <>
-          <Grid>
-            {sl('syllableMinLetters', 'Words from (letters)')}
-            {sl('syllableMinSec', 'Sung at least', ' s', 2)}
-          </Grid>
-          <PSeg<IlhamV5Mark>
-            label="After a part-sung word"
-            value={s.syllableMark}
-            options={[
-              ['dash', '–'],
-              ['hyphen', '-'],
-              ['tilde', '~'],
-              ['none', 'None'],
-            ]}
-            onChange={(v) => set({ syllableMark: v })}
-          />
-          </>
-        )}
-        <p className={panelHint}>Each new word (or syllable, like "in–" then "inside") smears in for about a frame, the words already there smear a little, then everything is sharp.</p>
-      </PSection>
+      <StyleFxSection adapter={ILHAM_V5_FX} style={style} onUpdateStyle={onUpdateStyle} testId="ilhamv5-fx" />
 
       {/* ---------------- small then big ---------------- */}
-      <PSection group="motion" title="Small then big" order={6} testId="ilhamv5-pop" keywords="pop scale bigger small big pulse size">
-        <PSeg<IlhamV5PopMode>
-          label="Size on every word"
-          value={s.popMode}
-          options={[
-            ['alternate', 'Small then big'],
-            ['pop', 'Pop & settle'],
-            ['off', 'Off'],
-          ]}
-          onChange={(v) => set({ popMode: v })}
-        />
-        {s.popMode !== 'off' && (
-          <Grid>
-            {sl('popScale', 'Big size', '%')}
-            {sl('popSec', s.popMode === 'pop' ? 'Settle time' : 'Change time', ' s', 2)}
-          </Grid>
-        )}
-        {s.popMode === 'alternate' && tg('startBig', 'First word of a line is big')}
-        <p className={panelHint}>Small then big: the whole line switches between its small size and the big size on every word or syllable (reference 119 %). Pop & settle: every step lands big and eases back.</p>
-      </PSection>
 
       {/* ---------------- first word stretch ---------------- */}
-      <PSection group="motion" title="First word stretch" order={7} testId="ilhamv5-stretch" keywords="stretch tall first word intro">
-        {tg(
-          'stretchOn',
-          'First word of a line lands stretched',
-          <>
-            <Grid>
-              {sl('stretchX', 'Intensity X (width)', '×', 2)}
-              {sl('stretchY', 'Intensity Y (height)', '×', 2)}
-              {sl('stretchSmooth', 'Smoothness', '%')}
-            </Grid>
-            <p className={panelHint}>Intensity is how wide (X) and how tall (Y) the first word lands: 1× = no change, the reference is 1× wide and 3.4× tall. Smoothness is how slowly and softly it settles back: low snaps back (the reference is 25 %), high eases back over about half a second.</p>
-          </>
-        )}
-      </PSection>
 
       {/* ---------------- line change ---------------- */}
-      <PSection group="motion" title="Line change" order={8} testId="ilhamv5-exit" keywords="exit smear fade hold out">
-        {tg(
-          'exitOn',
-          'Old line smears out',
-          <Grid>
-            {sl('exitSec', 'Smear-out time', ' s', 3)}
-            {sl('exitSmear', 'Smear-out length', '%')}
-          </Grid>
-        )}
-        <Grid>
-          {sl('holdSec', 'Stay after last word', ' s', 1)}
-          {sl('fadeOutSec', 'Fade out', ' s', 2)}
-        </Grid>
-        <p className={panelHint}>A line with the next one right behind it smears out; otherwise it stays a moment after its last word, then fades.</p>
-      </PSection>
+
+      {/* ---------------- auto invert ---------------- */}
 
       {/* ---------------- text ---------------- */}
       <PSection group="text" testId="ilhamv5-text" keywords="font arial narrow upload case">

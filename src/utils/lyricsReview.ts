@@ -25,6 +25,7 @@
 import { tokenMatch, alignTokenSequences } from './lyricReconcile';
 import { findUncoveredVocalSpans, type Span } from './lyricCoverage';
 import { officialLines } from './lyricQuality';
+import type { TimingHealth } from './lyricTimingDoctor';
 
 export interface ReviewWord {
   text: string;
@@ -68,6 +69,8 @@ export interface ReviewFix {
   round: number;
   /** One short sentence for the live panel. */
   label: string;
+  /** The kind of timing problem a fix solved (shown in the change list, e.g. manual lyrics sync). */
+  issue?: 'flash' | 'cutoff' | 'stray' | 'overlap' | 'order' | 'duplicate' | 'offset' | 'line-shift' | 'backing' | 'crammed' | 'silent-singing';
 }
 
 export interface RefToken {
@@ -898,6 +901,17 @@ export function undoFix<T extends ReviewLine>(linesIn: ReadonlyArray<T>, fix: Re
     }
     return null;
   };
+  if (fix.kind === 'remove') {
+    // put the removed words back (into their line when it is still there, else as their own line)
+    let l = lines.find((x) => x.id === fix.lineId) as ReviewLine | undefined;
+    if (!l) {
+      l = { id: fix.lineId, text: '', start: fix.words[0]?.start ?? 0, end: fix.words[fix.words.length - 1]?.end ?? 0, words: [] };
+      lines.push(l);
+    }
+    for (const fw of fix.words) if (!l.words.some((w) => w.text === fw.text && near(w.start, fw.start))) l.words.push({ text: fw.text, start: fw.start, end: fw.end });
+    refreshLine(l);
+    return lines.filter((x) => x.words.length).sort((a, b) => a.start - b.start);
+  }
   for (const fw of fix.words) {
     const hit = findWord(fw);
     if (!hit) continue;
@@ -951,4 +965,19 @@ export function diffView(after: ReadonlyArray<ReviewLine>, fixes: ReadonlyArray<
       return { text: w.text, start: w.start, mark: m?.mark ?? 'same', ...(m?.before ? { before: m.before } : {}), ...(m ? { fixId: m.fixId } : {}) };
     }),
   }));
+}
+
+/* --------------------------------------------- quality --------------------------------------------- */
+/** Play-through quality score 0–100 (timing health + completeness + timing confidence). */
+export function qualityScore(v: VerifyReport, h: TimingHealth): number {
+  const words = Math.max(1, h.words);
+  const timingLeft = h.flashing + h.hidden * 2 + h.overlaps * 2 + h.strays * 2 + h.disorder;
+  const complete = v.completeness ?? (v.uncoveredVocal.length ? Math.max(0, 1 - v.uncoveredVocal.length * 0.08) : 1);
+  const clean = Math.max(0, 1 - (timingLeft / words) * 3);
+  const s = 100 * (0.35 * v.timingConfidence + 0.35 * complete + 0.3 * clean) - (v.endsEarlySec >= 1.5 ? 8 : 0);
+  return Math.max(0, Math.min(100, Math.round(s)));
+}
+/** Whether the video is ready: high score, no hidden / overlapping / stray words, nothing uncovered, complete. */
+export function isReady(v: VerifyReport, h: TimingHealth, score: number): boolean {
+  return score >= 85 && h.hidden === 0 && h.overlaps === 0 && h.strays === 0 && h.flashing <= Math.max(0, Math.floor(h.words * 0.02)) && v.uncoveredVocal.length === 0 && (v.completeness ?? 1) >= 0.95 && v.endsEarlySec < 1.5 && v.totalWords > 0;
 }

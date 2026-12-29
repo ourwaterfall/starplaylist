@@ -142,3 +142,24 @@ test('keepWords (verified lyrics): the models only time the words, they never re
     f.restore();
   }
 });
+
+test('runDeepSync: fuses extraCandidates and gatherExtra alongside server and still works when server has no keys', async () => {
+  const heard = (d: number) => lines.flatMap((l) => l.words.map((w) => ({ text: w.text, start: w.start + d, end: w.end + d })));
+  const f = stubFetch(() => ({ candidates: [], skipped: [{ source: 'groq-whisper', reason: 'needs GROQ_API_KEY' }] }));
+  try {
+    const out = await runDeepSync({
+      audio: new Blob([new Uint8Array(10)], { type: 'audio/wav' }),
+      durationSec: 8,
+      fileName: 'a.wav',
+      lines,
+      skipCloseUp: true,
+      extraCandidates: [{ source: 'cf-whisper-turbo', words: heard(0.14) }],
+      gatherExtra: async () => [{ source: 'cf-whisper-turbo-focus', words: heard(0.16) }],
+    });
+    assert.equal(out.changed, true);
+    assert.deepEqual(out.sources.sort(), ['cf-whisper-turbo', 'cf-whisper-turbo-focus']);
+    assert.ok(Math.abs(out.lines[0].words[0].start - 0.15) < 0.03, `got ${out.lines[0].words[0].start}`);
+  } finally {
+    f.restore();
+  }
+});

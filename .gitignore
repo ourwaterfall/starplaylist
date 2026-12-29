@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 dist-harness/
+.dist-next/
+.dist-prev/
+.dist-build.lock
