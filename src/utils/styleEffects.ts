@@ -45,6 +45,7 @@ import { typographyEditV5Settings } from './typographyEditV5Style';
 import { tiktokWmSettings } from './tiktokWatermark';
 import { ezretV1Settings } from './ezretV1Style';
 import { ourplaylist3Settings } from './ourplaylist3Style';
+import { ourplaylist4Settings } from './ourplaylist4Style';
 type Style = LyricStyleConfig;
 type Obj = Record<string, unknown>;
 /** Nested settings fields: how to read the full (filled-in) settings object. */
@@ -71,6 +72,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   typographyEditV5: (s) => typographyEditV5Settings(s) as unknown as Obj,
   ourplaylist2: (s) => ourplaylist2Settings(s) as unknown as Obj,
   ourplaylist3: (s) => ourplaylist3Settings(s) as unknown as Obj,
+  ourplaylist4: (s) => ourplaylist4Settings(s) as unknown as Obj,
   ourplaylist: (s) => ourplaylistSettings(s) as unknown as Obj,
   riri: (s) => ririSettings(s) as unknown as Obj,
   ilhamFx: (s) => ilhamFxSettings(s) as unknown as Obj,
@@ -568,6 +570,20 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('lyrics', 'Lyrics', 'The word-by-word karaoke lyric line.', 'ourplaylist3.lyricsOn'),
     toggle('handle', 'Typed handle', 'A small handle at the top that types on and wipes away.', 'ourplaylist3.handleOn'),
     toggle('fade', 'Fade in / out', 'Fades in from black at the start and out at the end.', 'ourplaylist3.fadeInSec', 0.52, 0),
+  ],
+  'ourplaylist-v4': [
+    toggle('word', 'Word by word fade-in', 'Each word fades in on its own beat instead of the whole line.', 'ourplaylist4.wordByWord'),
+    toggle('glow', 'Glow around the letters', 'A soft white glow around the words.', 'ourplaylist4.glow', 35, 0),
+    toggle('grey', 'Black & white video', 'Turns the background video greyscale.', 'ourplaylist4.bgGrey'),
+    amount('dim', 'Darken the video', 'Darkens the background video.', 'ourplaylist4.bgDim', 70),
+    { id: 'contrast', label: 'Extra contrast', hint: 'A little more punch in the black & white video.', parts: [{ path: 'ourplaylist4.bgContrast', off: 100, on: 115 }] },
+    amount('blur', 'Soften the video', 'Blurs the background video slightly.', 'ourplaylist4.bgBlur',2.5),
+    amount('bloom', 'Bloom on the lights', 'A glow on the bright street lamps.', 'ourplaylist4.bgBloom', 45),
+    amount('vignette', 'Vignette', 'Darker edges around the frame.', 'ourplaylist4.vignette', 45),
+    toggle('show', 'Show handle', 'Your handle at the bottom of the frame.', 'ourplaylist4.wmShow'),
+    toggle('typing', 'Typewriter loop', 'The handle types itself on with a cursor bar, holds, deletes and repeats.', 'ourplaylist4.wmAnim', 'type', 'static'),
+    toggle('cursor', 'Cursor bar', 'The bar that types the handle on.', 'ourplaylist4.wmCursor'),
+    toggle('end', 'Last line fades out', 'The lyric fades out before the song ends.', 'ourplaylist4.endFade'),
   ],
   'kenn-v1': [
     toggle('echo', 'Giant word echo', 'Giant words echo behind themselves.', 'kenn.echo'),
