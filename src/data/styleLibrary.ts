@@ -284,6 +284,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
           'Two colours that invert on every word and on the beat (default Ink Navy / Parchment Cream): light lines on the dark colour, dark lines on the light one, short lines as one huge word at a time that fills in as it is sung, sparkles in the corners, a small spinning star and a "- handle -" watermark that jumps under the line.',
         tags: ['colour swap', 'big words', 'word by word', 'star'],
       },
+      {
+        id: 'ourplaylist-v3',
+        version: 'v3',
+        description:
+          'A black minimal music-player screen: your photo as cover art inside a turning rounded-square outline, the title and artist, repeat / progress / stop controls, a static white waveform, a grey gradient card whose bars get swept by a white wipe as the song plays, the home indicator, a small handle typed on at the top and the lyric line under the card, word by word.',
+        tags: ['music player', 'minimal', 'black', 'card wipe', 'typed handle', 'photo'],
+      },
     ],
   },
   {

@@ -32,6 +32,7 @@ import { RAINDROP_DEFAULTS } from '../utils/raindrops';
 import { GALAXY_DEFAULTS } from '../utils/galaxy';
 import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
 import { ILHAM_V5_DEFAULTS } from '../utils/ilhamV5Style';
+import { OURPLAYLIST3_DEFAULTS } from '../utils/ourplaylist3Style';
 import { MOTION_BLUR_DEFAULTS } from '../utils/motionBlur';
 import { TYPO_V1_DEFAULTS } from '../utils/typographyEditV1Style';
 import { TYPO_V2_DEFAULTS } from '../utils/typographyEditV2Style';
@@ -61,6 +62,7 @@ const DEFAULTS: Record<string, object> = {
   sirErokV2: SIR_EROK_V2_DEFAULTS,
   rainLyricsV1: RAIN_LYRICS_V1_DEFAULTS,
   ilhamV5: ILHAM_V5_DEFAULTS,
+  ourplaylist3: OURPLAYLIST3_DEFAULTS,
   typographyEditV1: TYPO_V1_DEFAULTS,
   typographyEditV2: TYPO_V2_DEFAULTS,
   typographyEditV3: TYPO_V3_DEFAULTS,
@@ -125,7 +127,7 @@ test('the Effects quick-switch card is gone and every style panel is built from 
   const insp = read('src/components/LyricsInspector.tsx');
   assert.ok(!insp.includes('StyleEffectsCard'), 'the simplified Effects card is back in the Style tab');
   assert.ok(/<SettingsHost[\s>]/.test(insp), 'Style tab is not organised in sections');
-  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1', 'EzretV1', 'SirErokV1', 'SirErokV2', 'RainLyricsV1', 'TypographyEditV1', 'TypographyEditV2', 'TypographyEditV3', 'TypographyEditV4', 'TypographyEditV5']) {
+  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Ourplaylist3', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1', 'EzretV1', 'SirErokV1', 'SirErokV2', 'RainLyricsV1', 'TypographyEditV1', 'TypographyEditV2', 'TypographyEditV3', 'TypographyEditV4', 'TypographyEditV5']) {
     const src = read(`src/components/${f}Panel.tsx`);
     // the typography edit panels declare their sections as data, drawn by TypoEditPanelKit.tsx (PSections)
     const viaKit = src.includes('<TypoEditPanel') && read('src/components/TypoEditPanelKit.tsx').includes('<PSection');
@@ -150,6 +152,7 @@ const INTERFACES: Record<string, [string, string]> = {
   sirErokV2: ['src/utils/sirErokV2Style.ts', 'SirErokV2Settings'],
   rainLyricsV1: ['src/utils/rainLyricsV1Style.ts', 'RainLyricsV1Settings'],
   ilhamV5: ['src/utils/ilhamV5Style.ts', 'IlhamV5Settings'],
+  ourplaylist3: ['src/utils/ourplaylist3Style.ts', 'Ourplaylist3Settings'],
   typographyEditV1: ['src/utils/typographyEditV1Style.ts', 'TypographyEditV1Settings'],
   typographyEditV2: ['src/utils/typographyEditV2Style.ts', 'TypographyEditV2Settings'],
   typographyEditV3: ['src/utils/typographyEditV3Style.ts', 'TypographyEditV3Settings'],

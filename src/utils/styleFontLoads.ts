@@ -13,6 +13,7 @@ import { sirErokV1FontLoads } from './sirErokV1Style';
 import { sirErokV2FontLoads } from './sirErokV2Style';
 import { rainLyricsV1FontLoads } from './rainLyricsV1Style';
 import { ilhamV5FontLoads } from './ilhamV5Style';
+import { ourplaylist3FontLoads } from './ourplaylist3Style';
 import { typographyEditV1FontLoads } from './typographyEditV1Style';
 import { typographyEditV2FontLoads } from './typographyEditV2Style';
 import { typographyEditV3FontLoads } from './typographyEditV3Style';
@@ -77,6 +78,7 @@ function baseFontsForStyle(styleId: string | undefined): string[] {
     case 'sir-erok-v2':
     case 'rain-lyrics-v1':
     case 'ilham-v5':
+    case 'ourplaylist-v3':
     case 'typography-edit-v1':
     case 'typography-edit-v2':
     case 'typography-edit-v3':
@@ -150,6 +152,7 @@ export function fontsForAnimationStyle(
     ...sirErokV2FontLoads(typedStyle),
     ...rainLyricsV1FontLoads(typedStyle),
     ...ilhamV5FontLoads(typedStyle),
+    ...ourplaylist3FontLoads(typedStyle),
     ...typographyEditV1FontLoads(typedStyle),
     ...typographyEditV2FontLoads(typedStyle),
     ...typographyEditV3FontLoads(typedStyle),
