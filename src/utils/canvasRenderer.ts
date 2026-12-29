@@ -78,6 +78,7 @@ import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV5Frame } from './ilhamV5Renderer';
 import { renderOurplaylist3Frame } from './ourplaylist3Renderer';
+import { renderOurplaylist4Frame } from './ourplaylist4Renderer';
 import { renderTypographyEditV1Frame } from './typographyEditV1Renderer';
 import { renderTypographyEditV2Frame } from './typographyEditV2Renderer';
 import { renderTypographyEditV3Frame } from './typographyEditV3Renderer';
@@ -849,6 +850,25 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     return;
   }
 
+  if (style.animationStyle === 'ourplaylist-v4') {
+    // ourplaylist v4: self-contained (white squeezed Inter words fading in word by word on a dark
+    // black & white night video, hard line cuts, a handle that types itself on). Deep glow is laid
+    // over the frame like on every other style.
+    const op4Input = {
+      width,
+      height,
+      timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+      lyrics: heldLyrics,
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+      backdropVideo: opts.backdropVideo ?? null,
+      backdropImage: opts.backdropImage ?? null,
+    };
+    drawWithDeepGlow((target) => renderOurplaylist4Frame({ ...op4Input, ctx: target }));
+    ctx.restore();
+    return;
+  }
   if (style.animationStyle === 'ilham-v5') {
     // ilham v5: self-contained (centred Arial Narrow lines typing in with a smear, small / big on every
     // step, first-word stretch, over the graded imported video). It takes the app's Fractal warp

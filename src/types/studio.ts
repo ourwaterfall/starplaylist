@@ -7,6 +7,7 @@ import type { EvxSettings } from '../utils/evxStyle';
 
 import type { PrimoSettings } from '../utils/primoStyle';
 import type { Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import type { Ourplaylist4Settings } from '../utils/ourplaylist4Style';
 import type { Thunder2Settings } from '../utils/thunder2Style';
 import type { Riri3Settings } from '../utils/riri3Style';
 import type { Thunder1Settings } from '../utils/thunder1Style';
@@ -165,6 +166,7 @@ export type LyricAnimationStyle =
   | 'evxlyrics-v1'
   | 'primo-v1'
   | 'ourplaylist-v2'
+  | 'ourplaylist-v4'
   | 'thunderclouds-v2'
   | 'thunderclouds-v1'
   | 'vibey-v1'
@@ -835,6 +837,8 @@ export interface LyricStyleConfig {
   primo?: Partial<PrimoSettings>;
   /** ourplaylist v2 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylist2Style.ts). */
   ourplaylist2?: Partial<Ourplaylist2Settings>;
+  /** ourplaylist v4 settings (nested in ONE field for the Firestore 80-key cap; see ourplaylist4Style.ts). */
+  ourplaylist4?: Partial<Ourplaylist4Settings>;
   /** thunderclouds v2 settings (nested in ONE field for the Firestore 80-key cap; see thunder2Style.ts). */
   thunder2?: Partial<Thunder2Settings>;
   /** thunderclouds v1 (night drive + CD case) settings (nested in ONE field for the Firestore 80-key cap; see thunder1Style.ts). */
