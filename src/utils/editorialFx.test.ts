@@ -73,3 +73,37 @@ test('riri v4 preset: its own style with the intro, 4:3, line invert, the planet
   assert.ok(SYMBOL_OPTIONS.filter((s) => s.id !== 'none').length >= 20);
   assert.ok(LYRIC_INTROS.length >= 12);
 });
+
+test('riri v4 (2026-12-29 notes): line glint repeats across the whole line, gentle float, every word capital on Mickten lines, 3 rows max, planet spins flat', async () => {
+  const { repeatGlintProgress, textFloat, lineCapMode } = await import('./editorialFx');
+  const fx = editorialFxSettings({ v: 1 }, 'riri-v4');
+  assert.equal(fx.sweep, 'line');
+  assert.ok(fx.sweepEvery > fx.sweepSec);
+  assert.equal(fx.maxRows, 3);
+  assert.equal(fx.symbol3d, false);
+  // glint: crosses, rests, crosses again
+  assert.equal(repeatGlintProgress(0.9, 1, 0.9, 1.7), null);
+  assert.equal(repeatGlintProgress(1, 1, 0.9, 1.7), 0);
+  assert.equal(repeatGlintProgress(2.2, 1, 0.9, 1.7), null);
+  assert.equal(repeatGlintProgress(2.7, 1, 0.9, 1.7), 0);
+  assert.equal(repeatGlintProgress(1.2, 1, 0.9, 0), glintProgress(1.2, 1, 0.9));
+  // float: small (under 1 % of the height), smooth frame to frame, off at 0
+  let prev = textFloat(0, fx.float, 1080);
+  for (let t = 1 / 60; t < 20; t += 1 / 60) {
+    const f = textFloat(t, fx.float, 1080);
+    assert.ok(Math.abs(f.dx) < 10.8 && Math.abs(f.dy) < 10.8);
+    assert.ok(Math.abs(f.dx - prev.dx) < 0.6 && Math.abs(f.dy - prev.dy) < 0.6, 'never jitters');
+    prev = f;
+  }
+  assert.deepEqual(textFloat(3, 0, 1080), { dx: 0, dy: 0, rot: 0 });
+  assert.equal(lineCapMode(fx, true), 'every');
+  assert.equal(lineCapMode(fx, false), 'line');
+  assert.equal(lineCapMode({ ...fx, capFontB: 'same' }, true), 'line');
+  const { ririPlanetPose } = await import('./ririPlanet');
+  const a = ririPlanetPose(1);
+  const b = ririPlanetPose(1 + 1 / 60);
+  assert.ok(Math.abs(b.spin - a.spin) < 0.05, 'slow flat spin');
+  const d = presetDefaults('riri-v4') as unknown as { verticalPosition: number; tiktokWm: { place: string } };
+  assert.equal(d.verticalPosition, 51);
+  assert.equal(d.tiktokWm.place, 'below-left');
+});
