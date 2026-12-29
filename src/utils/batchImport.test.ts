@@ -152,8 +152,10 @@ test('batch queue: a failure retries with exponential backoff (3 tries), then wa
   assert.equal(q.get('it1')?.status, 'failed');
   assert.equal(q.get('it1')?.attempts, 3);
   assert.match(q.get('it1')?.stage || '', /after 3 tries/);
-  assert.ok(settled.includes('it1:failed'));
-  assert.equal(t.pending(), q.getState().items.filter((i) => ['extracting', 'transcribing', 'syncing', 'saving'].includes(i.status)).length, 'only the watchdogs of songs still running');
+  // (2026-12-25) a timeout is transient: it starts again by itself later (Retry still works now)
+  assert.match(q.get('it1')?.stage || '', /trying again by itself/);
+  assert.ok(q.get('it1')!.nextRetryAt! > t.now());
+  assert.equal(t.pending(), 1 + q.getState().items.filter((i) => ['extracting', 'transcribing', 'syncing', 'saving'].includes(i.status)).length, 'the auto-resume timer and the watchdogs of songs still running');
   // manual retry: fresh tries
   q.retryNow('it1');
   await flush();
@@ -194,8 +196,15 @@ test('batch queue: a rate limit holds back new starts for the backoff', async ()
   const wait = q.get('it1')!.nextRetryAt! - t.now();
   assert.equal(wait, backoffDelayMs(1, { baseDelayMs: 1000, maxDelayMs: 60_000 }, { random: 0.5, rateLimited: true }));
   assert.equal(m.calls.length, 2, 'c does not start in the freed slot while the provider is busy');
+  // (2026-12-25) the rate-limited try does not use up a try, and the queue now runs one song at a
+  // time for a while: b is still running, so nothing new starts after the wait
+  assert.equal(q.get('it1')?.attempts, 0);
   await t.advance(wait + 5);
-  assert.equal(m.calls.length, 3);
+  assert.equal(m.calls.length, 2);
+  m.calls[1].resolve({ projectId: 'pb' });
+  await flush();
+  assert.equal(m.calls.length, 3, 'then one at a time');
+  assert.equal(m.calls[2].item.id, 'it1', 'the waiting song goes first (queue order)');
 });
 
 test('batch queue: pause / resume / cancel / remove per item, pause all / resume all / cancel all', async () => {

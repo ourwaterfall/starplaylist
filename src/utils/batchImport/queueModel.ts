@@ -14,6 +14,7 @@
 import type { LyricAnimationStyle } from '../../types/studio';
 import type { SyncEffort } from '../syncSettings';
 import type { SettingsGroupId } from '../settingsCopy';
+import type { FailureReason } from '../transcribeFailure';
 
 export type BatchStatus =
   | 'queued'
@@ -112,6 +113,14 @@ export interface BatchItem {
   finishedAt?: number;
   /** Times the app closed (reload / phone ran out of memory) while this item was being worked on. */
   interruptions?: number;
+  /** Why the last try failed (billing, rate_limit, no_vocals, ...); the next try changes strategy by it. */
+  failureReason?: FailureReason | null;
+  /** Done, but with something to check (e.g. only part of the lyrics could be heard). */
+  warning?: string | null;
+  /** Automatic resumes after a transient failure (a rate limit, the connection) since the last manual Retry. */
+  autoResumes?: number;
+  /** Rate-limit waits that did not count as a try. */
+  rateLimitWaits?: number;
 }
 
 export interface BatchSettings {
@@ -141,6 +150,14 @@ export const MAX_CONCURRENCY = 5;
 export const MAX_FILES_PER_UPLOAD = 50;
 /** An item the app closed on this many times is set aside as failed instead of starting again. */
 export const MAX_INTERRUPTIONS = 3;
+/** A rate limit waits (with the provider's own wait time) instead of using up a try, this many times. */
+export const MAX_RATE_LIMIT_WAITS = 4;
+/** A failure that waiting fixes (rate limit, connection, busy) resumes by itself this many times. */
+export const MAX_AUTO_RESUMES = 2;
+/** First automatic resume after a transient failure; doubled for the next. */
+export const AUTO_RESUME_MS = 5 * 60_000;
+/** After a rate limit, only one song is worked on at a time for this long. */
+export const RATE_LIMIT_THROTTLE_MS = 2 * 60_000;
 
 export const DEFAULT_BATCH_SETTINGS: BatchSettings = {
   concurrency: 5,
@@ -290,7 +307,8 @@ export function restoreBatch(raw: unknown): PersistedBatch {
   for (const r of Array.isArray(v.items) ? v.items : []) {
     if (!r || typeof r !== 'object' || typeof r.id !== 'string' || typeof r.fileName !== 'string') continue;
     const status: BatchStatus = STATUSES.includes(r.status) ? r.status : 'queued';
-    const interrupted = isRunning(status) || status === 'retrying';
+    const autoResume = status === 'failed' && typeof r.nextRetryAt === 'number' && r.nextRetryAt > 0;
+    const interrupted = isRunning(status) || status === 'retrying' || autoResume;
     // closed mid-work (not a planned retry wait): counted, so a song that keeps crashing the tab
     // (too big for the phone's memory) stops restarting forever
     const interruptions = (Number(r.interruptions) || 0) + (isRunning(status) ? 1 : 0);

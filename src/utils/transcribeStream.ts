@@ -187,6 +187,9 @@ export async function consumeTranscriptionStreamResponse(
         ...(typeof data.status === 'number' ? { status: data.status } : {}),
         ...(typeof data.retryAfterSec === 'number' ? { retryAfterSec: data.retryAfterSec } : {}),
         ...(typeof data.code === 'string' ? { code: data.code } : {}),
+        // (2026-12-25) the server says asking again can't help (depleted credits, no key): the
+        // request is not repeated (it used to be retried 3 more times the same way)
+        ...(data.retryable === false ? { permanent: true } : {}),
       });
     }
     if (frame.event === 'result') {

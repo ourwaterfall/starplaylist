@@ -75,6 +75,8 @@ import {
   type TranscriptQuality,
 } from './transcribeRescue';
 import { resolveReferenceLyrics, type VideoLyricsDetectionResult } from './videoLyricsDetect';
+import { classifyFailure, failureFromAttempts, isSilent, NO_AUDIO_MESSAGE, TranscriptionFailure } from './transcribeFailure';
+import { geminiGate, noteProviderFailure } from './transcribeChain';
 import { runPinStage, saveAutoReview, type ReviewInfo, type SongInfo } from './pinStage';
 
 export type AgentStepId = 'extract' | 'transcribe' | 'search' | 'align';
@@ -124,6 +126,8 @@ export interface ImportPipelineInput {
   signal: AbortSignal;
   /** Id for the new project (the batch queue passes a stable one); a fresh id when not given. */
   projectId?: string;
+  /** Parts transcribed at once (a retry after a rate limit asks for 1); the device default when not given. */
+  partsAtOnce?: number;
   /**
    * The batch queue sets this while it has tries left: a failure that a later try can fix (rate
    * limit, busy, network) is thrown so the queue retries it, instead of being rescued with
@@ -212,7 +216,9 @@ export function settleTranscribedParts(p: { total: number; ok: number; failed: n
   }
   if (p.syncedLrc && p.syncedLrc.trim()) return { kind: 'lrc', note: 'The AI could not time this song right now; using the official synced lyrics' };
   const first = p.firstError;
-  const error = Object.assign(new Error(first ? humanizeAiError(first, 'The AI').message : 'The AI could not transcribe this song. Please try again.'), {
+  // (2026-12-25) never the generic "could not transcribe ... try again": no error means every
+  // listener answered with no words
+  const error = Object.assign(new Error(first ? humanizeAiError(first, 'The AI').message : failureFromAttempts({ errors: [] }).message), {
     status: (first as { status?: number } | undefined)?.status,
     permanent: first ? isPermanentAiError(first) || Boolean((first as { permanent?: boolean }).permanent) : false,
   });
@@ -311,17 +317,30 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     : Promise.resolve(null);
 
   // a decoder that never answers (seen on phones) fails the try so the queue retries it
-  const extracted = await withTimeout(
-    extractAudioAndWaveform(selectedFile, (pct, label) => {
-      setProgress(Math.round(pct * 0.22));
-      setStageLabel(label);
-      updateStep('extract', 'active', label);
-    }),
-    STEP_LIMITS.extractMs,
-    'Reading the audio'
-  );
+  let extracted: Awaited<ReturnType<typeof extractAudioAndWaveform>>;
+  try {
+    extracted = await withTimeout(
+      extractAudioAndWaveform(selectedFile, (pct, label) => {
+        setProgress(Math.round(pct * 0.22));
+        setStageLabel(label);
+        updateStep('extract', 'active', label);
+      }),
+      STEP_LIMITS.extractMs,
+      'Reading the audio'
+    );
+  } catch (err) {
+    if (controller.signal.aborted) return null;
+    // (2026-12-25) said as what it is: the audio could not be read (not "the AI could not transcribe")
+    const info = classifyFailure(err, 'extract');
+    if (info.reason === 'timeout') throw new TranscriptionFailure({ ...info, message: 'Reading the audio from this file took too long (the device may be busy). It will try again.' });
+    throw new TranscriptionFailure(info.reason === 'unknown' ? { reason: 'extract', message: `Could not read the audio from this file: ${info.message}`, transient: false, source: 'extract' } : info);
+  }
 
   if (controller.signal.aborted) return null;
+  // a video with an empty / silent sound track has nothing to transcribe: say exactly that
+  if (extracted.durationSec < 0.3 || isSilent(Array.from({ length: extracted.audioBuffer.numberOfChannels }, (_, c) => extracted.audioBuffer.getChannelData(c)))) {
+    throw new TranscriptionFailure({ reason: 'no_audio', message: NO_AUDIO_MESSAGE, transient: false, source: 'extract' });
+  }
 
   const phraseCount = extracted.energyHints?.vocalPhrases?.length ?? 0;
   const onsetCount = extracted.energyHints?.energyOnsets?.length ?? 0;
@@ -461,7 +480,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
 
   // No-Gemini transcription (2026-12-26): the Whisper ladder is the default ("Free models first");
   // Gemini only when the user picked it or turned its fallback on.
-  let geminiAllowed = geminiTranscriptionAllowed(providerPrefs);
+  // (2026-12-25) not while Gemini is known to be out of credits / without a key (transcribeChain.ts gate)
+  let geminiAllowed = geminiTranscriptionAllowed(providerPrefs) && !geminiGate();
   const useWhisperLadder = providerPrefs.transcription === 'free-auto';
   const agentLr = agentFound?.lrclib || null;
   // lyrics known to be this song: the user's own, or the verified song search's
@@ -847,6 +867,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     }), { signal: controller.signal, onWait: () => hooks.onAlive?.() });
     } catch (err) {
       if (!controller.signal.aborted) sttDiag.push(diagnosticsFromError(err, 'Gemini (app server)'));
+      // depleted credits / a missing or refused key: the Gemini-only steps are skipped for the next
+      // songs of the batch instead of failing the same way for each (a manual Retry clears it)
+      if (!controller.signal.aborted) noteProviderFailure(classifyFailure(err, 'gemini'));
       if (controller.signal.aborted || !localWhisperSupported() || ladderTriedLocal) throw err;
       console.warn('Server transcription failed; using on-device Whisper:', err instanceof Error ? err.message : String(err));
       try {
@@ -925,6 +948,8 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           const data = (await resp.json().catch(() => null)) as { code?: string; result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null } | null;
           if (resp.status === 402 || data?.code === 'billing') {
             geminiAllowed = false;
+            // remembered for the next songs of the batch too (a manual Retry clears it)
+            noteProviderFailure(classifyFailure(Object.assign(new Error('billing'), { status: 402, code: 'billing' }), 'instant-sync'));
             console.info('Instant Gemini sync unavailable (credits depleted); continuing with free transcription.');
           } else {
             const gotRaw = (data?.result?.lines || []) as RawAlignedLine[];
@@ -992,7 +1017,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         if (!env?.result) throw new Error('The AI stream ended without returning synced lyrics.');
         return { chunk, env };
       }),
-      transcribeConcurrency(),
+      input.partsAtOnce ?? transcribeConcurrency(),
       { staggerMs: PART_STAGGER_MS }
     );
     if (controller.signal.aborted) return null;
@@ -1015,7 +1040,9 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     let junkOutputs: typeof chunkOutputs = [];
     if (chunkOutputs.length && !assessTimedLyrics(chunkOutputs.flatMap((c) => c.lines) as Parameters<typeof assessTimedLyrics>[0], { durationSec: extracted.durationSec }).ok) {
       console.warn('The transcript was not real lyrics (only tags / too few words); asking the free models.');
-      junkOutputs = chunkOutputs;
+      // a copy (2026-12-25): this used to alias the list, so emptying chunkOutputs emptied it too and
+      // the "[Music]" answer was lost, ending in "The AI could not transcribe this song"
+      junkOutputs = chunkOutputs.slice();
       chunkOutputs.length = 0;
     }
     if (!chunkOutputs.length && !controller.signal.aborted) {
@@ -1047,6 +1074,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         );
         const freeLines = cleanTimedLines(free.lines.map((l) => ({ text: l.text, start: l.start, end: l.end, words: l.words })));
         if (free.wordsAdded && assessTimedLyrics(freeLines, { durationSec: extracted.durationSec }).ok) chunkOutputs.push({ chunk: chunks[0], lines: freeLines as RawAlignedLine[] });
+        else if (free.wordsAdded && freeLines.length) junkOutputs.push({ chunk: chunks[0], lines: freeLines as RawAlignedLine[] });
       } catch (err) {
         if (controller.signal.aborted) return null;
         console.warn('Free models backup failed:', err instanceof Error ? err.message : String(err));

@@ -20,7 +20,11 @@ import {
   isPermanentError,
   isRateLimitError,
   isRunning,
+  AUTO_RESUME_MS,
+  MAX_AUTO_RESUMES,
   MAX_FILES_PER_UPLOAD,
+  MAX_RATE_LIMIT_WAITS,
+  RATE_LIMIT_THROTTLE_MS,
   moveItem,
   nextRunnable,
   PENDING_STATUSES,
@@ -34,6 +38,7 @@ import {
   type BatchStatus,
   type PersistedBatch,
 } from './queueModel';
+import { classifyFailure, isTransientReason } from '../transcribeFailure';
 
 export interface RunReport {
   status?: BatchStatus;
@@ -54,6 +59,8 @@ export interface RunOutput {
   lineCount?: number;
   wordCount?: number;
   durationSec?: number;
+  /** Done, with something to check (shown on the item). */
+  warning?: string | null;
   /** Set when a fallback made the lyrics (badge on the item). */
   quality?: BatchItem['quality'];
   provider?: string;
@@ -86,6 +93,8 @@ export interface BatchQueueOptions {
   createId?: () => string;
   /** Called with the item when it finishes (done or failed for good). */
   onSettled?: (item: BatchItem) => void;
+  /** The user pressed Retry (they may have fixed the cause: added credits, a key). */
+  onManualRetry?: (item: BatchItem) => void;
   /**
    * When the app's own server asked everyone to slow down ("Rate exceeded." from the preview proxy,
    * src/utils/rateGuard.ts), no new song starts before this time.
@@ -148,6 +157,9 @@ export class BatchQueue {
   private readonly clearTimer: (h: unknown) => void;
   private readonly createId: () => string;
   private readonly onSettled?: (item: BatchItem) => void;
+  private readonly onManualRetry?: (item: BatchItem) => void;
+  /** After a rate limit only one song runs at a time until then. */
+  private throttleUntil = 0;
   private readonly pausedUntil?: () => number;
   private readonly pauseControl?: BatchQueueOptions['pauseControl'];
   private cooldownAt = 0;
@@ -174,6 +186,7 @@ export class BatchQueue {
     this.clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
     this.createId = opts.createId ?? (() => `batch_${Date.now().toString(36)}_${(idSeq++).toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
     this.onSettled = opts.onSettled;
+    this.onManualRetry = opts.onManualRetry;
     const restored = restoreBatch(this.persist?.load() ?? null);
     this.items = restored.items;
     this.settings = restored.settings;
@@ -369,7 +382,9 @@ export class BatchQueue {
       this.clearRetry(id);
       this.update(id, { status: 'queued', nextRetryAt: null, stage: 'Retrying now' });
     } else if (it.status === 'failed' || it.status === 'cancelled') {
-      this.update(id, { status: 'queued', attempts: 0, interruptions: 0, error: null, nextRetryAt: null, progress: 0, stage: '' });
+      this.clearRetry(id);
+      this.update(id, { status: 'queued', attempts: 0, interruptions: 0, error: null, nextRetryAt: null, progress: 0, stage: '', failureReason: null, autoResumes: 0, rateLimitWaits: 0 });
+      this.onManualRetry?.(this.get(id) ?? it);
     } else return;
     this.pump();
   }
@@ -419,18 +434,21 @@ export class BatchQueue {
     }
     const now = this.now();
     const holdUntil = this.holdUntil();
+    // a provider asked us to slow down: one song at a time for a while instead of failing songs
+    const limit = this.throttleUntil > now ? 1 : this.settings.concurrency;
     if (holdUntil > now) {
       this.armCooldown(holdUntil - now);
     } else {
       if (this.cooldownUntil && this.cooldownUntil <= now) this.cooldownUntil = 0;
-      while (runningCount(this.items) < this.settings.concurrency) {
+      if (this.throttleUntil > now && runningCount(this.items) >= limit) this.armCooldown(this.throttleUntil - now);
+      while (runningCount(this.items) < limit) {
         const next = nextRunnable(this.items);
         if (!next) break;
         this.start(next);
       }
     }
     // songs still wait with a free slot (held back): keep looking, whatever else happens
-    if (nextRunnable(this.items) && runningCount(this.items) < this.settings.concurrency) this.armHeartbeat();
+    if (nextRunnable(this.items) && runningCount(this.items) < limit) this.armHeartbeat();
     else this.disarmHeartbeat();
   }
 
@@ -516,6 +534,8 @@ export class BatchQueue {
           progress: 100,
           stage: 'Done',
           error: null,
+          failureReason: null,
+          warning: out.warning || null,
           projectId: out.projectId,
           title: out.title,
           artist: out.artist,
@@ -551,39 +571,76 @@ export class BatchQueue {
   private fail(id: string, err: unknown): void {
     const it = this.get(id);
     if (!it) return;
-    const message = errorMessage(err);
+    const info = classifyFailure(err);
+    // our own readable sentences pass through; a raw provider text becomes the classified message
+    // a readable sentence (ours, or the server's plain words) is kept; raw provider text (JSON, a
+    // stack, a bare status) becomes the classified reason
+    const raw = errorMessage(err);
+    const message = (err as { reason?: unknown })?.reason || info.reason === 'unknown' || (raw.length <= 220 && !/[{}[\]]/.test(raw) && /\s/.test(raw.trim())) ? raw : info.message;
     const permanent = isPermanentError(err);
-    const rateLimited = isRateLimitError(err);
+    const rateLimited = info.reason === 'rate_limit' || isRateLimitError(err);
+    const waitSec = Number((err as { retryAfterSec?: unknown })?.retryAfterSec) || info.retryAfterSec || 0;
+    const now = this.now();
+    const base = { error: message, failureReason: rateLimited ? ('rate_limit' as const) : info.reason };
+    if (rateLimited && !permanent && (it.rateLimitWaits ?? 0) < MAX_RATE_LIMIT_WAITS) {
+      // a rate limit is not the song's fault: wait what the provider asked (or a backoff), without
+      // using up a try, and run one song at a time for a while
+      const waits = (it.rateLimitWaits ?? 0) + 1;
+      const delay = Math.max(waitSec * 1000, backoffDelayMs(waits, this.settings, { random: this.random(), rateLimited: true }));
+      const at = now + delay;
+      this.cooldownUntil = Math.max(this.cooldownUntil, at);
+      this.throttleUntil = Math.max(this.throttleUntil, at + RATE_LIMIT_THROTTLE_MS);
+      this.update(id, { ...base, status: 'retrying', attempts: Math.max(0, it.attempts - 1), rateLimitWaits: waits, nextRetryAt: at, stage: `The AI is at its rate limit. Waiting ${Math.ceil(delay / 1000)} s, then trying again` });
+      this.scheduleRequeue(id, delay, 'retrying');
+      return;
+    }
     if (!permanent && it.attempts < this.settings.maxAttempts) {
-      const delay = backoffDelayMs(it.attempts, this.settings, { random: this.random(), rateLimited });
-      const at = this.now() + delay;
+      const delay = Math.max(waitSec * 1000, backoffDelayMs(it.attempts, this.settings, { random: this.random(), rateLimited }));
+      const at = now + delay;
       if (rateLimited) {
         // the provider is busy: hold back every new start for the same wait (set before the update
         // below, so the screen shows the wait at once)
         this.cooldownUntil = Math.max(this.cooldownUntil, at);
+        this.throttleUntil = Math.max(this.throttleUntil, at + RATE_LIMIT_THROTTLE_MS);
       }
-      this.update(id, { status: 'retrying', error: message, nextRetryAt: at, stage: `Try ${it.attempts} failed. Trying again in ${Math.ceil(delay / 1000)} s` });
-      this.clearRetry(id);
-      this.retryTimers.set(
-        id,
-        this.setTimer(() => {
-          this.retryTimers.delete(id);
-          const cur = this.get(id);
-          if (cur?.status !== 'retrying') return;
-          this.update(id, { status: 'queued', nextRetryAt: null });
-          this.pump();
-        }, delay)
-      );
-    } else {
-      this.update(id, {
-        status: 'failed',
-        error: message,
-        nextRetryAt: null,
-        stage: permanent ? 'Failed' : `Failed after ${it.attempts} ${it.attempts === 1 ? 'try' : 'tries'}`,
-      });
-      const failed = this.get(id);
-      if (failed) this.onSettled?.(failed);
+      this.update(id, { ...base, status: 'retrying', nextRetryAt: at, stage: `Try ${it.attempts} failed. Trying again in ${Math.ceil(delay / 1000)} s` });
+      this.scheduleRequeue(id, delay, 'retrying');
+      return;
     }
+    const resumes = it.autoResumes ?? 0;
+    const transient = !permanent && (rateLimited || isTransientReason(info.reason));
+    if (transient && resumes < MAX_AUTO_RESUMES) {
+      // waiting fixes it (rate limit, connection, busy service): it starts again by itself later;
+      // Retry still starts it at once
+      const delay = Math.max(waitSec * 1000, AUTO_RESUME_MS * Math.pow(2, resumes));
+      const at = now + delay;
+      this.update(id, { ...base, status: 'failed', nextRetryAt: at, stage: `Failed after ${it.attempts} ${it.attempts === 1 ? 'try' : 'tries'} · trying again by itself in ${Math.ceil(delay / 60_000)} min` });
+      this.scheduleRequeue(id, delay, 'failed', { attempts: 0, autoResumes: resumes + 1, rateLimitWaits: 0 });
+      return;
+    }
+    this.update(id, {
+      ...base,
+      status: 'failed',
+      nextRetryAt: null,
+      stage: permanent ? 'Failed' : `Failed after ${it.attempts} ${it.attempts === 1 ? 'try' : 'tries'}`,
+    });
+    const failed = this.get(id);
+    if (failed) this.onSettled?.(failed);
+  }
+
+  /** Puts the item back in line after `ms` (if it is still waiting as `from`). */
+  private scheduleRequeue(id: string, ms: number, from: BatchStatus, patch: Partial<BatchItem> = {}): void {
+    this.clearRetry(id);
+    this.retryTimers.set(
+      id,
+      this.setTimer(() => {
+        this.retryTimers.delete(id);
+        const cur = this.get(id);
+        if (cur?.status !== from || cur.nextRetryAt == null) return;
+        this.update(id, { ...patch, status: 'queued', nextRetryAt: null, ...(from === 'failed' ? { stage: 'Trying again by itself', progress: 0 } : {}) });
+        this.pump();
+      }, ms)
+    );
   }
 
   /** One timer for the moment the current wait ends (moved when the wait changes). */
