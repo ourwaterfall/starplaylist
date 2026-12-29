@@ -8,6 +8,7 @@
  * so they can never leak into another style.
  */
 import { cdImageIdsIn } from './cdImage';
+import { op3MediaIdsIn } from './ourplaylist3Style';
 import type { AspectRatio, LyricAnimationStyle, LyricProject, LyricStyleConfig } from '../types/studio';
 import { isLegacyOurplaylist, migrateOurplaylist, type OurplaylistSettings } from './ourplaylistStyle';
 import { ANIMATION_STYLES, DEFAULT_STYLE_CONFIG } from '../data/presets';
@@ -191,9 +192,12 @@ export function referencedPhotoIds(project: Pick<LyricProject, 'style' | 'styleS
   const ids = new Set<string>(project.style?.backgroundPhotoIds ?? []);
   // the CD styles' own CD image (nested in their settings)
   for (const id of cdImageIdsIn(project.style)) ids.add(id);
+  // ourplaylist v3's uploaded cover photo / video
+  for (const id of op3MediaIdsIn(project.style)) ids.add(id);
   for (const s of Object.values(project.styleSettings ?? {})) {
     for (const id of s?.backgroundPhotoIds ?? []) ids.add(id);
     for (const id of cdImageIdsIn(s)) ids.add(id);
+    for (const id of op3MediaIdsIn(s)) ids.add(id);
   }
   return ids;
 }

@@ -17,6 +17,9 @@ import {
   op3Fade,
   op3HandleAt,
   op3LyricPlan,
+  op3CoverVideoId,
+  op3MediaIdsIn,
+  op3PhotoIds,
   op3OutlineGapStart,
   op3PaletteId,
   op3PalettePatch,
@@ -165,6 +168,40 @@ test('bars: 42 alternating outer bars; card bars with the dark sliver and dark b
   assert.equal(c[1].h, OP3.cardBarTall);
   assert.equal(c[2].h, OP3.cardBarShort);
   assert.equal(op3CardBars(14, 100).filter((b) => !b.dark).length, 13);
+  // thickness: % of the reference bar width
+  assert.equal(op3WaveBars(42, 100, 200)[0].w, 24);
+  assert.equal(op3WaveBars(42, 100, 50)[1].w, 5.5);
+  assert.equal(op3CardBars(14, 100, 150)[1].w, OP3.cardBarW * 1.5);
+  assert.equal(op3CardBars(14, 100, 150)[0].w, OP3.cardBarW * 1.5, 'the dark sliver scales too');
+});
+
+test('cover upload settings: ids clamp to strings, kept on reset, and feed the photo / video plans', () => {
+  const s = ourplaylist3Settings({ ourplaylist3: { coverImageId: 'photo_1', coverVideoId: 123 as never } });
+  assert.equal(s.coverImageId, 'photo_1');
+  assert.equal(s.coverVideoId, '', 'a non-string id falls back to empty');
+  assert.equal(ourplaylist3Settings({}).coverImageId, '');
+  const r = ourplaylist3ResetToReference({ ...s, coverVideoId: 'bgmedia_2', waveWidth: 180 });
+  assert.equal(r.coverImageId, 'photo_1');
+  assert.equal(r.coverVideoId, 'bgmedia_2');
+  assert.equal(r.waveWidth, 100, 'line sizes reset to the reference');
+  const st = { animationStyle: 'ourplaylist-v3' as const, backgroundPhotoIds: ['bg1'], ourplaylist3: { coverImageId: 'photo_1', coverVideoId: 'bgmedia_2' } };
+  assert.deepEqual(op3PhotoIds(st), ['photo_1'], 'the uploaded cover photo wins over background photos');
+  assert.deepEqual(op3PhotoIds({ animationStyle: 'ourplaylist-v3', backgroundPhotoIds: ['bg1'] }), ['bg1'], 'no cover: background photos');
+  assert.deepEqual(op3PhotoIds({ animationStyle: 'ilham-v5', backgroundPhotoIds: ['bg1'] }), []);
+  assert.equal(op3CoverVideoId(st), 'bgmedia_2');
+  assert.equal(op3CoverVideoId({ animationStyle: 'ilham-v5' }), '');
+  assert.deepEqual(op3MediaIdsIn(st).sort(), ['bgmedia_2', 'photo_1']);
+  assert.deepEqual(op3MediaIdsIn({ ourplaylist3: { coverVideoId: 'bgmedia_3' } }), ['bgmedia_3']);
+});
+
+test('line size settings clamp: height 20-180 %, thickness 40-250 %', () => {
+  const s = ourplaylist3Settings({ ourplaylist3: { waveScale: 999, cardBarScale: 1, waveWidth: 10, cardBarWidth: 999 } });
+  assert.equal(s.waveScale, 180);
+  assert.equal(s.cardBarScale, 20);
+  assert.equal(s.waveWidth, 40);
+  assert.equal(s.cardBarWidth, 250);
+  assert.equal(OURPLAYLIST3_DEFAULTS.waveWidth, 100);
+  assert.equal(OURPLAYLIST3_DEFAULTS.cardBarWidth, 100);
 });
 
 test('card gradient: flat 199 at the left, dip 88, rise 132, 93 at the right', () => {

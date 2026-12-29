@@ -73,6 +73,10 @@ export interface Ourplaylist3Settings {
   outlineSpin: number;
   /** The 3-bar pause glyph inside the cover. */
   pauseGlyphOn: boolean;
+  /** Uploaded cover photo (asset id in the local store; '' = none). Wins over the background photo. */
+  coverImageId: string;
+  /** Uploaded cover video (asset id in the local store; '' = none). Wins over the cover photo. */
+  coverVideoId: string;
 
   // ---- title / artist ----
   titleOn: boolean;
@@ -99,6 +103,8 @@ export interface Ourplaylist3Settings {
   waveBars: number;
   /** Bar height, % (100 = 46 / 34 px). */
   waveScale: number;
+  /** Bar thickness, % (100 = 12 / 11 px). */
+  waveWidth: number;
 
   // ---- the card ----
   cardOn: boolean;
@@ -106,6 +112,8 @@ export interface Ourplaylist3Settings {
   cardBars: number;
   /** Card bar height, % (100 = 67 / 37 px). */
   cardBarScale: number;
+  /** Card bar thickness, % (100 = 11.7 px). */
+  cardBarWidth: number;
   /** The white wipe across the card. */
   sweepOn: boolean;
   /** Wipe speed, % (100 = it crosses 90 % of the card over the song). */
@@ -177,6 +185,8 @@ export const OURPLAYLIST3_DEFAULTS: Ourplaylist3Settings = {
   outlineGap: 24.5,
   outlineSpin: 2,
   pauseGlyphOn: true,
+  coverImageId: '',
+  coverVideoId: '',
   titleOn: true,
   artistOn: true,
   titleSize: 33.5,
@@ -190,9 +200,11 @@ export const OURPLAYLIST3_DEFAULTS: Ourplaylist3Settings = {
   waveOn: true,
   waveBars: 42,
   waveScale: 100,
+  waveWidth: 100,
   cardOn: true,
   cardBars: 14,
   cardBarScale: 100,
+  cardBarWidth: 100,
   sweepOn: true,
   sweepSpeed: 100,
   sweepDir: 'ltr',
@@ -237,8 +249,10 @@ export const OURPLAYLIST3_SPEC = {
   controlsY: { min: 300, max: 440, step: 0.5 },
   waveBars: { min: 10, max: 70, step: 1 },
   waveScale: { min: 20, max: 180, step: 1 },
+  waveWidth: { min: 40, max: 250, step: 1 },
   cardBars: { min: 6, max: 24, step: 1 },
   cardBarScale: { min: 20, max: 180, step: 1 },
+  cardBarWidth: { min: 40, max: 250, step: 1 },
   sweepSpeed: { min: 10, max: 300, step: 5 },
   sweepStart: { min: 0, max: 100, step: 1 },
   lyricSize: { min: 16, max: 60, step: 0.5 },
@@ -294,6 +308,8 @@ export function ourplaylist3Settings(style: Pick<LyricStyleConfig, 'ourplaylist3
     outlineGap: n('outlineGap'),
     outlineSpin: n('outlineSpin'),
     pauseGlyphOn: b('pauseGlyphOn'),
+    coverImageId: typeof r.coverImageId === 'string' ? r.coverImageId.slice(0, 80) : D.coverImageId,
+    coverVideoId: typeof r.coverVideoId === 'string' ? r.coverVideoId.slice(0, 80) : D.coverVideoId,
     titleOn: b('titleOn'),
     artistOn: b('artistOn'),
     titleSize: n('titleSize'),
@@ -307,9 +323,11 @@ export function ourplaylist3Settings(style: Pick<LyricStyleConfig, 'ourplaylist3
     waveOn: b('waveOn'),
     waveBars: Math.round(n('waveBars')),
     waveScale: n('waveScale'),
+    waveWidth: n('waveWidth'),
     cardOn: b('cardOn'),
     cardBars: Math.round(n('cardBars')),
     cardBarScale: n('cardBarScale'),
+    cardBarWidth: n('cardBarWidth'),
     sweepOn: b('sweepOn'),
     sweepSpeed: n('sweepSpeed'),
     sweepDir: r.sweepDir === 'rtl' ? 'rtl' : 'ltr',
@@ -340,9 +358,33 @@ export function ourplaylist3Settings(style: Pick<LyricStyleConfig, 'ourplaylist3
   };
 }
 
-/** Everything back to the reference look (the handle text is kept: it is the user's own). */
+/** Everything back to the reference look (the handle text and the uploaded cover are kept: they are the user's own). */
 export function ourplaylist3ResetToReference(s: Ourplaylist3Settings): Ourplaylist3Settings {
-  return { ...OURPLAYLIST3_DEFAULTS, handleText: s.handleText };
+  return { ...OURPLAYLIST3_DEFAULTS, handleText: s.handleText, coverImageId: s.coverImageId, coverVideoId: s.coverVideoId };
+}
+
+/** The uploaded cover asset ids stored in an ourplaylist v3 style (any project style, whether or not it is active). */
+export function op3MediaIdsIn(style: Partial<LyricStyleConfig> | null | undefined): string[] {
+  const nested = (style as Record<string, unknown> | null | undefined)?.ourplaylist3 as { coverImageId?: unknown; coverVideoId?: unknown } | undefined;
+  const out: string[] = [];
+  if (typeof nested?.coverImageId === 'string' && nested.coverImageId) out.push(nested.coverImageId);
+  if (typeof nested?.coverVideoId === 'string' && nested.coverVideoId) out.push(nested.coverVideoId);
+  return out;
+}
+
+/** Photos to load for an ourplaylist v3 project: the uploaded cover photo, else the background photos. */
+export function op3PhotoIds(style: Partial<LyricStyleConfig> | null | undefined): string[] {
+  if (style?.animationStyle !== 'ourplaylist-v3') return [];
+  const nested = (style as Record<string, unknown>).ourplaylist3 as { coverImageId?: unknown } | undefined;
+  if (typeof nested?.coverImageId === 'string' && nested.coverImageId) return [nested.coverImageId];
+  return (style.backgroundPhotoIds ?? []).slice();
+}
+
+/** The uploaded cover video asset id of an ourplaylist v3 style ('' when none). */
+export function op3CoverVideoId(style: Partial<LyricStyleConfig> | null | undefined): string {
+  if (style?.animationStyle !== 'ourplaylist-v3') return '';
+  const nested = (style as Record<string, unknown>).ourplaylist3 as { coverVideoId?: unknown } | undefined;
+  return typeof nested?.coverVideoId === 'string' ? nested.coverVideoId : '';
 }
 
 // ---- geometry (reference px at 720p, x relative to the frame centre) ---------------------------------
@@ -619,27 +661,29 @@ export interface Op3Bar {
 }
 
 /** The 42 static outer waveform bars (tall / short alternating from tall). */
-export function op3WaveBars(count: number, scalePct: number): Op3Bar[] {
+export function op3WaveBars(count: number, scalePct: number, widthPct = 100): Op3Bar[] {
   const n = Math.max(0, Math.round(count));
   const k = scalePct / 100;
+  const kw = widthPct / 100;
   const out: Op3Bar[] = [];
   for (let i = 0; i < n; i++) {
     const tall = i % 2 === 0;
-    out.push({ dx: OP3.waveX0 + i * OP3.wavePitch, w: tall ? OP3.waveTallW : OP3.waveShortW, h: (tall ? OP3.waveTall : OP3.waveShort) * k, dark: false });
+    out.push({ dx: OP3.waveX0 + i * OP3.wavePitch, w: (tall ? OP3.waveTallW : OP3.waveShortW) * kw, h: (tall ? OP3.waveTall : OP3.waveShort) * k, dark: false });
   }
   return out;
 }
 
 /** The card's bars: the dark sliver at the left interior edge, then `count` bars (every 8th dark). */
-export function op3CardBars(count: number, scalePct: number): Op3Bar[] {
+export function op3CardBars(count: number, scalePct: number, widthPct = 100): Op3Bar[] {
   const n = Math.max(0, Math.round(count));
   const k = scalePct / 100;
-  const out: Op3Bar[] = [{ dx: OP3.cardSliverX, w: OP3.cardBarW, h: OP3.cardBarTall * k, dark: true }];
+  const kw = widthPct / 100;
+  const out: Op3Bar[] = [{ dx: OP3.cardSliverX, w: OP3.cardBarW * kw, h: OP3.cardBarTall * k, dark: true }];
   for (let i = 0; i < n; i++) {
     const tall = i % 2 === 0;
     out.push({
       dx: OP3.cardBarX0 + i * OP3.cardBarPitch,
-      w: OP3.cardBarW,
+      w: OP3.cardBarW * kw,
       h: (tall ? OP3.cardBarTall : OP3.cardBarShort) * k,
       dark: i === OP3.cardBarDark || (n !== 14 && i === Math.min(OP3.cardBarDark, n - 1)),
     });

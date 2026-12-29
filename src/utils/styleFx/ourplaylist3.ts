@@ -19,7 +19,7 @@ export const OURPLAYLIST3_FX: StyleFxAdapter<Ourplaylist3Settings> = {
       mode: 'multi',
       rows: [
         bool('cover', 'Cover art', 'coverOn', {
-          hint: 'Your background photo (or the dark vinyl placeholder) as the square album cover.',
+          hint: 'Your uploaded cover photo or video (else the background photo / dark vinyl placeholder) as the square album cover.',
           main: [sl('coverSize', 'Cover size', ' px'), sl('coverY', 'Cover height', ' px', 1), sl('coverRadius', 'Cover corners', ' px', 1)],
         }),
         bool('outline', 'Turning outline', 'coverOutlineOn', {
@@ -47,11 +47,11 @@ export const OURPLAYLIST3_FX: StyleFxAdapter<Ourplaylist3Settings> = {
         }),
         bool('wave', 'Outer waveform', 'waveOn', {
           hint: 'The static white waveform bars either side of the card.',
-          main: [sl('waveBars', 'Waveform bars'), sl('waveScale', 'Waveform height', '%')],
+          main: [sl('waveBars', 'Waveform bars'), sl('waveScale', 'Waveform height', '%'), sl('waveWidth', 'Waveform thickness', '%')],
         }),
         bool('card', 'Gradient card', 'cardOn', {
           hint: 'The grey diagonal-gradient card with its rounded bars (two dark).',
-          main: [sl('cardBars', 'Card bars'), sl('cardBarScale', 'Card bar height', '%')],
+          main: [sl('cardBars', 'Card bars'), sl('cardBarScale', 'Card bar height', '%'), sl('cardBarWidth', 'Card bar thickness', '%')],
         }),
         bool('sweep', 'Card wipe', 'sweepOn', {
           hint: 'The white wipe that crosses the card as the song plays, with a soft shadow at its edge.',

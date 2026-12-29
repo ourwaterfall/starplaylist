@@ -13,6 +13,7 @@ import { styleUsesVideoBackdrop } from '../ilhamStyle';
 import { ensureGifFrames } from '../movingBackdrop';
 import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from '../photoBackdrop';
 import { riri3Settings } from '../riri3Style';
+import { op3PhotoIds, ourplaylist3Settings } from '../ourplaylist3Style';
 import { switchProjectStyle } from '../styleSettings';
 import { loadLocalMediaBlob, saveLocalMediaBlob } from '../audioStore';
 import { sessionMedia } from '../sessionMedia';
@@ -32,6 +33,8 @@ function isDiscStyle(style: Pick<LyricStyleConfig, 'animationStyle'>): boolean {
 
 export function photoPlanFor(style: LyricStyleConfig): { disc: boolean; ids: string[] } {
   const disc = isDiscStyle(style);
+  // ourplaylist v3: its uploaded cover photo first (else the background photos)
+  if (style.animationStyle === 'ourplaylist-v3') return { disc: false, ids: op3PhotoIds(style) };
   return { disc, ids: disc ? discPhotoIds(style) : style.backgroundPhotoIds ?? [] };
 }
 
@@ -41,6 +44,9 @@ export function movingBgOf(style: LyricStyleConfig): { id: string; kind: 'video'
   if (fx?.bgMediaId && (fx.bgMediaKind === 'video' || fx.bgMediaKind === 'gif')) return { id: fx.bgMediaId, kind: fx.bgMediaKind };
   const r3 = style.animationStyle === 'riri-v3' ? riri3Settings(style) : null;
   if (r3?.bgMediaId && (r3.bgMediaKind === 'video' || r3.bgMediaKind === 'gif')) return { id: r3.bgMediaId, kind: r3.bgMediaKind };
+  // ourplaylist v3: the uploaded cover video (loops inside the square cover)
+  const op3 = style.animationStyle === 'ourplaylist-v3' ? ourplaylist3Settings(style) : null;
+  if (op3?.coverVideoId) return { id: op3.coverVideoId, kind: 'video' };
   return null;
 }
 

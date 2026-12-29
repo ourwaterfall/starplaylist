@@ -88,6 +88,7 @@ import {
 } from './utils/styleSettings';
 import { installShellScrollGuard } from './utils/shellScrollGuard';
 import { cdImageIdOf, cdImagePatch, discPhotoIds, isCdImageStyle } from './utils/cdImage';
+import { op3PhotoIds } from './utils/ourplaylist3Style';
 import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetStore';
 import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
 import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
@@ -589,9 +590,10 @@ export default function App() {
   const discStyleRef = useRef<{ riri: boolean; ids: string[] }>({ riri: false, ids: [] });
   discStyleRef.current = { riri: discMode, ids: activeProject?.style.backgroundPhotoIds ?? [] };
   // the disc picture: the style's own CD image, else its first background photo (cdImage.ts)
+  const op3Mode = activeProject?.style.animationStyle === 'ourplaylist-v3';
   const photoIdsKey =
     (discMode ? 'disc:' : '') +
-    (discMode ? discPhotoIds(activeProject?.style) : activeProject?.style.backgroundPhotoIds ?? []).join('|');
+    (discMode ? discPhotoIds(activeProject?.style) : op3Mode ? op3PhotoIds(activeProject?.style) : activeProject?.style.backgroundPhotoIds ?? []).join('|');
   useEffect(() => {
     let cancelled = false;
     const disc = photoIdsKey.startsWith('disc:');

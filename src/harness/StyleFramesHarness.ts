@@ -31,6 +31,10 @@ interface FrameRequest {
   bg?: string;
   /** Also hand the bg image to the renderer as the first imported photo (the riri disc print). */
   photo?: boolean;
+  /** Image URL of an uploaded cover photo (handed to the renderer as prepared photo id 'harness-cover'; pair with patch { ourplaylist3: { coverImageId: 'harness-cover' } }). */
+  coverBg?: string;
+  /** Video URL of an uploaded cover video, seeked to t (export mode only; the live preview's cover video needs the app's asset store). */
+  coverVideoBg?: string;
   /** Export frame rate (export mode; motion blur spreads its sub-frames over one frame of it). Default 30. */
   fps?: number;
   /** Song title / artist handed to the renderer (lyric intros write them). */
@@ -64,6 +68,59 @@ function photoFrom(img: HTMLImageElement | null): PreparedPhoto[] | null {
   return [{ id: 'harness-bg', sharp: img, soft, width: img.naturalWidth, height: img.naturalHeight }];
 }
 
+/** The uploaded cover photo as the app's PreparedPhoto (the id the style's coverImageId points at). */
+async function coverPhoto(url?: string): Promise<PreparedPhoto[]> {
+  const img = await bgImage(url);
+  if (!img || !img.naturalWidth) return [];
+  const soft = document.createElement('canvas');
+  soft.width = 64;
+  soft.height = 64;
+  return [{ id: 'harness-cover', sharp: img, soft, width: img.naturalWidth, height: img.naturalHeight }];
+}
+
+const coverVideos = new Map<string, HTMLVideoElement>();
+/** The uploaded cover video, seeked to t the way the export does before drawing a frame. */
+async function coverVideoAt(url: string | undefined, t: number): Promise<HTMLVideoElement | null> {
+  if (!url) return null;
+  let v = coverVideos.get(url);
+  if (!v) {
+    v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    v.src = url;
+    const vid = v;
+    await new Promise<void>((res, rej) => {
+      vid.addEventListener('loadeddata', () => res(), { once: true });
+      vid.addEventListener('error', () => rej(new Error('cover video failed to load: ' + url)), { once: true });
+    });
+    coverVideos.set(url, vid);
+  }
+  const dur = v.duration;
+  if (Number.isFinite(dur) && dur > 0) {
+    const target = ((t % dur) + dur) % dur;
+    if (Math.abs(v.currentTime - target) > 0.01) {
+      const vid = v;
+      await new Promise<void>((res) => {
+        vid.addEventListener(
+          'seeked',
+          () => {
+            // the seeked frame must be decoded (presented) before drawImage can paint it
+            const done = () => res();
+            if (typeof vid.requestVideoFrameCallback === 'function') {
+              vid.requestVideoFrameCallback(done);
+              setTimeout(done, 300);
+            } else requestAnimationFrame(() => requestAnimationFrame(done));
+          },
+          { once: true }
+        );
+        vid.currentTime = target;
+      });
+    }
+  }
+  return v;
+}
+
 const canvas = document.createElement('canvas');
 document.body.style.margin = '0';
 document.body.style.background = '#222';
@@ -76,11 +133,13 @@ async function render(req: FrameRequest): Promise<string> {
   const ctx = canvas.getContext('2d', { alpha: false })!;
   const lyrics = req.lyricLines ?? (req.lines ? req.lines.map((l) => line(l.text, l.start, l.per ?? 0.32)) : lyricSet(req.lyrics));
   const img = await bgImage(req.bg);
-  const photos = req.photo ? photoFrom(img) : null;
+  const photos = [...(req.photo ? photoFrom(img) ?? [] : []), ...(await coverPhoto(req.coverBg))];
+  const coverVideo = req.mode === 'export' ? await coverVideoAt(req.coverVideoBg, req.t) : null;
   const frame = (t: number) =>
     renderLyricFrame({
-      ...(img ? { backdropImage: img, backdropVideo: img as unknown as HTMLVideoElement } : {}),
-      ...(photos ? { backdropPhotos: photos } : {}),
+      ...(img ? { backdropImage: img } : {}),
+      ...(img || coverVideo ? { backdropVideo: (coverVideo ?? img) as unknown as HTMLVideoElement } : {}),
+      ...(photos.length ? { backdropPhotos: photos } : {}),
       ctx,
       width: req.w,
       height: req.h,
