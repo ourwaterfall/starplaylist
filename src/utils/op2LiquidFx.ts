@@ -12,15 +12,12 @@
  *     of the width. It only triggers on a word held >= 1.2 s AND > 2.5x the song's median word.
  *  2. Word pop: on a big / emphasised word the word springs in and one echo copy of it scales out
  *     and fades (v22: one copy, no particles).
- *  3. Liquid text v2 (v21 rebuild): the reference clip liquid-text-v2-ref.mp4 (2160x3840, 30 fps),
- *     measured frame by frame (work/liquid/spec.md). The LETTERS THEMSELVES flow: one drip at a time,
- *     a new one every 30.5 frames (1.02 s), each from the bottom of a different letter. The lower part
- *     of the letter (its bottom stroke and, on D / U / Q / O, its counter) is pulled down and narrowed
- *     towards the drip's axis, stretching ever faster (tip depth table below, 3.95 caps after 30.5
- *     frames); in the last 4 frames a neck thins to nothing 0.6 caps under the letter and the lower part
- *     - the same letter material, a stretched counter showing as a hollow - falls away as a spindle,
- *     accelerating and stretching, while the stub left on the letter springs back into the letter's
- *     own shape. Drawn by op2LiquidGl.ts as a displacement (inverse warp) of the text's own pixels.
+ *  3. Liquid text v2 (v23 rebuild, see section 3 below): the letters stay intact and readable; liquid
+ *     in the letter's own colour grows out of the bottom edge of a stroke (a bead, a thinning neck, a
+ *     rounded drop that lets go, falls and fades while the stub springs back), the letter sagging only
+ *     ~2 % of a cap and recovering. Every drip completes before its text leaves; the first one lands on
+ *     a random word / row / letter. Drawn by op2LiquidGl.ts (WebGL2) or, without it, on Canvas 2D from
+ *     the same distance field (op2Liq2Cover).
  *
  * Removed in v21 (the user's ask): "Liquid drops" (added drip shapes) and "Liquid text v1" (melt);
  * saves that had Liquid drops on get Liquid text v2, Liquid text v1 is simply off.
@@ -58,13 +55,15 @@ export interface Op2LiquidSettings {
   /** 3. Liquid text v2: the letters themselves drip (see the header). */
   liq2On: boolean;
   liq2Target: Op2FxTarget;
-  /** Pace: seconds one drip takes from start to letting go, for a mid-width letter (1.02 = the reference). */
+  /** Pace, s: one drip lives OP2_LIQ2_LIFE_K x this (form, stretch, let go, fall), 1.02 = default (~1.6 s). */
   liq2Every: number;
-  /** Drip length, % (100 = reference: 4.2 caps from a narrow stem up to 6.7 from a wide round letter when it lets go). */
+  /** Drip length, % (100: about 1-1.5 caps when it lets go, longer from wider bottoms). */
   liq2Length: number;
+  /** Longest a drip may get when it lets go, caps (v23). */
+  liq2MaxLen: number;
   /** Drip width, % of the reference (the body narrows to about the letter's stroke). */
   liq2Width: number;
-  /** The letter's counter (D, U, Q, O ...) stretches with the drip into a hollow tube (reference); off: only the letter's bottom stroke runs, the drips are solid. */
+  /** v21/v22 only (the counter stretched into a hollow tube); v23 never warps the letter, kept so saves round-trip. */
   liq2Hollow: boolean;
   /** Drips at a time: 0 = Auto (by the line's length and energy), 1-4. */
   liq2Count: number;
@@ -87,6 +86,7 @@ export const OP2_LIQUID_DEFAULTS: Op2LiquidSettings = {
   liq2Target: 'both',
   liq2Every: 1.02,
   liq2Length: 100,
+  liq2MaxLen: 2,
   liq2Width: 100,
   liq2Hollow: true,
   liq2Count: 0,
@@ -113,6 +113,7 @@ export const OP2_FX_RANGES = {
   popMs: [200, 1500],
   liq2Every: [0.4, 3],
   liq2Length: [30, 200],
+  liq2MaxLen: [0.5, 4],
   liq2Width: [40, 200],
 } as const;
 
@@ -143,6 +144,7 @@ export function sanitizeOp2Liquid(r: Record<string, unknown>, D: Op2LiquidSettin
     liq2Target: pick(r.liq2Target, OP2_FX_TARGETS, D.liq2Target),
     liq2Every: n('liq2Every', D.liq2Every),
     liq2Length: n('liq2Length', D.liq2Length),
+    liq2MaxLen: n('liq2MaxLen', D.liq2MaxLen),
     liq2Width: n('liq2Width', D.liq2Width),
     liq2Hollow: bool(r.liq2Hollow, D.liq2Hollow),
     liq2Count: Math.round(num(r.liq2Count, 0, 4, D.liq2Count)),
@@ -167,6 +169,7 @@ export const OP2_FX_PRESETS = {
     liq2Target: 'both',
     liq2Every: 1.02,
     liq2Length: 100,
+    liq2MaxLen: 2,
     liq2Width: 100,
     liq2Hollow: true,
     liq2Count: 0,
@@ -375,6 +378,12 @@ export interface Op2DripSite {
    * 0 for a stem or a round bottom (the lower half of the letter flows).
    */
   band: number;
+  /** Width of the bottom that touches the baseline (the drip's root), px (v23). */
+  contact: number;
+  /** Thickness of the bottom stroke at the site (ink straight up from its bottom), px (v23). */
+  wall: number;
+  /** Word (FxRun.word) the letter belongs to; -1 unknown (v23: the first drip picks a random word). */
+  word: number;
 }
 
 /**
@@ -518,7 +527,17 @@ export function op2DripSites(
       }
     }
     const band = foot ? Math.min(cap * 0.62, Math.max(cap * 0.2, barWall * 2.2)) : 0;
-    out.push({ x: cx, stroke, bottom: bot, counter: all > 0 && cnt / all >= 0.5, funnel, cap, gapL, gapR, band });
+    const contact = Math.max(colW, (j - i + 1) * colW);
+    // the bottom stroke's thickness under the root: the thinnest of the middle columns
+    let wall = cap * 0.3;
+    if (walls) {
+      wall = Infinity;
+      const c0 = Math.max(i, Math.round(mid - (j - i) * 0.25));
+      const c1 = Math.min(j, Math.round(mid + (j - i) * 0.25));
+      for (let c = c0; c <= c1; c++) if (walls[c] > 0) wall = Math.min(wall, walls[c]);
+      if (!Number.isFinite(wall)) wall = cap * 0.1;
+    }
+    out.push({ x: cx, stroke, bottom: bot, counter: all > 0 && cnt / all >= 0.5, funnel, cap, gapL, gapR, band, contact, wall, word: -1 });
     i = Math.max(j + 1, next);
   }
   // two sites whose funnels overlap (the bowl of a Q and its tail) are one letter's bottom: keep the
@@ -526,46 +545,42 @@ export function op2DripSites(
   return out.filter((a) => !out.some((b) => b !== a && Math.abs(b.x - a.x) < (a.funnel + b.funnel) / 2 && (b.funnel > a.funnel || (b.funnel === a.funnel && b.x < a.x))));
 }
 
-// ---- 3. Liquid text v2: the reference drip (timing) -----------------------------------------------------
+// ---- 3. Liquid text v2 (v23 rebuild, the user's photos of v22: "it pulls the word but messes up the
+// words too much and ruins it") ----------------------------------------------------------------------
 //
-// Measured on liquid-text-v2-ref.mp4 at 2160x3840, 30 fps (work/liquid2/spec.md), cap = 248 px:
-//  - drips start at frames 2 (I), 32 (D), 61 (U), 96 (Q) and let go at 34, 67, 100, 128: each next
-//    drip starts 83-94 % of the way through the one before ("overlap slightly");
-//  - every drip grows along one curve (tip depth vs frames, below) but hangs longer from a wider
-//    letter: it lets go at 4.17 caps (I), 5.35 (D), 6.74 (U), ~6.6 (Q);
-//  - at that moment the neck has thinned away between 0.1 and 0.26 of that length: the stub left on
-//    the letter is 0.1 of it long and shrinks back over ~15 frames, the drop's top is at 0.26 of it and
-//    falls on one curve scaled by the drip's length (bigger drips fall faster).
+// v21/v22 warped the lower half of a letter (its bowl, its counter, a whole stem) down 4-7 caps, so an
+// "a" tore into a teardrop, an "h" stem became a column down the frame and a "y" descender a dashed
+// bar. v23: the LETTER STAYS AS IT IS. A drip is liquid that grows out of the bottom edge of a stroke:
+//  - form: a bead swells at the bottom of the stroke (a smooth metaball join with the letter's edge);
+//  - stretch: its weight pulls it down, slowly then faster, a neck thins between the letter and the
+//    bead; the letter's bottom sags a little (at most ~2 % of a cap) under the weight;
+//  - let go: the neck pinches through, the drop (a rounded teardrop) falls on, accelerating, and fades
+//    out; the stub left on the letter springs back up into it and the sag recovers;
+//  - clean: the letter is exactly itself again before the drip's life ends.
+// The shape is a signed-distance field (a rounded "ground" box along the letter's bottom edge, the
+// stub, the thread and the bead, joined by a smooth minimum) in px, so its edges are anti-aliased at
+// any size, it is a pure function of (time, seed) - preview == export - and continuous in time (no
+// flicker, no steps). Its colour is the letter's own, read just above the root. One lifetime per drip
+// is planned so it always finishes before the text leaves (op2Liq2Plan); the first drip of a line
+// lands on a random word / row / letter (seeded), not the first word.
 
-/** Reference frame rate the drip was measured at. */
-export const OP2_LIQ2_FPS = 30;
-/**
- * When the first drip starts relative to the text landing, s at pace 1. The reference starts 2 frames
- * after; v22 (the user: "when a line comes in it takes forever before dripping") starts it 4 frames
- * BEFORE, so the drip is already bulging on the frame the text lands (its first frames barely move:
- * 0.08 caps at landing, 0.15 caps 0.1 s later) and the rest of its timing is the reference's.
- */
-export const OP2_LIQ2_LEAD = -4 / 30;
-/**
- * Tip depth below the letter's bottom, caps, frame by frame from the drip's start (the I, frames
- * 2-33; continued past 4.2 caps with the D's and U's measured steps).
- */
-export const OP2_LIQ2_GROW: readonly number[] = [
-  0, 0.02, 0.037, 0.057, 0.081, 0.113, 0.15, 0.194, 0.242, 0.295, 0.359, 0.428, 0.504, 0.589, 0.682, 0.783, 0.895, 1.016, 1.145, 1.287,
-  1.44, 1.605, 1.783, 1.972, 2.178, 2.4, 2.637, 2.891, 3.17, 3.464, 3.787, 4.133, 4.503, 4.903, 5.343, 5.813, 6.323, 6.873, 7.473,
-  8.123, 8.823,
-];
-/** Falling drop: how far its top has fallen, as a fraction of the drip's length, per frame after it let go (I and D, averaged). */
-export const OP2_LIQ2_FALL: readonly number[] = [0, 0.0683, 0.1334, 0.2002, 0.2718, 0.3484, 0.4324, 0.525, 0.6277, 0.744, 0.875];
-/** Where the neck thins away, as a fraction of the drip's length (the stub ends at 0.1, the drop starts at 0.26). */
-export const OP2_LIQ2_NECK = 0.18;
-/** The drop stretches by this fraction of the drip's length per frame as it falls. */
-export const OP2_LIQ2_DROP_STRETCH = 0.038;
-/** Frames the stub left on the letter takes to settle back into the letter. */
-export const OP2_LIQ2_STUB_FRAMES = 16;
-/** Drip length range (caps at 100 %): a narrow stem (I) to a wide round letter (U, Q). */
-export const OP2_LIQ2_LEN_MIN = 4.17;
-export const OP2_LIQ2_LEN_MAX = 6.74;
+/** Life of one drip (form, stretch, let go, fall + fade, stub back in), as a multiple of Drip pace. */
+export const OP2_LIQ2_LIFE_K = 1.6;
+/** Seconds one drip lives at Drip pace `pace` s (1.02 = the default: ~1.6 s). */
+export function op2Liq2Life(pace: number): number {
+  return OP2_LIQ2_LIFE_K * Math.max(0.2, pace);
+}
+/** Phases, as fractions of the life: formed, lets go, stub back in, the drop starts fading. */
+export const OP2_LIQ2_PHASE = { form: 0.2, detach: 0.6, retract: 0.84, fade: 0.68 } as const;
+/** A drip is started only when at least this share of a full life fits before the text leaves. */
+export const OP2_LIQ2_MIN_LIFE = 0.5;
+/** Most the letter's bottom sags under a drip, caps (it recovers by the end). */
+export const OP2_LIQ2_SAG = 0.022;
+/** Drip length when it lets go, caps at 100 % (a narrow stem .. a wide round bottom). */
+export const OP2_LIQ2_LEN_MIN = 0.95;
+export const OP2_LIQ2_LEN_MAX = 1.55;
+/** Seconds between frames the drip must have finished by before its text leaves. */
+const END_MARGIN = 1 / 30;
 
 /** Smooth (Catmull-Rom, C1) reading of a frame table at fractional frame x, clamped to its ends. */
 export function op2TableSmooth(tab: readonly number[], x: number): number {
@@ -583,117 +598,218 @@ export function op2TableSmooth(tab: readonly number[], x: number): number {
   return 0.5 * (2 * p1 + (-p0 + p2) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f2 + (-p0 + 3 * p1 - 3 * p2 + p3) * f3);
 }
 
-/** The growth table continued smoothly (each step 0.05 caps longer than the one before) for long drips. */
-const GROW_EXT: readonly number[] = (() => {
-  const g = [...OP2_LIQ2_GROW];
-  let v = g[g.length - 1] - g[g.length - 2];
-  while (g.length < 90) {
-    v += 0.05;
-    g.push(g[g.length - 1] + v);
-  }
-  return g;
-})();
-
-/** Tip depth (caps) after `n` frames (fractional) of growth. */
-export function op2Liq2Depth(n: number): number {
-  if (n <= 0) return 0;
-  const g = GROW_EXT;
-  const last = g.length - 3;
-  if (n <= last) return Math.max(0, op2TableSmooth(g, n));
-  const v = g[last] - g[last - 1];
-  return g[last] + v * (n - last);
-}
-
-/** Frames of growth until the tip reaches `depth` caps (the inverse of op2Liq2Depth). */
-export function op2Liq2GrowFrames(depth: number): number {
-  if (depth <= 0) return 0;
-  let lo = 0;
-  let hi = 200;
-  for (let i = 0; i < 40; i++) {
-    const m = (lo + hi) / 2;
-    if (op2Liq2Depth(m) < depth) lo = m;
-    else hi = m;
-  }
-  return (lo + hi) / 2;
-}
-
 /**
- * How far the drop's top has fallen (fraction of the drip's length) `m` frames after it let go: a cubic
- * fitted to the measured table (residual < 0.002), smooth, accelerating ever faster (gravity + the
- * drop thinning as it stretches).
- */
-export function op2Liq2Fall(m: number): number {
-  const x = Math.max(0, m);
-  return 0.06771 * x - 0.00118 * x * x + 0.000316 * x * x * x;
-}
-
-/**
- * How long a letter's drip hangs before it lets go (caps, at 100 % length): wider letters hold more
- * (reference I 4.17 -> U 6.74), from the funnel's width in caps; a seeded +-6 % so no two are alike.
+ * Drip length when it lets go, caps at 100 %: wider bottoms hold a bigger drop (from the funnel's width
+ * in caps); a seeded +-10 % so no two are alike.
  */
 export function op2Liq2Length(funnelCaps: number, vary = 0.5): number {
   const k = clamp01((funnelCaps - 0.3) / 0.45);
-  return (OP2_LIQ2_LEN_MIN + (OP2_LIQ2_LEN_MAX - OP2_LIQ2_LEN_MIN) * k) * (0.94 + 0.12 * clamp01(vary));
+  return (OP2_LIQ2_LEN_MIN + (OP2_LIQ2_LEN_MAX - OP2_LIQ2_LEN_MIN) * k) * (0.9 + 0.2 * clamp01(vary));
+}
+
+/** What the drip shape needs of the letter's bottom at the site, px. */
+export interface Op2Liq2Site {
+  /** Width of the bottom that touches the baseline (where the drip's root sits). */
+  contact: number;
+  /** The stroke's width there. */
+  stroke: number;
+  /** How thick the bottom stroke is (ink straight up from the bottom). */
+  wall: number;
+  cap: number;
 }
 
 /**
- * One drip of the letters at time t, lengths in caps of the letter it runs from:
- *  - grow: the letter's lower part is pulled down to `depth` (tip); the neck at `neck` closes by
- *    `pinch` (0-1) in the last frames;
- *  - fall: the material under the closed neck (the letter's own bottom, frozen as it was at `depth`
- *    when it let go) has fallen `shift` and stretched by `stretch`; the stub left on the letter springs
- *    back (`m` frames since it let go).
+ * The drip's shape at one moment, px, x from the drip's axis, y down from the letter's bottom (before
+ * the sag). Three tapered capsules (centre y and radius at each end) and a ground box, joined by a
+ * smooth minimum of radius k: the stub (root -> neck), the thread (neck -> the bead's top), the bead.
  */
-export interface Op2Liq2Drip {
-  fall: boolean;
-  /** Frames since the drip started (grow) or since it let go (fall), at the reference pace. */
-  n: number;
-  m: number;
-  depth: number;
-  pinch: number;
-  neck: number;
-  shift: number;
-  stretch: number;
+export interface Op2Liq2Geom {
+  /** Ground box along the letter's bottom edge: half width / half height (its bottom edge is y = 0). */
+  gw: number;
+  gh: number;
+  /** Stub: from the root (inside the letter) down to the neck. */
+  a0: number;
+  ra0: number;
+  a1: number;
+  ra1: number;
+  /** Thread: neck -> the bead's top. */
+  n0: number;
+  rn0: number;
+  n1: number;
+  rn1: number;
+  /** Bead: its top -> its centre (a rounded teardrop). */
+  b0: number;
+  rb0: number;
+  b1: number;
+  rb1: number;
+  /** Smooth-union radius (stub, thread and bead), and of the root's join with the letter's bottom. */
+  k: number;
+  kr: number;
+  /** Opacity of the falling drop (the stub is always solid). */
+  alpha: number;
+  /** px the letter's bottom sags at the axis, and the half width of the sag. */
+  sag: number;
+  sagW: number;
+  /** Lowest point (px below the bottom) and half width of the whole shape (its region). */
+  reach: number;
+  halfW: number;
+  /** The drop has let go. */
+  fallen: boolean;
 }
 
+const sstep = (a: number, b: number, x: number) => smoothstep(a, b, x);
+
 /**
- * State at time t of a drip that started at `start` (s) and lets go at `len` caps. `pace` = seconds of
- * one reference drip (1 = the reference). Null before it starts and once its drop has fallen past
- * `maxDepth` caps below the letter. A pure function of t (preview == export).
+ * The drip's shape `u` (0-1) of the way through its life of `life` s, from a site, for a drip that is
+ * `lenPx` long when it lets go; `widthK` = Drip width / 100. Null outside its life. Continuous in u
+ * (every part moves and grows smoothly; the neck closes to zero before the drop is let go).
  */
-export function op2Liq2State(t: number, start: number, len: number, pace: number, maxDepth: number): Op2Liq2Drip | null {
-  const n = ((t - start) * OP2_LIQ2_FPS) / Math.max(0.2, pace);
-  if (!(n >= 0) || !(len > 0)) return null;
-  const nd = op2Liq2GrowFrames(len);
-  const neck = OP2_LIQ2_NECK * len;
-  if (n < nd) {
-    const pinch = smoothstep(nd - 4.5, nd, n);
-    return { fall: false, n, m: 0, depth: Math.min(len, op2Liq2Depth(n)), pinch, neck, shift: 0, stretch: 1 };
+export function op2Liq2Geom(u: number, site: Op2Liq2Site, lenPx: number, life: number, widthK = 1): Op2Liq2Geom | null {
+  if (!(u > 0 && u < 1)) return null;
+  const P = OP2_LIQ2_PHASE;
+  const cap = Math.max(4, site.cap);
+  const base = Math.max(1, Math.min(site.contact, site.stroke));
+  const r0 = Math.min(0.14 * cap, Math.max(0.075 * cap, 0.42 * base)) * Math.max(0.4, widthK);
+  // (never a needle: a thin stroke's root is still half the bead; above the bottom it is the letter's ink)
+  const rr = Math.max(0.6, 0.65 * r0, Math.min(0.5 * site.contact, 0.45 * site.wall, 1.05 * r0));
+  const k = 0.85 * r0;
+  const gh = Math.max(0.5, Math.min(0.05 * cap, 0.45 * site.wall));
+  const gw = Math.max(0.5 * site.contact, rr);
+  const L = Math.max(lenPx, 3 * r0);
+  // the root sits inside the letter (tangent to its bottom) and bulges out a little while it runs
+  const rootIn = -rr;
+  const rootOut = -0.45 * rr;
+  const yc0 = 0.55 * r0;
+  const ycd = L - 1.05 * r0;
+  const tl = 1.3; // the bead's taper, in bead radii above its centre
+  const stretchT = (P.detach - P.form) * life;
+  // the drop's speed when it lets go (the stretch curve's end slope) and the fall's acceleration
+  const vd = ((ycd - yc0) * 2.5) / Math.max(1e-3, stretchT);
+  const tauE = (1 - P.detach) * life;
+  const G = (2 * (0.35 * vd * tauE)) / Math.max(1e-6, tauE * tauE);
+  const g: Op2Liq2Geom = {
+    gw, gh, a0: 0, ra0: rr, a1: 0, ra1: 0, n0: 0, rn0: 0, n1: 0, rn1: 0, b0: 0, rb0: 0, b1: 0, rb1: 0,
+    k, kr: Math.max(1, 0.4 * rr), alpha: 1, sag: 0, sagW: gw + 0.5 * r0, reach: 0, halfW: 0, fallen: false,
+  };
+  const neckAt = (a0: number, top: number) => a0 + (top - a0) * 0.42;
+  if (u < P.detach) {
+    let yc: number;
+    let rb: number;
+    let a0: number;
+    let rm: number;
+    if (u < P.form) {
+      const f = sstep(0, P.form, u);
+      rb = r0 * f;
+      yc = 0.55 * rb;
+      a0 = rootIn + (rootOut - rootIn) * f;
+      rm = Math.min(rr, rb) * 0.8;
+    } else {
+      const s = (u - P.form) / (P.detach - P.form);
+      const gs = (s * s + s * s * s) / 2;
+      yc = yc0 + (ycd - yc0) * gs;
+      rb = r0 * (1 + 0.06 * s);
+      a0 = rootOut;
+      // the neck thins as it stretches and pinches through at the moment it lets go
+      rm = Math.min(rr, rb) * (0.8 - 0.3 * s) * (1 - sstep(0.55, 1, s));
+    }
+    const yT = yc - tl * rb;
+    const yM = neckAt(a0, yT);
+    Object.assign(g, { a0, ra0: rr, a1: yM, ra1: rm, n0: yM, rn0: rm, n1: yT, rn1: 0.5 * rb, b0: yT, rb0: 0.5 * rb, b1: yc, rb1: rb });
+  } else {
+    // let go: the drop falls on, accelerating, and fades; the stub springs back into the letter
+    g.fallen = true;
+    const tau = (u - P.detach) * life;
+    const fallD = vd * tau + 0.5 * G * tau * tau;
+    const rbd = r0 * 1.06;
+    const rb = rbd * (1 - 0.18 * sstep(P.detach, 1, u));
+    const yc = ycd + fallD;
+    const yT = yc - tl * rb;
+    const yMd = neckAt(rootOut, ycd - tl * rbd);
+    // the thread left on the drop contracts into it, its broken end rounding off
+    const easeQ = (x: number) => 1 - (1 - clamp01(x)) ** 2;
+    const c = easeQ(tau / Math.max(1e-3, 0.22 * life));
+    const top = yMd + fallD + (yT - (yMd + fallD)) * c;
+    const e = easeQ((u - P.detach) / (P.retract - P.detach));
+    const a0 = rootOut + (rootIn - rootOut) * e;
+    const yS = yMd + (a0 - yMd) * e;
+    const rs = rr * 0.6 * sstep(0, 0.3, e);
+    Object.assign(g, {
+      a0, ra0: rr, a1: yS, ra1: rs,
+      n0: top, rn0: 0.5 * rb * 0.5 * c, n1: yT, rn1: 0.5 * rb,
+      b0: yT, rb0: 0.5 * rb, b1: yc, rb1: rb,
+      alpha: 1 - sstep(P.fade, 1, u),
+    });
   }
-  const m = n - nd;
-  const shift = op2Liq2Fall(m) * len;
-  if (0.26 * len + shift > maxDepth && m > OP2_LIQ2_STUB_FRAMES) return null;
-  const stretch = 1 + (OP2_LIQ2_DROP_STRETCH * m) / (1 - OP2_LIQ2_NECK);
-  return { fall: true, n, m, depth: len, pinch: 1, neck, shift, stretch };
+  const sagK = Math.min(1.3, Math.max(0.5, L / (1.3 * cap)));
+  g.sag = OP2_LIQ2_SAG * cap * sagK * (sstep(P.form, P.detach, u) - sstep(P.detach, P.retract, u));
+  g.reach = Math.max(g.b1 + g.rb1, g.a1 + g.ra1) + g.sag + k + 2;
+  g.halfW = Math.max(g.gw, g.ra0, g.rb1, g.sagW) + k + 2;
+  return g;
 }
 
-/** Seconds from a drip's start until it lets go (at `pace`). */
-export function op2Liq2Duration(len: number, pace: number): number {
-  return (op2Liq2GrowFrames(len) / OP2_LIQ2_FPS) * pace;
+/** Distance to a vertical tapered capsule from (0, y0) radius r0 to (0, y1) radius r1 (iq's uneven capsule). */
+function sdCap(x: number, y: number, y0: number, r0: number, y1: number, r1: number): number {
+  const h = y1 - y0;
+  const px = Math.abs(x);
+  const py = y - y0;
+  if (!(h > Math.abs(r0 - r1) + 1e-4)) return Math.min(Math.hypot(px, py) - r0, Math.hypot(px, y - y1) - r1);
+  const b = (r0 - r1) / h;
+  const a = Math.sqrt(1 - b * b);
+  const kk = -b * px + a * py;
+  if (kk < 0) return Math.hypot(px, py) - r0;
+  if (kk > a * h) return Math.hypot(px, py - h) - r1;
+  return a * px + b * py - r0;
+}
+function sdRoundBox(x: number, y: number, hw: number, hh: number, r: number): number {
+  const qx = Math.abs(x) - hw + r;
+  const qy = Math.abs(y) - hh + r;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+}
+function smin(a: number, b: number, k: number): number {
+  const h = Math.max(k - Math.abs(a - b), 0) / Math.max(k, 1e-6);
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
+/**
+ * Coverage (0-1, anti-aliased over ~1 px) of the drip at (x, y), px from the drip's axis and the
+ * letter's bottom (before the sag). The same field as the WebGL shader (op2LiquidGl.ts FS_LIQ) - the
+ * Canvas 2D path and the tests draw it with this. Above the (sagged) bottom the drip only shows where
+ * the letter itself has ink (`letterA`, its coverage there: the root's join is inside the letter and
+ * fills its anti-aliased edge, nothing sticks out beside a round bottom); below it, everywhere.
+ */
+export function op2Liq2Cover(g: Op2Liq2Geom, x: number, y: number, letterA = 0): number {
+  const yy = y - g.sag * (1 - sstep(0.5 * g.sagW, g.sagW, Math.abs(x)));
+  const dBox = sdRoundBox(x, yy + g.gh, g.gw, g.gh, Math.min(g.gw, g.gh) * 0.9);
+  const dA = sdCap(x, yy, g.a0, g.ra0, g.a1, g.ra1);
+  const dN = sdCap(x, yy, g.n0, g.rn0, g.n1, g.rn1);
+  const dB = sdCap(x, yy, g.b0, g.rb0, g.b1, g.rb1);
+  const stub = smin(dBox, dA, g.kr);
+  const all = smin(stub, smin(dN, dB, 0.5 * g.k), g.k);
+  const cv = (d: number) => clamp01(0.5 - d);
+  const c = Math.max(cv(stub), g.alpha * cv(all));
+  return c * Math.max(clamp01(yy + 0.5), clamp01(2 * letterA));
+}
+
+/**
+ * How far down (px) the letter's own pixels at (x, y) are drawn under drip `g` (x from the axis, y
+ * from the letter's bottom, `cap` its cap): the bottom ~0.4 cap sags by up to g.sag in a small window
+ * around the drip, nothing above moves. The shader (op2LiquidGl.ts sagAt) does the same.
+ */
+export function op2Liq2SagAt(g: Op2Liq2Geom, x: number, y: number, cap: number): number {
+  if (!(g.sag > 0)) return 0;
+  return g.sag * (1 - sstep(0.5 * g.sagW, g.sagW, Math.abs(x))) * sstep(-0.4 * cap, -0.08 * cap, y);
 }
 
 /** "Drips at a time": 0 = Auto (by the line's length and energy), else 1-4. */
 export const OP2_LIQ2_COUNTS = [0, 1, 2, 3, 4] as const;
 export type Op2Liq2Timing = 'overlap' | 'sequential';
 export const OP2_LIQ2_TIMINGS: readonly Op2Liq2Timing[] = ['overlap', 'sequential'];
-/** Overlap slightly: the next drip starts this far through the one before (reference 0.83-0.94). */
-export const OP2_LIQ2_OVERLAP = 0.8;
-/** One after another: the next drip starts this long (s, at pace 1) after the one before let go. */
+/** One after another: the next drip starts this long (s, at pace 1) after the one before is gone. */
 export const OP2_LIQ2_REST = 0.12;
 
 /**
- * Auto "drips at a time": 1 for a word or a short line (the reference), more for longer lines, one more
- * for a fast (energetic) line; never more drips than letters that can drip, at most 4.
+ * Auto "drips at a time": 1 for a word or a short line, more for longer lines, one more for a fast
+ * (energetic) line; never more drips than letters that can drip, at most 4.
  */
 export function op2Liq2AutoCount(letters: number, wordsPerSec: number): number {
   let n = letters <= 8 ? 1 : letters <= 15 ? 2 : letters <= 24 ? 3 : 4;
@@ -714,21 +830,28 @@ export function op2TextHash(text: string): number {
 export interface Op2Liq2Planned {
   /** Index of the site (letter) that drips. */
   site: number;
-  /** Start (s) and length at 100 % (caps). */
+  /** Start (s), life (s) and length when it lets go (caps). */
   start: number;
+  life: number;
   len: number;
-  /** When it lets go (s). */
+  /** When it lets go, and when it is gone and the letter clean again (s). */
   detach: number;
+  end: number;
 }
 
 /**
- * The drips of a line from t0 up to t: `count` lanes running at once, each drip on a letter picked
- * pseudo-randomly (seeded by the line, so preview == export) over the whole line, never the letter that
- * dripped just before nor one still hanging. Overlap: the next drip in a lane starts 80 % through the
- * one before; sequential: once it has let go (plus a short rest). The lanes start staggered.
+ * The drips of a line (or a big word's screen) from t0 up to t: `count` lanes at once, each drip on a
+ * letter picked pseudo-randomly (seeded by the line, so preview == export, any frame on its own), never
+ * the letter that dripped just before nor one whose drip is still running.
+ *  - The FIRST drip lands on a random word of the line (`words`: their ids and when each is fully on
+ *    screen) and a random letter of it - any word, any row - a beat after that word is in.
+ *  - Every drip lives its whole life before the text leaves (`end`): with less time left it is shorter
+ *    and smaller, with too little (under half a life) none starts.
+ *  - Overlap slightly: the next drip in a lane starts as the one before lets go; one after another:
+ *    once it is gone (the letter clean) plus a short rest.
  */
 export function op2Liq2Plan(
-  sites: ReadonlyArray<{ funnelCaps: number }>,
+  sites: ReadonlyArray<{ funnelCaps: number; word?: number }>,
   t0: number,
   t: number,
   opts: {
@@ -736,47 +859,106 @@ export function op2Liq2Plan(
     timing: Op2Liq2Timing;
     pace: number;
     lengthPct: number;
+    /** Longest a drip may get when it lets go, caps (default 2). */
+    maxLen?: number;
     seed: number;
     /**
-     * Sites (from the left) that were on screen at a drip's start time (a line that grows word by
-     * word): a drip only picks from those, so a letter that came in later never changes an earlier
-     * pick (preview == export at any frame). Default: all.
+     * Sites (in reading order) on screen at a drip's start time (a line that grows word by word): a
+     * drip only picks from those, so a letter that came in later never changes an earlier pick.
+     * Default: all.
      */
     avail?: (start: number) => number;
+    /** When the text leaves the screen, s (default: never). */
+    end?: number;
+    /** The line's words: site.word ids and when each is fully on screen (s). */
+    words?: ReadonlyArray<{ id: number; land: number }>;
   }
 ): Op2Liq2Planned[] {
   const out: Op2Liq2Planned[] = [];
   const N = sites.length;
   if (!N || !(t >= t0)) return out;
-  // (with `avail` the count is the caller's, fixed for the whole line, so a growing line never re-plans)
-  const lanes = Math.max(1, Math.min(4, Math.round(opts.count), opts.avail ? 4 : N));
-  const L = opts.lengthPct / 100;
+  const P = OP2_LIQ2_PHASE;
   const pace = Math.max(0.2, opts.pace);
-  const lenOf = (site: number, g: number) => op2Liq2Length(sites[site].funnelCaps, fxHash(opts.seed, 401 + g, site)) * L;
-  const refDur = op2Liq2Duration(op2Liq2Length(0.6) * L, pace);
-  const step = opts.timing === 'overlap' ? OP2_LIQ2_OVERLAP : 1;
+  const life0 = op2Liq2Life(pace);
+  const tEnd = Number.isFinite(opts.end) ? (opts.end as number) : Infinity;
+  const fit = (start: number) => {
+    const room = tEnd - END_MARGIN - start;
+    return room >= life0 ? life0 : room >= OP2_LIQ2_MIN_LIFE * life0 ? room : 0;
+  };
+  const L = opts.lengthPct / 100;
+  const maxLen = Math.max(0.3, opts.maxLen ?? 2);
+  const lenOf = (site: number, g: number, life: number) =>
+    Math.min(maxLen, op2Liq2Length(sites[site].funnelCaps, fxHash(opts.seed, 401 + g, site)) * L) * (life / life0) ** 1.2;
+  const nAt = (start: number) => Math.max(1, Math.min(N, Math.round(opts.avail ? opts.avail(start) : N)));
+  // -- the first drip: a random word, a random letter of it
+  const delay = (0.05 + 0.2 * fxHash(opts.seed, 31)) * pace;
+  let first: { site: number; start: number } | null = null;
+  const words = opts.words && opts.words.length ? opts.words : null;
+  if (words) {
+    const order = words.map((_, i) => i).sort((a, b) => fxHash(opts.seed, 57 + a) - fxHash(opts.seed, 57 + b) || a - b);
+    let floor = -Infinity;
+    for (const wi of order) {
+      const w = words[wi];
+      const s = Math.max(t0, w.land + delay, floor);
+      // not decided yet: nothing has started (whatever it turns out to be, it starts after t)
+      if (s > t) return out;
+      if (!fit(s)) continue;
+      const cand: number[] = [];
+      for (let i = 0; i < N; i++) if (sites[i].word === w.id) cand.push(i);
+      if (!cand.length) {
+        // a word with nothing to drip from (all descenders): the next pick starts no earlier
+        floor = s;
+        continue;
+      }
+      first = { site: cand[Math.floor(fxHash(opts.seed, 73) * cand.length) % cand.length], start: s };
+      break;
+    }
+    if (!first) return out;
+  } else {
+    const s = t0 + delay;
+    if (s > t || !fit(s)) return out;
+    const n = nAt(s);
+    first = { site: Math.floor(fxHash(opts.seed, 73) * n) % n, start: s };
+  }
+  // -- the lanes
+  const lanes = Math.max(1, Math.min(4, Math.round(opts.count), opts.avail ? 4 : N));
   const next: number[] = [];
-  for (let i = 0; i < lanes; i++) next.push(t0 + OP2_LIQ2_LEAD * pace + (refDur * step * i) / lanes);
+  for (let i = 0; i < lanes; i++) next.push(first.start + (life0 * P.detach * i) / lanes);
   let prev = -1;
   for (let g = 0; g < 4000; g++) {
-    // the lane whose next drip starts first
     let li = 0;
     for (let i = 1; i < lanes; i++) if (next[i] < next[li]) li = i;
     const start = next[li];
-    if (start > t) break;
-    // letters still hanging at this moment, and the one just before, are skipped
-    const busy = new Set<number>();
-    for (let j = out.length - 1; j >= 0 && j >= out.length - 8; j--) if (out[j].detach > start) busy.add(out[j].site);
-    const n = Math.max(1, Math.min(N, Math.round(opts.avail ? opts.avail(start) : N)));
-    const free: number[] = [];
-    for (let k = 0; k < n; k++) if (k !== prev && !busy.has(k)) free.push(k);
-    const pool = free.length ? free : Array.from({ length: n }, (_, k) => k).filter((k) => k !== prev || n === 1);
-    const site = pool[Math.floor(fxHash(opts.seed, 977 + g, lanes) * pool.length) % pool.length];
-    const len = lenOf(site, g);
-    const dur = op2Liq2Duration(len, pace);
-    out.push({ site, start, len, detach: start + dur });
+    if (!(start <= t)) break;
+    const life = fit(start);
+    if (!life) {
+      next[li] = Infinity;
+      continue;
+    }
+    let site: number;
+    if (g === 0) site = first.site;
+    else {
+      // letters whose drip is still running at this moment, and the one just before, are skipped
+      const busy = new Set<number>();
+      for (let j = out.length - 1; j >= 0 && j >= out.length - 8; j--) if (out[j].end > start) busy.add(out[j].site);
+      const n = nAt(start);
+      const free: number[] = [];
+      for (let q = 0; q < n; q++) if (q !== prev && !busy.has(q)) free.push(q);
+      // a one-letter word drips again and again; otherwise, with nothing free, the lane waits until a
+      // running drip is gone
+      const pool = free.length ? free : n === 1 && !busy.has(0) ? [0] : [];
+      if (!pool.length) {
+        let soon = Infinity;
+        for (const o of out) if (o.end > start) soon = Math.min(soon, o.end);
+        next[li] = soon + 1e-6;
+        continue;
+      }
+      site = pool[Math.floor(fxHash(opts.seed, 977 + g, lanes) * pool.length) % pool.length];
+    }
+    const len = lenOf(site, g, life);
+    out.push({ site, start, life, len, detach: start + life * P.detach, end: start + life });
     prev = site;
-    next[li] = opts.timing === 'overlap' ? start + dur * step : start + dur + OP2_LIQ2_REST * pace;
+    next[li] = opts.timing === 'overlap' ? start + life * P.detach : start + life + OP2_LIQ2_REST * pace;
   }
   return out;
 }

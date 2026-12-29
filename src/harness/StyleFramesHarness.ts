@@ -10,7 +10,7 @@
 import { renderLyricFrame } from '../utils/canvasRenderer';
 import { presetDefaults } from '../utils/styleSettings';
 import { lyricSet } from '../../scripts/style-frames/lyrics';
-import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
+import type { LyricAnimationStyle, LyricLine, LyricStyleConfig } from '../types/studio';
 
 interface FrameRequest {
   style: LyricAnimationStyle;
@@ -20,6 +20,8 @@ interface FrameRequest {
   /** 'preview' draws like PreviewCanvas, 'export' like videoExport (export quality). */
   mode?: 'preview' | 'export';
   lyrics?: string;
+  /** Your own lines instead of a named set (e.g. scripts/style-frames/liquid-frames.mjs). */
+  lines?: LyricLine[];
   patch?: Partial<LyricStyleConfig>;
   duration?: number;
   /** Pass the live preview's "falling behind" flag (fast warp sampling) like PreviewCanvas does when slow. */
@@ -55,7 +57,7 @@ async function render(req: FrameRequest): Promise<string> {
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const lyrics = lyricSet(req.lyrics);
+  const lyrics = req.lines ?? lyricSet(req.lyrics);
   const img = await bgImage(req.bg);
   const frame = (t: number) =>
     renderLyricFrame({
@@ -85,7 +87,7 @@ async function bench(req: FrameRequest, n = 60): Promise<{ median: number; p90: 
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const lyrics = lyricSet(req.lyrics);
+  const lyrics = req.lines ?? lyricSet(req.lyrics);
   const img = await bgImage(req.bg);
   const ms: number[] = [];
   for (let i = 0; i < n; i++) {
@@ -120,7 +122,7 @@ async function rainCheck(req: FrameRequest & { times: number[] }): Promise<Array
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true })!;
-  const lyrics = lyricSet(req.lyrics);
+  const lyrics = req.lines ?? lyricSet(req.lyrics);
   const img = await bgImage(req.bg);
   const draw = (t: number, style: LyricStyleConfig) =>
     renderLyricFrame({
