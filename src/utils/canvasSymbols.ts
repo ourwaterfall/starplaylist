@@ -1,3 +1,4 @@
+import { vibeySymbol, VIBEY_SYMBOL_IDS } from './vibeySymbols';
 import type { BottomSymbolId } from '../types/studio';
 
 const TAU = Math.PI * 2;
@@ -57,6 +58,10 @@ function drawRoundedStarPath(ctx: CanvasRenderingContext2D, points: number, oute
   }
   ctx.closePath();
 }
+
+/** Bottom symbols drawn from the shared shapes (their ids are the shapes' ids). */
+export const SHARED_SHAPE_SYMBOLS = ['planet', 'clover', 'cherry', 'cloud', 'snowflake', 'lips', 'eye', 'smiley', 'spiral', 'star4', 'peace', 'moonstar', 'comet', 'yinyang'] as const;
+const SHARED_SHAPE_IDS = new Set<string>(SHARED_SHAPE_SYMBOLS.filter((id) => VIBEY_SYMBOL_IDS.includes(id)));
 
 export function drawBottomSymbol(
   ctx: CanvasRenderingContext2D,
@@ -277,6 +282,24 @@ export function drawBottomSymbol(
       ctx.bezierCurveTo(-r * 1.15, r * 0.6, -r * 0.42, r * 0.72, 0, 0);
       ctx.stroke();
       break;
+
+    default: {
+      // 2026-12-29: the newer bottom symbols are the shared symbol shapes (vibeySymbols.ts, unit box)
+      if (!SHARED_SHAPE_IDS.has(symbol)) break;
+      const def = vibeySymbol(symbol);
+      ctx.beginPath();
+      for (const c of def.cmds) {
+        if (c[0] === 'M') ctx.moveTo(c[1] * r, c[2] * r);
+        else if (c[0] === 'L') ctx.lineTo(c[1] * r, c[2] * r);
+        else if (c[0] === 'C') ctx.bezierCurveTo(c[1] * r, c[2] * r, c[3] * r, c[4] * r, c[5] * r, c[6] * r);
+        else ctx.closePath();
+      }
+      if (outlined) {
+        ctx.lineWidth = Math.max(1.2, r * 0.11);
+        ctx.stroke();
+      } else ctx.fill(def.rule);
+      break;
+    }
   }
 
   ctx.restore();

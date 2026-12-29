@@ -18,6 +18,7 @@ import { typographyEditV2FontLoads } from './typographyEditV2Style';
 import { typographyEditV3FontLoads } from './typographyEditV3Style';
 import { typographyEditV4FontLoads } from './typographyEditV4Style';
 import { typographyEditV5FontLoads } from './typographyEditV5Style';
+import { editorialFontLoads } from './editorialFx';
 
 export type FontLoadMode = 'preview' | 'export';
 
@@ -139,7 +140,9 @@ export function fontsForAnimationStyle(
   const perStyle = [
     ...opLoads,
     // 2026-12-29 Primo v1 / v2 / Narrow Box: the lyric font library faces picked as the Normal / Big words font
-    ...(['kinetic-flip', 'editorial', 'boxed-narrow'].includes(typedStyle.animationStyle) ? primoFontLoads(typedStyle) : []),
+    ...(['kinetic-flip', 'editorial', 'boxed-narrow', 'riri-v4'].includes(typedStyle.animationStyle) ? primoFontLoads(typedStyle) : []),
+    // 2026-12-29 Primo v1 / riri v4 faces (editorialFx.ts): Fraunces Soft, font A / font B
+    ...editorialFontLoads(typedStyle),
     ...vibeyV1FontLoads(typedStyle),
     ...rincvzV1FontLoads(typedStyle),
     ...ezretV1FontLoads(typedStyle),

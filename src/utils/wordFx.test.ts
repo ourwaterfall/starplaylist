@@ -428,11 +428,15 @@ test('closing bars v3: smooth at 30 and 60 fps - no jumps, no velocity steps, ne
     let maxJerk = 0;
     let prev = pos(0);
     let prevV = 0;
+    let prevOn = false;
     for (let t = dt; t < end; t += dt) {
       const p = pos(t);
       const v = (p.a - prev.a) / dt;
       maxStep = Math.max(maxStep, Math.abs(p.a - prev.a), Math.abs(p.b - prev.b));
-      maxJerk = Math.max(maxJerk, Math.abs(v - prevV) * dt); // px change of per-frame motion
+      // v4: both bars run the same distance, so the one nearer its edge leaves the screen a moment before
+      // the other and rests at the edge (off screen): its motion is measured while it is on screen
+      if (p.a > 0 && prev.a > 0 && prevOn) maxJerk = Math.max(maxJerk, Math.abs(v - prevV) * dt); // px change of per-frame motion
+      prevOn = p.a > 0 && prev.a > 0;
       prev = p;
       prevV = v;
     }
@@ -462,7 +466,9 @@ test('closing bars v3: smooth at 30 and 60 fps - no jumps, no velocity steps, ne
   assert.ok(swings > 20, `swings ${swings}`);
   const depths = new Set(inner.filter((k) => k.a > 0.15).map((k) => k.a.toFixed(2)));
   assert.ok(depths.size > 5, 'open depths vary');
-  assert.ok(inner.some((k) => Math.abs(k.a - k.b) > 0.15), 'the two bars do not always move together');
+  // v4 (2026-12-29, the user: "the top is faster than bottom, they should be both matching"): both bars
+  // share one openness at every keyframe, so they always move together at the same speed
+  assert.ok(inner.every((k) => k.a === k.b), 'the two bars move together');
 });
 
 test('closing bars v3: never over the text, start and end at the edges, glide between screens', () => {
@@ -961,3 +967,39 @@ for (const styleId of ['kinetic-flip', 'ourplaylist-v2'] as const) {
     for (let i = 1; i < third.ks.length; i++) assert.equal(third.ks[i] - third.ks[i - 1], 3, 'every 3rd line');
   });
 }
+
+test('closing bars v4: top and bottom bars move at exactly the same speed, even with the text off centre', () => {
+  const lines = barsSong(8);
+  const bs = { ...BARS_DEFAULTS, on: true, every: 1 };
+  const off = [box(60, 40, 300, 90)];
+  let prev = barsGapAt(lines, () => off, 0.4, bs, W, H);
+  let worst = 0;
+  for (let t = 0.4; t < lines[lines.length - 1].end + 1; t += 1 / 60) {
+    const g = barsGapAt(lines, () => off, t, bs, W, H);
+    // while both bars are on screen (one may rest just off screen at its edge for a moment)
+    if (g && prev && g.a > 0 && prev.a > 0 && g.b < H && prev.b < H) worst = Math.max(worst, Math.abs(Math.abs(g.a - prev.a) - Math.abs(g.b - prev.b)));
+    prev = g;
+  }
+  assert.ok(worst < 1e-6, `speed difference ${worst}`);
+});
+
+test('closing bars v4: gone when the line is done (no hairline left), never over any word on a screen change', () => {
+  const lines = barsSong(3, 0.32, 1.2);
+  const bs = { ...BARS_DEFAULTS, on: true, every: 2 };
+  // line 0 is active, line 1 is not: by line 1's start the bars are off the screen
+  assert.equal(barsGapAt(lines, () => bx1, lines[1].start + 0.46, bs, W, H), null);
+  // two different text boxes back to back: the bars never cut into either screen's text round the change
+  const every = { ...bs, every: 1 };
+  const boxes = (i: number) => [i % 2 ? box(60, 120, 300, 200) : box(60, 160, 300, 240)];
+  const L = barsSong(4);
+  for (let t = L[0].start; t < L[3].end; t += 1 / 120) {
+    const g = barsGapAt(L, boxes, t, every, W, H);
+    if (!g) continue;
+    for (const i of [0, 1, 2, 3]) {
+      const on = t >= L[i].start - 1e-9 && (i === 3 || t < L[i + 1].start);
+      if (!on) continue;
+      const b = boxes(i)[0];
+      assert.ok(g.a <= b.y0 + 1e-6 && g.b >= b.y1 - 1e-6, `bars touch the text at ${t.toFixed(3)}`);
+    }
+  }
+});

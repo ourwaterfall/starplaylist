@@ -51,7 +51,7 @@ const SHARED = ['deepGlow', 'raindrops', 'galaxy', 'blurProfanity', 'customFontF
 
 export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   classic: {
-    styles: ['kinetic-flip', 'editorial', 'boxed-narrow'],
+    styles: ['kinetic-flip', 'editorial', 'boxed-narrow', 'riri-v4'],
     renderers: ['src/utils/canvasRenderer.ts', 'src/utils/watermark.ts', 'src/utils/primoFonts.ts'],
     ui: [INSPECTOR, 'src/components/LegacyStyleFxPanel.tsx', 'src/utils/styleFx/legacy.ts'],
     exposed: [
@@ -70,6 +70,8 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
       'movingLine',
       // 2026-12-29 Primo v2 Big words font (Style tab, primoFonts.ts)
       'bigWordFont',
+      // 2026-12-29 Primo v1 / riri v4 effects (fade in, fill in, light sweep, fonts A / B, capital first word; editorialFx.ts)
+      'editorialFx',
     ],
   },
   'ilham-v1': {

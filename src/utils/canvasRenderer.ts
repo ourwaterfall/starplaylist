@@ -18,6 +18,7 @@ import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
+import { applyCapFirst, editorialLineFont, fadeInAlpha, glintProgress, isEditorialEngine, lineFadeOut, mixHex, styleEditorialFx, symbolTurnScaleX, wordInAt } from './editorialFx';
 import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed, sanitizeMovingLine, type MovingLineSettings } from './movingLineFx';
 import type { EdgeFxScreen } from './op2EdgeFx';
@@ -1351,7 +1352,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
 
   const bgColor = isInverted ? colorB : colorA;
   const fgColor = isInverted ? colorA : colorB;
-  const symbolOutlined = animStyle === 'editorial' && isLightHexColor(bgColor);
+  // 2026-12-29 Primo v1 / riri v4 effects (editorialFx.ts): symbol height, outline, 3D turn
+  const symFx = isEditorialEngine(animStyle) ? styleEditorialFx(style) : null;
+  const symbolOutlined = (animStyle === 'editorial' && isLightHexColor(bgColor)) || Boolean(symFx?.symbolOutline);
   // 2026-12-28 Word explode / Vertical bars (Primo v2 only, wordFx.ts)
   const wfx = animStyle === 'kinetic-flip' ? wordFxSettings(style.wordFx) : null;
   // 2026-12-29 Text size alternator (Primo v2 only, sizeAlternator.ts): small / big on every typed word
@@ -1533,21 +1536,30 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       }
     }
 
-    if (entrance) drawCtx.save();
+    const symY = height * ((symFx ? symFx.symbolY : 91) / 100);
+    // riri v4: the symbol turns in 3D round its upright axis (x-scale = cos of the turn) with a small tilt
+    const turn3d = Boolean(symFx?.symbol3d) && spin;
+    drawCtx.save();
     if (entrance) drawCtx.globalAlpha *= Math.max(0, Math.min(1, entrance.alpha));
+    if (turn3d) {
+      const turnA = currentTimeSec * 2.2;
+      drawCtx.translate(width / 2, symY);
+      drawCtx.scale(symbolTurnScaleX(turnA), 1);
+      drawCtx.translate(-width / 2, -symY);
+    }
     drawBottomSymbol(
       drawCtx,
       symbolId,
       width / 2,
-      height * 0.91,
+      symY,
       basePx,
       symbolColor,
-      angle,
+      turn3d ? Math.sin(currentTimeSec * 1.3) * 0.35 : angle,
       (1 + bassBoost) * (entrance ? entrance.scale : 1),
       symbolOutlined,
-      mirrored
+      turn3d ? false : mirrored
     );
-    if (entrance) drawCtx.restore();
+    drawCtx.restore();
   };
 
   let warpFieldCtx: FractalWarpFieldContext = {
@@ -1716,30 +1728,50 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           currentTimeSec: adjustedTime,
         };
       } else if (!isKinetic) {
-        // Unified multi-line / progressive word reveal engine for Primo v1 (editorial) and legacy styles
+        // Unified multi-line / progressive word reveal engine for Primo v1 (editorial), riri v4 and legacy styles.
+        // 2026-12-29 (editorialFx.ts, measured on the user's clips): Primo v1 words fade in as sung, the line
+        // fades out, a white glint sweeps the words and the size matches the reference (row pitch 14.9 % of
+        // the height); riri v4 shows the line as an outline and fills each word in as sung, embossed, with
+        // font A / font B switching on every invert and a capital first word.
+        const isEd = isEditorialEngine(animStyle);
+        const edFx = isEd ? styleEditorialFx(style) : null;
         const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
         const baseScaleRef = height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32);
-        const lineFontPx = Math.max(22, Math.round((normalSize / 1080) * baseScaleRef));
+        const lineFontPx = isEd
+          ? Math.max(22, Math.round((normalSize / 66) * Math.min(height * 0.152, width * 0.114)))
+          : Math.max(22, Math.round((normalSize / 1080) * baseScaleRef));
+        // the line's face: riri v4 / Primo v1 font A, or font B on inverted lines (Font switch)
+        const edFont = edFx ? editorialLineFont(edFx, isInverted) : '';
+        const lineFamily = edFont || fontFamily;
+        const singleWeightFace = lineFamily === 'Berkshire Swash' || lineFamily === 'Mickten';
+        const lineWeight = edFont ? (singleWeightFace ? 400 : classicFontWeight(lineFamily, style.fontWeight)) : singleWeightFace ? 400 : fontWeight;
+        const lineStack = edFont
+          ? formatCanvasFontStack(lineFamily, edFont === fontFamily ? style.customFontFamily : '')
+          : animStyle === 'editorial' && fontFamily === 'Fraunces' && !style.customFontFamily
+            ? // the reference face: Fraunces with its soft (rounded) axis, bold (bundled, "VibeyV1 Fade")
+              '"VibeyV1 Fade", "Fraunces", Georgia, serif'
+            : fontStack;
         const safeTextCase =
-          animStyle === 'editorial' && style.textCase === 'none'
-            ? 'lower'
+          isEd && style.textCase === 'none'
+            ? animStyle === 'riri-v4'
+              ? 'none'
+              : 'lower'
             : style.textCase;
+        const capMode = edFx ? edFx.capFirst : 'off';
         const casedFull = applyTextCase(lineLayoutText(line), safeTextCase);
-        const rawParts = casedFull.split(/\s+/).filter(Boolean);
+        const rawParts = applyCapFirst(casedFull.split(/\s+/).filter(Boolean), capMode);
         const parts = blurProfanity ? rawParts.map((p) => maskCurseWord(p)) : rawParts;
-        const shownRaw = applyTextCase(line.text, safeTextCase).split(/\s+/).filter(Boolean);
+        const shownRaw = applyCapFirst(applyTextCase(line.text, safeTextCase).split(/\s+/).filter(Boolean), capMode);
         const shownParts = blurProfanity ? shownRaw.map((p) => maskCurseWord(p)) : shownRaw;
         const wordTokens = safeLineWords(line, parts);
 
-        const maxBlockW =
-          animStyle === 'editorial'
-            ? Math.min(width * 0.44, lineFontPx * 5.2)
-            : width * 0.78;
-        const trackingCss = animStyle === 'editorial' ? '-0.03em' : '-0.015em';
-        const lineMult = animStyle === 'editorial' ? Math.max(0.95, Math.min(1.18, style.lineSpacing || 1.04)) : Math.max(1.05, Math.min(1.45, style.lineSpacing || 1.18));
+        // rows wrap like the references: Primo v1 "i'm a fck / up wear / colors", riri v4 "I'm not these / other guys"
+        const maxBlockW = isEd ? Math.min(width * (animStyle === 'riri-v4' ? 0.72 : 0.6), lineFontPx * (animStyle === 'riri-v4' ? 5.7 : 4.9)) : width * 0.78;
+        const trackingCss = isEd ? '0em' : '-0.015em';
+        const lineMult = isEd ? Math.max(0.85, Math.min(1.4, style.lineSpacing || 1.04)) : Math.max(1.05, Math.min(1.45, style.lineSpacing || 1.18));
 
         drawCtx.save();
-        drawCtx.font = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+        drawCtx.font = `${lineWeight} ${lineFontPx}px ${lineStack}`;
         setLetterSpacing(drawCtx, trackingCss);
         const spaceW = Math.max(lineFontPx * 0.22, drawCtx.measureText(' ').width);
         const rows = buildBalancedWordRows(drawCtx, wordTokens, maxBlockW, lineFontPx);
@@ -1760,7 +1792,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           let cursorX = width / 2 - rowTextW / 2;
           const cy = startY + rIdx * lineStep;
           if (rIdx === 0 && hasTikTokWatermark(animStyle)) {
-            // TikTok watermark (Primo v1): under the first row, on its left edge ('middle' baseline -> cap baseline)
+            // TikTok watermark (Primo v1 / riri v4): under the first row, on its left edge ('middle' baseline -> cap baseline)
             const cap = lineFontPx * 0.68;
             noteTikTokAnchor(null, {
               x: cursorX,
@@ -1792,7 +1824,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         drawCtx.restore();
 
         if (maxX > minX && maxY > minY) {
-          // TikTok watermark (Primo v1): keep clear of the whole block
+          // TikTok watermark: keep clear of the whole block
           if (hasTikTokWatermark(animStyle)) extendTikTokBox(null, { x0: minX, y0: minY, x1: maxX, y1: maxY });
           inkBox = {
             centerX: (minX + maxX) / 2,
@@ -1804,128 +1836,248 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           };
         }
 
-        const useSheen = style.textSheen ?? animStyle === 'editorial';
-        const layerCanvas = useSheen ? getTextLayerCanvas(sceneW, sceneH) : null;
-        const layerCtx = layerCanvas ? layerCanvas.getContext('2d') : null;
-        const targetTextCtx = layerCtx || drawCtx;
-
-        if (layerCtx && layerCanvas) {
-          layerCtx.save();
-          layerCtx.clearRect(0, 0, sceneW, sceneH);
-          if (sceneW !== width || sceneH !== height) {
-            layerCtx.scale(sceneRatioX, sceneRatioY);
-          }
-        }
-
-        targetTextCtx.save();
-        targetTextCtx.font = `${fontWeight} ${lineFontPx}px ${fontStack}`;
-        setLetterSpacing(targetTextCtx, trackingCss);
-        targetTextCtx.textAlign = 'center';
-        targetTextCtx.textBaseline = 'middle';
-
         const activeWordIdx = Math.max(0, active.wordIndex >= 0 ? active.wordIndex : 0);
         const lineDur = Math.max(0.25, line.end - line.start);
         const lineElapsed = Math.max(0, adjustedTime - line.start);
-        const fadeOutTail =
-          animStyle === 'editorial' || animStyle === 'fade'
+        const fadeOutTail = edFx
+          ? lineFadeOut(edFx.fadeOutSec, adjustedTime, line.end, lineDur)
+          : animStyle === 'fade'
             ? clamp((line.end - adjustedTime) / Math.min(0.14, lineDur * 0.2), 0, 1)
             : 1;
+        const shownTextOf = (i: number, tok: PositionedWordToken) =>
+          shownParts.length === parts.length && shownParts[i] !== undefined && shownParts[i] !== tok.text ? shownParts[i] : null;
 
-        for (let i = 0; i < positioned.length; i++) {
-          const tok = positioned[i];
-          let wordAlpha = 1;
-          let yLift = 0;
-          let wScale = 1;
-
-          if (animStyle === 'editorial') {
-            // Primo v1: no word fade-in at all. Each word appears at full ink the moment it is sung.
-            if (adjustedTime - tok.start < 0) continue;
-            wordAlpha = 1;
-            yLift = 0;
-          } else if (animStyle === 'karaoke') {
-            const isPastOrCurr = adjustedTime >= tok.start;
-            const isCurr = i === activeWordIdx;
-            wordAlpha = isPastOrCurr ? 1 : 0.34;
-            if (isCurr) {
-              const popT = easeOutCubic(clamp((adjustedTime - tok.start) / 0.12, 0, 1));
-              wScale = 1 + 0.07 * (1 - Math.abs(popT - 0.5) * 1.4);
-            }
-          } else if (animStyle === 'spotlight') {
-            const isCurr = i === activeWordIdx;
-            const isPast = adjustedTime >= tok.start;
-            wordAlpha = isCurr ? 1 : isPast ? 0.85 : 0.24;
-            if (isCurr) {
-              const popT = easeOutCubic(clamp((adjustedTime - tok.start) / 0.14, 0, 1));
-              wScale = 1.05 - 0.05 * popT;
-            }
-          } else {
-            // Minimal fade
-            const lineIn = easeOutCubic(clamp(lineElapsed / 0.22, 0, 1));
-            wordAlpha = lineIn;
+        if (edFx) {
+          // ---- Primo v1 / riri v4 (editorialFx) ------------------------------------------------------------
+          // the letters go into their own transparent layer (same size and transform as the frame), so the
+          // glints can be laid on the letters only (source-atop), then the layer goes onto the frame
+          const fc = drawCtx.canvas as HTMLCanvasElement;
+          const lay = scratchCanvas('editorial-text-layer', fc.width, fc.height);
+          const lc = (lay ? lay.ctx : null) as CanvasRenderingContext2D | null;
+          const tctx = lc || drawCtx;
+          if (lc) {
+            lc.save();
+            lc.setTransform(1, 0, 0, 1, 0, 0);
+            lc.clearRect(0, 0, fc.width, fc.height);
+            lc.setTransform(drawCtx.getTransform());
           }
+          const fontCss = `${lineWeight} ${lineFontPx}px ${lineStack}`;
+          const embossK = edFx.emboss / 100;
+          const lightBg = isLightHexColor(bgColor);
+          const shadowCol = mixHex(bgColor, '#000000', lightBg ? 0.38 : 0.7);
+          const sheenK = edFx.sheen / 100;
+          const fillTop = sheenK > 0 ? mixHex(fgColor, '#FFFFFF', (lightBg ? 0.28 : 0.42) * sheenK) : fgColor;
+          const fillBot = sheenK > 0 ? mixHex(fgColor, lightBg ? '#000000' : bgColor, 0.16 * sheenK) : fgColor;
+          // a word's state now: how far it is in (0 = waiting, 1 = in) and its alpha
+          const stateOf = (tok: PositionedWordToken) => {
+            if (edFx.fill) return { fill: wordInAt(adjustedTime, tok.start, edFx.fillSec), alpha: 1 };
+            const a = fadeInAlpha(edFx, adjustedTime, tok.start);
+            return { fill: a > 0 ? 1 : 0, alpha: a };
+          };
+          // 1) the embossed drop shadow, straight onto the frame (under the letters, never glinted)
+          if (embossK > 0.005 && fadeOutTail > 0.01) {
+            drawCtx.save();
+            drawCtx.font = fontCss;
+            setLetterSpacing(drawCtx, trackingCss);
+            drawCtx.textAlign = 'center';
+            drawCtx.textBaseline = 'middle';
+            drawCtx.fillStyle = shadowCol;
+            const off = lineFontPx * 0.035 * (0.6 + 0.8 * embossK);
+            drawCtx.shadowColor = shadowCol;
+            drawCtx.shadowBlur = lineFontPx * 0.05 * embossK;
+            for (let i = 0; i < positioned.length; i++) {
+              const tok = positioned[i];
+              const st = stateOf(tok);
+              // waiting words (outline only) cast a fainter shadow, filled words the full one
+              const w = edFx.fill ? (0.35 + 0.65 * st.fill) * (edFx.ghost / 100 > 0 || st.fill > 0 ? 1 : 0) : st.alpha;
+              const a = clamp(w * fadeOutTail * (0.25 + 0.6 * embossK), 0, 1);
+              if (a <= 0.01) continue;
+              drawCtx.globalAlpha = a;
+              const shown = shownTextOf(i, tok);
+              if (shown) {
+                drawCtx.textAlign = 'left';
+                drawCtx.fillText(shown, tok.x - tok.width / 2 + off, tok.y + off);
+                drawCtx.textAlign = 'center';
+              } else drawCtx.fillText(tok.text, tok.x + off, tok.y + off);
+            }
+            drawCtx.restore();
+          }
+          // 2) the letters: outline while waiting, filled (light top-to-bottom sheen) once in
+          tctx.save();
+          tctx.font = fontCss;
+          setLetterSpacing(tctx, trackingCss);
+          tctx.textAlign = 'center';
+          tctx.textBaseline = 'middle';
+          const grad = tctx.createLinearGradient(0, inkBox.top, 0, inkBox.bottom);
+          grad.addColorStop(0, fillTop);
+          grad.addColorStop(0.55, fgColor);
+          grad.addColorStop(1, fillBot);
+          const outlineW = Math.max(1, lineFontPx * 0.026 * (edFx.ghostWidth / 100));
+          for (let i = 0; i < positioned.length; i++) {
+            const tok = positioned[i];
+            const st = stateOf(tok);
+            const shown = shownTextOf(i, tok);
+            const txt = shown ?? tok.text;
+            const tx = shown ? tok.x - tok.width / 2 : tok.x;
+            tctx.textAlign = shown ? 'left' : 'center';
+            if (edFx.fill) {
+              const ghostA = (edFx.ghost / 100) * fadeOutTail * (edFx.fillMode === 'wipe' ? 1 : 1 - st.fill);
+              if (ghostA > 0.01) {
+                tctx.globalAlpha = ghostA;
+                tctx.strokeStyle = fgColor;
+                tctx.lineWidth = outlineW;
+                tctx.lineJoin = 'round';
+                tctx.strokeText(txt, tx, tok.y);
+              }
+              if (st.fill > 0.001) {
+                tctx.save();
+                if (edFx.fillMode === 'wipe' && st.fill < 1) {
+                  // fills from the left with a soft edge
+                  tctx.beginPath();
+                  const x0 = tok.x - tok.width / 2 - lineFontPx * 0.1;
+                  tctx.rect(x0, tok.y - lineFontPx, (tok.width + lineFontPx * 0.2) * st.fill, lineFontPx * 2);
+                  tctx.clip();
+                  tctx.globalAlpha = fadeOutTail;
+                } else tctx.globalAlpha = st.fill * fadeOutTail;
+                tctx.fillStyle = sheenK > 0 ? grad : fgColor;
+                tctx.fillText(txt, tx, tok.y);
+                tctx.restore();
+              }
+            } else {
+              const a = clamp(st.alpha * fadeOutTail, 0, 1);
+              if (a <= 0.01) continue;
+              tctx.globalAlpha = a;
+              tctx.fillStyle = sheenK > 0 ? grad : fgColor;
+              tctx.fillText(txt, tx, tok.y);
+            }
+          }
+          tctx.restore();
+          // 3) the glints: a narrow diagonal white band over the letters only (needs the layer)
+          if (lc && edFx.sweep !== 'off' && edFx.sweepStrength > 0) {
+            const strength = (edFx.sweepStrength / 100) * (lightBg ? 0.62 : 0.8);
+            const band = (cx: number, cy: number, halfW: number, hgt: number, env: number) => {
+              const peak = clamp(strength * env, 0, 1);
+              if (peak <= 0.01) return;
+              const g = lc.createLinearGradient(cx - halfW, cy - hgt * 0.5, cx + halfW, cy + hgt * 0.5);
+              g.addColorStop(0, 'rgba(255,255,255,0)');
+              g.addColorStop(0.3, `rgba(255,255,255,${(peak * 0.25).toFixed(3)})`);
+              g.addColorStop(0.5, `rgba(255,255,255,${peak.toFixed(3)})`);
+              g.addColorStop(0.7, `rgba(255,255,255,${(peak * 0.25).toFixed(3)})`);
+              g.addColorStop(1, 'rgba(255,255,255,0)');
+              lc.fillStyle = g;
+              lc.fillRect(cx - halfW * 2, cy - hgt, halfW * 4, hgt * 2);
+            };
+            lc.save();
+            lc.globalCompositeOperation = 'source-atop';
+            const wk = edFx.sweepWidth / 100;
+            if (edFx.sweep === 'word' || edFx.sweep === 'both') {
+              // across each word as it lands / fills in
+              for (const tok of positioned) {
+                const p = glintProgress(adjustedTime, tok.start + (edFx.fill ? edFx.fillSec * 0.35 : 0), edFx.sweepSec);
+                if (p === null) continue;
+                const halfW = lineFontPx * 0.22 * wk;
+                const x0 = tok.x - tok.width / 2 - halfW * 2;
+                const x1 = tok.x + tok.width / 2 + halfW * 2;
+                lc.save();
+                lc.beginPath();
+                lc.rect(tok.x - tok.width / 2 - lineFontPx * 0.15, tok.y - lineFontPx, tok.width + lineFontPx * 0.3, lineFontPx * 2);
+                lc.clip();
+                band(x0 + (x1 - x0) * p, tok.y, halfW, lineFontPx * 1.2, Math.sin(Math.PI * p) * fadeOutTail);
+                lc.restore();
+              }
+            }
+            if (edFx.sweep === 'line' || edFx.sweep === 'both') {
+              // once across the whole block, starting a little into the line
+              const sec = Math.max(edFx.sweepSec * 1.6, Math.min(2, lineDur * 0.5));
+              const t0 = line.start + Math.min(0.35, lineDur * 0.15);
+              const p = glintProgress(adjustedTime, t0, sec);
+              if (p !== null) {
+                const blockW = Math.max(lineFontPx, inkBox.right - inkBox.left);
+                const halfW = Math.max(lineFontPx * 0.3, blockW * 0.12) * wk;
+                const x0 = inkBox.left - halfW * 2;
+                const x1 = inkBox.right + halfW * 2;
+                band(x0 + (x1 - x0) * p, inkBox.centerY, halfW, inkBox.bottom - inkBox.top + lineFontPx, Math.sin(Math.PI * p) * fadeOutTail);
+              }
+            }
+            lc.restore();
+          }
+          if (lc && lay) {
+            lc.restore();
+            drawCtx.save();
+            drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+            drawCtx.drawImage(lay.canvas as HTMLCanvasElement, 0, 0);
+            drawCtx.restore();
+          }
+        } else {
+          // ---- legacy word engines (karaoke, spotlight, fade) ----------------------------------------------
+          const useSheen = Boolean(style.textSheen);
+          const layerCanvas = useSheen ? getTextLayerCanvas(sceneW, sceneH) : null;
+          const layerCtx = layerCanvas ? layerCanvas.getContext('2d') : null;
+          const targetTextCtx = layerCtx || drawCtx;
 
-          const finalAlpha = clamp(wordAlpha * fadeOutTail, 0, 1);
-          if (finalAlpha <= 0.01) continue;
+          if (layerCtx && layerCanvas) {
+            layerCtx.save();
+            layerCtx.clearRect(0, 0, sceneW, sceneH);
+            if (sceneW !== width || sceneH !== height) {
+              layerCtx.scale(sceneRatioX, sceneRatioY);
+            }
+          }
 
           targetTextCtx.save();
-          targetTextCtx.globalAlpha = finalAlpha;
-          targetTextCtx.fillStyle = fgColor;
-          targetTextCtx.translate(tok.x, tok.y + yLift);
-          if (wScale !== 1) targetTextCtx.scale(wScale, wScale);
-          if (shownParts.length === parts.length && shownParts[i] !== undefined && shownParts[i] !== tok.text) {
-            // word finisher: "per-" sits at the left of the finished word's slot
-            targetTextCtx.textAlign = 'left';
-            targetTextCtx.fillText(shownParts[i], -tok.width / 2, 0);
-          } else {
-            targetTextCtx.fillText(tok.text, 0, 0);
+          targetTextCtx.font = `${fontWeight} ${lineFontPx}px ${fontStack}`;
+          setLetterSpacing(targetTextCtx, trackingCss);
+          targetTextCtx.textAlign = 'center';
+          targetTextCtx.textBaseline = 'middle';
+
+          for (let i = 0; i < positioned.length; i++) {
+            const tok = positioned[i];
+            let wordAlpha = 1;
+            let wScale = 1;
+            if (animStyle === 'karaoke') {
+              const isPastOrCurr = adjustedTime >= tok.start;
+              const isCurr = i === activeWordIdx;
+              wordAlpha = isPastOrCurr ? 1 : 0.34;
+              if (isCurr) {
+                const popT = easeOutCubic(clamp((adjustedTime - tok.start) / 0.12, 0, 1));
+                wScale = 1 + 0.07 * (1 - Math.abs(popT - 0.5) * 1.4);
+              }
+            } else if (animStyle === 'spotlight') {
+              const isCurr = i === activeWordIdx;
+              const isPast = adjustedTime >= tok.start;
+              wordAlpha = isCurr ? 1 : isPast ? 0.85 : 0.24;
+              if (isCurr) {
+                const popT = easeOutCubic(clamp((adjustedTime - tok.start) / 0.14, 0, 1));
+                wScale = 1.05 - 0.05 * popT;
+              }
+            } else {
+              // Minimal fade
+              wordAlpha = easeOutCubic(clamp(lineElapsed / 0.22, 0, 1));
+            }
+            const finalAlpha = clamp(wordAlpha * fadeOutTail, 0, 1);
+            if (finalAlpha <= 0.01) continue;
+            targetTextCtx.save();
+            targetTextCtx.globalAlpha = finalAlpha;
+            targetTextCtx.fillStyle = fgColor;
+            targetTextCtx.translate(tok.x, tok.y);
+            if (wScale !== 1) targetTextCtx.scale(wScale, wScale);
+            const shown = shownTextOf(i, tok);
+            if (shown) {
+              // word finisher: "per-" sits at the left of the finished word's slot
+              targetTextCtx.textAlign = 'left';
+              targetTextCtx.fillText(shown, -tok.width / 2, 0);
+            } else {
+              targetTextCtx.fillText(tok.text, 0, 0);
+            }
+            targetTextCtx.restore();
           }
           targetTextCtx.restore();
-        }
-        targetTextCtx.restore();
-
-        // Soft feathered diagonal pearl gleam gliding smoothly once per line
-        if (layerCtx && layerCanvas && useSheen) {
-          const sheenDuration = clamp(Math.max(0.95, lineDur * 0.72), 0.95, 2.2);
-          const sheenElapsed = adjustedTime - line.start;
-          if (sheenElapsed >= 0 && sheenElapsed <= sheenDuration) {
-            const rawP = clamp(sheenElapsed / sheenDuration, 0, 1);
-            // Smooth easeInOutSine travel across the entire text block
-            const sweepP = 0.5 - 0.5 * Math.cos(Math.PI * rawP);
-            // Envelope fades the gleam in and out softly so edges never pop
-            const envelope = Math.pow(Math.sin(Math.PI * rawP), 1.15);
-            const blockW = Math.max(80, inkBox.right - inkBox.left);
-            const bandHalfW = Math.max(120, blockW * 0.58);
-            const startX = inkBox.left - bandHalfW * 0.9;
-            const endX = inkBox.right + bandHalfW * 0.9;
-            const bandCenterX = startX + (endX - startX) * sweepP;
-            const peakAlpha = (isLightHexColor(bgColor) ? 0.26 : 0.34) * envelope;
-
-            const grad = layerCtx.createLinearGradient(
-              bandCenterX - bandHalfW,
-              inkBox.top - 40,
-              bandCenterX + bandHalfW,
-              inkBox.bottom + 40
-            );
-            grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-            grad.addColorStop(0.2, `rgba(255, 255, 255, ${(peakAlpha * 0.16).toFixed(4)})`);
-            grad.addColorStop(0.38, `rgba(255, 255, 255, ${(peakAlpha * 0.62).toFixed(4)})`);
-            grad.addColorStop(0.5, `rgba(255, 255, 255, ${peakAlpha.toFixed(4)})`);
-            grad.addColorStop(0.62, `rgba(255, 255, 255, ${(peakAlpha * 0.62).toFixed(4)})`);
-            grad.addColorStop(0.8, `rgba(255, 255, 255, ${(peakAlpha * 0.16).toFixed(4)})`);
-            grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-
-            layerCtx.save();
-            layerCtx.globalCompositeOperation = 'source-atop';
-            layerCtx.fillStyle = grad;
-            layerCtx.fillRect(0, 0, width, height);
+          if (layerCtx && layerCanvas) {
             layerCtx.restore();
+            drawCtx.save();
+            drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+            drawCtx.drawImage(layerCanvas, 0, 0, sceneW, sceneH);
+            drawCtx.restore();
           }
-
-          layerCtx.restore();
-          drawCtx.save();
-          drawCtx.setTransform(1, 0, 0, 1, 0, 0);
-          drawCtx.drawImage(layerCanvas, 0, 0, sceneW, sceneH);
-          drawCtx.restore();
         }
 
         activeSpawnWordIdx = activeWordIdx;
@@ -2192,9 +2344,16 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           let maxAscent = 0;
           let maxDescent = 0;
 
+          // 2026-12-29 (the user: "fix the big words spacing so it's normal and perfect"): each letter sits
+          // where the font itself puts it - at the advance of the letters before it, measured together, so
+          // the font's own kerning is kept (AV, TA, LT ...). Measuring each letter on its own dropped the
+          // kerning and spaced the big words out unevenly.
+          let prefix = '';
           for (let i = 0; i < chars.length; i++) {
             const ch = chars[i];
             const m = drawCtx.measureText(ch);
+            if (i > 0) cursorX = drawCtx.measureText(prefix).width + trackingPx * i;
+            prefix += ch;
             placed.push({ ch, x: cursorX });
 
             const left = typeof m.actualBoundingBoxLeft === 'number' ? cursorX - m.actualBoundingBoxLeft : cursorX;
@@ -2207,8 +2366,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             if (asc > maxAscent) maxAscent = asc;
             if (desc > maxDescent) maxDescent = desc;
 
-            cursorX += m.width + (i < chars.length - 1 ? trackingPx : 0);
           }
+          cursorX = drawCtx.measureText(prefix).width + trackingPx * Math.max(0, chars.length - 1);
 
           if (!Number.isFinite(minLeft) || !Number.isFinite(maxRight)) {
             minLeft = 0;
@@ -2230,6 +2389,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         return finalLayout;
         };
         const finalLayout = layoutBigWord(rawWord);
+        // a long big word is never cut off by the frame edges: it fits inside 94 % of the width (the uniform
+        // size is kept for every word that fits)
+        popScale *= Math.min(1, (width * 0.94) / Math.max(1, finalLayout.inkW * 1.06));
         // Text size alternator: each big word small / big in turn, its big size kept in the frame (never
         // wider than the frame's 92 % unless the word already was)
         if (altBigOn) popScale *= altMulFor(true, line, finalLayout.inkW, Math.max(width * 0.92, finalLayout.inkW), finalLayout.inkH, height * 0.8);

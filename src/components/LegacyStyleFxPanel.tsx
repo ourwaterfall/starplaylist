@@ -11,11 +11,12 @@ import type { AspectRatio, LyricAnimationStyle, LyricStyleConfig } from '../type
 import { StyleFxSection } from './StyleFxSection';
 import type { FxSettings, StyleFxAdapter } from '../utils/styleFx/types';
 import { RIRI_GLOW_DEFAULT, RIRI_MEASURED_RPM, ririSettings } from '../utils/ririStyle';
-import { BOXED_NARROW_FX, EDITORIAL_FX, ILHAM_V1_FX, ILHAM_V1_GLOW_FX, ILHAM_V2_FX, KINETIC_FLIP_FX, RIRI_V1_FX, RIRI_V2_FX } from '../utils/styleFx/legacy';
+import { BOXED_NARROW_FX, EDITORIAL_FX, ILHAM_V1_FX, ILHAM_V1_GLOW_FX, ILHAM_V2_FX, KINETIC_FLIP_FX, RIRI_V1_FX, RIRI_V2_FX, RIRI_V4_FX } from '../utils/styleFx/legacy';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const LEGACY_FX: Partial<Record<LyricAnimationStyle, StyleFxAdapter<any>>> = {
   editorial: EDITORIAL_FX,
+  'riri-v4': RIRI_V4_FX,
   'kinetic-flip': KINETIC_FLIP_FX,
   'boxed-narrow': BOXED_NARROW_FX,
   'ilham-v1': ILHAM_V1_FX,

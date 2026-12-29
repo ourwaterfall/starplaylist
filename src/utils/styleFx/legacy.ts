@@ -31,6 +31,8 @@ import {
   sanitizeMovingLine,
   type MovingLineSettings,
 } from '../movingLineFx';
+import { EDFX_RANGES, editorialFxSettings, type EditorialFxSettings } from '../editorialFx';
+import { FONT_OPTIONS } from '../../data/presets';
 import { VBARS_CTLS, WORD_EXPLODE_CTLS, wordFxCtlValue, wordFxPreview, wordFxSettings, wordFxToggle, wordFxWith, type WordFxCtl, type WordFxSettings } from '../wordFx';
 
 // ---- shared: top-level flash ---------------------------------------------------------------------------
@@ -80,6 +82,7 @@ export function classicFxSettings(style: LyricStyleConfig) {
     ...wordFxFlat(wordFxSettings(style.wordFx)),
     ...sizeAltFlat(sizeAltSettings(style.sizeAlt)),
     ...movingLineFlat(sanitizeMovingLine(style.movingLine)),
+    ...edFxFlat(editorialFxSettings(style.editorialFx, style.animationStyle)),
   };
 }
 
@@ -259,6 +262,113 @@ function wordFxRow<S extends ClassicFx>(part: 'explode' | 'bars'): FxRow<S> {
   };
 }
 
+
+// ---- Primo v1 / riri v4 effects (style.editorialFx, editorialFx.ts) --------------------------------------
+
+const ED_FIELDS = ['fadeIn', 'fadeInSec', 'fadeFrom', 'fadeOutSec', 'fill', 'fillMode', 'fillSec', 'ghost', 'ghostWidth', 'sweep', 'sweepStrength', 'sweepWidth', 'sweepSec', 'emboss', 'sheen', 'fontA', 'fontB', 'fontSwitch', 'capFirst', 'symbol3d', 'symbolOutline', 'symbolY'] as const;
+type EdField = (typeof ED_FIELDS)[number];
+const edKey = (f: EdField) => `ed_${f}`;
+
+/** style.editorialFx (normalised for the style), with every value copied flat so the controls can show it. */
+function edFxFlat(fx: EditorialFxSettings) {
+  const flat: Record<string, unknown> = {};
+  for (const f of ED_FIELDS) flat[edKey(f)] = fx[f];
+  return { editorialFx: fx, ...flat };
+}
+
+/** A control on one editorialFx value writes the whole object back (normalised). */
+function edWrite<S extends { editorialFx: EditorialFxSettings }>(field: EdField) {
+  return ((v: never, s: S) => ({ editorialFx: editorialFxSettings({ ...s.editorialFx, [field]: v }, undefined) })) as never;
+}
+const edPatch = (fx: EditorialFxSettings, patch: Partial<EditorialFxSettings>) => ({ editorialFx: editorialFxSettings({ ...fx, ...patch }) });
+
+const ED_FONT_OPTS: Array<[string, string]> = [['', "The style's font"], ...FONT_OPTIONS.map((f): [string, string] => [f.value, f.label])];
+
+/** The Primo v1 / riri v4 effect rows (both styles get all of them; their defaults differ). */
+function editorialRows<S extends ClassicFx>(): FxRow<S>[] {
+  const R = EDFX_RANGES;
+  const w = (f: EdField) => edWrite<S>(f);
+  const sl = (f: EdField, label: string, unit = '', digits?: number, when?: (s: S) => boolean): FxCtl<S> => {
+    const r = R[f as keyof typeof R] as readonly [number, number, number];
+    return { t: 'slider', key: edKey(f), label, min: r[0], max: r[1], step: r[2], unit, digits, write: w(f), when };
+  };
+  const on = <K extends EdField>(f: K, v: EditorialFxSettings[K]) => (s: S, x: boolean) => edPatch(s.editorialFx, { [f]: x ? v : (EMPTY_ED[f] as EditorialFxSettings[K]) } as Partial<EditorialFxSettings>) as unknown as Partial<S>;
+  return [
+    {
+      id: 'edFade',
+      label: 'Words fade in',
+      hint: 'Each word fades in as it is sung, and the line fades out before the next one (Primo v1 reference).',
+      on: (s) => s.editorialFx.fadeIn,
+      set: on('fadeIn', true),
+      main: [sl('fadeInSec', 'Fade-in time', ' s', 2), sl('fadeFrom', 'Starts at', '%'), sl('fadeOutSec', 'Line fade-out', ' s', 2)],
+    },
+    {
+      id: 'edFill',
+      label: 'Words fill in',
+      hint: 'The whole line shows as an outline and each word fills in as it is sung (riri v4 reference).',
+      on: (s) => s.editorialFx.fill,
+      set: on('fill', true),
+      main: [
+        { t: 'seg', key: edKey('fillMode'), label: 'Fill', options: [['fade', 'Fade in'], ['wipe', 'Wipe from the left']], write: w('fillMode') },
+        sl('fillSec', 'Fill time', ' s', 2),
+        sl('ghost', 'Outline strength', '%'),
+      ],
+      more: [sl('ghostWidth', 'Outline thickness', '%'), sl('fadeOutSec', 'Fade the line out', ' s', 2)],
+    },
+    {
+      id: 'edSweep',
+      label: 'Light sweep',
+      hint: 'A narrow white glint sweeps across each word as it lands, across the whole line, or both.',
+      on: (s) => s.editorialFx.sweep !== 'off',
+      set: (s, x) => edPatch(s.editorialFx, { sweep: x ? (s.editorialFx.sweep === 'off' ? 'both' : s.editorialFx.sweep) : 'off' }) as unknown as Partial<S>,
+      main: [
+        { t: 'seg', key: edKey('sweep'), label: 'Sweep across', options: [['word', 'Each word'], ['line', 'The line'], ['both', 'Both']], write: w('sweep') },
+        sl('sweepStrength', 'Glint strength', '%'),
+        sl('sweepSec', 'Glint time', ' s', 2),
+      ],
+      more: [sl('sweepWidth', 'Glint width', '%'), sl('sheen', 'Top-to-bottom sheen', '%')],
+    },
+    {
+      id: 'edEmboss',
+      label: 'Embossed shadow',
+      hint: 'A soft drop shadow down and to the right of every letter, for the raised riri v4 look.',
+      on: (s) => s.editorialFx.emboss > 0,
+      set: (s, x) => edPatch(s.editorialFx, { emboss: x ? (s.editorialFx.emboss > 0 ? s.editorialFx.emboss : 60) : 0 }) as unknown as Partial<S>,
+      main: [sl('emboss', 'Depth', '%')],
+    },
+    {
+      id: 'edFonts',
+      label: 'Font switch on invert',
+      hint: 'Every time the colours invert the font changes, e.g. Berkshire Swash -> Mickten -> Berkshire Swash.',
+      on: (s) => s.editorialFx.fontSwitch,
+      set: on('fontSwitch', true),
+      main: [
+        { t: 'select', key: edKey('fontA'), label: 'Font A', options: ED_FONT_OPTS, write: w('fontA') },
+        { t: 'select', key: edKey('fontB'), label: 'Font B (inverted lines)', options: ED_FONT_OPTS, write: w('fontB') },
+      ],
+    },
+    {
+      id: 'edCaps',
+      label: 'Capital first word',
+      hint: 'The first word of each line starts with a capital letter (or every word does).',
+      on: (s) => s.editorialFx.capFirst !== 'off',
+      set: (s, x) => edPatch(s.editorialFx, { capFirst: x ? (s.editorialFx.capFirst === 'off' ? 'line' : s.editorialFx.capFirst) : 'off' }) as unknown as Partial<S>,
+      main: [{ t: 'seg', key: edKey('capFirst'), label: 'Capital', options: [['line', 'First word of each line'], ['every', 'Every word']], write: w('capFirst') }],
+    },
+    {
+      id: 'edSymbol3d',
+      label: 'Symbol 3D turn',
+      hint: 'The bottom symbol turns round in 3D instead of spinning flat, drawn as an outline at the bottom middle.',
+      on: (s) => s.editorialFx.symbol3d,
+      set: on('symbol3d', true),
+      main: [{ t: 'toggle', key: edKey('symbolOutline'), label: 'Outline symbol', write: w('symbolOutline') }, sl('symbolY', 'Symbol height on screen', '%', 1)],
+    },
+  ];
+}
+
+/** The 'off' value of each switchable editorialFx field. */
+const EMPTY_ED: Partial<Record<EdField, unknown>> = { fadeIn: false, fill: false, fontSwitch: false, symbol3d: false };
+
 /** The lyric intro's settings (style.lyricIntro), copied flat so the controls can show them. */
 function introFlat(li: LyricIntroSettings) {
   return {
@@ -365,6 +475,8 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
       ],
     },
   ];
+  // 2026-12-29 Primo v1 / riri v4: fade in, fill in, light sweep, emboss, font switch, capital first word, symbol 3D
+  if (styleId === 'editorial' || styleId === 'riri-v4') rows.push(...editorialRows<ClassicFx>());
   if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
   // 2026-12-28 Word explode + Closing bars (Primo v2)
   if (styleId === 'kinetic-flip') rows.push(sizeAltRow<ClassicFx>(), movingLineRow<ClassicFx>(), wordFxRow<ClassicFx>('explode'), wordFxRow<ClassicFx>('bars'));
@@ -396,6 +508,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
 export const EDITORIAL_FX = classicFx('editorial');
 export const KINETIC_FLIP_FX = classicFx('kinetic-flip');
 export const BOXED_NARROW_FX = classicFx('boxed-narrow');
+export const RIRI_V4_FX = classicFx('riri-v4');
 
 // ---- ilham v1, ilham v1 glow, ilham v2, riri v2 (settings in style.ilhamFx) -------------------------------
 

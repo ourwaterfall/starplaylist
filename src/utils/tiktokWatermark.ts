@@ -157,6 +157,7 @@ export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
   'sir-erok-v1', // opt-in (off until switched on: the style had no stamp)
   'sir-erok-v2', // opt-in (off until switched on: the style draws its own handle above the case)
   'editorial', // Primo v1
+  'riri-v4',
   'kinetic-flip', // Primo v2
   'primo-v1', // primo v1 CD
   'kenn-v1',
@@ -174,14 +175,14 @@ export const TIKTOK_WM_STYLES: readonly LyricAnimationStyle[] = [
 ];
 
 /** Styles with the TikTok stamp AND a Fractal warp: their stamp can bend with it ("Warp the watermark too"). */
-export const TIKTOK_WM_WARP_STYLES: readonly LyricAnimationStyle[] = ['editorial', 'kinetic-flip', 'kenn-v1', 'ourplaylist-v2', 'rain-lyrics-v1'];
+export const TIKTOK_WM_WARP_STYLES: readonly LyricAnimationStyle[] = ['editorial', 'riri-v4', 'kinetic-flip', 'kenn-v1', 'ourplaylist-v2', 'rain-lyrics-v1'];
 
 export function tiktokWmCanWarp(id: LyricAnimationStyle | string | undefined): boolean {
   return TIKTOK_WM_WARP_STYLES.includes(id as LyricAnimationStyle);
 }
 
 /** Styles whose old text handle and bottom symbol step aside for the stamp (Primo v1 / v2, riri v1 / v2). */
-export const TIKTOK_WM_REPLACES_OLD: readonly LyricAnimationStyle[] = ['editorial', 'kinetic-flip', 'riri-v1', 'riri-v2'];
+export const TIKTOK_WM_REPLACES_OLD: readonly LyricAnimationStyle[] = ['editorial', 'riri-v4', 'kinetic-flip', 'riri-v1', 'riri-v2'];
 
 export function tiktokWmCanHideOld(id: LyricAnimationStyle | string | undefined): boolean {
   return TIKTOK_WM_REPLACES_OLD.includes(id as LyricAnimationStyle);

@@ -130,7 +130,7 @@ import { FxAdvanced } from './StyleFxSection';
 import { loadAutoReview, pinStatusLine } from '../utils/pinStage';
 import { TRANSLATE_LANGUAGES, translateSettingsOf } from '../utils/lyricTranslate';
 
-const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono'];
+const PALETTE_CATEGORIES: ColorPaletteCategory[] = ['All', 'Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono', 'Riri'];
 
 /** Black or white, whichever reads on a #RRGGBB background. */
 const contrastHex = (hex: string) => {
