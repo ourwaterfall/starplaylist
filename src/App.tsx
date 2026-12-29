@@ -86,6 +86,7 @@ import {
   switchProjectStyle,
   knownStyleId,
 } from './utils/styleSettings';
+import { installShellScrollGuard } from './utils/shellScrollGuard';
 import { cdImageIdOf, cdImagePatch, discPhotoIds, isCdImageStyle } from './utils/cdImage';
 import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetStore';
 import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
@@ -5071,6 +5072,10 @@ export default function App() {
   const isDesktopLayout = useIsDesktopLayout();
   // Phones: the inspector's tab bar sticks just under the pinned preview, so it needs the stage's height.
   const phoneScrollRef = useRef<HTMLDivElement | null>(null);
+  // the app shell never scrolls (utils/shellScrollGuard.ts): a focused hidden file input used to
+  // scroll the whole studio out of sight after an upload, leaving a black screen on phones
+  const appShellRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => installShellScrollGuard(appShellRef.current, { win: window, doc: document }), []);
   const mobileStageRef = useRef<HTMLDivElement | null>(null);
   const phoneStudioOpen = !isDesktopLayout && section === 'studio' && !!activeProject;
   // Show preview: the live video floats over the settings (phones), so effect changes show as you make them
@@ -5415,7 +5420,7 @@ export default function App() {
     ) : null;
 
   return (
-    <div className="app-shell w-full flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div ref={appShellRef} className="app-shell w-full flex flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* immersive 3D background (interface only). It holds still in the Studio (the preview owns the
           frame budget there) and while anything plays or exports; it moves on the other screens. */}
       <AmbientField paused={isPlaying || (!!user && section === 'studio')} dim={!!user && section === 'studio'} tunnel={!(user && section === 'studio')} />

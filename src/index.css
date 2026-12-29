@@ -1031,6 +1031,14 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
   isolation: isolate;
   height: 100vh;
   height: 100dvh;
+  /* 2026-12-29 black screen after picking a file on phones: the shell must never scroll. With
+     overflow: hidden it is still a scroll container, so when the browser focused a visually hidden
+     file input (label tap, or coming back from Android's picker) it scrolled the whole shell (header
+     and studio) up out of sight, leaving only the dark background, with no way to scroll back.
+     overflow: clip is not a scroll container, so nothing can scroll it (utils/shellScrollGuard.ts
+     also resets it for browsers without clip). */
+  overflow: hidden;
+  overflow: clip;
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -1039,6 +1047,12 @@ button[class*="bg-[var(--accent)]"][class*="text-[var(--accent-ink)]"]:disabled 
     radial-gradient(90% 55% at 50% -12%, var(--ambient), transparent 62%),
     radial-gradient(60% 40% at 100% 100%, var(--ambient-2), transparent 70%);
   background-repeat: no-repeat;
+}
+/* A visually hidden file input (sr-only = position: absolute) inside an unpositioned upload button
+   took the app shell as its containing block, so it sat outside the studio's scroll area and made
+   the shell itself scrollable. Keep it inside its own button. */
+label:has(input[type='file']) {
+  position: relative;
 }
 /* the 3D field (AmbientField) sits behind every screen, under the content */
 .ambient-field {
