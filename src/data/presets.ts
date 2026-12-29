@@ -198,7 +198,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'riri-v4',
     label: 'riri v4',
-    summary: 'Forest green and cream swap on every line; the line shows as an outline and each word fills in, embossed Berkshire Swash switching to Mickten on every invert, capital first word, a light sweep and an outlined planet turning at the bottom, 4:3',
+    summary: 'Forest green and cream swap on every line; the line shows as an outline and each word fills in, embossed Berkshire Swash switching to Mickten on every invert, capital first word, every word capitalised on the Mickten lines, a light sweep across the whole line, a gentle float, 1 - 3 rows and an outlined planet spinning with its moon at the bottom, 4:3',
     swatchBg: '#1A2B1E',
     swatchFg: '#E8D9BC',
     patch: {
@@ -212,7 +212,8 @@ export const ANIMATION_STYLES: StylePreset[] = [
       fontSize: 60,
       bigWordSize: 60,
       lineSpacing: 1.19,
-      verticalPosition: 46,
+      // the block's ink sits at 51 % of the height (1000039829 / 30)
+      verticalPosition: 51,
       autoInvertEnabled: true,
       invertMode: 'line',
       blackFlashEnabled: false,
@@ -238,6 +239,8 @@ export const ANIMATION_STYLES: StylePreset[] = [
       editorialFx: { v: 1 },
       // the star rises on the cream and grows until the forest green fills the frame (riri v4 reference)
       lyricIntro: { v: 1, enabled: true, pick: 'star-rise', colour: 'inverted' },
+      // the TikTok stamp keeps one spot (left, under the text) instead of jumping round the block each line
+      tiktokWm: { place: 'below-left', show: 'lines', everyLines: 3 },
     },
   },
   {

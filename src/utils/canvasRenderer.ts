@@ -18,7 +18,8 @@ import { drawLyricIntro } from './lyricIntroRender';
 import { flipCountAt, flipPoseWith } from './opSymbolFlip';
 import { fitSingleRowFontPx, primoV2VisibleRow } from './primoV2Layout';
 import { barsGapAt, explodeHitsAt, wordFxHidesSymbols, wordFxSettings } from './wordFx';
-import { applyCapFirst, editorialLineFont, fadeInAlpha, glintProgress, isEditorialEngine, lineFadeOut, mixHex, styleEditorialFx, symbolTurnScaleX, wordInAt } from './editorialFx';
+import { applyCapFirst, editorialLineFont, fadeInAlpha, glintProgress, isEditorialEngine, lineCapMode, lineFadeOut, mixHex, repeatGlintProgress, styleEditorialFx, symbolTurnScaleX, textFloat, wordInAt } from './editorialFx';
+import { drawRiriPlanet } from './ririPlanet';
 import { barsRects, clipOutRects, drawBars, drawImageInRects, drawWordExplosions, explodeHideRect, tintedLayer, wordFxColor } from './wordFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed, sanitizeMovingLine, type MovingLineSettings } from './movingLineFx';
 import type { EdgeFxScreen } from './op2EdgeFx';
@@ -1539,6 +1540,14 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     const symY = height * ((symFx ? symFx.symbolY : 91) / 100);
     // riri v4: the symbol turns in 3D round its upright axis (x-scale = cos of the turn) with a small tilt
     const turn3d = Boolean(symFx?.symbol3d) && spin;
+    if (animStyle === 'riri-v4' && symbolId === 'planet') {
+      // the reference planet: ball + ring + orbiting moon, spinning flat (ririPlanet.ts), never flipping
+      drawCtx.save();
+      if (entrance) drawCtx.globalAlpha *= Math.max(0, Math.min(1, entrance.alpha));
+      drawRiriPlanet(drawCtx, width / 2, symY, basePx * 0.55, symbolColor, bgColor, spin ? currentTimeSec : 0, (1 + bassBoost * 0.5) * (entrance ? entrance.scale : 1));
+      drawCtx.restore();
+      return;
+    }
     drawCtx.save();
     if (entrance) drawCtx.globalAlpha *= Math.max(0, Math.min(1, entrance.alpha));
     if (turn3d) {
@@ -1737,7 +1746,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         const edFx = isEd ? styleEditorialFx(style) : null;
         const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
         const baseScaleRef = height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32);
-        const lineFontPx = isEd
+        let lineFontPx = isEd
           ? Math.max(22, Math.round((normalSize / 66) * Math.min(height * 0.152, width * 0.114)))
           : Math.max(22, Math.round((normalSize / 1080) * baseScaleRef));
         // the line's face: riri v4 / Primo v1 font A, or font B on inverted lines (Font switch)
@@ -1757,7 +1766,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
               ? 'none'
               : 'lower'
             : style.textCase;
-        const capMode = edFx ? edFx.capFirst : 'off';
+        const capMode = edFx ? lineCapMode(edFx, isInverted) : 'off';
         const casedFull = applyTextCase(lineLayoutText(line), safeTextCase);
         const rawParts = applyCapFirst(casedFull.split(/\s+/).filter(Boolean), capMode);
         const parts = blurProfanity ? rawParts.map((p) => maskCurseWord(p)) : rawParts;
@@ -1766,18 +1775,42 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         const wordTokens = safeLineWords(line, parts);
 
         // rows wrap like the references: Primo v1 "i'm a fck / up wear / colors", riri v4 "I'm not these / other guys"
-        const maxBlockW = isEd ? Math.min(width * (animStyle === 'riri-v4' ? 0.72 : 0.6), lineFontPx * (animStyle === 'riri-v4' ? 5.7 : 4.9)) : width * 0.78;
+        let maxBlockW = isEd ? Math.min(width * (animStyle === 'riri-v4' ? 0.72 : 0.6), lineFontPx * (animStyle === 'riri-v4' ? 5.7 : 4.9)) : width * 0.78;
         const trackingCss = isEd ? '0em' : '-0.015em';
         const lineMult = isEd ? Math.max(0.85, Math.min(1.4, style.lineSpacing || 1.04)) : Math.max(1.05, Math.min(1.45, style.lineSpacing || 1.18));
 
         drawCtx.save();
         drawCtx.font = `${lineWeight} ${lineFontPx}px ${lineStack}`;
         setLetterSpacing(drawCtx, trackingCss);
+        let rows = buildBalancedWordRows(drawCtx, wordTokens, maxBlockW, lineFontPx);
+        // 2026-12-29 (the user: "the lines ... must either be 1-3 max lines"): a long line first takes
+        // more of the width, then gets smaller, until it fits in Max rows (riri v4 / Primo v1: 3)
+        if (edFx && rows.length > edFx.maxRows) {
+          for (let k = 0; k < 14 && rows.length > edFx.maxRows; k++) {
+            if (maxBlockW < width * 0.86) maxBlockW = Math.min(width * 0.86, maxBlockW * 1.12);
+            else {
+              lineFontPx = Math.max(14, Math.round(lineFontPx * 0.92));
+              drawCtx.font = `${lineWeight} ${lineFontPx}px ${lineStack}`;
+            }
+            rows = buildBalancedWordRows(drawCtx, wordTokens, maxBlockW, lineFontPx);
+          }
+        }
         const spaceW = Math.max(lineFontPx * 0.22, drawCtx.measureText(' ').width);
-        const rows = buildBalancedWordRows(drawCtx, wordTokens, maxBlockW, lineFontPx);
         const lineStep = lineFontPx * lineMult;
         const totalRowsH = (rows.length - 1) * lineStep;
-        const startY = centerFrameY - totalRowsH / 2;
+        let startY = centerFrameY - totalRowsH / 2;
+        if (animStyle === 'riri-v4' && rows.length) {
+          // centre the INK of the block (first row's ascent to last row's descent) on the text position:
+          // Berkshire Swash sits high on its 'middle' baseline, so the block read 6 % high (1000039830: 51 %)
+          drawCtx.textBaseline = 'middle';
+          const mFirst = drawCtx.measureText(rows[0].map((w) => w.text).join(' '));
+          const mLast = drawCtx.measureText(rows[rows.length - 1].map((w) => w.text).join(' '));
+          const asc = typeof mFirst.actualBoundingBoxAscent === 'number' ? mFirst.actualBoundingBoxAscent : lineFontPx * 0.5;
+          const desc = typeof mLast.actualBoundingBoxDescent === 'number' ? mLast.actualBoundingBoxDescent : lineFontPx * 0.3;
+          const inkTop = startY - asc;
+          const inkBot = startY + totalRowsH + desc;
+          startY += centerFrameY - (inkTop + inkBot) / 2;
+        }
 
         const positioned: PositionedWordToken[] = [];
         let minX = width;
@@ -1849,6 +1882,15 @@ function renderStyleFrame(opts: RenderFrameOptions) {
 
         if (edFx) {
           // ---- Primo v1 / riri v4 (editorialFx) ------------------------------------------------------------
+          // Text float (riri v4): the whole block drifts gently round its centre (measured ~0.4 % of the
+          // height on 1000039830); the layer below takes this transform too
+          const fl = textFloat(adjustedTime, edFx.float, height);
+          drawCtx.save();
+          if (fl.dx || fl.dy || fl.rot) {
+            drawCtx.translate(inkBox.centerX + fl.dx, inkBox.centerY + fl.dy);
+            drawCtx.rotate(fl.rot);
+            drawCtx.translate(-inkBox.centerX, -inkBox.centerY);
+          }
           // the letters go into their own transparent layer (same size and transform as the frame), so the
           // glints can be laid on the letters only (source-atop), then the layer goes onto the frame
           const fc = drawCtx.canvas as HTMLCanvasElement;
@@ -1955,15 +1997,29 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           // 3) the glints: a narrow diagonal white band over the letters only (needs the layer)
           if (lc && edFx.sweep !== 'off' && edFx.sweepStrength > 0) {
             const strength = (edFx.sweepStrength / 100) * (lightBg ? 0.62 : 0.8);
+            const chromeSweep = animStyle === 'riri-v4';
             const band = (cx: number, cy: number, halfW: number, hgt: number, env: number) => {
               const peak = clamp(strength * env, 0, 1);
               if (peak <= 0.01) return;
               const g = lc.createLinearGradient(cx - halfW, cy - hgt * 0.5, cx + halfW, cy + hgt * 0.5);
-              g.addColorStop(0, 'rgba(255,255,255,0)');
-              g.addColorStop(0.3, `rgba(255,255,255,${(peak * 0.25).toFixed(3)})`);
-              g.addColorStop(0.5, `rgba(255,255,255,${peak.toFixed(3)})`);
-              g.addColorStop(0.7, `rgba(255,255,255,${(peak * 0.25).toFixed(3)})`);
-              g.addColorStop(1, 'rgba(255,255,255,0)');
+              if (chromeSweep) {
+                // riri v4 (1000039830): a chrome streak - a darker band either side of the white core, so the
+                // sweep also shows on light (cream) letters, where a white glint alone is invisible
+                const dk = (a: number) => mixHex(fgColor, bgColor, 0.62, a);
+                g.addColorStop(0, dk(0));
+                g.addColorStop(0.22, dk(peak * 0.75));
+                g.addColorStop(0.42, `rgba(255,255,255,${(peak * 0.55).toFixed(3)})`);
+                g.addColorStop(0.5, `rgba(255,255,255,${peak.toFixed(3)})`);
+                g.addColorStop(0.58, `rgba(255,255,255,${(peak * 0.55).toFixed(3)})`);
+                g.addColorStop(0.78, dk(peak * 0.75));
+                g.addColorStop(1, dk(0));
+              } else {
+                g.addColorStop(0, 'rgba(255,255,255,0)');
+                g.addColorStop(0.3, `rgba(255,255,255,${(peak * 0.25).toFixed(3)})`);
+                g.addColorStop(0.5, `rgba(255,255,255,${peak.toFixed(3)})`);
+                g.addColorStop(0.7, `rgba(255,255,255,${(peak * 0.25).toFixed(3)})`);
+                g.addColorStop(1, 'rgba(255,255,255,0)');
+              }
               lc.fillStyle = g;
               lc.fillRect(cx - halfW * 2, cy - hgt, halfW * 4, hgt * 2);
             };
@@ -1988,12 +2044,13 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             }
             if (edFx.sweep === 'line' || edFx.sweep === 'both') {
               // once across the whole block, starting a little into the line
-              const sec = Math.max(edFx.sweepSec * 1.6, Math.min(2, lineDur * 0.5));
+              // once across the whole block (Primo v1), or again and again every Sweep repeat s (riri v4)
+              const sec = edFx.sweepEvery > 0 ? edFx.sweepSec : Math.max(edFx.sweepSec * 1.6, Math.min(2, lineDur * 0.5));
               const t0 = line.start + Math.min(0.35, lineDur * 0.15);
-              const p = glintProgress(adjustedTime, t0, sec);
+              const p = repeatGlintProgress(adjustedTime, t0, sec, edFx.sweepEvery);
               if (p !== null) {
                 const blockW = Math.max(lineFontPx, inkBox.right - inkBox.left);
-                const halfW = Math.max(lineFontPx * 0.3, blockW * 0.12) * wk;
+                const halfW = (chromeSweep ? Math.max(lineFontPx * 0.24, blockW * 0.075) : Math.max(lineFontPx * 0.3, blockW * 0.12)) * wk;
                 const x0 = inkBox.left - halfW * 2;
                 const x1 = inkBox.right + halfW * 2;
                 band(x0 + (x1 - x0) * p, inkBox.centerY, halfW, inkBox.bottom - inkBox.top + lineFontPx, Math.sin(Math.PI * p) * fadeOutTail);
@@ -2008,6 +2065,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             drawCtx.drawImage(lay.canvas as HTMLCanvasElement, 0, 0);
             drawCtx.restore();
           }
+          drawCtx.restore();
         } else {
           // ---- legacy word engines (karaoke, spotlight, fade) ----------------------------------------------
           const useSheen = Boolean(style.textSheen);

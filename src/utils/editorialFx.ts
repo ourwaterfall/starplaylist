@@ -65,6 +65,14 @@ export interface EditorialFxSettings {
   symbolOutline: boolean;
   /** Bottom symbol height on screen, % from the top. */
   symbolY: number;
+  /** Text float: the whole block drifts gently (a hand-held wobble, never a shake), 0 = still. */
+  float: number;
+  /** Capital letters on font B (inverted) lines: off, the first word, or every word (riri v4: every). */
+  capFontB: EdFxCapFirst | 'same';
+  /** At most this many rows a screen (1 - 3); a longer line widens, then shrinks to fit. */
+  maxRows: number;
+  /** The line glint crosses again every this many s (0 = once a line). */
+  sweepEvery: number;
 }
 
 const BASE: EditorialFxSettings = {
@@ -91,6 +99,10 @@ const BASE: EditorialFxSettings = {
   symbol3d: false,
   symbolOutline: false,
   symbolY: 91,
+  float: 0,
+  capFontB: 'same',
+  maxRows: 3,
+  sweepEvery: 0,
 };
 
 /** Primo v1 (editorial) defaults: fade in + glint, measured on 1000039826. */
@@ -102,14 +114,24 @@ export const RIRI4_FX_DEFAULTS: EditorialFxSettings = {
   fadeIn: false,
   fill: true,
   fadeOutSec: 0.2,
-  sweep: 'word',
+  // 2026-12-29 (the user: "it's only showing on each word and not sweeping across all the words"): one
+  // diagonal glint crosses the whole block, again and again, as in 1000039830
+  sweep: 'line',
+  sweepSec: 0.9,
+  sweepEvery: 1.7,
+  sweepWidth: 100,
+  // the reference block drifts by about 0.4 % of the height (measured 1000039830)
+  float: 45,
+  // "the mickten font ... each first letter capital for all the lyrics words"
+  capFontB: 'every',
   emboss: 60,
   sheen: 30,
   fontA: 'Berkshire Swash',
   fontB: 'Mickten',
   fontSwitch: true,
   capFirst: 'line',
-  symbol3d: true,
+  // the reference planet spins flat with its moon orbiting the ring (no edge-on 3D flip)
+  symbol3d: false,
   symbolOutline: true,
   symbolY: 92,
 };
@@ -127,6 +149,9 @@ export const EDFX_RANGES = {
   emboss: [0, 100, 1],
   sheen: [0, 100, 1],
   symbolY: [60, 97, 0.5],
+  float: [0, 100, 1],
+  maxRows: [1, 3, 1],
+  sweepEvery: [0, 6, 0.05],
 } as const;
 
 /** Styles drawn by the editorial engine (Primo v1 and riri v4). */
@@ -174,6 +199,10 @@ export function editorialFxSettings(raw: unknown, styleId?: string): EditorialFx
     symbol3d: bool(r.symbol3d, D.symbol3d),
     symbolOutline: bool(r.symbolOutline, D.symbolOutline),
     symbolY: num(r.symbolY, D.symbolY, R.symbolY),
+    float: num(r.float, D.float, R.float),
+    capFontB: pick(r.capFontB, ['same', 'off', 'line', 'every'] as const, D.capFontB),
+    maxRows: Math.round(num(r.maxRows, D.maxRows, R.maxRows)),
+    sweepEvery: num(r.sweepEvery, D.sweepEvery, R.sweepEvery),
   };
 }
 
@@ -215,6 +244,35 @@ export function glintProgress(t: number, start: number, sec: number): number | n
   const x = (t - start) / Math.max(0.05, sec);
   if (x < 0 || x > 1) return null;
   return 0.5 - 0.5 * Math.cos(Math.PI * x);
+}
+
+/** Repeating glint: progress of the crossing under way at `t` (every `every` s from `start`), else null. */
+export function repeatGlintProgress(t: number, start: number, sec: number, every: number): number | null {
+  if (t < start) return null;
+  if (!(every > 0)) return glintProgress(t, start, sec);
+  const period = Math.max(sec + 0.05, every);
+  return glintProgress(t, start + Math.floor((t - start) / period) * period, sec);
+}
+
+/**
+ * Text float at `t`: a slow drift of the whole block (px offsets in frame px for a frame `h` high, and a
+ * tiny turn in radians). Sums of slow incommensurate sines (0.5 - 1.3 Hz): smooth, never a jitter.
+ */
+export function textFloat(t: number, amount: number, h: number): { dx: number; dy: number; rot: number } {
+  const k = Math.max(0, amount) / 50;
+  if (k <= 0) return { dx: 0, dy: 0, rot: 0 };
+  const A = h * 0.0042 * k;
+  const TAU = Math.PI * 2;
+  const dx = A * (0.62 * Math.sin(TAU * 0.53 * t + 0.4) + 0.38 * Math.sin(TAU * 1.27 * t + 2.1));
+  const dy = A * (0.6 * Math.sin(TAU * 0.71 * t + 1.3) + 0.4 * Math.sin(TAU * 1.13 * t + 4.2));
+  const rot = (0.28 * k * Math.PI) / 180 * Math.sin(TAU * 0.41 * t + 0.9);
+  return { dx, dy, rot };
+}
+
+/** Capital mode for a line: font B (inverted) lines may have their own. */
+export function lineCapMode(fx: Pick<EditorialFxSettings, 'capFirst' | 'capFontB' | 'fontSwitch' | 'fontB'>, inverted: boolean): EdFxCapFirst {
+  if (inverted && fx.fontSwitch && fx.fontB && fx.capFontB !== 'same') return fx.capFontB;
+  return fx.capFirst;
 }
 
 /** Capitalises the first letter (after any opening quote / bracket) of a word. */
