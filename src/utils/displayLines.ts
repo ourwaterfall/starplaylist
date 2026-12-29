@@ -7,10 +7,20 @@
  *
  * This generalises the old kinetic-flip half split (lyrics.ts splitKineticMatch), which stays in
  * place for short-word-count lines that are still very long in characters.
+ *
+ * Stutters / stretched syllables written with hyphens ("tha-tha-tha-tha-tha-that", "s-s-s-star",
+ * "b-b-b-baby") are expanded into their sung pieces ("tha-", "tha-", ..., "that") and shown a couple
+ * of pieces per line, each line timed to the syllable it sings (2026-12-29 request: the stutter
+ * should be on more lines, not one long overflowing line, and match the vocals). Ordinary hyphenated
+ * words ("twenty-one", "good-bye", "rock-and-roll", "bye-bye") are left whole.
  */
 import type { LyricLine, LyricWord } from '../types/studio';
+import { syllableSteps, syllableTimingKey } from './syllableTiming';
 
 export const DISPLAY_MAX_WORDS = 6;
+
+/** Most pieces of one stuttered word shown on a single display line. */
+export const STUTTER_MAX_PER_LINE = 2;
 
 export interface DisplayChunkMeta {
   /** Index of the source line in the original lyrics. */
@@ -35,6 +45,121 @@ export function copyDisplayChunkMeta(from: LyricLine, to: LyricLine): void {
 
 const BREAK_AFTER = /[,;:!?.\u2014\u2013)]["'\u201d\u2019]?$/;
 const STARTS_CLAUSE = /^(and|but|or|so|cause|'cause|cuz|because|when|while|if|that|then|til|till|until|like|just)$/i;
+
+/** Longest repeated syllable a stutter is recognised from ("tha", "yeah", "s"). */
+const STUTTER_MAX_SYLLABLE = 4;
+/** Fewest hyphen-separated parts a stutter has ("bye-bye" stays a word, "la-la-la" is a stutter). */
+const STUTTER_MIN_PARTS = 3;
+
+const stutterCore = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/**
+ * Pieces of a hyphenated stutter / stretched syllable, hyphen kept at the end of every piece but the
+ * last: "tha-tha-tha-that" -> ["tha-", "tha-", "tha-", "that"], "s-s-s-star" -> ["s-", "s-", "s-",
+ * "star"]. Null for anything else, including ordinary hyphenated words ("twenty-one", "good-bye",
+ * "rock-and-roll", "bye-bye"): a stutter repeats the same short syllable at least twice in a row at
+ * the start of a 3+ part hyphenated word.
+ */
+export function stutterPieces(text: string): string[] | null {
+  const t = String(text ?? '').trim();
+  if (t.indexOf('-') < 0) return null;
+  const parts = t.split('-');
+  if (parts.length < STUTTER_MIN_PARTS || parts.some((p) => !p)) return null;
+  const first = stutterCore(parts[0]);
+  if (!first || first.length > STUTTER_MAX_SYLLABLE) return null;
+  let run = 1;
+  while (run < parts.length && stutterCore(parts[run]) === first) run++;
+  if (run < 2) return null;
+  return parts.map((p, i) => (i < parts.length - 1 ? p + '-' : p));
+}
+
+interface ExpandedWords {
+  words: LyricWord[];
+  /** True for every word that is a piece of an expanded stutter (false for ordinary words). */
+  stutter: boolean[];
+  changed: boolean;
+}
+
+/**
+ * Splits every stuttered word into the pieces the voice sings, each with its own start / end from
+ * the shared syllable timing inside the word's sung span (syllableTiming.ts), so each piece appears
+ * when its syllable is sung. Pieces the voice sings too fast for their own step ride in with the
+ * next one shown (as in ririStyle.ts buildRiriUnits), keeping the word's own spelling.
+ */
+export function expandStutterWords(words: LyricWord[]): ExpandedWords {
+  const out: LyricWord[] = [];
+  const flags: boolean[] = [];
+  let changed = false;
+  for (const w of words) {
+    const pieces = stutterPieces(w.text);
+    if (!pieces) {
+      out.push(w);
+      flags.push(false);
+      continue;
+    }
+    const start = w.start;
+    const sungEnd = Number.isFinite(w.sungEnd) && (w.sungEnd as number) > start ? (w.sungEnd as number) : w.end;
+    const cum: string[] = [];
+    pieces.reduce((acc, p) => {
+      cum.push(acc + p);
+      return acc + p;
+    }, '');
+    const st = syllableSteps(cum, start, sungEnd);
+    if (st.idx.length < 2) {
+      out.push(w);
+      flags.push(false);
+      continue;
+    }
+    changed = true;
+    let from = 0;
+    st.idx.forEach((ci, k) => {
+      const text = pieces.slice(from, ci + 1).join('');
+      from = ci + 1;
+      const pStart = k === 0 ? start : st.times[k];
+      const next = k + 1 < st.times.length ? st.times[k + 1] : undefined;
+      const pSungEnd = next !== undefined ? next : Math.max(sungEnd, pStart);
+      const pEnd = next !== undefined ? next : Math.max(w.end, pSungEnd);
+      const piece: LyricWord = { text, start: pStart, end: Math.max(pStart, pEnd), sungEnd: pSungEnd };
+      if (w.backing) piece.backing = true;
+      out.push(piece);
+      flags.push(true);
+    });
+  }
+  return { words: out, stutter: flags, changed };
+}
+
+/**
+ * Chunk starts for a line whose words include expanded stutter pieces: each stutter run is cut
+ * into groups of at most STUTTER_MAX_PER_LINE pieces (as even as possible) on display lines of its
+ * own, and the ordinary words around it are chunked by chunkStarts as before.
+ */
+function stutterChunkCuts(words: string[], starts: number[], ends: number[], stutter: boolean[], maxWords: number): number[] {
+  const n = words.length;
+  const cuts: number[] = [];
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j < n && stutter[j] === stutter[i]) j++;
+    if (i > 0) cuts.push(i);
+    const len = j - i;
+    if (stutter[i]) {
+      const k = Math.ceil(len / STUTTER_MAX_PER_LINE);
+      const base = Math.floor(len / k);
+      const extra = len % k;
+      let at = i;
+      for (let c = 0; c < k; c++) {
+        if (c > 0) cuts.push(at);
+        at += base + (c < extra ? 1 : 0);
+      }
+    } else {
+      const sub = chunkStarts(words.slice(i, j), starts.slice(i, j), ends.slice(i, j), maxWords);
+      for (const c of sub) if (c > 0) cuts.push(i + c);
+    }
+    i = j;
+  }
+  const uniq = Array.from(new Set(cuts.filter((c) => c > 0 && c < n))).sort((a, b) => a - b);
+  return [0, ...uniq];
+}
 
 /**
  * Chunk sizes for `words` (texts) with optional start times: the fewest chunks of ≤ maxWords,
@@ -111,17 +236,17 @@ function timedWords(line: LyricLine): LyricWord[] {
 
 /** Split one line into display chunks (the line itself when it already fits). */
 export function splitDisplayLine(line: LyricLine, sourceIndex: number, maxWords = DISPLAY_MAX_WORDS): LyricLine[] {
-  const words = timedWords(line);
-  if (words.length <= maxWords) {
+  const timed = timedWords(line);
+  const exp = expandStutterWords(timed);
+  const words = exp.words;
+  if (!exp.changed && words.length <= maxWords) {
     META.set(line, { sourceIndex, chunk: 0, chunks: 1 });
     return [line];
   }
-  const cuts = chunkStarts(
-    words.map((w) => w.text),
-    words.map((w) => w.start),
-    words.map((w) => w.end),
-    maxWords
-  );
+  const texts = words.map((w) => w.text);
+  const starts = words.map((w) => w.start);
+  const ends = words.map((w) => w.end);
+  const cuts = exp.changed ? stutterChunkCuts(texts, starts, ends, exp.stutter, maxWords) : chunkStarts(texts, starts, ends, maxWords);
   const bounds = [...cuts, words.length];
   const out: LyricLine[] = [];
   for (let c = 0; c < cuts.length; c++) {
@@ -164,7 +289,7 @@ function signature(lines: LyricLine[]): string {
  */
 export function splitDisplayLyrics(lines: LyricLine[] | null | undefined, maxWords = DISPLAY_MAX_WORDS): LyricLine[] {
   if (!Array.isArray(lines) || !lines.length) return Array.isArray(lines) ? lines : [];
-  const sig = `${maxWords}#${signature(lines)}`;
+  const sig = `${maxWords}#${syllableTimingKey()}#${signature(lines)}`;
   const hit = CACHE.get(lines);
   if (hit && hit.sig === sig) return hit.out;
   let changed = false;
