@@ -112,7 +112,7 @@ export interface BarsSettings {
   kick: number;
   /** v3: the bars run on one line in every N (1 = every line, 2 = every other line ... 6). */
   every: number;
-  /** v3: Random variation (which rhythm, depths and which bar leads), 0-999. */
+  /** v3: Random variation (the shared rhythm and depths; v4: both bars always mirrored), 0-999. */
   seed: number;
   colors: WordFxColors;
   color: string;
@@ -682,36 +682,39 @@ export interface BarsBox {
   y1: number;
 }
 
-/** The two bars' inner edges along their axis, px: bar one covers [0, a], bar two [b, axis length]. */
+/**
+ * The two bars' inner edges along their axis, px: bar one covers [0, a], bar two [b, axis length].
+ * `alpha` (v4): how visible the bars are now (they fade in as they arrive and out as they leave); 1 when missing.
+ */
 export interface BarsGap {
   a: number;
   b: number;
+  alpha?: number;
 }
 
 /**
  * v3 motion (2026-12-29, the user: "fix the invert bars, it's fully unsmooth, choppy, and stops moving
  * then moves instantly rather than smooth, and should be every other line or every number of lines,
  * and it should be closing then opening then closing then open ... random and perfect and better
- * movement").
+ * movement"): ONE continuous track over the whole video, a pure function of the song time (preview =
+ * a 30 or 60 fps export), monotone cubic Hermite between keyframes (position AND speed continuous, no
+ * overshoot), never a hold longer than BARS_MAX_HOLD on an active line.
  *
- * What was wrong (v2): every word restarted an ease-out from zero, so the bars jumped to full speed on
- * each word, crept to a stop before the next one (stall), and every new screen snapped them back to the
- * edges in one frame (the instant jump).
- *
- * v3: the bars follow ONE continuous track over the whole video (a pure function of the song time, so
- * the preview and a 30 or 60 fps export draw the same frames):
- *  - Each bar has an "openness" o (0 = closed onto the text, leaving Space round it; 1 = at the frame
- *    edge, off screen). Keyframes of o come from the screens: on the active lines (one in every N, by
- *    lyric line) the bars slide in from the edges, then close, open, close, open in a seeded-random
- *    rhythm (each move 0.3-0.75 s at Closing speed 100, depths and which bar leads varying), pulled onto
- *    typed words by Snap on each word; after the line they slide back out over the next one.
- *  - Between keyframes o is a monotone cubic Hermite curve (Fritsch-Carlson): position AND speed are
- *    continuous (no jumps, no stepping), it never overshoots a keyframe (never through the text), it
- *    only slows to zero where it turns round (closed -> opening), and keyframes are never more than
- *    BARS_MAX_HOLD apart on an active line, so it never stalls.
- *  - The closed position comes from the screen's text box (all of its words, so a bar never covers a
- *    word that is about to appear) and glides from one screen's box to the next with a smootherstep
- *    (zero speed at both ends) instead of jumping.
+ * v4 (2026-12-29, the user: "the invert is wrong like the top is faster than bottom they should be both
+ * matching and also never should touch the [text] and the invert bars should dissapear also after it's
+ * done it a line"):
+ *  - MIRRORED: both bars share ONE openness o (no bar leads, no tilt) and sit the SAME distance from the
+ *    text: top = c - half, bottom = c + half about the text's own vertical centre c, half = the text's
+ *    half height + the gap + o x the travel. Same speed, same easing, same timing, every frame. (v3 gave
+ *    each bar its own openness and measured it from each frame edge, so with the text off-centre one bar
+ *    travelled further - faster - than the other.) Random variation only changes the shared rhythm/depth.
+ *  - NEVER ON THE TEXT: the gap is Space round the text + at least 10 % of the text's ink height, never
+ *    clamped back towards the middle (v3 clamped to the frame middle, which could put a bar on the
+ *    letters); when the text changes, the reference box first grows to cover both screens' text, then
+ *    shrinks onto the new one, so it never cuts into either.
+ *  - GONE AFTER THE LINE: an active run (one lyric line in every N; its screens back to back) ends with
+ *    the bars sliding out AND fading to nothing by the time the next screen starts; on the lines in
+ *    between nothing is drawn (null). They slide / fade in again on the next active line.
  */
 
 /** Shortest / longest move between two keyframes at Closing speed 100, s. */
@@ -722,10 +725,12 @@ export const BARS_MAX_HOLD = 0.9;
 /** The bars slide in from the edges / back out over this long, s at speed 100. */
 export const BARS_ENTER = 0.45;
 export const BARS_EXIT = 0.55;
-/** The closed position glides from one screen's text box to the next over this long, s. */
+/** The reference text box grows to / shrinks from both screens' text over this long round a screen change, s. */
 export const BARS_BOX_GLIDE = 0.3;
+/** The smallest gap between a bar and the text's ink, share of the text's ink height. */
+export const BARS_MIN_GAP = 0.1;
 
-/** v2 name kept for imports: the old ease-out power (unused by the v3 motion). */
+/** v2 name kept for imports: the old ease-out power (unused since v3). */
 export const barsEasePower = (kick: number) => 1 + 2 * (kick / 100);
 
 /** The screen on at `t` for the bars (the last one started), or -1. */
@@ -743,19 +748,28 @@ export function barsLineAt(lines: readonly BarsLine[], t: number): number {
   return at;
 }
 
-/** A keyframe of the bars' track: the time and each bar's openness (0 closed onto the text, 1 at the edge). */
+/** A keyframe of the bars' track: the time and the openness (0 closed onto the text, 1 out past the edge); a === b always (mirrored). */
 export interface BarsKey {
   t: number;
   a: number;
   b: number;
 }
 
-/** The whole video's track: keyframes + the Hermite slopes of each bar, and which screens are active. */
+/** When the bars are on screen: from t0 (sliding / fading in) to t1 (gone), fading over fin / fout. */
+export interface BarsWindow {
+  t0: number;
+  t1: number;
+  fin: number;
+  fout: number;
+}
+
+/** The whole video's track: keyframes + their Hermite slopes (ma === mb), which screens are active, and the visible windows. */
 export interface BarsTrack {
   keys: BarsKey[];
   ma: number[];
   mb: number[];
   active: boolean[];
+  windows: BarsWindow[];
 }
 
 const barsHash = (seed: number, i: number, salt: number) => {
@@ -816,17 +830,18 @@ export function barsTrack(lines: readonly BarsLine[], bs: Pick<BarsSettings, 'sp
   const snapWin = 0.18 * Math.min(1, bs.kick / 100);
   const active = barsActiveScreens(lines, bs.every);
   const keys: BarsKey[] = [];
-  const push = (t: number, a: number, b: number) => {
+  const windows: BarsWindow[] = [];
+  const push = (t: number, o: number) => {
     const last = keys[keys.length - 1];
     if (last && t < last.t + 0.08) {
       // too close to the one before: the later one wins (keeps the times increasing)
       if (t <= last.t) return;
-      keys[keys.length - 1] = { t: Math.max(last.t + 0.08, t), a, b };
+      keys[keys.length - 1] = { t: Math.max(last.t + 0.08, t), a: o, b: o };
       return;
     }
-    keys.push({ t, a, b });
+    keys.push({ t, a: o, b: o });
   };
-  // where the previous active line's last keyframe left off (an active line straight after carries on from there)
+  let runStart = -Infinity;
   let carryT = -Infinity;
   for (let i = 0; i < lines.length; i++) {
     if (!active[i]) continue;
@@ -834,24 +849,23 @@ export function barsTrack(lines: readonly BarsLine[], bs: Pick<BarsSettings, 'sp
     const prevOn = i > 0 && active[i - 1];
     const nextOn = i + 1 < lines.length && active[i + 1];
     const next = lines[i + 1];
-    // the active window: this screen, up to the next screen (an active one continues straight on)
-    const winEnd = next ? (nextOn ? next.start : Math.max(L.start + 0.3, Math.min(next.start, Math.max(L.end, L.start + 0.3)))) : Math.max(L.end, L.start + 0.3);
+    // this screen's share of the run: up to the next screen; the run's last screen ends by the next
+    // screen's start at the latest (the bars are gone before a non-active line shows)
+    const ownEnd = Math.max(L.end, L.start + 0.3);
+    const winEnd = next ? (nextOn ? next.start : Math.max(L.start + 0.12, Math.min(next.start, ownEnd))) : ownEnd;
     const words = barsWordTimes(L);
     const r = (k: number, salt: number) => barsHash(bs.seed, i * 97 + k, salt);
-    /** Move k's pose: closed onto the text (a hair of variation so it breathes), or open part-way at a varied depth with one bar often leading. */
-    const pose = (closing: boolean, k: number): { a: number; b: number } => {
-      if (closing) return { a: 0.06 * r(k, 2), b: 0.06 * r(k, 3) };
-      const depth = 0.28 + 0.42 * r(k, 4);
-      const lead = r(k, 5);
-      const tilt = (r(k, 6) - 0.5) * 0.5;
-      return {
-        a: lead < 0.18 ? 0.05 : Math.min(0.85, Math.max(0.1, depth + tilt)),
-        b: lead > 0.82 ? 0.05 : Math.min(0.85, Math.max(0.1, depth - tilt)),
-      };
-    };
-    // slide in from the edges (unless the line before was active: then carry straight on)
+    /** Move k's openness: closed onto the text (a hair of variation so it breathes) or open part-way at a varied depth. Shared by both bars. */
+    const pose = (closing: boolean, k: number) => (closing ? 0.05 * r(k, 2) : 0.28 + 0.42 * r(k, 4));
     let t = prevOn ? Math.max(L.start, carryT) : L.start;
-    if (!prevOn) push(t, 1, 1);
+    if (!prevOn) {
+      runStart = t;
+      push(t, 1);
+    }
+    // the exit (the run's last screen): slide out over its last stretch, finishing at winEnd
+    const span = winEnd - (prevOn ? t : L.start);
+    const exitDur = nextOn ? 0 : Math.max(0.12, Math.min(BARS_EXIT * sp, span * 0.42));
+    const stopAt = nextOn ? winEnd - 0.3 * sp : winEnd - exitDur - 0.08 * sp;
     const keysBefore = keys.length;
     let closing = true;
     let k = 0;
@@ -865,51 +879,51 @@ export function barsTrack(lines: readonly BarsLine[], bs: Pick<BarsSettings, 'sp
         for (const w of words) if (Math.abs(w - tn) < Math.abs(best - tn)) best = w;
         if (Math.abs(best - tn) <= snapWin && best > t + 0.6 * BARS_MOVE_MIN * sp) tn = best;
       }
-      // leave room for the last move before the line ends (no two keyframes squeezed together)
-      if (tn > winEnd - (nextOn ? 0.3 : 0.15) * sp) break;
-      const v = pose(closing, k);
-      push(tn, v.a, v.b);
+      if (tn > stopAt) break;
+      push(tn, pose(closing, k));
       t = tn;
       closing = !closing;
       k++;
       if (k > 400) break;
     }
     // never a hold longer than BARS_MAX_HOLD before the line's last move: one more close / open between
-    const lastTarget = nextOn && next ? Math.max(next.start, t + BARS_MOVE_MIN * sp) : -Infinity;
+    const lastTarget = nextOn && next ? Math.max(next.start, t + BARS_MOVE_MIN * sp) : winEnd - exitDur;
     if (lastTarget - t > BARS_MAX_HOLD * sp) {
-      const v = pose(closing, k);
       t = t + (lastTarget - t) / 2;
-      push(t, v.a, v.b);
+      push(t, pose(closing, k));
       k++;
     }
     if (keys.length === keysBefore) {
       // a very short line: still one smooth close before it goes
-      t = L.start + Math.max(0.2, (winEnd - L.start) * 0.6);
-      push(t, 0.04, 0.04);
+      const s0 = prevOn ? t : L.start;
+      t = s0 + Math.max(0.08, (winEnd - exitDur - s0) * 0.7);
+      push(t, 0.04);
     }
     if (nextOn && next) {
-      // the next line is active too: half-open as the text changes (the closed position glides meanwhile),
-      // never sooner than a short move after the last keyframe
+      // the next screen of the run: half-open as the text changes (the reference box grows / shrinks meanwhile)
       const tk = Math.max(next.start, t + BARS_MOVE_MIN * sp);
-      push(tk, 0.35 + 0.2 * r(999, 7), 0.35 + 0.2 * r(999, 8));
+      push(tk, 0.35 + 0.2 * r(999, 7));
       carryT = tk;
     } else {
-      // slide back out to the edges after the line (over the start of the next one)
-      const out = Math.max(t + 0.25 * sp, winEnd) + BARS_EXIT * sp;
-      push(out, 1, 1);
+      // slide out (and fade) by the end of the run: nothing left on the next, non-active line
+      const out = Math.max(winEnd, t + 0.1);
+      push(out, 1);
+      const len = out - runStart;
+      windows.push({ t0: runStart, t1: out, fin: Math.min(BARS_ENTER * sp * 0.6, len * 0.3), fout: Math.min(Math.max(0.1, exitDur), len * 0.3) });
     }
   }
   const ts = keys.map((x) => x.t);
-  const track: BarsTrack = { keys, ma: monotoneSlopes(ts, keys.map((x) => x.a)), mb: monotoneSlopes(ts, keys.map((x) => x.b)), active };
+  const m = monotoneSlopes(ts, keys.map((x) => x.a));
+  const track: BarsTrack = { keys, ma: m, mb: m, active, windows };
   TRACK_CACHE.set(lines, { key: ck, track });
   return track;
 }
 
-/** Each bar's openness at `t` on the track (1 = at the edge before the first / after the last keyframe). */
+/** The openness at `t` on the track, the same for both bars (1 = out past the edge before the first / after the last keyframe). */
 export function barsOpenAt(track: BarsTrack, t: number): { a: number; b: number } {
   const K = track.keys;
-  if (!K.length || t <= K[0].t) return { a: K.length ? K[0].a : 1, b: K.length ? K[0].b : 1 };
-  if (t >= K[K.length - 1].t) return { a: K[K.length - 1].a, b: K[K.length - 1].b };
+  if (!K.length || t <= K[0].t) return { a: K.length ? K[0].a : 1, b: K.length ? K[0].a : 1 };
+  if (t >= K[K.length - 1].t) return { a: K[K.length - 1].a, b: K[K.length - 1].a };
   let lo = 0;
   let hi = K.length - 1;
   while (hi - lo > 1) {
@@ -925,8 +939,29 @@ export function barsOpenAt(track: BarsTrack, t: number): { a: number; b: number 
   const h10 = x3 - 2 * x2 + x;
   const h01 = -2 * x3 + 3 * x2;
   const h11 = x3 - x2;
-  const f = (v0: number, v1: number, m0: number, m1: number) => Math.min(1, Math.max(0, h00 * v0 + h10 * h * m0 + h01 * v1 + h11 * h * m1));
-  return { a: f(K[lo].a, K[hi].a, track.ma[lo], track.ma[hi]), b: f(K[lo].b, K[hi].b, track.mb[lo], track.mb[hi]) };
+  const o = Math.min(1, Math.max(0, h00 * K[lo].a + h10 * h * track.ma[lo] + h01 * K[hi].a + h11 * h * track.ma[hi]));
+  return { a: o, b: o };
+}
+
+/** How visible the bars are at `t` (0 outside every active run's window; fades in / out at its ends). */
+export function barsAlphaAt(track: BarsTrack, t: number): number {
+  const W = track.windows;
+  let lo = 0;
+  let hi = W.length - 1;
+  let at = -1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (W[m].t0 <= t) {
+      at = m;
+      lo = m + 1;
+    } else hi = m - 1;
+  }
+  if (at < 0) return 0;
+  const w = W[at];
+  if (t >= w.t1) return 0;
+  const fin = w.fin > 1e-6 ? smoother((t - w.t0) / w.fin) : 1;
+  const fout = w.fout > 1e-6 ? smoother((w.t1 - t) / w.fout) : 1;
+  return Math.min(fin, fout);
 }
 
 /** The word times on a screen (the screen start when it has none). */
@@ -936,22 +971,15 @@ function barsWordTimes(L: BarsLine): number[] {
   return ws;
 }
 
-/** The bars' closed edges on one screen: round ALL of its words' boxes, with Space round the text. */
-function barsClosedEdges(boxes: readonly BarsBox[], bs: Pick<BarsSettings, 'dir' | 'space'>, W: number, H: number): BarsGap {
-  const axis = bs.dir === 'vertical' ? W : H;
-  const u = Math.min(W, H);
+/** A screen's text extent along the bars' axis: round ALL of its words' boxes (null when it has none). */
+function barsExtent(boxes: readonly BarsBox[], dir: BarsDir): { lo: number; hi: number } | null {
   let lo = Infinity;
   let hi = -Infinity;
   for (const bx of boxes) {
-    lo = Math.min(lo, bs.dir === 'vertical' ? bx.x0 : bx.y0);
-    hi = Math.max(hi, bs.dir === 'vertical' ? bx.x1 : bx.y1);
+    lo = Math.min(lo, dir === 'vertical' ? bx.x0 : bx.y0);
+    hi = Math.max(hi, dir === 'vertical' ? bx.x1 : bx.y1);
   }
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
-    lo = axis / 2;
-    hi = axis / 2;
-  }
-  const pad = (bs.space / 100) * u + 0.08 * (hi - lo);
-  return { a: Math.max(0, Math.min(axis / 2 - 1, lo - pad)), b: Math.min(axis, Math.max(axis / 2 + 1, hi + pad)) };
+  return Number.isFinite(lo) && Number.isFinite(hi) && hi >= lo ? { lo, hi } : null;
 }
 
 const smoother = (x: number) => {
@@ -959,10 +987,49 @@ const smoother = (x: number) => {
   return q * q * q * (q * (q * 6 - 15) + 10);
 };
 
+/** The gap left between a bar and text of extent `ext`, px: Space round the text + at least BARS_MIN_GAP of its ink height. */
+export function barsTextGap(ext: { lo: number; hi: number }, space: number, W: number, H: number): number {
+  const u = Math.min(W, H);
+  return (space / 100) * u + Math.max(BARS_MIN_GAP * (ext.hi - ext.lo), 0.008 * u);
+}
+
+/**
+ * The text extent the bars close onto at `t`: screen si's text, grown to cover the next screen's text
+ * over the BARS_BOX_GLIDE before it and shrinking from covering the previous screen's over the glide
+ * after it, so it always covers whatever text is on screen (never a jump, never into the letters).
+ */
+function barsRefExtent(lines: readonly BarsLine[], boxesOf: (i: number) => readonly BarsBox[], si: number, t: number, dir: BarsDir, axis: number): { lo: number; hi: number } {
+  const ext = (i: number) => barsExtent(boxesOf(i), dir);
+  const cur = ext(si) ?? { lo: axis / 2, hi: axis / 2 };
+  const L = lines[si];
+  const next = lines[si + 1];
+  const dur = Math.max(0.02, (next ? next.start : Math.max(L.end, L.start + 0.3)) - L.start);
+  const glide = Math.min(BARS_BOX_GLIDE, dur * 0.5);
+  let lo = cur.lo;
+  let hi = cur.hi;
+  if (si > 0 && t - L.start < glide) {
+    const p = ext(si - 1);
+    if (p) {
+      const q = smoother((t - L.start) / glide);
+      lo = Math.min(cur.lo, p.lo) + (cur.lo - Math.min(cur.lo, p.lo)) * q;
+      hi = Math.max(cur.hi, p.hi) + (cur.hi - Math.max(cur.hi, p.hi)) * q;
+    }
+  }
+  if (next && next.start - t < glide) {
+    const n = ext(si + 1);
+    if (n) {
+      const q = smoother(1 - (next.start - t) / glide);
+      lo = Math.min(lo, cur.lo + (Math.min(cur.lo, n.lo) - cur.lo) * q);
+      hi = Math.max(hi, cur.hi + (Math.max(cur.hi, n.hi) - cur.hi) * q);
+    }
+  }
+  return { lo, hi };
+}
+
 /**
  * Where the bars are at `t`: `lines` = every screen of the video in order, `boxesOf(i)` = screen i's
- * text boxes (one per typed word; frame px). Null when both bars are fully out at the edges (or before
- * the first screen). See the v3 notes above.
+ * text ink boxes (one per typed word; frame px). Null when nothing is drawn (before the first screen,
+ * between active runs, fully faded / out). Both bars mirrored about the text's centre (v4 notes above).
  */
 export function barsGapAt(
   lines: readonly BarsLine[],
@@ -975,21 +1042,18 @@ export function barsGapAt(
   const si = barsLineAt(lines, t);
   if (si < 0) return null;
   const track = barsTrack(lines, bs);
-  const o = barsOpenAt(track, t);
-  if (o.a >= 0.9995 && o.b >= 0.9995) return null;
+  const alpha = barsAlphaAt(track, t);
+  if (alpha <= 0.002) return null;
+  const o = barsOpenAt(track, t).a;
+  if (o >= 0.9995) return null;
   const axis = bs.dir === 'vertical' ? W : H;
-  let closed = barsClosedEdges(boxesOf(si), bs, W, H);
-  // glide from the previous screen's closed position (no jump when the text changes)
-  if (si > 0) {
-    const since = t - lines[si].start;
-    const glide = Math.min(BARS_BOX_GLIDE, Math.max(0.05, (lines[si].end - lines[si].start) * 0.5));
-    if (since < glide) {
-      const prev = barsClosedEdges(boxesOf(si - 1), bs, W, H);
-      const q = smoother(since / glide);
-      closed = { a: prev.a + (closed.a - prev.a) * q, b: prev.b + (closed.b - prev.b) * q };
-    }
-  }
-  return { a: closed.a * (1 - o.a), b: axis - (axis - closed.b) * (1 - o.b) };
+  const ext = barsRefExtent(lines, boxesOf, si, t, bs.dir, axis);
+  const c = (ext.lo + ext.hi) / 2;
+  // closed: the text's half extent + the gap; open: + the travel that takes both bars past the edges
+  const inner = (ext.hi - ext.lo) / 2 + barsTextGap(ext, bs.space, W, H);
+  const travel = Math.max(2, Math.max(c - inner, axis - c - inner) + 2);
+  const half = inner + o * travel;
+  return { a: c - half, b: c + half, alpha: Math.min(1, alpha) };
 }
 
 // ---- controls (one list for both styles: Primo v2's effect picker and ourplaylist v2's panel) -----

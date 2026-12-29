@@ -35,9 +35,9 @@ import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
 import { applyWordFinisher, finisherSlotGlyphs, finisherStepTimes, invertBeatIndex, lineEndFinisherLyrics, lineLayoutText } from './wordFinisher';
 import { renderIlhamFxFrame } from './ilhamFxRenderer';
-import { classicFontWeight, formatCanvasFontStack } from './fonts';
+import { canvasFontReady, classicFontWeight, formatCanvasFontStack } from './fonts';
 import { libFontByName } from './lyricFontLibrary';
-import { primoBigFace } from './primoFonts';
+import { primoBigFace, primoVerseTracking } from './primoFonts';
 import { drawStyleWatermark } from './watermark';
 import { raindropSettings } from './raindrops';
 import { beginTikTokFrame, drawTikTokWatermark, extendTikTokBox, hasTikTokWatermark, noteTikTokAnchor, tiktokHidesOldMarks, tiktokWarpsWithFrame } from './tiktokWatermark';
@@ -146,6 +146,8 @@ interface CachedBigWordLayout {
 }
 
 const BIG_WORD_LAYOUT_CACHE = new Map<string, CachedBigWordLayout>();
+/** Primo v2 big word's punchy settle starts this much bigger (the Closing bars' boxes allow for it). */
+const PRIMO_V2_BIG_POP_MAX = 1.06;
 const PRIMO_V2_ROW_PX_CACHE = new Map<string, number>();
 /** Text size alternator v2: the big-size cap at each step of a verse row (frame width over the words shown then). */
 const PRIMO_V2_ALT_CAPS = new Map<string, number[]>();
@@ -206,7 +208,7 @@ function layBarsAfterWarp(
   target: CanvasRenderingContext2D,
   width: number,
   height: number,
-  job: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number },
+  job: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number; alpha?: number },
   srcW: number,
   srcH: number,
   paintSwapped: (c: CanvasRenderingContext2D) => void,
@@ -218,7 +220,7 @@ function layBarsAfterWarp(
     target.setTransform(1, 0, 0, 1, 0, 0);
     target.globalCompositeOperation = 'source-over';
     target.filter = 'none';
-    target.globalAlpha = job.opacity / 100;
+    target.globalAlpha = (job.opacity / 100) * (job.alpha ?? 1);
     target.fillStyle = job.bar;
     for (const [x, y, w, h] of job.rects) target.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
     target.restore();
@@ -246,7 +248,7 @@ function layBarsAfterWarp(
     const x0 = Math.round(x);
     const y0 = Math.round(y);
     return [x0, y0, Math.round(x + w) - x0, Math.round(y + h) - y0] as [number, number, number, number];
-  }));
+  }), job.alpha ?? 1);
   target.restore();
 }
 
@@ -1965,7 +1967,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         let rowFontPx = PRIMO_V2_ROW_PX_CACHE.get(fullKey);
         if (rowFontPx === undefined) {
           drawCtx.save();
-          setLetterSpacing(drawCtx, '-0.02em');
+          setLetterSpacing(drawCtx, primoVerseTracking(fontFamily));
           rowFontPx = fitSingleRowFontPx(
             (t, px) => {
               drawCtx.font = `${fontWeight} ${px}px ${fontStack}`;
@@ -1976,7 +1978,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             singleRowMaxW
           );
           drawCtx.restore();
-          setBoundedCache(PRIMO_V2_ROW_PX_CACHE, fullKey, rowFontPx);
+          // only once the real face draws: a size fitted to the fallback face (font file still loading) is wrong
+          if (canvasFontReady(`${fontWeight} ${lineFontPx}px ${fontStack}`)) setBoundedCache(PRIMO_V2_ROW_PX_CACHE, fullKey, rowFontPx);
         }
 
         const enterT = Math.min(1, Math.max(0, adjustedTime - line.start) / 0.16);
@@ -1992,14 +1995,14 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           if (!caps) {
             drawCtx.save();
             drawCtx.font = `${fontWeight} ${rowFontPx}px ${fontStack}`;
-            setLetterSpacing(drawCtx, '-0.02em');
+            setLetterSpacing(drawCtx, primoVerseTracking(fontFamily));
             const starts = parts.map((_, i) => words[i]?.start);
             caps = stepTimes.map((st) => {
               const vis = words.length > 0 ? primoV2VisibleRow(parts, starts, st + 1e-6) : fullText;
               return sizeAltBigCap(altS, drawCtx.measureText(vis).width, width * PRIMO_V2_ALT_ROW_MAX_W);
             });
             drawCtx.restore();
-            setBoundedCache(PRIMO_V2_ALT_CAPS, capKey, caps);
+            if (canvasFontReady(`${fontWeight} ${rowFontPx}px ${fontStack}`)) setBoundedCache(PRIMO_V2_ALT_CAPS, capKey, caps);
           }
           const cs = caps;
           if (sizeAltOnLayer(altS, false)) enterScale *= sizeAltScaleCapped(altS, stepTimes, altSong, adjustedTime, (j) => cs[Math.min(j, cs.length - 1)] ?? 1);
@@ -2010,7 +2013,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         if (!cachedVerse) {
           drawCtx.save();
           drawCtx.font = `${fontWeight} ${rowFontPx}px ${fontStack}`;
-          setLetterSpacing(drawCtx, '-0.02em');
+          setLetterSpacing(drawCtx, primoVerseTracking(fontFamily));
           drawCtx.textAlign = 'center';
           drawCtx.textBaseline = 'alphabetic';
 
@@ -2048,7 +2051,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           drawCtx.restore();
 
           cachedVerse = { drawSpecs, minX, maxX, minY, maxY };
-          setBoundedCache(VERSE_MEASURE_CACHE, verseCacheKey, cachedVerse);
+          if (canvasFontReady(`${fontWeight} ${rowFontPx}px ${fontStack}`)) setBoundedCache(VERSE_MEASURE_CACHE, verseCacheKey, cachedVerse);
         }
 
         if (cachedVerse.maxX > cachedVerse.minX && cachedVerse.maxY > cachedVerse.minY) {
@@ -2074,7 +2077,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         drawCtx.fillStyle = fgColor;
         const verseFont = `${fontWeight} ${rowFontPx}px ${fontStack}`;
         drawCtx.font = verseFont;
-        setLetterSpacing(drawCtx, '-0.02em');
+        setLetterSpacing(drawCtx, primoVerseTracking(fontFamily));
         drawCtx.translate(width / 2, centerFrameY);
         drawCtx.scale(enterScale, enterScale);
         drawCtx.translate(-width / 2, -centerFrameY);
@@ -2162,7 +2165,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         const wordSpan = Math.max(0.06, (activeWord?.end ?? line.end) - (activeWord?.start ?? line.start));
         const wordElapsed = Math.max(0, adjustedTime - (activeWord?.start ?? line.start));
         const popT = Math.min(1, wordElapsed / Math.min(0.14, wordSpan * 0.42));
-        let popScale = 1.06 - 0.06 * easeOutCubic(popT);
+        let popScale = PRIMO_V2_BIG_POP_MAX - (PRIMO_V2_BIG_POP_MAX - 1) * easeOutCubic(popT);
 
         activeSpawnWordIdx = wordIdx;
         spawnStartSec = activeWord?.start ?? line.start;
@@ -2176,7 +2179,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
 
         if (!finalLayout) {
           const chars = Array.from(wordText);
-          const trackingEm = -0.01;
+          // 2026-12-29 (the user: "SAY" drawn as "S   A   Y" in the new fonts): the lyric library faces
+          // set at their own spacing (tracking 0); the classic faces keep their slight -0.01 em
+          const trackingEm = libFontByName(bigFace.fontFamily) ? 0 : -0.01;
 
           drawCtx.save();
           drawCtx.font = `${bigFace.fontWeight} ${drawFontPx}px ${bigFace.fontStack}`;
@@ -2192,9 +2197,13 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           let maxAscent = 0;
           let maxDescent = 0;
 
+          // each glyph where the whole word would set it (the font's own advances AND its kerning pairs,
+          // exactly as the word sets normally) + the tracking
           for (let i = 0; i < chars.length; i++) {
             const ch = chars[i];
             const m = drawCtx.measureText(ch);
+            // (the text up to and including this glyph, less its own advance: keeps the kern with the glyph before)
+            cursorX = (i > 0 ? drawCtx.measureText(chars.slice(0, i + 1).join('')).width - m.width : 0) + i * trackingPx;
             placed.push({ ch, x: cursorX });
 
             const left = typeof m.actualBoundingBoxLeft === 'number' ? cursorX - m.actualBoundingBoxLeft : cursorX;
@@ -2206,9 +2215,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             if (right > maxRight) maxRight = right;
             if (asc > maxAscent) maxAscent = asc;
             if (desc > maxDescent) maxDescent = desc;
-
-            cursorX += m.width + (i < chars.length - 1 ? trackingPx : 0);
           }
+          cursorX = drawCtx.measureText(wordText).width + Math.max(0, chars.length - 1) * trackingPx;
 
           if (!Number.isFinite(minLeft) || !Number.isFinite(maxRight)) {
             minLeft = 0;
@@ -2225,7 +2233,9 @@ function renderStyleFrame(opts: RenderFrameOptions) {
             maxAscent,
             maxDescent,
           };
-          setBoundedCache(BIG_WORD_LAYOUT_CACHE, bigWordCacheKey, finalLayout);
+          // never cache a layout measured in the fallback face (the font file still loading on a phone):
+          // its letter positions are the fallback's widths, and drawn in the real face they spread apart
+          if (canvasFontReady(`${bigFace.fontWeight} ${drawFontPx}px ${bigFace.fontStack}`)) setBoundedCache(BIG_WORD_LAYOUT_CACHE, bigWordCacheKey, finalLayout);
         }
         return finalLayout;
         };
@@ -2352,7 +2362,8 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     // continuous seeded track (drawn below, over the lyrics and symbol)
     if (wfx?.bars.on) {
       const segs = primoV2BarsLines(lyrics);
-      const boxesOf = (i: number) => primoV2BarsBoxes(drawCtx, style, width, height, segs[i], hasSymbol, altS && sizeAltOnLayer(altS, segs[i].big) ? sizeAltMax(altS) : 1);
+      // the boxes at the biggest the text gets: the size alternator's big size and a big word's 1.06 pop
+      const boxesOf = (i: number) => primoV2BarsBoxes(drawCtx, style, width, height, segs[i], hasSymbol, (altS && sizeAltOnLayer(altS, segs[i].big) ? sizeAltMax(altS) : 1) * (segs[i].big ? PRIMO_V2_BIG_POP_MAX : 1));
       primoBarsGap = barsGapAt(segs, boxesOf, adjustedTime, wfx.bars, width, height);
     }
   }
@@ -2371,7 +2382,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     frameCtx.drawImage(barsContent as HTMLCanvasElement, 0, 0);
     frameCtx.restore();
   }
-  let primoBarsJob: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number; paint: (c: CanvasRenderingContext2D) => void } | null = null;
+  let primoBarsJob: { rects: Array<[number, number, number, number]>; invert: boolean; bar: string; opacity: number; alpha?: number; paint: (c: CanvasRenderingContext2D) => void } | null = null;
   if (wfx && primoBarsGap) {
     const bs = wfx.bars;
     const bar = wordFxColor(bs.colors, bs.color, { ink: fgColor, inverted: isInverted });
@@ -2392,6 +2403,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           invert: bs.invert,
           bar,
           opacity: bs.opacity,
+          alpha: primoBarsGap.alpha ?? 1,
           paint: (c) => {
             c.save();
             c.fillStyle = bar;

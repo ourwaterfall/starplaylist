@@ -155,6 +155,8 @@ export interface Op2BarsJob {
   invert: boolean;
   bar: string;
   opacity: number;
+  /** v4: the bars' fade (1 = fully on). */
+  alpha?: number;
   paintSwapped: (c: CanvasRenderingContext2D) => void;
 }
 
@@ -624,6 +626,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
             invert: bs.invert,
             bar,
             opacity: bs.opacity,
+            alpha: gap.alpha ?? 1,
             paintSwapped: (c) => {
               c.save();
               c.setTransform(1, 0, 0, 1, 0, 0);
