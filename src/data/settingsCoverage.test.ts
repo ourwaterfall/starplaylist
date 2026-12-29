@@ -31,6 +31,7 @@ import { WORD_FINISHER_DEFAULTS } from '../utils/wordFinisher';
 import { RAINDROP_DEFAULTS } from '../utils/raindrops';
 import { GALAXY_DEFAULTS } from '../utils/galaxy';
 import { TIKTOK_WM_DEFAULTS } from '../utils/tiktokWatermark';
+import { ILHAM_V3_DEFAULTS } from '../utils/ilhamV3Style';
 import { ILHAM_V5_DEFAULTS } from '../utils/ilhamV5Style';
 import { OURPLAYLIST3_DEFAULTS } from '../utils/ourplaylist3Style';
 import { OURPLAYLIST4_DEFAULTS } from '../utils/ourplaylist4Style';
@@ -62,6 +63,7 @@ const DEFAULTS: Record<string, object> = {
   sirErokV1: SIR_EROK_V1_DEFAULTS,
   sirErokV2: SIR_EROK_V2_DEFAULTS,
   rainLyricsV1: RAIN_LYRICS_V1_DEFAULTS,
+  ilhamV3: ILHAM_V3_DEFAULTS,
   ilhamV5: ILHAM_V5_DEFAULTS,
   ourplaylist3: OURPLAYLIST3_DEFAULTS,
   ourplaylist4: OURPLAYLIST4_DEFAULTS,
@@ -153,6 +155,7 @@ const INTERFACES: Record<string, [string, string]> = {
   sirErokV1: ['src/utils/sirErokV1Style.ts', 'SirErokV1Settings'],
   sirErokV2: ['src/utils/sirErokV2Style.ts', 'SirErokV2Settings'],
   rainLyricsV1: ['src/utils/rainLyricsV1Style.ts', 'RainLyricsV1Settings'],
+  ilhamV3: ['src/utils/ilhamV3Style.ts', 'IlhamV3Settings'],
   ilhamV5: ['src/utils/ilhamV5Style.ts', 'IlhamV5Settings'],
   ourplaylist3: ['src/utils/ourplaylist3Style.ts', 'Ourplaylist3Settings'],
   ourplaylist4: ['src/utils/ourplaylist4Style.ts', 'Ourplaylist4Settings'],
@@ -189,7 +192,7 @@ test('every key of each nested settings interface has a default (so Reset, prese
 
 test('Deep glow (shown for every style) is applied to the self-contained styles too', () => {
   const src = read('src/utils/canvasRenderer.ts');
-  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderRincvzV1Frame', 'renderEzretV1Frame', 'renderSirErokV1Frame', 'renderSirErokV2Frame', 'renderPrimoFrame', 'renderTypographyEditV1Frame', 'renderTypographyEditV2Frame', 'renderTypographyEditV3Frame', 'renderTypographyEditV4Frame', 'renderTypographyEditV5Frame']) {
+  for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderRincvzV1Frame', 'renderEzretV1Frame', 'renderSirErokV1Frame', 'renderSirErokV2Frame', 'renderPrimoFrame', 'renderTypographyEditV1Frame', 'renderTypographyEditV2Frame', 'renderTypographyEditV3Frame', 'renderTypographyEditV4Frame', 'renderTypographyEditV5Frame', 'renderIlhamV3Frame']) {
     assert.ok(new RegExp(`drawWithDeepGlow\\(\\(target\\) =>\\s*${fn}\\(\\{\\s*ctx: target`).test(src), `${fn} is drawn without Deep glow`);
   }
   for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {

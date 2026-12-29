@@ -17,6 +17,7 @@ import type { EzretV1Settings } from '../utils/ezretV1Style';
 import type { SirErokV1Settings } from '../utils/sirErokV1Style';
 import type { SirErokV2Settings } from '../utils/sirErokV2Style';
 import type { RainLyricsV1Settings } from '../utils/rainLyricsV1Style';
+import type { IlhamV3Settings } from '../utils/ilhamV3Style';
 import type { IlhamV5Settings } from '../utils/ilhamV5Style';
 import type { Ourplaylist3Settings } from '../utils/ourplaylist3Style';
 import type { TypographyEditV1Settings } from '../utils/typographyEditV1Style';
@@ -150,6 +151,7 @@ export type LyricAnimationStyle =
   | 'ilham-v1-glow'
   /** removed style: old projects draw as ilham v1 glow */
   | 'ilham-v2'
+  | 'ilham-v3'
   | 'ilham-v5'
   | 'ourplaylist-v3'
   | 'typography-edit-v1'
@@ -780,6 +782,8 @@ export interface LyricStyleConfig {
   sirErokV2?: Partial<SirErokV2Settings>;
   /** rain lyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see rainLyricsV1Style.ts). */
   rainLyricsV1?: Partial<RainLyricsV1Settings>;
+  /** ilham v3 settings (nested in ONE field for the Firestore 80-key cap; see ilhamV3Style.ts). */
+  ilhamV3?: Partial<IlhamV3Settings>;
   /** ilham v5 settings (nested in ONE field for the Firestore 80-key cap; see ilhamV5Style.ts). */
   ilhamV5?: Partial<IlhamV5Settings>;
   /** ourplaylist v3 (music-player UI) settings (nested in ONE field for the Firestore 80-key cap; see ourplaylist3Style.ts). */

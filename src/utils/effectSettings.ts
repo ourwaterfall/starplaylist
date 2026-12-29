@@ -521,6 +521,32 @@ const ILHAM5: Record<string, EffectSetting[]> = {
   watermark: [pct('ilhamV5.wmSize', 'Size', 40, 300), pct('ilhamV5.wmOpacity', 'Opacity', 5, 100)],
 };
 
+const ILHAM3: Record<string, EffectSetting[]> = {
+  type: [sl('ilhamV3.wordFade', 'Word fade-in', 0, 0.3, ' s', 0.01, 2)],
+  settle: [
+    sl('ilhamV3.settleSec', 'Cyan hold (fixed)', 0.02, 2, ' s', 0.01, 2),
+    tg('ilhamV3.activeByWord', 'Cyan hold = the word’s sung length'),
+    sl('ilhamV3.activeDim', 'Starts at brightness', 0, 100, '%', 1),
+    pct('ilhamV3.activeWhite', 'White mixed in by the end'),
+    sl('ilhamV3.settleFade', 'Cross-fade to white', 0.01, 0.5, ' s', 0.01, 2),
+    pct('ilhamV3.activeGlow', 'Cyan glow boost', 0, 300),
+    col('ilhamV3.activeColor', 'Active word colour'),
+  ],
+  float: [pct('ilhamV3.floatAmount', 'Swing', 0, 400), sl('ilhamV3.floatPeriod', 'Swing time', 0.4, 8, ' s', 0.1, 1), sl('ilhamV3.floatDecay', 'Settle time', 0, 8, ' s', 0.1, 1)],
+  glow: [pct('ilhamV3.glow', 'Amount'), pct('ilhamV3.glowSize', 'Size', 20, 300)],
+  shadow: [pct('ilhamV3.shadow', 'Amount')],
+  grade: [
+    pct('ilhamV3.bgDim', 'Darken'),
+    pct('ilhamV3.bgDesat', 'Greyscale'),
+    pct('ilhamV3.bgTint', 'Blue-grey tint'),
+    col('ilhamV3.bgTintColor', 'Tint colour'),
+    sl('ilhamV3.bgContrast', 'Contrast', 50, 250, '%', 1),
+    sl('ilhamV3.bgBlur', 'Video blur', 0, 30, ' px', 0.5, 1),
+  ],
+  vignette: [pct('ilhamV3.vignette', 'Amount')],
+  clipFade: [sl('ilhamV3.clipFadeIn', 'Fade in from black', 0, 2, ' s', 0.01, 2), sl('ilhamV3.clipFadeOut', 'Fade out to black', 0, 3, ' s', 0.01, 2)],
+  watermark: [pct('ilhamV3.wmSize', 'Size', 40, 300), pct('ilhamV3.wmOpacity', 'Opacity', 5, 100), sl('ilhamV3.wmY', 'Height from top', 3, 99, '%', 0.1, 1)],
+};
 const TYPO1: Record<string, EffectSetting[]> = {
   underline: [seg('typographyEditV1.underline', 'Under', [['first', 'First line'], ['every', 'Every line']]), sl('typographyEditV1.underlineSize', 'Thickness', 30, 300, '%', 1)],
   land: [sl('typographyEditV1.landSec', 'Land time', 0, 0.5, ' s', 0.01, 2), sl('typographyEditV1.landScale', 'Land size', 100, 160, '%', 1)],
@@ -935,6 +961,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'sir-erok-v1': SIREROK1,
   'sir-erok-v2': SIREROK2,
   'rain-lyrics-v1': RAINLYRICS1,
+  'ilham-v3': ILHAM3,
   'ilham-v5': ILHAM5,
   'typography-edit-v1': TYPO1,
   'typography-edit-v2': TYPO2,

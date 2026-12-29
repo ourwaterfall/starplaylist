@@ -35,6 +35,7 @@ import { normalizeDeepGlow } from './deepGlow';
 import { wordFinisherSettings } from './wordFinisher';
 import { raindropSettings } from './raindrops';
 import { galaxySettings } from './galaxy';
+import { ilhamV3Settings } from './ilhamV3Style';
 import { ilhamV5Settings } from './ilhamV5Style';
 import { typographyEditV1Settings } from './typographyEditV1Style';
 import { typographyEditV2Settings } from './typographyEditV2Style';
@@ -61,6 +62,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   sirErokV1: (s) => sirErokV1Settings(s) as unknown as Obj,
   sirErokV2: (s) => sirErokV2Settings(s) as unknown as Obj,
   rainLyricsV1: (s) => rainLyricsV1Settings(s) as unknown as Obj,
+  ilhamV3: (s) => ilhamV3Settings(s) as unknown as Obj,
   ilhamV5: (s) => ilhamV5Settings(s) as unknown as Obj,
   typographyEditV1: (s) => typographyEditV1Settings(s) as unknown as Obj,
   typographyEditV2: (s) => typographyEditV2Settings(s) as unknown as Obj,
@@ -388,6 +390,17 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('vignette', 'Vignette', 'Darker corners.', 'typographyEditV5.vignette', 60),
     toggle('watermark', 'Watermark', 'The credit, small, bottom left.', 'typographyEditV5.wmShow'),
   ],
+  'ilham-v3': [
+    toggle('type', 'Word by word typing', 'Each word appears whole in its place as it is sung.', 'ilhamV3.typeOn'),
+    amount('settle', 'Cyan hold', 'How long the sung word stays cyan and bright before it turns white.', 'ilhamV3.settleSec', 0.29),
+    toggle('float', 'Line float', 'The line swings and settles in a small damped circle on every line.', 'ilhamV3.floatOn'),
+    amount('glow', 'Lyric glow', 'A soft halo around the letters.', 'ilhamV3.glow', 30),
+    amount('shadow', 'Text shadow', 'A dark shadow behind the letters for bright footage.', 'ilhamV3.shadow', 40),
+    amount('grade', 'Video darkening', 'Darkens the video under the lyrics (blue-grey night look).', 'ilhamV3.bgDim', 45),
+    amount('vignette', 'Vignette', 'Darker corners over the video.', 'ilhamV3.vignette', 70),
+    toggle('clipFade', 'Fade from / to black', 'Exports fade in from black at the start and out to black at the end.', 'ilhamV3.clipFade'),
+    toggle('watermark', 'Handle watermark', 'Your handle, small and grey, at the bottom centre.', 'ilhamV3.wmShow'),
+  ],
   'ilham-v5': [
     toggle('invert', 'Auto invert', 'Background, video and text swap light / dark on every word.', 'ilhamV5.autoInvert'),
     toggle('type', 'Smooth type-in', 'Each new word or syllable smears in sideways for a frame.', 'ilhamV5.typeOn'),
@@ -671,6 +684,7 @@ const KEEP_NESTED: Record<string, string[]> = {
   sirErokV1: ['wmText', 'seed'],
   sirErokV2: ['handleText'],
   rainLyricsV1: ['wmText', 'seed'],
+  ilhamV3: ['wmText'],
   ilhamV5: ['wmText', 'seed'],
   typographyEditV1: ['wmText', 'seed'],
   typographyEditV2: ['wmText', 'seed'],

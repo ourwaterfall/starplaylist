@@ -76,6 +76,7 @@ import { renderSirErokV1Frame } from './sirErokV1Renderer';
 import { renderSirErokV2Frame } from './sirErokV2Renderer';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
+import { renderIlhamV3Frame } from './ilhamV3Renderer';
 import { renderIlhamV5Frame } from './ilhamV5Renderer';
 import { renderOurplaylist3Frame } from './ourplaylist3Renderer';
 import { renderOurplaylist4Frame } from './ourplaylist4Renderer';
@@ -866,6 +867,27 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       backdropImage: opts.backdropImage ?? null,
     };
     drawWithDeepGlow((target) => renderOurplaylist4Frame({ ...op4Input, ctx: target }));
+    ctx.restore();
+    return;
+  }
+
+  if (style.animationStyle === 'ilham-v3') {
+    // ilham v3: self-contained (night-drive video graded dark blue-grey, centred Arial Narrow words
+    // typing in light cyan then settling to white, per-line float, soft glow, small grey handle)
+    drawWithDeepGlow((target) =>
+      renderIlhamV3Frame({
+        ctx: target,
+        width,
+        height,
+        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
+        lyrics: heldLyrics,
+        style,
+        durationSec,
+        exporting: opts.renderQuality === 'export',
+        backdropVideo: opts.backdropVideo ?? null,
+        backdropImage: opts.backdropImage ?? null,
+      })
+    );
     ctx.restore();
     return;
   }
