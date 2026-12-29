@@ -64,3 +64,12 @@ export function primoFontLoads(style: Pick<LyricStyleConfig, 'animationStyle' | 
   }
   return out;
 }
+
+/**
+ * 2026-12-29 Verse-row tracking (the user: the new fonts' letters spread out, "S   A   Y"): the lyric
+ * library faces set at their own spacing (advances + kerning, tracking 0); the classic faces keep the
+ * slight -0.02 em they always had.
+ */
+export function primoVerseTracking(fontFamily: string | undefined): string {
+  return libFontByName(fontFamily || 'Coolvetica') ? '0px' : '-0.02em';
+}

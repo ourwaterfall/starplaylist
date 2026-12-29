@@ -14,7 +14,8 @@ import { applyTextCase, splitKineticMatch, type ActiveLyricMatch } from './lyric
 import { copyDisplayChunkMeta, displayChunkMeta } from './displayLines';
 import { lineLayoutText } from './wordFinisher';
 import { maskProfanityInText } from './profanity';
-import { primoBigFace, primoNormalFace } from './primoFonts';
+import { primoBigFace, primoNormalFace, primoVerseTracking } from './primoFonts';
+import { canvasFontReady } from './fonts';
 import { fitSingleRowFontPx } from './primoV2Layout';
 import { computeUniformBigWordPx } from './lyrics';
 import { shouldBlurLyricWord, maskCurseWord } from './profanity';
@@ -133,24 +134,26 @@ export function primoV2BarsLines(lyrics: readonly LyricLine[]): PrimoBarsSeg[] {
   const hit = BARS_CACHE.get(lyrics);
   if (hit) return hit;
   const out: PrimoBarsSeg[] = [];
-  // group = the source lyric line (a line cut into a verse row + big words is ONE line for Every N lines)
+  // group = the source lyric line for Every N lines: a line cut into a verse row + big words, and the
+  // display chunks a long line is cut into (displayChunkMeta.sourceIndex), are ONE line (2026-12-29 v4:
+  // the chunks used to count as lines of their own, so the bars ran on every other chunk of one lyric line)
   let group = 0;
   const push = (line: LyricLine, big: boolean) =>
     out.push({ line, big, group, start: line.start, end: Math.max(line.start, line.end), wordStarts: (line.words ?? []).map((w) => w.start).filter((x) => Number.isFinite(x)) });
+  let own = 0;
   lyrics.forEach((line, i) => {
     if (!line || !Number.isFinite(line.start) || !Number.isFinite(line.end)) return;
+    const meta = displayChunkMeta(line);
+    group = meta ? meta.sourceIndex : 1e6 + own++;
     const a = splitKineticMatch(matchOf(line, i), line.start);
     if (a && a.match.line) {
       push(a.match.line, false);
       const b = splitKineticMatch(matchOf(line, i), Math.max(line.start, line.end) + 1e-3);
       if (b && b.big && b.match.line) push(b.match.line, true);
-      group++;
       return;
     }
-    const meta = displayChunkMeta(line);
     const big = meta ? (meta.chunks > 1 ? meta.chunk % 2 === 1 : meta.sourceIndex % 2 === 1) : i % 2 === 1;
     push(line, big);
-    group++;
   });
   out.sort((x, y) => x.start - y.start);
   BARS_CACHE.set(lyrics, out);
@@ -221,7 +224,7 @@ export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyl
     const parts = fullText.split(/\s+/).filter(Boolean);
     const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
     const lineFontPx = Math.max(22, Math.round((normalSize / 1080) * (height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32))));
-    setLs(ctx, '-0.02em');
+    setLs(ctx, primoVerseTracking(style.fontFamily));
     const rowPx = fitSingleRowFontPx(
       (t, px) => {
         ctx.font = `${fontWeight} ${px}px ${fontStack}`;
@@ -242,7 +245,8 @@ export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyl
     }
   }
   ctx.restore();
-  BOX_CACHE.set(key, out);
+  // not cached while the face is still loading (the fallback's box is the wrong size)
+  if (canvasFontReady(`${fontWeight} 100px ${fontStack}`)) BOX_CACHE.set(key, out);
   while (BOX_CACHE.size > 64) BOX_CACHE.delete(BOX_CACHE.keys().next().value as string);
   return out;
 }
@@ -284,7 +288,7 @@ export function primoV2VerseWordItems(ctx: CanvasRenderingContext2D, style: Lyri
   const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
   const centerFrameY = height * (Math.max(22, Math.min(78, safeVertPos)) / 100);
   ctx.save();
-  setLs(ctx, '-0.02em');
+  setLs(ctx, primoVerseTracking(style.fontFamily));
   const rowPx = fitSingleRowFontPx(
     (t, px) => {
       ctx.font = `${fontWeight} ${px}px ${fontStack}`;

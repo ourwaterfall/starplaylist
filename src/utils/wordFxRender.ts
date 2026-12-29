@@ -277,9 +277,12 @@ export function drawBars(
   const raw = barsRects(gap, bs.dir, W, H);
   if (!raw.length) return [];
   const rects = snapRects(raw);
+  // v4: the bars fade in as they arrive and out as they leave (gap.alpha); content inside fades with them
+  const fade = Math.min(1, Math.max(0, gap.alpha ?? 1));
   ctx.save();
   plainState(ctx);
   if (bs.invert) {
+    ctx.globalAlpha = fade;
     clipToRects(ctx, rects);
     ctx.fillStyle = colors.bar;
     for (const [x, y, w, h] of rects) ctx.fillRect(x, y, w, h);
@@ -289,7 +292,7 @@ export function drawBars(
       ctx.restore();
     }
   } else {
-    ctx.globalAlpha = bs.opacity / 100;
+    ctx.globalAlpha = (bs.opacity / 100) * fade;
     ctx.fillStyle = colors.bar;
     for (const [x, y, w, h] of rects) ctx.fillRect(x, y, w, h);
   }
@@ -301,10 +304,11 @@ export function drawBars(
  * Draws `src` (a frame-sized canvas: the swapped-colour copy of the frame) into `ctx` inside the bars
  * only - used after a Fractal warp, where the bars go on the warped frame so their edges stay straight.
  */
-export function drawImageInRects(ctx: CanvasRenderingContext2D, src: CanvasImageSource, W: number, H: number, rects: ReadonlyArray<readonly [number, number, number, number]>): void {
+export function drawImageInRects(ctx: CanvasRenderingContext2D, src: CanvasImageSource, W: number, H: number, rects: ReadonlyArray<readonly [number, number, number, number]>, alpha = 1): void {
   if (!rects.length) return;
   ctx.save();
   plainState(ctx);
+  ctx.globalAlpha = Math.min(1, Math.max(0, alpha));
   clipToRects(ctx, rects);
   ctx.drawImage(src, 0, 0, W, H);
   ctx.restore();
