@@ -104,8 +104,8 @@ import {
 import { livePreviewFor } from './livePreview';
 import { drawOp2EdgeFx } from './op2EdgeFxRender';
 import { drawMovingLine, mlVideoKey, mlVideoSeed } from './movingLineFx';
-import { explodeHitsAt, vbarsAt, wordFxHidesSymbols, type BarsLine, type ExplodeLine } from './wordFx';
-import { drawVBars, drawWordExplosions, type ExplodeWordItem } from './wordFxRender';
+import { barsGapAt, barsLineAt, explodeHitsAt, wordFxHidesSymbols, type BarsBox, type BarsLine, type ExplodeLine } from './wordFx';
+import { drawBars, drawWordExplosions, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 
 export interface Ourplaylist2FrameInput {
@@ -483,10 +483,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
   const movingLine = () =>
     drawMovingLine({ ctx, W, H, t, plan, s: s.movingLine, seed: mlSeed, screen: { ink, bg, inverted }, exporting: input.exporting, lowBudget: Boolean(input.fastSample) && !input.exporting });
   if (s.movingLine.on && s.movingLine.layer === 'behind') movingLine();
-  // Vertical bars (wordFx.ts): behind the lyrics, from the top and bottom edges
-  if (s.wordFx.bars.on) drawVBars(ctx, W, H, vbarsAt(op2BarsLines(plan), t, s.wordFx.bars), s.wordFx.bars, s.wordFx.bars.colors === 'custom' ? op2DipColor(s.wordFx.bars.color, dipF) : ink, { lowBudget: Boolean(input.fastSample) && !input.exporting });
-  // Word explode (wordFx.ts): the picked normal lines' normal words shatter as the line leaves (behind the
-  // next lyric, so it stays readable)
+  // Word explode (wordFx.ts): the letters of the picked normal lines' normal words fly to random spots (or
+  // burst out on a ring) as the line leaves (behind the next lyric, so it stays readable)
   if (s.wordFx.explode.on) {
     const ex = s.wordFx.explode;
     const normal = op2NormalLines(plan);
@@ -497,7 +495,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
         const hs = hits.filter((h) => h.line === li);
         items.push(...op2NormalWordItems(ctx, W, H, u, normal.src[li], s, style, hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed)));
       }
-      drawWordExplosions(ctx, W, H, items, ex, ex.colors === 'custom' ? op2DipColor(ex.color, dipF) : ink, { lowBudget: Boolean(input.fastSample) && !input.exporting });
+      drawWordExplosions(ctx, W, H, items, ex, ex.colors === 'custom' ? op2DipColor(ex.color, dipF) : ink);
     }
   }
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
@@ -511,13 +509,25 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
       noteTikTokAnchor(null, { ...boxAnchor, screen: line.index, start: line.start, end: line.end, box: tb });
     }
   }
-
   // the star in the text colour, solid (light on the dark screens, dark on the light ones)
   // v16 'Mirror symbols on each step': the star AND the corner symbols mirror once on every reveal
   // step (and on every Smart beat invert), visibly (opSymbolFlip.ts)
   const flipTimes = op2SymbolFlipTimes(plan, s.mirrorOnSteps);
   if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink, flipTimes);
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid, flipTimes);
+  // Closing bars (wordFx.ts): one bar at the top + one at the bottom (or left + right) closing in on the
+  // text, kicked faster on every typed word; 'Invert colours' swaps the two colours inside them (over the
+  // lyrics and symbols just drawn)
+  if (s.wordFx.bars.on) {
+    const segs = op2BarsLines(plan);
+    const si = barsLineAt(segs, t);
+    if (si >= 0) {
+      const boxes = op2BarsBoxes(ctx, W, H, u, plan, segs[si].src, s, style);
+      const gap = barsGapAt(segs[si], segs[si + 1], boxes, t, s.wordFx.bars, W, H);
+      drawBars(ctx, W, H, gap, s.wordFx.bars, { bg, ink, bar: s.wordFx.bars.colors === 'custom' ? op2DipColor(s.wordFx.bars.color, dipF) : ink });
+    }
+  }
+
   // 2026-12-27 Star border / Electric / Fire / Electric border / Fluid glass / Lightning / Metallic paint round the picked elements (op2EdgeFxRender.ts): each element is
   // painted again, white, into a mask by the same code as above (no shadow / sweep / liquid / grunge)
   if (s.starBorder.on || s.electric.on || s.fire.on || s.electricBorder.on || s.fluidGlass.on || s.lightning.on || s.metallic.on) {
@@ -589,7 +599,33 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): void {
 // ---- 2026-12-28 Word explode / Vertical bars (wordFx.ts) --------------------------------------------
 
 const NORMAL_CACHE = new WeakMap<Op2Plan, { lines: ExplodeLine[]; src: Op2Line[] }>();
-const BARS_CACHE = new WeakMap<Op2Plan, BarsLine[]>();
+type Op2BarsLine = BarsLine & { src: Op2Line };
+const BARS_CACHE = new WeakMap<Op2Plan, Op2BarsLine[]>();
+const BOX_CACHE = new WeakMap<Op2Plan, Map<string, BarsBox[]>>();
+
+/** The text's box on a line once each word is typed (big screens: that word; normal lines: the whole line). */
+function op2BarsBoxes(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, plan: Op2Plan, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig): BarsBox[] {
+  let m = BOX_CACHE.get(plan);
+  if (!m) {
+    m = new Map();
+    BOX_CACHE.set(plan, m);
+  }
+  const key = `${line.index}|${W}x${H}`;
+  const hit = m.get(key);
+  if (hit) return hit;
+  const keep = boxAnchor;
+  let out: BarsBox[];
+  if (line.big) out = line.wordTimes.map((w) => lineTextBox(ctx, W, H, u, line, s, style, Math.min(line.end, w.start + 1e-3)));
+  else {
+    const b = lineTextBox(ctx, W, H, u, line, s, style);
+    // the line box hangs room for the watermark under it: the bars hug the letters (baseline / cap)
+    const { y: base, cap } = boxAnchor;
+    out = [{ x0: b.x0, x1: b.x1, y0: base - cap * 1.12, y1: base + cap * 0.3 }];
+  }
+  boxAnchor = keep;
+  m.set(key, out);
+  return out;
+}
 
 /** The normal (not big-word) lines in order, with the time each leaves the screen and its words. */
 function op2NormalLines(plan: Op2Plan): { lines: ExplodeLine[]; src: Op2Line[] } {
@@ -603,10 +639,10 @@ function op2NormalLines(plan: Op2Plan): { lines: ExplodeLine[]; src: Op2Line[] }
 }
 
 /** Every line for the bars: on screen from its start, a typed word at each word's start. */
-function op2BarsLines(plan: Op2Plan): BarsLine[] {
+function op2BarsLines(plan: Op2Plan): Op2BarsLine[] {
   let hit = BARS_CACHE.get(plan);
   if (!hit) {
-    hit = plan.lines.map((l) => ({ start: l.start, end: l.end, wordStarts: l.wordTimes.map((w) => w.start) })).sort((a, b) => a.start - b.start);
+    hit = plan.lines.map((l) => ({ src: l, start: l.start, end: l.end, wordStarts: l.wordTimes.map((w) => w.start) })).sort((a, b) => a.start - b.start);
     BARS_CACHE.set(plan, hit);
   }
   return hit;

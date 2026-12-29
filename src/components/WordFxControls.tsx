@@ -1,5 +1,5 @@
 /**
- * Word explode / Vertical bars settings for ourplaylist v2 (the gear of each effect row), drawn from
+ * Word explode / Closing bars settings for ourplaylist v2 (the gear of each effect row), drawn from
  * the same control list Primo v2's effect picker uses (wordFx.ts), so both styles offer the same
  * settings. Values are saved in `style.ourplaylist2.wordFx`.
  */
@@ -49,9 +49,9 @@ export function WordFxControls(p: { part: 'explode' | 'bars'; value: WordFxSetti
           <Ctl key={`${c.group}.${c.field}`} fx={fx} c={c} onChange={p.onChange} />
         ))}
         <button type="button" className="text-[11px] underline text-[var(--text-secondary)]" onClick={reset}>
-          Reset {p.part === 'explode' ? 'Word explode' : 'Vertical bars'} settings
+          Reset {p.part === 'explode' ? 'Word explode' : 'Closing bars'} settings
         </button>
-        <p className={panelHint}>Symbols come back when both Word explode and Vertical bars are off, or when "Hide symbols while these effects are on" is off. Preview = export.</p>
+        <p className={panelHint}>Symbols come back when both Word explode and Closing bars are off, or when "Hide symbols while these effects are on" is off. Preview = export.</p>
       </Advanced>
     </div>
   );

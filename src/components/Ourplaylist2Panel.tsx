@@ -621,14 +621,14 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     explode: {
       label: 'Word explode',
-      hint: 'Normal words shatter into pieces of their letters as the line leaves (every other line by default; never big words or symbols).',
+      hint: 'The letters of normal words fly apart to random spots as the line leaves (or burst out on a word ring); every other line by default, never big words or symbols.',
       on: s.wordFx.explode.on,
       toggle: () => set({ wordFx: wordFxToggle(s.wordFx, 'explode', !s.wordFx.explode.on) }),
       settings: () => <WordFxControls part="explode" value={s.wordFx} onChange={(v) => set({ wordFx: v })} />,
     },
     vbars: {
-      label: 'Vertical bars',
-      hint: 'Bars grow in from the top and bottom on every line, then keep getting smaller, speeding up each time a word is typed.',
+      label: 'Closing bars',
+      hint: 'One bar at the top and one at the bottom (or left and right) close in on the words each line, speeding up every time a word is typed; colours invert inside the bars.',
       on: s.wordFx.bars.on,
       toggle: () => set({ wordFx: wordFxToggle(s.wordFx, 'bars', !s.wordFx.bars.on) }),
       settings: () => <WordFxControls part="bars" value={s.wordFx} onChange={(v) => set({ wordFx: v })} />,

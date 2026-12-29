@@ -15,7 +15,9 @@ import { lineLayoutText } from './wordFinisher';
 import { maskProfanityInText } from './profanity';
 import { formatCanvasFontStack } from './fonts';
 import { fitSingleRowFontPx } from './primoV2Layout';
-import type { BarsLine, ExplodeLine } from './wordFx';
+import { computeUniformBigWordPx } from './lyrics';
+import { shouldBlurLyricWord, maskCurseWord } from './profanity';
+import type { BarsBox, BarsLine, ExplodeLine } from './wordFx';
 import type { ExplodeWordItem } from './wordFxRender';
 
 export interface PrimoVerseSeg extends ExplodeLine {
@@ -25,7 +27,7 @@ export interface PrimoVerseSeg extends ExplodeLine {
 }
 
 const SEG_CACHE = new WeakMap<readonly LyricLine[], PrimoVerseSeg[]>();
-const BARS_CACHE = new WeakMap<readonly LyricLine[], BarsLine[]>();
+const BARS_CACHE = new WeakMap<readonly LyricLine[], PrimoBarsSeg[]>();
 
 const matchOf = (line: LyricLine, i: number): ActiveLyricMatch => ({ lineIndex: i, line, wordIndex: -1, wordProgress: 0, lineProgress: 0, isInGap: false });
 
@@ -53,15 +55,103 @@ export function primoV2VerseSegments(lyrics: readonly LyricLine[]): PrimoVerseSe
   return out;
 }
 
-/** Every lyric line for the bars (on screen from its start; its typed words). */
-export function primoV2BarsLines(lyrics: readonly LyricLine[]): BarsLine[] {
+/** A screen for the bars: a verse row, or a big-word screen (one word at a time). */
+export interface PrimoBarsSeg extends BarsLine {
+  line: LyricLine;
+  big: boolean;
+}
+
+/**
+ * Every screen for the bars, in order: each lyric line, or both halves of a line cut in two (verse
+ * row first, then its big words), with the same verse / big rule as the renderer.
+ */
+export function primoV2BarsLines(lyrics: readonly LyricLine[]): PrimoBarsSeg[] {
   const hit = BARS_CACHE.get(lyrics);
   if (hit) return hit;
-  const out: BarsLine[] = lyrics
-    .filter((l) => l && Number.isFinite(l.start) && Number.isFinite(l.end))
-    .map((l) => ({ start: l.start, end: Math.max(l.start, l.end), wordStarts: (l.words ?? []).map((w) => w.start).filter((x) => Number.isFinite(x)) }))
-    .sort((a, b) => a.start - b.start);
+  const out: PrimoBarsSeg[] = [];
+  const push = (line: LyricLine, big: boolean) =>
+    out.push({ line, big, start: line.start, end: Math.max(line.start, line.end), wordStarts: (line.words ?? []).map((w) => w.start).filter((x) => Number.isFinite(x)) });
+  lyrics.forEach((line, i) => {
+    if (!line || !Number.isFinite(line.start) || !Number.isFinite(line.end)) return;
+    const a = splitKineticMatch(matchOf(line, i), line.start);
+    if (a && a.match.line) {
+      push(a.match.line, false);
+      const b = splitKineticMatch(matchOf(line, i), Math.max(line.start, line.end) + 1e-3);
+      if (b && b.big && b.match.line) push(b.match.line, true);
+      return;
+    }
+    const meta = displayChunkMeta(line);
+    const big = meta ? (meta.chunks > 1 ? meta.chunk % 2 === 1 : meta.sourceIndex % 2 === 1) : i % 2 === 1;
+    push(line, big);
+  });
+  out.sort((x, y) => x.start - y.start);
   BARS_CACHE.set(lyrics, out);
+  return out;
+}
+
+const BOX_CACHE = new Map<string, BarsBox[]>();
+
+/**
+ * The text's box on a screen once each of its words is typed, frame px, as the renderer lays it out:
+ * a verse row = the words shown so far, centred, at the row's fitted size; a big screen = that one
+ * big word, centred at the big-word height. (The renderer's small 'enter' and 'pop' scales are left out.)
+ */
+export function primoV2BarsBoxes(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, width: number, height: number, seg: PrimoBarsSeg, hasSymbol: boolean): BarsBox[] {
+  const { fontWeight, fontStack } = verseFace(style);
+  const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;
+  const centerFrameY = height * (Math.max(22, Math.min(78, safeVertPos)) / 100);
+  const blurProfanity = style.blurProfanity !== false;
+  const key = [seg.line.id, seg.big ? 'b' : 'v', seg.line.text, width, height, fontWeight, fontStack, style.normalTextSize ?? style.fontSize ?? 110, style.bigWordSize ?? 74, safeVertPos, style.textCase, hasSymbol ? 1 : 0, blurProfanity ? 1 : 0].join('|');
+  const hit = BOX_CACHE.get(key);
+  if (hit) return hit;
+  const out: BarsBox[] = [];
+  ctx.save();
+  if (seg.big) {
+    const px = computeUniformBigWordPx(width, height, style.bigWordSize ?? 74, hasSymbol);
+    const y = !hasSymbol ? centerFrameY : Math.min(centerFrameY, height * 0.47);
+    ctx.font = `${fontWeight} ${px}px ${fontStack}`;
+    setLs(ctx, '0px');
+    const words = (seg.line.words?.length ? seg.line.words.map((w) => w.text) : String(lineLayoutText(seg.line) || '').split(/\s+/)).filter(Boolean);
+    for (const w of words.length ? words : ['']) {
+      const raw = String(w).replace(/[^a-zA-Z0-9'\u00C0-\u024F-]/g, '').toUpperCase() || String(w).toUpperCase();
+      const text = shouldBlurLyricWord(w, blurProfanity) || shouldBlurLyricWord(raw, blurProfanity) ? maskCurseWord(raw) : raw;
+      const m = ctx.measureText(text);
+      const asc = typeof m.actualBoundingBoxAscent === 'number' ? m.actualBoundingBoxAscent : px * 0.74;
+      const desc = typeof m.actualBoundingBoxDescent === 'number' ? m.actualBoundingBoxDescent : 0;
+      const hw = m.width / 2;
+      const hh = (asc + desc) / 2;
+      out.push({ x0: width / 2 - hw, x1: width / 2 + hw, y0: y - hh, y1: y + hh });
+    }
+  } else {
+    const caseMode = style.textCase === 'none' ? 'lower' : style.textCase;
+    const raw = applyTextCase(lineLayoutText(seg.line), caseMode);
+    const fullText = blurProfanity ? maskProfanityInText(raw, true) : raw;
+    const parts = fullText.split(/\s+/).filter(Boolean);
+    const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
+    const lineFontPx = Math.max(22, Math.round((normalSize / 1080) * (height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32))));
+    setLs(ctx, '-0.02em');
+    const rowPx = fitSingleRowFontPx(
+      (t, px) => {
+        ctx.font = `${fontWeight} ${px}px ${fontStack}`;
+        return ctx.measureText(t).width;
+      },
+      fullText,
+      lineFontPx,
+      width * 0.86
+    );
+    ctx.font = `${fontWeight} ${rowPx}px ${fontStack}`;
+    for (let k = 0; k < Math.max(1, parts.length); k++) {
+      const vis = parts.slice(0, k + 1).join(' ');
+      const m = ctx.measureText(vis);
+      const asc = typeof m.actualBoundingBoxAscent === 'number' ? m.actualBoundingBoxAscent : rowPx * 0.72;
+      const desc = typeof m.actualBoundingBoxDescent === 'number' ? m.actualBoundingBoxDescent : rowPx * 0.16;
+      const drawY = centerFrameY + (asc - desc) / 2;
+      out.push({ x0: width / 2 - m.width / 2, x1: width / 2 + m.width / 2, y0: drawY - asc, y1: drawY + desc });
+    }
+  }
+  ctx.restore();
+  BOX_CACHE.set(key, out);
+  while (BOX_CACHE.size > 64) BOX_CACHE.delete(BOX_CACHE.keys().next().value as string);
   return out;
 }
 
