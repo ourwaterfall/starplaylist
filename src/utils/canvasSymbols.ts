@@ -9,27 +9,60 @@ const TAU = Math.PI * 2;
  * by half a point, the cross by 45 deg, a heart / crown / butterfly turns over) so every step shows.
  */
 export function bottomSymbolFlipShape(id: BottomSymbolId | string): { directional: boolean; period: number } {
-  switch (id) {
+  switch (resolveBottomSymbolId(id)) {
     case 'music-note':
+    case 'note':
     case 'bolt':
     case 'moon':
     case 'flame':
+    case 'shootingstar':
+    case 'rocket':
+    case 'key':
+    case 'cupid':
+    case 'sailboat':
+    case 'swan':
+    case 'lighthouse':
+    case 'feather':
+    case 'leaf':
+    case 'arrow':
+    case 'mic':
+    case 'pick':
+    case 'palm':
       return { directional: true, period: TAU };
     case 'star':
+    case 'starfish':
+    case 'blossom':
       return { directional: false, period: TAU / 5 };
     case 'sparkle':
     case 'cross':
       return { directional: false, period: TAU / 4 };
     case 'flower':
+    case 'daisy':
+    case 'star6':
+    case 'hexagram':
+    case 'asterisk':
       return { directional: false, period: TAU / 6 };
+    case 'helm':
+    case 'star8':
+    case 'starburst':
+      return { directional: false, period: TAU / 8 };
     case 'sun':
+    case 'rays':
       return { directional: false, period: TAU / 10 };
     case 'diamond':
     case 'infinity':
     case 'vinyl':
+    case 'ring':
+    case 'eclipse':
+    case 'lock':
+    case 'cassette':
+    case 'hourglass':
+    case 'balloon':
+    case 'brokenheart':
+    case 'gift':
       return { directional: false, period: Math.PI };
     default:
-      return { directional: false, period: TAU }; // heart, crown, butterfly
+      return { directional: false, period: TAU }; // heart, crown, butterfly, and the other one-off shapes
   }
 }
 
@@ -59,13 +92,47 @@ function drawRoundedStarPath(ctx: CanvasRenderingContext2D, points: number, oute
   ctx.closePath();
 }
 
-/** Bottom symbols drawn from the shared shapes (their ids are the shapes' ids). */
-export const SHARED_SHAPE_SYMBOLS = ['planet', 'clover', 'cherry', 'cloud', 'snowflake', 'lips', 'eye', 'smiley', 'spiral', 'star4', 'peace', 'moonstar', 'comet', 'yinyang'] as const;
+/**
+ * Bottom symbols drawn from the shared shapes (their ids are the shapes' ids). 2026-12-29: the old
+ * 13 shared ids that showed a broken glyph are gone; the picker now offers complete new drawings.
+ */
+export const SHARED_SHAPE_SYMBOLS = [
+  'planet',
+  'rose', 'tulip', 'lotus', 'blossom', 'leaf', 'palm', 'cactus', 'mushroom', 'sprout', 'shell', 'starfish', 'wave',
+  'moonphases', 'eclipse', 'galaxy', 'shootingstar', 'constellation', 'rocket', 'ufo', 'atom', 'cupid', 'bow', 'key', 'lock',
+  'tiara', 'diamondring', 'hourglass', 'watch', 'compass', 'anchor', 'helm', 'sailboat', 'lighthouse',
+  'balloon', 'gift', 'champagne', 'cocktail', 'teacup', 'icecream', 'lollipop', 'strawberry', 'peach', 'lemon', 'macaron', 'cupcake',
+  'headphones', 'mic', 'cassette', 'pick', 'speaker', 'signal', 'wand', 'potion', 'crystalball', 'candle', 'lantern', 'bulb',
+  'sparkles', 'brokenheart', 'rainbow', 'feather', 'swan',
+  'note', 'drop', 'gem', 'twinkle', 'wing', 'ankh', 'horus', 'daisy', 'arrow', 'ring', 'star6', 'star8', 'rays', 'hexagram', 'starburst', 'asterisk',
+] as const;
 const SHARED_SHAPE_IDS = new Set<string>(SHARED_SHAPE_SYMBOLS.filter((id) => VIBEY_SYMBOL_IDS.includes(id)));
+
+/** Old bottom-symbol ids that were removed on 2026-12-29: a saved project still loads, on the closest symbol. */
+export const LEGACY_BOTTOM_SYMBOLS: Record<string, BottomSymbolId> = {
+  moonstar: 'moon',
+  star4: 'sparkle',
+  clover: 'flower',
+  cherry: 'strawberry',
+  cloud: 'moon',
+  snowflake: 'twinkle',
+  lips: 'heart',
+  eye: 'horus',
+  smiley: 'sun',
+  spiral: 'galaxy',
+  peace: 'rainbow',
+  comet: 'shootingstar',
+  yinyang: 'eclipse',
+};
+/** The bottom symbol to draw for an id, mapping removed legacy ids to their closest remaining symbol. */
+export function resolveBottomSymbolId(id: BottomSymbolId | string | null | undefined): BottomSymbolId | 'none' {
+  if (!id) return 'none';
+  return (LEGACY_BOTTOM_SYMBOLS[id] ?? id) as BottomSymbolId;
+}
 
 export function drawBottomSymbol(
   ctx: CanvasRenderingContext2D,
-  symbol: BottomSymbolId,
+  rawSymbol: BottomSymbolId | string,
   cx: number,
   cy: number,
   size: number,
@@ -75,6 +142,7 @@ export function drawBottomSymbol(
   outlined = false,
   mirrored = false
 ) {
+  const symbol = resolveBottomSymbolId(rawSymbol);
   if (!symbol || symbol === 'none') return;
   const r = Math.max(6, size * 0.5);
 

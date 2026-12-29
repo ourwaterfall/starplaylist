@@ -68,7 +68,7 @@ test('capital first word, font switch on every invert, 3D symbol turn never vani
   assert.deepEqual(editorialFontLoads({ animationStyle: 'editorial', fontFamily: 'Fraunces' }), ['700 48px "VibeyV1 Fade"']);
 });
 
-test('riri v4 preset: its own style with the intro, 4:3, line invert, the planet; 30 Riri colour combos; 20+ symbols; 12+ intros', () => {
+test('riri v4 preset: its own style with the intro, 4:3, line invert, the planet; a wide varied palette library (no muted Riri combos); 90+ symbols; 12+ intros', () => {
   const d = presetDefaults('riri-v4');
   assert.equal(d.animationStyle, 'riri-v4');
   assert.equal(d.aspectRatio, '4:3');
@@ -76,8 +76,19 @@ test('riri v4 preset: its own style with the intro, 4:3, line invert, the planet
   assert.equal(d.bottomSymbol, 'planet');
   assert.equal(d.fontFamily, 'Berkshire Swash');
   assert.ok(hasLyricIntro('riri-v4'));
-  assert.ok(COLOR_COMBINATIONS.filter((c) => c.category === 'Riri').length >= 30);
-  assert.ok(SYMBOL_OPTIONS.filter((s) => s.id !== 'none').length >= 20);
+  // 2026-12-29: the 30 muted 'Riri' combos are gone; the library now spans many colour families.
+  assert.equal(COLOR_COMBINATIONS.filter((c) => (c.category as string) === 'Riri').length, 0);
+  assert.equal(COLOR_COMBINATIONS.some((c) => c.id.startsWith('riri-')), false);
+  assert.ok(COLOR_COMBINATIONS.length >= 120, `only ${COLOR_COMBINATIONS.length} palettes`);
+  const cats = new Set(COLOR_COMBINATIONS.map((c) => c.category));
+  for (const cat of ['Editorial', 'Cinema', 'Pop & Y2K', 'Pastel', 'Earth', 'Mono', 'Jewel', 'Sunset', 'Ocean', 'Neon', 'Candy', 'Luxury', 'Vintage', 'Botanical', 'Dreamy']) {
+    assert.ok(cats.has(cat as (typeof COLOR_COMBINATIONS)[number]['category']), `${cat} has palettes`);
+  }
+  // 2026-12-29: the 13 broken symbols are gone and 78 smooth new ones were added.
+  assert.ok(SYMBOL_OPTIONS.filter((s) => s.id !== 'none').length >= 90, `only ${SYMBOL_OPTIONS.length} symbols`);
+  for (const gone of ['moonstar', 'star4', 'clover', 'cherry', 'cloud', 'snowflake', 'lips', 'eye', 'smiley', 'spiral', 'peace', 'comet', 'yinyang']) {
+    assert.equal(SYMBOL_OPTIONS.some((s) => s.id === gone), false, `${gone} removed from the picker`);
+  }
   assert.ok(LYRIC_INTROS.length >= 12);
 });
 
