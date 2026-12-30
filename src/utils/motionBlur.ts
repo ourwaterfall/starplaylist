@@ -267,14 +267,49 @@ export function motionBlurTrailKeep(s: Pick<MotionBlurSettings, 'amount'>, dt: n
 export interface MotionBlurV2QualitySpec {
   /** Flow pyramid base level: 2 = 1/4 resolution (fast), 1 = 1/2, 0 = full resolution (high). */
   level: number;
-  /** Ghost sub-frames synthesised along the optical-flow path between two real sub-frames. */
-  ghosts: number;
+  /**
+   * Most ghost sub-frames synthesised inside one gap between two real sub-frames. The ghost samples
+   * are dense along the motion path (v2GhostCount), so a long shutter (Times 4x / 6x) reads as one
+   * continuous streak instead of a few stacked copies.
+   */
+  kMax: number;
+  /** Target distance (px, for a 360 px tall frame) between two ghost samples along the motion path. */
+  spacing: number;
 }
 
 export function v2QualitySpec(q: MotionBlurV2Quality): MotionBlurV2QualitySpec {
-  if (q === 'fast') return { level: 2, ghosts: 1 };
-  if (q === 'high') return { level: 0, ghosts: 3 };
-  return { level: 1, ghosts: 2 };
+  if (q === 'fast') return { level: 2, kMax: 10, spacing: 5 };
+  if (q === 'high') return { level: 0, kMax: 48, spacing: 2 };
+  return { level: 1, kMax: 30, spacing: 2.5 };
+}
+
+/**
+ * Distance in pixels between two ghost samples along the motion path for a frame whose smaller side
+ * is `minDim` (the quality spec is given for a 360 px frame, the same scale as v2GateThresholds).
+ */
+export function v2GhostSpacing(spec: Pick<MotionBlurV2QualitySpec, 'spacing'>, minDim: number): number {
+  return Math.max(0.5, spec.spacing * Math.max(1, minDim) / 360);
+}
+
+/**
+ * Ghost sub-frames synthesised inside one gap between two real sub-frames when the optical flow
+ * moves content by `dispPx` px across the gap: enough samples that two of them are at most `spacing`
+ * px apart (k + 1 intervals), capped at `kMax`. 0 = the two real sub-frames alone (no motion, or no
+ * usable flow at that pixel). The GPU shader uses the same formula per pixel.
+ */
+export function v2GhostCount(dispPx: number, spacing: number, kMax: number): number {
+  const cap = Math.max(0, Math.round(kMax));
+  if (!(dispPx > 0) || !(spacing > 0)) return 0;
+  return Math.min(cap, Math.max(0, Math.ceil(dispPx / spacing) - 1));
+}
+
+/**
+ * Weight of one gap between two real sub-frames in the shutter average: the shutter window is the
+ * union of the R - 1 gaps, each gap's trapezoid average (its two real sub-frames and the ghost
+ * sub-frames between them) weighs 1 / (R - 1); the gaps sum to 1.
+ */
+export function v2GapWeight(realCount: number): number {
+  return 1 / Math.max(1, Math.round(realCount) - 1);
 }
 
 /** Seconds between consecutive real sub-frames: Intensity 1 = 1/30 s (one 30 fps frame). */

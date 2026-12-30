@@ -82,7 +82,7 @@ export function MotionBlurSection(p: { style: LyricStyleConfig; onUpdateStyle: (
               <PSeg label="Quality" value={mb.v2Quality} options={MOTION_BLUR_V2_QUALITIES} onChange={(v) => set({ v2Quality: v })} />
               <PToggle label="Show in the live preview" checked={mb.preview} onChange={(v) => set({ preview: v })} />
               <p className={panelHint} data-testid="motion-blur-hint">
-                Optical-flow frame blending: {mb.v2Times} extra sub-frame{mb.v2Times === 1 ? '' : 's'} ({mb.v2Times + 1} real frames, {Math.round(shutterSec * 100) / 100} s of motion), {q.ghosts} ghost sub-frame{q.ghosts === 1 ? '' : 's'} synthesised along the optical flow between each pair, {q.level === 0 ? 'full-resolution' : q.level === 1 ? 'half-resolution' : 'quarter-resolution'} flow. Only moving pixels blur (the static background stays sharp) and Blend mixes the sharp frame back. Same result in the live preview and the export; costs {mb.v2Times + 1}x the frame draw time.
+                Optical-flow frame blending: {mb.v2Times} extra sub-frame{mb.v2Times === 1 ? '' : 's'} ({mb.v2Times + 1} real frames, {Math.round(shutterSec * 100) / 100} s of motion), up to {q.kMax} ghost sub-frames synthesised along the optical flow between each pair — as many as the motion needs, so the trail stays continuous. {q.level === 0 ? 'Full-resolution' : q.level === 1 ? 'Half-resolution' : 'Quarter-resolution'} flow; only moving pixels blur (the static background stays sharp) and Blend mixes the sharp frame back. Same result in the live preview and the export; costs {mb.v2Times + 1}x the frame draw time.
               </p>
             </>
           )}

@@ -16,17 +16,25 @@
  *
  *  2. Multi-frame ghosting (Times / Speed) — between every two consecutive real sub-frames the
  *     engine synthesises ghost sub-frames along the optical-flow motion path (bidirectional optical
- *     flow frame interpolation: I_f(x) = (1-f) A(x - f F(x)) + f B(x - (1-f) Bk(x)), falling back to
- *     A where forward and backward flow disagree, i.e. at disocclusions) and stacks them with the
- *     real sub-frames using shutter (trapezoid) weights (motionBlur.ts: v2StackWeights). Moving
- *     edges get a smooth continuous trail instead of one smeared streak.
+ *     flow frame interpolation: I_f(x) = (1-f) A(x - f F(x)) + f B(x - (1-f) Bk(x))). The ghosts are
+ *     sampled DENSELY along the motion path — as many as the motion needs so two samples are at
+ *     most a few px apart (motionBlur.ts: v2GhostCount, v2GhostSpacing), so a long shutter (Times
+ *     4x / 6x) is one continuous streak, not a few stacked copies — and each gap between two real
+ *     sub-frames is averaged with the trapezoid rule and weighted 1/(R-1) (v2GapWeight).
+ *     Disocclusions are handled explicitly: where the two flows disagree, the moving side's warp
+ *     alone is used; where a motion path leaves the frame or no flow is usable, the ghost is the
+ *     plain mix of the real sub-frames (never a hole, a black or a clamped-border sample).
  *
- *  3. Subject segmentation — the motion magnitude map is the max over all forward and backward flow
- *     fields at each pixel, so it covers both where the moving subject is now (flow of the current
- *     frame) and where it was during the shutter (flow of the older sub-frames, i.e. the trail),
- *     while static background has no motion. The final pass gates the blurred stack with a smooth
- *     threshold (v2Gate): stationary areas are exactly the sharp frame, never smeared; then Blend
- *     mixes the sharp frame back.
+ *  3. Subject segmentation — a solid letter is flat inside and a moving edge can fail its match, so
+ *     the flow is flooded into the object first: wherever the two real sub-frames actually differ at
+ *     a pixel but the flow there is unusable, the pixel adopts the average of the neighbours that do
+ *     have a reliable, non-zero flow (FS_FILL, FLOW_FILL_ITERS passes), so a moved object carries
+ *     its motion over its whole shape, interior and the area it uncovers / covers included. Pixels
+ *     that did not change (static background, a fade) stay still. The motion magnitude map is then
+ *     the max over all forward and backward (filled) flow fields at each pixel, covering where the
+ *     subject is now and where it was during the shutter (the trail), while static background has no
+ *     motion. The final pass gates the blurred stack with a smooth threshold (v2Gate): stationary
+ *     areas are exactly the sharp frame, never smeared; then Blend mixes the sharp frame back.
  *
  *  4. Scene-cut guard — the shutter never spans a cut: tiny thumbnails of the sub-frames detect a
  *     global jump between two of them (a flash, a fade to black, a new scene) and only the run of
@@ -39,7 +47,7 @@
  * the frames they share. Returns null when WebGL2 or float render targets are unavailable (the
  * caller then falls back to CPU multi-frame blending of the same sub-frames).
  */
-import { MOTION_BLUR_V2_THUMB_H, MOTION_BLUR_V2_THUMB_W, v2CutRange, v2CutScore, v2GateThresholds, v2GhostFractions, v2QualitySpec, v2StackWeights, v2ThumbFromPixels, type MotionBlurSettings } from './motionBlur';
+import { MOTION_BLUR_V2_THUMB_H, MOTION_BLUR_V2_THUMB_W, v2CutRange, v2CutScore, v2GapWeight, v2GateThresholds, v2GhostSpacing, v2QualitySpec, v2ThumbFromPixels, type MotionBlurSettings } from './motionBlur';
 
 type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 
@@ -209,6 +217,57 @@ void main() {
   o = vec4(m, ok, 0.0);
 }`;
 
+// ── flow fill (object-level motion): a solid letter is flat inside, so block matching finds no
+//    motion there and a pixel on a moving edge can fail its match; the motion would then stop at
+//    the outline and the interior / the freshly uncovered or newly covered area would look static.
+//    Wherever the two real sub-frames actually differ at a pixel but the flow there is unusable, the
+//    pixel adopts the average of its neighbours that DO have a reliable, non-zero flow; repeated,
+//    this floods the whole moved object (interior included) with its motion, while pixels that did
+//    not change (static background, a fade) stay still.
+const FS_FILL = `${HEAD}
+uniform sampler2D u_flow, u_a, u_b;
+uniform vec2 u_size, u_full;
+uniform float u_lod, u_minMove, u_diffTol;
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_size;
+  vec4 v = texture(u_flow, uv);
+  if (v.z > 0.5 && length(v.xy) > u_minMove) { o = vec4(v.xy, v.z, 0.0); return; }
+  float d = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 q = uv + vec2(float(i), float(j)) / u_size;
+    d = max(d, abs(luma(textureLod(u_a, q, u_lod).rgb) - luma(textureLod(u_b, q, u_lod).rgb)));
+  }
+  if (d < u_diffTol) { o = vec4(vec2(0.0), 1.0, 0.0); return; }
+  vec2 s = vec2(0.0);
+  float n = 0.0;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    if (i == 0 && j == 0) continue;
+    vec4 nb = texture(u_flow, uv + vec2(float(i), float(j)) / u_size);
+    if (nb.z > 0.5 && length(nb.xy) > u_minMove) { s += nb.xy; n += 1.0; }
+  }
+  o = n > 0.0 ? vec4(s / n, 1.0, 0.0) : vec4(vec2(0.0), 0.0, 0.0);
+}`;
+
+// ── flow smooth: 3x3 average over the reliable non-zero vectors (still pixels are never dragged
+//    in), so the flooded interior of a moved object carries one coherent vector instead of the
+//    seams between the outline vectors it was filled from — the ghost warp then stays smooth
+const FS_SMOOTH = `${HEAD}
+uniform sampler2D u_flow;
+uniform vec2 u_size;
+uniform float u_minMove;
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_size;
+  vec4 self = texture(u_flow, uv);
+  vec2 s = vec2(0.0);
+  float n = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec4 nb = texture(u_flow, uv + vec2(float(i), float(j)) / u_size);
+    if (nb.z > 0.5 && length(nb.xy) > u_minMove) { s += nb.xy; n += 1.0; }
+  }
+  o = n > 0.0 ? vec4(s / n, 1.0, 0.0) : vec4(self.xy * step(0.5, self.z), self.z, 0.0);
+}`;
+
 // ── motion magnitude map: max over the RELIABLE flow fields only (subject segmentation)
 const FS_MAXMAG = `${HEAD}
 uniform sampler2D u_prev, u_a, u_b;
@@ -235,32 +294,67 @@ void main() {
   o = vec4(prev + textureLod(u_src, uv, 0.0).rgb * u_weight, 1.0);
 }`;
 
-// ── accumulator: + w x a ghost sub-frame synthesised along the optical-flow path
-const FS_ACCGHOST = `${HEAD}
+// ── one gap of the shutter: the two real sub-frames A, B and the ghost sub-frames between them,
+//    sampled densely along the optical-flow path and averaged with the trapezoid rule, then added to
+//    the accumulator with the gap weight (v2GapWeight). The ghost at fraction f is
+//    I_f(x) = (1-f) A(x - f F(x)) + f B(x - (1-f) Bk(x)): F points from A to B at x, Bk from B to A
+//    at x, so B's sample is x - (1-f) Bk (Bk is pos_A - x, the opposite sign of F).
+//    Wherever the motion has no valid source — a disocclusion (content entering or leaving: the
+//    flows of the two frames disagree), a failed match, or a motion path that leaves the frame —
+//    the ghost is the plain mix of the real sub-frames there (or the moving side's warp alone when
+//    only one frame moves), so no hole, no black and no clamped-border sample is ever splatted.
+const FS_GAP = `${HEAD}
 uniform sampler2D u_prev, u_a, u_b, u_f, u_bw;
-uniform int u_first;
-uniform float u_frac, u_weight;
+uniform int u_first, u_kMax;
+uniform float u_gapW, u_spacing;
 uniform vec2 u_size;
 void main() {
   vec2 uv = gl_FragCoord.xy / u_size;
-  vec4 f = texture(u_f, uv);                    // A -> B (full-res px) + reliability 0..1
-  vec2 F = f.xy;
-  vec2 B = texture(u_bw, uv).xy;                // B -> A
   vec3 a0 = textureLod(u_a, uv, 0.0).rgb;
   vec3 b0 = textureLod(u_b, uv, 0.0).rgb;
-  // f.z is the reliability from the flow post pass: forward-backward consistent AND photometrically
-  // matched over a patch. A flash, a cut or a word popping into existence fails it at once.
-  float ok = f.z;
-  // I_f(x) = (1-f) A(x - f F(x)) + f B(x + (1-f) Bk(x)): F points from A to B, Bk from B to A
-  vec3 ca = textureLod(u_a, uv - F * u_frac / u_size, 0.0).rgb;
-  vec3 cb = textureLod(u_b, uv + B * (1.0 - u_frac) / u_size, 0.0).rgb;
-  vec3 warped = mix(ca, cb, u_frac);
-  // where the flow is not reliable (content appearing / fading / morphing) the ghost is just the
-  // two real sub-frames mixed at that moment: a clean average instead of a wrong warp
-  vec3 real = mix(a0, b0, u_frac);
-  vec3 c = mix(real, warped, ok);
+  vec4 f = texture(u_f, uv);                    // A -> B at x (full-res px) + reliability 0..1
+  vec4 bk = texture(u_bw, uv);                  // B -> A at x (full-res px) + reliability 0..1
+  vec2 F = f.xy;
+  vec2 B = bk.xy;
+  float lenF = length(F);
+  float lenB = length(B);
+  float wa = f.z;
+  float wb = bk.z;
+  // A->B and B->A agree at this pixel: one motion, the ghost interpolates between the two warps.
+  // They disagree at a disocclusion (A says still, B says moving, or the reverse): the moving side
+  // is the object in front, so its warp alone is used. No usable flow (a fade, a morph): neither
+  // side warps and the ghost is the plain mix of the real sub-frames.
+  float same = step(length(F + B), max(2.0, 0.25 * max(lenF, lenB)));
+  float mA = wa * mix(step(lenB + 1.0, lenF), 1.0, same);
+  float mB = wb * mix(step(lenF + 1.0, lenB), 1.0, same);
+  float conf = max(mA, mB);
+  // ghost sub-frames between the two real ones, as dense as the motion needs (continuous trail)
+  int k = int(clamp(ceil(max(lenF, lenB) * conf / u_spacing) - 1.0, 0.0, float(u_kMax)));
+  vec3 sum = 0.5 * (a0 + b0);
+  for (int j = 0; j < u_kMax; j++) {
+    if (j >= k) break;
+    float fr = float(j + 1) / float(k + 1);
+    vec2 qa = uv - F * fr / u_size;             // where x's content is at A for this ghost
+    vec2 qb = uv - B * (1.0 - fr) / u_size;     // ... and where it is at B
+    // a sample whose motion path leaves the frame has no source (CLAMP_TO_EDGE would smear the
+    // border pixel into the trail), so each warp is validity-checked where it is sampled and the
+    // other side (or the real sub-frame mix) is used instead
+    float va = step(0.0, qa.x) * step(qa.x, 1.0) * step(0.0, qa.y) * step(qa.y, 1.0);
+    float vb = step(0.0, qb.x) * step(qb.x, 1.0) * step(0.0, qb.y) * step(qb.y, 1.0);
+    float wA = mA * (1.0 - fr) * va;
+    float wB = mB * fr * vb;
+    vec3 ca = textureLod(u_a, clamp(qa, 0.0, 1.0), 0.0).rgb;
+    vec3 cb = textureLod(u_b, clamp(qb, 0.0, 1.0), 0.0).rgb;
+    vec3 real = mix(a0, b0, fr);
+    float den = wA + wB;
+    // the moving side's path left the frame: the content at x is then the other frame's own pixel
+    // there (e.g. background where a word has just moved out), never a half-faded guess
+    vec3 warped = den > 1e-3 ? (ca * wA + cb * wB) / den : (mA > mB ? b0 : a0);
+    sum += mix(real, warped, conf);
+  }
+  vec3 gap = sum / float(k + 1);
   vec3 prev = u_first == 1 ? vec3(0.0) : textureLod(u_prev, uv, 0.0).rgb;
-  o = vec4(prev + c * u_weight, 1.0);
+  o = vec4(prev + gap * u_gapW, 1.0);
 }`;
 
 // ── final: gate the blurred stack by the motion map, mix the sharp frame back (Blend), flip to canvas
@@ -305,7 +399,7 @@ interface Slot {
   /** Tiny RGB thumbnail of the uploaded frame (scene-cut guard). */
   thumb: Float32Array | null;
 }
-type ProgName = 'flow' | 'lk' | 'post' | 'maxmag' | 'acc' | 'ghost' | 'finish';
+type ProgName = 'flow' | 'lk' | 'post' | 'fill' | 'smooth' | 'maxmag' | 'acc' | 'gap' | 'finish';
 interface GlState {
   canvas: AnyCanvas;
   gl: WebGL2RenderingContext;
@@ -319,6 +413,16 @@ interface GlState {
 
 /** Uploaded sub-frames kept per composition: enough for the largest plan (Times 6 = 7 sub-frames) + 1. */
 const SLOTS = 8;
+/** Flow fill (object-level motion): a pixel whose two real sub-frames differ by more than this luma
+ *  (0..1) has changed because of motion, so it adopts a neighbouring reliable flow when its own is
+ *  unusable. flowFillIters floods it into the object, 2 flow texels per pass (5x5 window), far
+ *  enough to cover a letter's interior at any frame size. */
+const FLOW_DIFF_TOL = 0.06;
+/** A flow shorter than this (full-res px) counts as still. */
+const FLOW_MIN_MOVE = 1.5;
+const flowFillIters = (minDim: number): number => Math.max(8, Math.min(48, Math.round(minDim / 16)));
+/** Flow smoothing passes after the fill. */
+const FLOW_SMOOTH_ITERS = 2;
 const SCRATCH_UNIT = 7;
 let state: GlState | null = null;
 let disabled = false;
@@ -330,7 +434,8 @@ export const motionBlurGpuStats = {
   uploads: 0,
   /** Consecutive-frame flow pairs estimated (each = forward + backward flow). */
   flows: 0,
-  /** Ghost sub-frames synthesised along the optical flow. */
+  /** Ghost sub-frame samples synthesised along the optical flow (per-pixel count varies with the
+   *  motion; this is the cap per gap summed over the gaps). */
   ghosts: 0,
   skipped: 0,
   lastReal: 0,
@@ -404,7 +509,7 @@ function getGl(): GlState | null {
       disabled = true;
       return null;
     }
-    const srcs: Record<ProgName, string> = { flow: FS_FLOW, lk: FS_LK, post: FS_POST, maxmag: FS_MAXMAG, acc: FS_ACC, ghost: FS_ACCGHOST, finish: FS_FINISH };
+    const srcs: Record<ProgName, string> = { flow: FS_FLOW, lk: FS_LK, post: FS_POST, fill: FS_FILL, smooth: FS_SMOOTH, maxmag: FS_MAXMAG, acc: FS_ACC, gap: FS_GAP, finish: FS_FINISH };
     const progs = {} as GlState['progs'];
     for (const [k, src] of Object.entries(srcs)) {
       const pr = program(gl, src);
@@ -641,7 +746,8 @@ export function renderMotionBlurOpticalFlow(req: MotionBlurOpticalFlowRequest): 
 
     const q = v2QualitySpec(s.v2Quality);
     const baseLvl = Math.max(0, Math.min(3, q.level));
-    const ghosts = q.ghosts;
+    const kMax = q.kMax;
+    const spacing = v2GhostSpacing(q, Math.min(W, H));
     const lvlSize = (k: number): [number, number] => [Math.max(1, W >> k), Math.max(1, H >> k)];
     let top = baseLvl;
     while (top < 12 && Math.max(...lvlSize(top + 1)) >= 24 && Math.min(...lvlSize(top + 1)) >= 8) top++;
@@ -707,6 +813,38 @@ export function renderMotionBlurOpticalFlow(req: MotionBlurOpticalFlowRequest): 
       draw(gl, out, bw, bh);
       return out;
     };
+    // flood the motion into the flat / unmatched parts of whatever changed between A and B
+    const fillFlow = (post: Target, a: WebGLTexture, b: WebGLTexture, name: string): Target => {
+      let cur = post;
+      gl.useProgram(progs.fill.p);
+      const fl = progs.fill.u;
+      bindTex(gl, progs.fill, 'u_a', 1, a);
+      bindTex(gl, progs.fill, 'u_b', 2, b);
+      gl.uniform2f(fl.u_size, bw, bh);
+      gl.uniform2f(fl.u_full, W, H);
+      gl.uniform1f(fl.u_lod, baseLvl);
+      gl.uniform1f(fl.u_minMove, FLOW_MIN_MOVE);
+      gl.uniform1f(fl.u_diffTol, FLOW_DIFF_TOL);
+      const iters = flowFillIters(Math.min(W, H));
+      for (let it = 0; it < iters; it++) {
+        const out = target(st, `${name}f${it & 1}`, bw, bh, true);
+        bindTex(gl, progs.fill, 'u_flow', 0, cur.tex);
+        draw(gl, out, bw, bh);
+        cur = out;
+      }
+      // one coherent vector over the flooded shape (2 smoothing passes)
+      gl.useProgram(progs.smooth.p);
+      const su = progs.smooth.u;
+      gl.uniform2f(su.u_size, bw, bh);
+      gl.uniform1f(su.u_minMove, FLOW_MIN_MOVE);
+      for (let it = 0; it < FLOW_SMOOTH_ITERS; it++) {
+        const out = target(st, `${name}s${it & 1}`, bw, bh, true);
+        bindTex(gl, progs.smooth, 'u_flow', 0, cur.tex);
+        draw(gl, out, bw, bh);
+        cur = out;
+      }
+      return cur;
+    };
 
     // ── motion magnitude map (subject segmentation): max over every flow field at each pixel
     let magCur: Target | null = null;
@@ -742,29 +880,33 @@ export function renderMotionBlurOpticalFlow(req: MotionBlurOpticalFlowRequest): 
       draw(gl, out, W, H);
       accCur = out;
     };
-    const accGhost = (a: Slot, b: Slot, f: Target, bw_: Target, frac: number, weight: number) => {
+    // one gap of the shutter: the trapezoid average of A, B and the dense ghost sub-frames between
+    // them (as many as the motion needs, v2GhostCount), added with the gap weight
+    const accGap = (a: Slot, b: Slot, f: Target, bw_: Target, gapW: number) => {
       const out = accOut();
-      gl.useProgram(progs.ghost.p);
-      const gu = progs.ghost.u;
-      bindTex(gl, progs.ghost, 'u_prev', 0, (accCur ?? dummy).tex);
-      bindTex(gl, progs.ghost, 'u_a', 1, a.tex);
-      bindTex(gl, progs.ghost, 'u_b', 2, b.tex);
-      bindTex(gl, progs.ghost, 'u_f', 3, f.tex);
-      bindTex(gl, progs.ghost, 'u_bw', 4, bw_.tex);
+      gl.useProgram(progs.gap.p);
+      const gu = progs.gap.u;
+      bindTex(gl, progs.gap, 'u_prev', 0, (accCur ?? dummy).tex);
+      bindTex(gl, progs.gap, 'u_a', 1, a.tex);
+      bindTex(gl, progs.gap, 'u_b', 2, b.tex);
+      bindTex(gl, progs.gap, 'u_f', 3, f.tex);
+      bindTex(gl, progs.gap, 'u_bw', 4, bw_.tex);
       gl.uniform1i(gu.u_first, accCur ? 0 : 1);
-      gl.uniform1f(gu.u_frac, frac);
-      gl.uniform1f(gu.u_weight, weight);
+      gl.uniform1i(gu.u_kMax, kMax);
+      gl.uniform1f(gu.u_gapW, gapW);
+      gl.uniform1f(gu.u_spacing, spacing);
       gl.uniform2f(gu.u_size, W, H);
       draw(gl, out, W, H);
       accCur = out;
     };
 
-    // ── shutter stack: real 0, [ghosts of gap 0], real 1, ... (weights from v2StackWeights)
-    const weights = n > 1 ? v2StackWeights(n, ghosts) : [1];
-    const fracs = v2GhostFractions(ghosts);
-    accReal(slots[0], weights[0]);
+    // ── shutter: every gap between two real sub-frames contributes its average with weight 1/(n-1)
+    //    (v2GapWeight): the shutter window is the union of the gaps, the weights sum to 1
+    const gapW = v2GapWeight(n);
     if (n === 1) {
-      // cut right beside the sharp frame: no motion map -> the gate is 0 everywhere -> sharp frame
+      // cut right beside the sharp frame: only the sharp sub-frame, no motion map -> the gate is 0
+      // everywhere -> the sharp frame
+      accReal(slots[0], 1);
       const zero = target(st, 'magZero', bw, bh, true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, zero.fbo);
       gl.clearColor(0, 0, 0, 0);
@@ -774,16 +916,12 @@ export function renderMotionBlurOpticalFlow(req: MotionBlurOpticalFlowRequest): 
     for (let i = 0; i < n - 1; i++) {
       const rawF = flowAB(slots[i].tex, slots[i + 1].tex, 'f');
       const rawB = flowAB(slots[i + 1].tex, slots[i].tex, 'b');
-      const fwd = postFlow(rawF, rawB, slots[i].tex, slots[i + 1].tex, 'postF');
-      const bwd = postFlow(rawB, rawF, slots[i + 1].tex, slots[i].tex, 'postB');
+      const fwd = fillFlow(postFlow(rawF, rawB, slots[i].tex, slots[i + 1].tex, 'postF'), slots[i].tex, slots[i + 1].tex, 'fillF');
+      const bwd = fillFlow(postFlow(rawB, rawF, slots[i + 1].tex, slots[i].tex, 'postB'), slots[i].tex, slots[i + 1].tex, 'fillB');
       motionBlurGpuStats.flows++;
       addMag(fwd, bwd);
-      const wBase = 1 + i * (ghosts + 1);
-      for (let j = 0; j < fracs.length; j++) {
-        accGhost(slots[i], slots[i + 1], fwd, bwd, fracs[j], weights[wBase + j]);
-        motionBlurGpuStats.ghosts++;
-      }
-      accReal(slots[i + 1], weights[wBase + ghosts]);
+      accGap(slots[i], slots[i + 1], fwd, bwd, gapW);
+      motionBlurGpuStats.ghosts += kMax;
     }
 
     // ── final: motion gate (subject segmentation) + Blend, straight to the canvas
@@ -803,7 +941,7 @@ export function renderMotionBlurOpticalFlow(req: MotionBlurOpticalFlowRequest): 
 
     motionBlurGpuStats.frames++;
     motionBlurGpuStats.lastReal = n;
-    motionBlurGpuStats.lastGhosts = ghosts;
+    motionBlurGpuStats.lastGhosts = kMax;
     motionBlurGpuStats.lastLevel = baseLvl;
     if (motionBlurGpuStats.measure) {
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));

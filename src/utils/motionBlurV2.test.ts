@@ -19,9 +19,12 @@ import {
   v2BlendMix,
   v2CutRange,
   v2CutScore,
+  v2GapWeight,
   v2Gate,
   v2GateThresholds,
+  v2GhostCount,
   v2GhostFractions,
+  v2GhostSpacing,
   v2QualitySpec,
   v2StackWeights,
   v2StepSec,
@@ -156,17 +159,82 @@ test('v2 stack weights: trapezoid shutter weights over the stack, sum to 1, endp
   assert.ok(close(v2StackWeights(3, 0)[0], 0.25) && close(v2StackWeights(3, 0)[1], 0.5));
 });
 
-test('v2 ghosts: fractions inside each gap; quality presets trade flow resolution for ghosts', () => {
+test('v2 ghosts: fractions inside each gap; quality presets trade flow resolution for ghost density', () => {
   assert.deepEqual(v2GhostFractions(0), []);
   assert.deepEqual(v2GhostFractions(1), [0.5]);
   assert.deepEqual(v2GhostFractions(2), [1 / 3, 2 / 3]);
   assert.deepEqual(v2GhostFractions(3), [0.25, 0.5, 0.75]);
-  assert.deepEqual(v2QualitySpec('fast'), { level: 2, ghosts: 1 });
-  assert.deepEqual(v2QualitySpec('balanced'), { level: 1, ghosts: 2 });
-  assert.deepEqual(v2QualitySpec('high'), { level: 0, ghosts: 3 });
-  // the GLSL uses the same ghost fractions and stack weights
+  assert.deepEqual(v2QualitySpec('fast'), { level: 2, kMax: 10, spacing: 5 });
+  assert.deepEqual(v2QualitySpec('balanced'), { level: 1, kMax: 30, spacing: 2.5 });
+  assert.deepEqual(v2QualitySpec('high'), { level: 0, kMax: 48, spacing: 2 });
+  // the GLSL uses the same gap weighting and dense ghost sampling
   const gl = src('motionBlurGl.ts');
-  for (const k of ['u_frac', 'v2GhostFractions(ghosts)', 'v2StackWeights(n, ghosts)', 'accGhost(', 'v2GateThresholds(']) assert.ok(gl.includes(k), `engine uses ${k}`);
+  for (const k of ['u_kMax', 'u_spacing', 'u_gapW', 'v2GapWeight(n)', 'v2GhostSpacing(q, Math.min(W, H))', 'accGap(', 'v2GateThresholds(']) assert.ok(gl.includes(k), `engine uses ${k}`);
+});
+
+test('v2 ghost density: samples along the motion path are at most ~spacing px apart and scale with the motion', () => {
+  // no motion: no ghost samples (the two real sub-frames alone)
+  assert.equal(v2GhostCount(0, 2.5, 30), 0);
+  assert.equal(v2GhostCount(0.5, 2.5, 30), 0, 'a sub-pixel motion needs no subdivision');
+  // k ghosts split the gap into k + 1 intervals: the step between samples is disp / (k + 1) <= spacing
+  for (const disp of [3, 10, 30, 90, 200]) {
+    const k = v2GhostCount(disp, 2.5, 1000);
+    assert.ok(k >= 1 && disp / (k + 1) <= 2.5, `disp=${disp} k=${k}`);
+    assert.ok(disp / k > 2.5, 'one fewer sample would be too coarse');
+  }
+  // more motion -> more samples; capped by the quality level
+  assert.ok(v2GhostCount(90, 2.5, 1000) > v2GhostCount(30, 2.5, 1000));
+  assert.equal(v2GhostCount(10000, 2.5, 30), 30);
+  assert.equal(v2GhostCount(90, 2.5, 30), 30);
+  // a long shutter (Times 4x / 6x) does not change the per-gap density: the trail grows with the
+  // number of gaps, each gap is still sampled every <= spacing px, so the trail stays continuous
+  for (const times of [1, 2, 4, 6]) {
+    const R = times + 1;
+    const k = v2GhostCount(90, 2.5, 30);
+    const samples = (R - 1) * (k + 1) + 1;
+    assert.ok(samples >= 2 * (R - 1) + 1, `Times ${times}: ${samples} samples over the shutter`);
+  }
+  // spacing scales with the frame: 2x the frame, 2x the px between samples
+  const q = v2QualitySpec('balanced');
+  assert.equal(v2GhostSpacing(q, 360), 2.5);
+  assert.equal(v2GhostSpacing(q, 720), 5);
+  assert.equal(v2GhostSpacing(q, 1080), 7.5);
+  // gap weights: the R - 1 gaps of the shutter each weigh 1 / (R - 1) and sum to 1
+  for (const R of [2, 3, 5, 7]) {
+    assert.ok(close(v2GapWeight(R) * (R - 1), 1));
+  }
+  assert.equal(v2GapWeight(1), 1);
+  // the GLSL computes the same per-pixel count and averages the gap with the trapezoid rule
+  const gl = src('motionBlurGl.ts');
+  assert.ok(gl.includes('ceil(max(lenF, lenB) * conf / u_spacing) - 1.0'), 'per-pixel ghost count from the motion length');
+  assert.ok(gl.includes('vec3 sum = 0.5 * (a0 + b0);') && gl.includes('vec3 gap = sum / float(k + 1);'), 'trapezoid average of the gap (endpoints half)');
+  assert.ok(gl.includes('o = vec4(prev + gap * u_gapW, 1.0);'), 'gap added with its weight');
+});
+
+test('v2 disocclusion: no hole, black or out-of-frame sample is ever splatted into a ghost', () => {
+  const gl = src('motionBlurGl.ts');
+  // both flows must agree at the pixel; when they disagree only the moving side is warped, and when
+  // neither is usable the ghost is the plain mix of the real sub-frames
+  assert.ok(gl.includes('float same = step(length(F + B), max(2.0, 0.25 * max(lenF, lenB)));'), 'the two flows are compared at the pixel');
+  assert.ok(gl.includes('float mA = wa * mix(step(lenB + 1.0, lenF), 1.0, same);') && gl.includes('float mB = wb * mix(step(lenF + 1.0, lenB), 1.0, same);'), 'disocclusion: the moving side wins');
+  assert.ok(gl.includes('vec3 real = mix(a0, b0, fr);') && gl.includes('sum += mix(real, warped, conf);'), 'fallback to the real sub-frames (conf 0 = real mix)');
+  // each warp sample is bounds-checked where it is taken: a path that leaves the frame drops that
+  // side's weight and renormalises onto the other side, or falls back to the real sub-frame mix
+  assert.ok(gl.includes('vec2 qa = uv - F * fr / u_size;') && gl.includes('vec2 qb = uv - B * (1.0 - fr) / u_size;'), 'per-sample warp coordinates');
+  assert.ok(gl.includes('float va = step(0.0, qa.x) * step(qa.x, 1.0) * step(0.0, qa.y) * step(qa.y, 1.0);'), 'A sample rejected outside the frame');
+  assert.ok(gl.includes('float vb = step(0.0, qb.x) * step(qb.x, 1.0) * step(0.0, qb.y) * step(qb.y, 1.0);'), 'B sample rejected outside the frame');
+  assert.ok(gl.includes('float wA = mA * (1.0 - fr) * va;') && gl.includes('float wB = mB * fr * vb;'), 'only valid warps carry weight');
+  assert.ok(gl.includes('vec3 warped = den > 1e-3 ? (ca * wA + cb * wB) / den : (mA > mB ? b0 : a0);'), 'renormalised over the valid side, else the other frame\'s own pixel');
+  assert.ok(gl.includes('float wa = f.z;') && gl.includes('float wb = bk.z;'), 'both flows reliability-gated');
+  // the B sample is on the correct side: Bk is pos_A - x, so the ghost samples B at x - (1-f) Bk
+  assert.ok(gl.includes('vec3 cb = textureLod(u_b, clamp(qb, 0.0, 1.0), 0.0).rgb;'), 'B warped back along its own backward flow');
+  assert.equal(gl.includes('uv + B * (1.0 - u_frac)'), false, 'the old wrong-side B sample is gone');
+  // flow fill: flat interiors / failed matches of a moved object adopt a neighbour's reliable flow
+  assert.ok(gl.includes('const FS_FILL') && gl.includes('fill: FS_FILL'), 'flow fill pass');
+  assert.ok(gl.includes('if (v.z > 0.5 && length(v.xy) > u_minMove) { o = vec4(v.xy, v.z, 0.0); return; }'), 'reliable motion is kept');
+  assert.ok(gl.includes('if (d < u_diffTol) { o = vec4(vec2(0.0), 1.0, 0.0); return; }'), 'unchanged pixels stay still (static background, a fade)');
+  assert.ok(gl.includes('o = n > 0.0 ? vec4(s / n, 1.0, 0.0) : vec4(vec2(0.0), 0.0, 0.0);'), 'changed but unmatched pixels take the neighbours\' motion');
+  assert.ok(gl.includes('fillFlow(postFlow(rawF, rawB, slots[i].tex, slots[i + 1].tex, \'postF\')') && gl.includes('flowFillIters(Math.min(W, H))'), 'fill runs on every gap flow before the motion map and the ghost pass');
 });
 
 test('v2 gate (subject segmentation): 0 below lower, 1 above upper, smooth in between, scaled by frame size', () => {
@@ -214,7 +282,7 @@ test('v2 scene-cut guard: the shutter never spans a cut (a flash / a fade), it k
   const gl = src('motionBlurGl.ts');
   assert.ok(gl.includes('v2CutRange(diffs, sharpIndex)') && gl.includes('v2CutScore(thumbs[i]!, thumbs[i + 1]!)'), 'cut guard applied to the sub-frame run');
   // a cut right beside the sharp frame leaves the frame sharp instead of falling back to the CPU
-  assert.ok(gl.includes('const weights = n > 1 ? v2StackWeights(n, ghosts) : [1];') && !gl.includes('if (n < 2) return null;'), 'single sub-frame after a cut = sharp frame');
+  assert.ok(gl.includes('accReal(slots[0], 1);') && gl.includes('if (n === 1) {') && !gl.includes('if (n < 2) return null;'), 'single sub-frame after a cut = sharp frame');
   const cr = src('canvasRenderer.ts');
   assert.ok(cr.includes('v2CutScore(drawn[i].thumb, drawn[i + 1].thumb)') && cr.includes('v2CutRange(diffs, sharpIndex)'), 'CPU fallback has the same cut guard');
 });
@@ -257,10 +325,10 @@ test('v2 scene-cut score: moving words / camera motion are not cuts, a flash or 
 test('v2 engine: optical-flow passes exist and no JFA / directional streak code remains', () => {
   const gl = src('motionBlurGl.ts');
   // optical flow: coarse-to-fine block matching, Lucas-Kanade refinement, vector median + forward-backward consistency
-  for (const k of ['u_lod', 'cost(uv', 'u_hasPrev', 'u_prevSize', 'Lucas-Kanade', 'u_damp', 'u_fwd', 'u_bwd', 'u_consist', 'FS_MAXMAG', 'FS_ACCGHOST', 'u_gateLo', 'u_gateHi', 'u_flip', 'EXT_color_buffer_float'])
+  for (const k of ['u_lod', 'cost(uv', 'u_hasPrev', 'u_prevSize', 'Lucas-Kanade', 'u_damp', 'u_fwd', 'u_bwd', 'u_consist', 'FS_MAXMAG', 'FS_GAP', 'u_gateLo', 'u_gateHi', 'u_flip', 'EXT_color_buffer_float'])
     assert.ok(gl.includes(k), `optical flow engine has ${k}`);
   // multi-frame ghosting: forward + backward flow warp of both real sub-frames
-  assert.ok(gl.includes('uv - F * u_frac / u_size') && gl.includes('uv + B * (1.0 - u_frac) / u_size'), 'ghost interpolated along the optical flow path (A warped back by f F, B warped back by (1-f) Bk)');
+  assert.ok(gl.includes('uv - F * fr / u_size') && gl.includes('uv - B * (1.0 - fr) / u_size'), 'ghost interpolated along the optical flow path (A warped back by f F, B warped back by (1-f) Bk)');
   // nothing left of the removed JFA (v2) and CapCut directional streak (v3)
   for (const k of ['JFA', 'jfa', 'jump flood', 'Jump Flood', 'z_compare', 'perpen_error_thresh', 'FS_JFA', 'FS_V3', 'v3Direction', 'v3SampleOffsets', 'v3StreakScale', 'u_dir', 'frameNoiseIndex', 'MOTION_BLUR_V2_TILES', 'MOTION_BLUR_V3'])
     assert.equal(gl.includes(k), false, `removed from engine: ${k}`);
