@@ -698,11 +698,17 @@ function discSource(s: SirErokV2Settings, photos: PreparedPhoto[] | null | undef
 /** riri v1's camera glow calibration (ririRenderer RIRI_GLOW_LIFT / RIRI_GLOW_BLOOM): sharp lift and soft bloom per unit amount. */
 const GLOW_LIFT = 0.37;
 const GLOW_BLOOM = 0.23;
-
 /**
  * riri v1's camera glow on the whole sir.erok v2 frame (amount 0..2, 1 = riri's reference): the frame is
  * added back over itself ('lighter') for the lift, then small downsampled copies (a cheap blur, no
- * per-frame filters) for the bloom. On a light background only the bloom (the lift would wash it out).
+ * per-frame filters) for the bloom.
+ *
+ * On a light (inverted) page an additive glow only washes the frame out: white clips and the ink, the
+ * disc and the case fade to grey / pink mist. There the glow is built from the ink instead: the frame's
+ * negative (the dark content: text, disc, line art, bars) is blurred into the same small levels and
+ * subtracted from white into a halo page, which is then multiplied over the frame. White stays white,
+ * the ink stays black and crisp, and only around the content a soft halo darkens and swells on the
+ * camera move: the light-page twin of the bloom. The lift is skipped there.
  */
 function frameGlow(c: Ctx, W: number, H: number, amount: number, light: boolean) {
   if (amount <= 0.003) return;
@@ -713,6 +719,12 @@ function frameGlow(c: Ctx, W: number, H: number, amount: number, light: boolean)
   full.ctx.setTransform(1, 0, 0, 1, 0, 0);
   full.ctx.globalCompositeOperation = 'copy';
   full.ctx.drawImage(src as unknown as CanvasImageSource, 0, 0, W, H, 0, 0, W, H);
+  if (light) {
+    // the negative: white minus the frame = the ink (dark text, disc, case lines, bars) on black
+    full.ctx.globalCompositeOperation = 'difference';
+    full.ctx.fillStyle = '#ffffff';
+    full.ctx.fillRect(0, 0, W, H);
+  }
   full.ctx.globalCompositeOperation = 'source-over';
   // halve five times (bilinear halving blurs evenly): 1/2 .. 1/32
   const levels: { canvas: ScratchCanvas; w: number; h: number }[] = [];
@@ -736,12 +748,39 @@ function frameGlow(c: Ctx, W: number, H: number, amount: number, light: boolean)
   }
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
-  c.globalCompositeOperation = 'lighter';
   c.imageSmoothingEnabled = true;
-  if (!light) {
-    c.globalAlpha = Math.min(1, amount * GLOW_LIFT);
-    c.drawImage(full.canvas as unknown as CanvasImageSource, 0, 0, W, H, 0, 0, W, H);
+  if (light) {
+    // halo page: white minus the blurred ink (tight -> wide; the wide levels are kept gentle so the
+    // far field stays white and only the content gets a halo)
+    const halo = scratchCanvas('erok2-glow-halo', W, H);
+    if (!halo) {
+      c.restore();
+      return;
+    }
+    halo.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    halo.ctx.globalCompositeOperation = 'source-over';
+    halo.ctx.globalAlpha = 1;
+    halo.ctx.fillStyle = '#ffffff';
+    halo.ctx.fillRect(0, 0, W, H);
+    halo.ctx.imageSmoothingEnabled = true;
+    halo.ctx.globalCompositeOperation = 'difference';
+    const lw = [0, 1, 0.7, 0.35, 0.12];
+    levels.forEach((lv, i) => {
+      if (!lw[i]) return;
+      halo.ctx.globalAlpha = Math.min(1, amount * GLOW_BLOOM * lw[i]);
+      halo.ctx.drawImage(lv.canvas as unknown as CanvasImageSource, 0, 0, lv.w, lv.h, 0, 0, W, H);
+    });
+    halo.ctx.globalAlpha = 1;
+    halo.ctx.globalCompositeOperation = 'source-over';
+    c.globalCompositeOperation = 'multiply';
+    c.globalAlpha = 1;
+    c.drawImage(halo.canvas as unknown as CanvasImageSource, 0, 0, W, H, 0, 0, W, H);
+    c.restore();
+    return;
   }
+  c.globalCompositeOperation = 'lighter';
+  c.globalAlpha = Math.min(1, amount * GLOW_LIFT);
+  c.drawImage(full.canvas as unknown as CanvasImageSource, 0, 0, W, H, 0, 0, W, H);
   // tight -> wide halo (riri's bloom share on each, the widest a little stronger so it reads on white text)
   const weights = [0, 1, 0.9, 0.9, 1.1];
   levels.forEach((lv, i) => {

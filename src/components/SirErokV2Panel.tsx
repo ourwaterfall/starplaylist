@@ -139,7 +139,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       {/* ---------------- camera / CD / transitions ---------------- */}
       <PSection group="motion" title="CD movement, camera & transitions" testId="sirerokv2-motion" keywords="riri whole frame camera movement motion loop amplitude speed angle slack lag overshoot shake z shake depth lean zoom pulse beat kick seed spin disc cd tilt 3d turn sway size morph smear blur intro outro ring iris black wait reference">
         <PToggle label="Wobble movement v2 (whole video)" checked={s.frameCam} onChange={(v) => set({ frameCam: v })}>
-          <p className={panelHint} data-testid="sirerokv2-framecam">The whole frame moves as one: text, CD, case, handle and bars. <b>Wobble movement v2</b> is the reference clip’s 3 s loop, tamed: it turns and sways the picture about the frame centre so the layout stays in place (zoom 98–102 %, roll ±1°, sway ±32 px, mean offset 0). <b>riri v1</b> is riri’s older 5.65 s zoom / roll / drift curve.</p>
+          <p className={panelHint} data-testid="sirerokv2-framecam">The whole frame moves as one: text, CD, case, handle and bars. <b>Wobble movement v2</b> is the reference clip’s 3 s loop: it turns and sways the picture about the frame centre so the layout stays in place (zoom 95–104 %, roll ±2.3°, sway ±64 px, mean offset 0). <b>riri v1</b> is riri’s older 5.65 s zoom / roll / drift curve.</p>
           <PSeg<Erok2FrameCamVersion>
             label="Movement"
             value={s.frameCamVersion}
@@ -154,7 +154,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
             {sl('frameCamSpeed', 'Speed', '%')}
           </Grid>
           <PToggle label="Glow on camera moves" checked={s.moveGlow} onChange={(v) => set({ moveGlow: v })}>
-            <p className={panelHint} data-testid="sirerokv2-moveglow">A bloom burst on camera moves (50 % = reference). Wobble movement v2 has no glow of its own, so it only blooms on the faster sways; riri v1 blooms on every move and settles on each hold.</p>
+            <p className={panelHint} data-testid="sirerokv2-moveglow">A bloom burst on camera moves (50 % = reference). Wobble movement v2 has no glow of its own, so it only blooms on the faster sways; riri v1 blooms on every move and settles on each hold. On the white flipped pages it becomes a soft dark halo, so the page never washes out.</p>
             <Grid>{sl('moveGlowStrength', 'Glow strength', '%')}</Grid>
           </PToggle>
         </PToggle>

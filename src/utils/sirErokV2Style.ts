@@ -1474,8 +1474,8 @@ export function erok2FrameCam(tSec: number, s: Pick<SirErokV2Settings, 'frameCam
 /** First frame of the wobble loop (t = 91/60 s); before it the frame rests at the layout. */
 export const EROK2_CAM_V2_START_SEC = EROK2_CAM_V2_T0;
 /** Wobble speed (stage px/s at the 300 px radius) where v2's camera glow starts and is full. */
-export const EROK2_CAM_V2_GLOW_START_VEL = 60;
-export const EROK2_CAM_V2_GLOW_FULL_VEL = 200;
+export const EROK2_CAM_V2_GLOW_START_VEL = 100;
+export const EROK2_CAM_V2_GLOW_FULL_VEL = 320;
 /** Wobble time of the loop at video time t: it plays from EROK2_CAM_V2_T0 at `speed` and repeats every 3 s. */
 export function erok2CamV2CurveTime(tSec: number, speed = 1): number {
   const sp = Math.max(0.25, Math.min(2, speed));
@@ -1501,10 +1501,10 @@ export function sampleErok2CamV2(table: readonly number[], phase: number): numbe
   return table[i0] + (table[i1] - table[i0]) * (f - i0);
 }
 /**
- * Wobble movement v2: the whole-frame wobble at video time t (pure): one gentle rigid move of the whole
+ * Wobble movement v2: the whole-frame wobble at video time t (pure): one strong rigid move of the whole
  * picture (text, jewel case, disc, handle, bars) about the FRAME CENTRE, derived from the reference
- * clip's measured 3.000 s loop (data/erok2WobbleV2.ts): zoom 0.977..1.021 (never zooms out below 97.7 %),
- * roll -1.08..+1.15 deg, frame-centre sway -27..+32 px across and -32..+13 px down, mean offset 0 so the
+ * clip's measured 3.000 s loop (data/erok2WobbleV2.ts): zoom 0.961..1.035 (never zooms out below 96.1 %),
+ * roll -2.16..+2.30 deg, frame-centre sway -55..+64 px across and -65..+27 px down, mean offset 0 so the
  * layout stays where it is. Strength scales every term toward rest (1, 0 deg, 0 px), speed plays the
  * loop faster or slower. It eases in from the layout over the first 0.8 s of the loop (so it never
  * jumps at the start) and rests before it (t <= 91/60 s).
@@ -1769,6 +1769,36 @@ export function erok2IsLight(segIndex: number, beatIndex: number, mode: Erok2BgF
   if (mode === 'line') return (segIndex + (startLight ? 1 : 0)) % 2 === 1;
   if (mode === 'beat') return (Math.max(0, beatIndex) + (startLight ? 1 : 0)) % 2 === 1;
   return false;
+}
+
+/**
+ * Whether the sir.erok v2 frame at lyric time t is on its light (inverted) page (bgFlip 'line' /
+ * 'beat', same plan and beat clock as the renderer). canvasRenderer uses it to keep Deep glow off the
+ * white pages: an additive bloom over a white page clips it and washes the ink, the disc and the case
+ * to near nothing.
+ */
+export function erok2LightAt(
+  style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined,
+  lyrics: LyricLine[],
+  durationSec: number,
+  t: number,
+  beats?: number[] | null
+): boolean {
+  const s = sirErokV2Settings(style);
+  if (s.bgFlip === 'off') return false;
+  const plan = planErok2(Array.isArray(lyrics) ? lyrics : [], Math.max(0.2, durationSec || 0), 0.4, 'off');
+  const tt = Math.max(0, t);
+  const seg = erok2SegAt(plan, tt);
+  let beatIndex = 0;
+  if (Array.isArray(beats) && beats.length) {
+    let idx = -1;
+    for (let i = 0; i < beats.length; i++) {
+      if (beats[i] <= tt + 1e-6) idx = i;
+      else break;
+    }
+    beatIndex = Math.max(0, idx);
+  } else beatIndex = Math.floor(tt * 2);
+  return erok2IsLight(seg ? seg.index : 0, beatIndex, s.bgFlip, false);
 }
 
 /** Font faces the style needs (the lyric face and the slab-serif handle), for styleFontLoads.ts. */

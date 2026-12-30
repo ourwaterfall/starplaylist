@@ -11,9 +11,10 @@
  * Wobble movement v2 keeps the clip's 3.000 s rhythm (180 frames at 60 fps) but tames it:
  *  - a mean is taken out of the loop first (scale, roll and the frame centre's offset), so the move
  *    turns and sways ABOUT THE FRAME CENTRE and the layout stays where it is (mean offset 0);
- *  - the zoom keeps 30 % of the measured swing, the roll 50 %, the pan 50 %:
- *    zoom 0.977..1.021 (never more than 2.3 % smaller than the layout, 2.1 % larger),
- *    roll -1.08..+1.15 deg, frame-centre sway -27..+32 px across and -32..+13 px down;
+ *  - the zoom keeps 50 % of the measured swing, the roll and the sway all of it (2026-12-30: the
+ *    first, gentler cut at 30 % zoom / 50 % roll / 50 % pan read as "not strong enough"):
+ *    zoom 0.961..1.035 (never more than 3.9 % smaller than the layout, 3.5 % larger),
+ *    roll -2.16..+2.30 deg, frame-centre sway -55..+64 px across and -65..+27 px down;
  *  - the loop is rotated to start at the frame closest to rest (phase 0 = measured frame 99), and the
  *    renderer eases into it over 0.8 s, so nothing jumps at the loop's start.
  * Offsets (dx, dy) are the FRAME CENTRE's displacement on the 1440 x 1080 stage, in stage px.
@@ -23,10 +24,10 @@ import { EROK2_CAM_V2_DX, EROK2_CAM_V2_DY, EROK2_CAM_V2_ROT_DEG, EROK2_CAM_V2_SC
 /** Stage point the wobble turns and pans about: the frame centre of the landscape stage (1440 x 1080). */
 export const EROK2_WOBBLE_V2_PIVOT_X = 720;
 export const EROK2_WOBBLE_V2_PIVOT_Y = 540;
-/** Share of the measured loop kept by wobble movement v2 (zoom, roll, pan). */
-export const EROK2_WOBBLE_V2_ZOOM = 0.3;
-export const EROK2_WOBBLE_V2_ROLL = 0.5;
-export const EROK2_WOBBLE_V2_PAN = 0.5;
+/** Share of the measured loop kept by wobble movement v2 (zoom, roll, pan): the full measured roll and sway, half the zoom. */
+export const EROK2_WOBBLE_V2_ZOOM = 0.6;
+export const EROK2_WOBBLE_V2_ROLL = 1;
+export const EROK2_WOBBLE_V2_PAN = 1;
 /** Seconds the wobble takes to ease in from the rest layout at the start of the loop (loop time). */
 export const EROK2_WOBBLE_V2_EASE_SEC = 0.8;
 /** Measured frame the loop now starts at: the one closest to rest (measured frame 99 = 1.650 s). */
@@ -70,11 +71,11 @@ const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
 /** Frame k of the wobble loop (k = 0 at EROK2_WOBBLE_V2_START_FRAME). */
 const at = (k: number) => soft[wrap(EROK2_WOBBLE_V2_START_FRAME + k)];
 
-/** Zoom vs the layout (1 = layout), 180 frames: 0.9768 .. 1.0212, mean 1.0000. */
+/** Zoom vs the layout (1 = layout), 180 frames: 0.9614 .. 1.0354, mean 1.0000. */
 export const EROK2_WOBBLE_V2_SCALE: readonly number[] = Array.from({ length: N }, (_, k) => round(at(k).s, 4));
-/** Roll, degrees clockwise (0 = level), 180 frames: -1.081 .. +1.152, mean 0.000. */
+/** Roll, degrees clockwise (0 = level), 180 frames: -2.163 .. +2.303, mean 0.000. */
 export const EROK2_WOBBLE_V2_ROT_DEG: readonly number[] = Array.from({ length: N }, (_, k) => round(at(k).r, 3));
-/** Frame centre's offset across, stage px at 1440 x 1080, 180 frames: -27.5 .. +32.0, mean 0. */
+/** Frame centre's offset across, stage px at 1440 x 1080, 180 frames: -55.1 .. +64.1, mean 0. */
 export const EROK2_WOBBLE_V2_DX: readonly number[] = Array.from({ length: N }, (_, k) => round(at(k).x, 1));
-/** Frame centre's offset down, stage px at 1440 x 1080, 180 frames: -32.4 .. +13.3, mean 0. */
+/** Frame centre's offset down, stage px at 1440 x 1080, 180 frames: -64.8 .. +26.6, mean 0. */
 export const EROK2_WOBBLE_V2_DY: readonly number[] = Array.from({ length: N }, (_, k) => round(at(k).y, 1));

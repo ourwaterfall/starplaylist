@@ -50,7 +50,7 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
       mode: 'multi',
       rows: [
         bool('frameCam', 'Wobble movement v2 (whole frame)', 'frameCam', {
-          hint: 'The whole frame (text, CD, case, handle and bars) sways as one: v2 is the clip’s 3 s loop, tamed to a gentle wobble about the frame centre; v1 is riri’s older curve.',
+          hint: 'The whole frame (text, CD, case, handle and bars) wobbles as one: v2 is the clip’s 3 s loop about the frame centre (zoom 95–104 %, roll ±2.3°, sway ±64 px); v1 is riri’s older curve.',
           main: [
             sl('frameCamStrength', 'Strength', '%'),
             sl('frameCamSpeed', 'Speed', '%'),
@@ -58,7 +58,7 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
           ],
         }),
         bool('moveGlow', 'Glow on camera moves', 'moveGlow', {
-          hint: 'A bloom burst on camera moves (needs the camera movement on). v2 blooms only on your clip’s fast swings (the clip has no glow of its own); v1 blooms on every move and settles on each hold.',
+          hint: 'A bloom burst on camera moves (needs the camera movement on). v2 blooms only on your clip’s fast swings (the clip has no glow of its own); v1 blooms on every move and settles on each hold. On the white flipped pages it becomes a soft dark halo so the page never washes out.',
           preview: () => ({ moveGlowStrength: 100 }),
           main: [sl('moveGlowStrength', 'Strength', '%')],
         }),
