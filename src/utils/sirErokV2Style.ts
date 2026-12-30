@@ -35,19 +35,22 @@
  *    dust / star / stretch extras and the landing morph are gone (v5 saves drop them).
  *  - Whole-frame camera (v5): riri v1's measured camera (data/ririCamera.ts: zoom, roll, drift, 5.65 s
  *    loop) moves the whole frame (text, CD, handle, bars) about the disc centre, strength + speed sliders.
- *  - Camera movement v2 (v9, default): the NEW reference clip's own camera (data/erok2CameraV2.ts: the
- *    "Telephone" clip 1440x1080 60 fps, work/sir-erok-cam2), measured per frame on the jewel case, handle
- *    and bars: one rigid move of the whole frame (scale, roll, offset about the disc centre) on an exact
- *    3.000 s loop (180 frames, two bars at 120 BPM), starting at frame 92 (t = 91/60 s). It reads as a
- *    handheld swing: zoom 0.87..1.01, roll -4.4..0 deg, disc centre -18..+114 px across and -89..+2 px
- *    down. The camera's own speed drives the optional "Glow on camera moves" (no glow on the clip itself:
- *    its brightness follows the zoom, not the camera speed).
+ *  - Wobble movement v2 (v9, default): a gentle whole-frame wobble derived from the NEW reference clip's
+ *    measured camera (data/erok2CameraV2.ts: the "Telephone" clip 1440x1080 60 fps, work/sir-erok-cam2,
+ *    one rigid move of the whole frame on a 3.000 s loop, 180 frames, two bars at 120 BPM). The measured
+ *    swing zoomed out to 87 % and swung the disc centre +114 / -89 px, which pushed the layout out of
+ *    place; wobble v2 (data/erok2WobbleV2.ts) removes the loop's mean and keeps 30 % of the zoom, 50 % of
+ *    the roll and 50 % of the pan, turning and swaying the picture about the FRAME CENTRE: zoom
+ *    0.977..1.021 (never zooms out below 97.7 %), roll -1.08..+1.15 deg, frame-centre sway -27..+32 px
+ *    across and -32..+13 px down, mean offset 0. It starts at t = 91/60 s and eases in over 0.8 s. Its
+ *    own speed drives the optional "Glow on camera moves" (no glow on the clip itself).
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
 import { RIRI_GLOW_RELEASE_SEC, RIRI_GLOW_STEP_SEC, RIRI_GLOW_TAPS, RIRI_MOTION_RADIUS, computeRiriCamera, ririGlowAmount, ririGlowEnvelope } from './ririStyle';
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
-import { EROK2_CAM_V2_DX, EROK2_CAM_V2_DY, EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_ROT_DEG, EROK2_CAM_V2_SCALE, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
+import { EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
+import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
 
 export const SIR_EROK_V2_VERSION = 9;
 
@@ -433,8 +436,9 @@ function migrateV7(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 /**
- * v9 (2026-12-29): the whole-frame camera has a second, measured version: v2 is the new reference
- * clip's own camera (a 3.000 s loop of zoom, roll and pan of the whole frame), v1 was riri v1's curve.
+ * v9 (2026-12-29): the whole-frame camera has a second version: v2 (now "Wobble movement v2") is the
+ * new reference clip's 3.000 s loop of zoom, roll and pan of the whole frame, tamed into a gentle wobble
+ * about the frame centre; v1 was riri v1's curve.
  * v1-v8 saves only knew riri v1's curve, so they drop any stored version and take the default (v2);
  * their on / off, strength and speed are kept.
  */
@@ -1466,13 +1470,13 @@ export function erok2FrameCam(tSec: number, s: Pick<SirErokV2Settings, 'frameCam
     dy: (c.dy - RIRI_DY_MEAN) * px * k,
   };
 }
-// ---- whole-frame camera v2: the clip's own measured 3 s loop ------------------------------------------------
-/** First frame of the measured loop (reference frame 92, t = 91/60 s); before it the frame rests at the layout. */
+// ---- wobble movement v2: the whole-frame wobble (the clip's 3 s loop, tamed) -------------------------------
+/** First frame of the wobble loop (t = 91/60 s); before it the frame rests at the layout. */
 export const EROK2_CAM_V2_START_SEC = EROK2_CAM_V2_T0;
-/** Camera speed (stage px/s at the disc edge, 300 px radius) where v2's camera glow starts and is full. */
-export const EROK2_CAM_V2_GLOW_START_VEL = 150;
-export const EROK2_CAM_V2_GLOW_FULL_VEL = 500;
-/** Reference time of the loop at video time t: it plays from EROK2_CAM_V2_T0 at `speed` and repeats every 3 s. */
+/** Wobble speed (stage px/s at the 300 px radius) where v2's camera glow starts and is full. */
+export const EROK2_CAM_V2_GLOW_START_VEL = 60;
+export const EROK2_CAM_V2_GLOW_FULL_VEL = 200;
+/** Wobble time of the loop at video time t: it plays from EROK2_CAM_V2_T0 at `speed` and repeats every 3 s. */
 export function erok2CamV2CurveTime(tSec: number, speed = 1): number {
   const sp = Math.max(0.25, Math.min(2, speed));
   return EROK2_CAM_V2_T0 + Math.max(0, tSec - EROK2_CAM_V2_T0) * sp;
@@ -1483,7 +1487,12 @@ export function erok2CamV2Phase(tSec: number, speed = 1): number {
   const f = ((erok2CamV2CurveTime(tSec, speed) - EROK2_CAM_V2_T0) * EROK2_CAM_V2_FPS) % n;
   return (f + n) % n;
 }
-/** The measured per-frame loop table at `phase` (frames): the frame itself, linear between frames, wrapping at the seam. */
+/** Smoothstep 0..1 over u in 0..1 (wobble v2's ease-in from the layout). */
+const wobbleEase = (u: number): number => {
+  const t = Math.min(1, Math.max(0, u));
+  return t * t * (3 - 2 * t);
+};
+/** A per-frame loop table at `phase` (frames): the value itself, linear between frames, wrapping at the seam. */
 export function sampleErok2CamV2(table: readonly number[], phase: number): number {
   const n = table.length;
   const f = ((phase % n) + n) % n;
@@ -1492,25 +1501,29 @@ export function sampleErok2CamV2(table: readonly number[], phase: number): numbe
   return table[i0] + (table[i1] - table[i0]) * (f - i0);
 }
 /**
- * Camera movement v2: the new reference clip's own whole-frame camera at video time t (pure): one rigid
- * move of the whole picture (text, jewel case, disc, handle, bars) about the disc centre, the measured
- * 3.000 s loop (data/erok2CameraV2.ts: zoom 0.87..1.01, roll -4.4..0 deg, disc centre -18..+114 px across
- * and -89..+2 px down). Strength scales every term toward rest (1, 0 deg, 0 px), speed plays the loop
- * faster or slower. Before the loop's first frame (t <= 91/60 s) the frame rests at the layout.
+ * Wobble movement v2: the whole-frame wobble at video time t (pure): one gentle rigid move of the whole
+ * picture (text, jewel case, disc, handle, bars) about the FRAME CENTRE, derived from the reference
+ * clip's measured 3.000 s loop (data/erok2WobbleV2.ts): zoom 0.977..1.021 (never zooms out below 97.7 %),
+ * roll -1.08..+1.15 deg, frame-centre sway -27..+32 px across and -32..+13 px down, mean offset 0 so the
+ * layout stays where it is. Strength scales every term toward rest (1, 0 deg, 0 px), speed plays the
+ * loop faster or slower. It eases in from the layout over the first 0.8 s of the loop (so it never
+ * jumps at the start) and rests before it (t <= 91/60 s).
  */
 export function erok2FrameCamV2(tSec: number, s: Pick<SirErokV2Settings, 'frameCam' | 'frameCamStrength' | 'frameCamSpeed'>, stage: Erok2Stage): Erok2FrameCam {
   if (!s.frameCam || s.frameCamStrength <= 0 || tSec <= EROK2_CAM_V2_T0) return EROK2_FRAMECAM_REST;
-  const k = s.frameCamStrength / 100;
+  const sp = Math.max(0.25, Math.min(2, s.frameCamSpeed / 100));
+  const k = (s.frameCamStrength / 100) * wobbleEase((tSec - EROK2_CAM_V2_T0) / (EROK2_WOBBLE_V2_EASE_SEC / sp));
+  if (k <= 0) return EROK2_FRAMECAM_REST;
   const phase = erok2CamV2Phase(tSec, s.frameCamSpeed / 100);
   const px = Math.min(stage.sw, stage.sh) / 1080;
   return {
-    s: 1 + (sampleErok2CamV2(EROK2_CAM_V2_SCALE, phase) - 1) * k,
-    rot: sampleErok2CamV2(EROK2_CAM_V2_ROT_DEG, phase) * k + 0,
-    dx: sampleErok2CamV2(EROK2_CAM_V2_DX, phase) * px * k + 0,
-    dy: sampleErok2CamV2(EROK2_CAM_V2_DY, phase) * px * k + 0,
+    s: 1 + (sampleErok2CamV2(EROK2_WOBBLE_V2_SCALE, phase) - 1) * k,
+    rot: sampleErok2CamV2(EROK2_WOBBLE_V2_ROT_DEG, phase) * k + 0,
+    dx: sampleErok2CamV2(EROK2_WOBBLE_V2_DX, phase) * px * k + 0,
+    dy: sampleErok2CamV2(EROK2_WOBBLE_V2_DY, phase) * px * k + 0,
   };
 }
-/** Speed of v2's camera at the disc edge (stage px/s: drift + zoom + roll), from a central difference. */
+/** Speed of v2's wobble at the 300 px radius (stage px/s: sway + zoom + roll), from a central difference. */
 export function erok2FrameCamV2Velocity(tSec: number, s: Pick<SirErokV2Settings, 'frameCam' | 'frameCamStrength' | 'frameCamSpeed'>, stage: Erok2Stage, h = 0.01): number {
   const a = erok2FrameCamV2(Math.max(0, tSec - h), s, stage);
   const b = erok2FrameCamV2(tSec + h, s, stage);
@@ -1523,9 +1536,9 @@ export function erok2FrameCamV2Velocity(tSec: number, s: Pick<SirErokV2Settings,
 }
 /**
  * v2's camera-move glow envelope (0..1) at t: the clip itself has no glow (its brightness follows the
- * zoom, not the camera speed), so v2's glow only fires on the fast swings: sqrt response from
+ * zoom, not the camera speed), so v2's glow only fires on the faster sways: sqrt response from
  * EROK2_CAM_V2_GLOW_START_VEL to EROK2_CAM_V2_GLOW_FULL_VEL, peak-held over the last 12 x 0.02 s and
- * released over 0.08 s (riri v1's hold and release), so it stays 0 while the camera is slow.
+ * released over 0.08 s (riri v1's hold and release), so it stays 0 while the wobble is slow.
  */
 export function erok2CamV2GlowEnvelope(tSec: number, s: Pick<SirErokV2Settings, 'frameCam' | 'frameCamStrength' | 'frameCamSpeed'>, stage: Erok2Stage): number {
   let e = 0;

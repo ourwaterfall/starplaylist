@@ -1266,8 +1266,15 @@ export interface Op2Line {
    * display hold keeps a word up until the next one starts); fill style v2 follows it.
    */
   wordTimes: Array<{ start: number; end: number; sungEnd: number }>;
-  /** Reveal steps of all earlier lines (counts words for the corner decorations' "every word" swap). */
+  /** Words of all earlier lines (counts words across the song). */
   stepBase: number;
+  /**
+   * Reveal steps (words, syllables and word-finisher steps) of all earlier lines: the corner
+   * decorations' "every word" swap counts these, so they swap on every syllable / finisher step too
+   * (2026-12-30, the user: "when lyrics are doing syllables or word finishers the our playlist v2
+   * symbols actually should be auto invert on those words like for example per- perfect").
+   */
+  stepCountBase?: number;
   /** v13: big words on all earlier screens (Watermark v2 every-N count). */
   bigWordBase: number;
   steps: Op2Step[];
@@ -1441,6 +1448,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
   const out: Op2Line[] = [];
   let normalCount = 0;
   let stepBase = 0;
+  let stepCountBase = 0;
   // Big lines alternate per SCREEN (each display line the viewer sees), normal first: normal, BIG,
   // normal, BIG... across the whole song. Before 2026-12-22 they alternated per sung line, so a long
   // line the app cuts into display chunks (6+ words) gave two or three normal screens in a row before
@@ -1527,6 +1535,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
         words: words.map((w) => w.text),
         wordTimes: words.map((w) => ({ start: w.start, end: w.end, sungEnd: w.sungEnd ?? w.end })),
         stepBase,
+        stepCountBase,
         bigWordBase,
         steps,
         start: steps[0].t,
@@ -1535,6 +1544,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
         wm,
       });
       stepBase += words.length;
+      stepCountBase += steps.length;
       if (big) bigWordBase += words.length;
       lastStepT = steps[steps.length - 1].t;
     });
@@ -1822,9 +1832,25 @@ export function op2WordCount(plan: Op2Plan, t: number): number {
   return l.stepBase + n;
 }
 
-/** The corner decorations' swap count at `t` (lines or words so far). */
+/**
+ * Reveal steps shown so far in the whole song at `t`: every word, every syllable step and every
+ * word-finisher step (line.steps) up to `t`. A word typed in syllables ("per-" -> "perfect")
+ * counts once per step, so the corner decorations swap on each of them.
+ */
+export function op2StepCount(plan: Op2Plan, t: number): number {
+  const i = op2LastLineAt(plan, t);
+  if (i < 0) return 0;
+  const l = plan.lines[i];
+  let n = 0;
+  for (const st of l.steps) if (st.t <= t) n++;
+  return (l.stepCountBase ?? 0) + n;
+}
+/**
+ * The corner decorations' swap count at `t`: lines so far ('line') or reveal steps so far
+ * ('word': every word, syllable step and word-finisher step - "per-" -> "perfect" swaps on both).
+ */
 export function op2DecoIndex(plan: Op2Plan, t: number, on: 'line' | 'word'): number {
-  return on === 'word' ? Math.max(0, op2WordCount(plan, t) - 1) : Math.max(0, op2LastLineAt(plan, t));
+  return on === 'word' ? Math.max(0, op2StepCount(plan, t) - 1) : Math.max(0, op2LastLineAt(plan, t));
 }
 
 /** What a line shows at `t`: normal lines the words so far, big lines only the current word. */

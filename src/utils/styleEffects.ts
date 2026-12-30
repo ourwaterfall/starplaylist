@@ -435,7 +435,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('swing', 'Text rotate-swing', 'The text block swings around its centre like your clip.', 'sirErokV2.swing', 100),
     amount('sway', 'Text sideways sway', 'The text drifts left and right.', 'sirErokV2.sway', 100),
     amount('persp', 'Text tilted in 3D', 'The text plane is turned toward you on the left.', 'sirErokV2.persp', 100),
-    toggle('frameCam', 'Camera movement (whole frame)', 'The clip’s own camera (v2): a 3 s zoom, roll and pan loop of the whole frame.', 'sirErokV2.frameCam'),
+    toggle('frameCam', 'Wobble movement v2 (whole frame)', 'A gentle wobble of the whole frame about its centre, from the clip’s 3 s loop.', 'sirErokV2.frameCam'),
     toggle('moveGlow', 'Glow on camera moves', 'A glow burst on camera moves (v2: on the clip’s fast swings).', 'sirErokV2.moveGlow'),
     toggle('camera', 'CD movement (your motion clip)', 'The CD glides along the loop measured on your motion clip.', 'sirErokV2.camOn'),
     amount('spin', 'CD spin', 'Your CD image spins clockwise on the disc.', 'sirErokV2.spin', 130),

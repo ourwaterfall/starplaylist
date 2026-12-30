@@ -68,7 +68,7 @@ export const Ourplaylist4Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           {sl('textX', 'Across', '%')}
           {sl('textY', 'Height on screen', '%')}
         </Grid>
-        <p className={panelHint}>Text size 100 % is the reference (cap height 77.5 px at 720p). Long lyric lines are cut into short lines of at most Most words per line (6, like the reference); a line longer than Longest row still shrinks to fit on one row.</p>
+        <p className={panelHint}>Text size 100 % is the reference (cap height 77.5 px at 720p). Long lyric lines are cut into short lines of at most Most words per line (4, like the reference), balanced (5 words become 3 + 2, 6 become 3 + 3); a line longer than Longest row still shrinks to fit on one row.</p>
       </PSection>
 
       {/* ---------------- background ---------------- */}

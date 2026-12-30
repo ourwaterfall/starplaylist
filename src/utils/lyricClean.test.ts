@@ -179,3 +179,33 @@ test('ilham still puts backing vocals on their own row (no brackets in the text)
   const rows = layoutIlhamRows(toks, (s) => s.length * 10, 40);
   assert.ok(rows.some((r) => r.bracket) && rows.some((r) => !r.bracket));
 });
+test('stretched spellings show the plain word (ne-e-ed -> need)', () => {
+  // the user's screenshot: "i got everythin' you ne-e-ed" -> "i got everythin' you need"
+  assert.equal(cleanLyricTextBrackets("i got everythin' you ne-e-ed"), "i got everythin' you need");
+  const pairs: Array<[string, string]> = [
+    ['ne-e-ed', 'need'], ['ne-e-e-ed', 'need'], ['lo-o-ove', 'love'], ['lo-o-o-ove', 'love'], ['ye-e-es', 'yes'],
+    ['ba-a-ack', 'back'], ['ple-e-ease', 'please'], ['go-o-oone', 'gone'], ['co-o-ome', 'come'], ['ba-a-ad', 'bad'],
+    ['fore-e-ever', 'forever'], ['fee-e-el', 'feel'], ['be-e-elieve', 'believe'], ['see-e-e', 'see'], ['me-e-e', 'me'],
+    ['he-e-art', 'heart'], ['swee-e-et', 'sweet'], ['ba-a-by', 'baby'], ['cra-a-azy', 'crazy'], ['mi-i-ine', 'mine'],
+    ['ti-i-ime', 'time'], ['li-i-ife', 'life'], ['gi-i-irl', 'girl'], ['wo-o-orld', 'world'], ['sta-a-ay', 'stay'],
+    ['te-e-ell', 'tell'], ['ye-e-ah', 'yeah'], ['NE-E-ED', 'NEED'], ['Ne-e-ed', 'Need'], ['ne-e-ed,', 'need'], ['ne-e-ed and', 'need and'],
+  ];
+  for (const [a, b] of pairs) assert.equal(cleanLyricTextBrackets(a), b, a);
+  // word-timed line: the word is fixed, its timing kept
+  const l = line("i got everythin' you ne-e-ed", [['i', 0, 0.2], ['got', 0.2, 0.4], ["everythin'", 0.4, 1], ['you', 1, 1.4], ['ne-e-ed', 1.4, 2]]);
+  const c = cleanLyricLineBrackets(l)!;
+  assert.equal(c.text, "i got everythin' you need");
+  assert.deepEqual(c.words!.map((w) => w.text), ['i', 'got', "everythin'", 'you', 'need']);
+  assert.deepEqual(c.words!.map((w) => [w.start, w.end]), [[0, 0.2], [0.2, 0.4], [0.4, 1], [1, 1.4], [1.4, 2]]);
+  assert.deepEqual(cleanLyricLinesBrackets([l]).map((x) => x.text), ["i got everythin' you need"]);
+  // display hold (every style) shows the plain word too
+  const shown = holdLyricsForDisplay([c], 5, DEFAULT_DISPLAY_HOLD);
+  assert.equal(shown[0].text, "i got everythin' you need");
+});
+test('real stutters and ordinary hyphenated words are left alone', () => {
+  for (const t of ['tha-tha-tha-that', 's-s-s-star', 'b-b-b-baby', 'la-la-la', 'oh-oh-oh', 'o-o-oh', 'go-go-go', 'bye-bye', 'yeah-yeah', 'twenty-one', 'good-bye', 'rock-and-roll', 'up-to-date', 'well-known', 'x-ray', 'jack-o-lantern', 'rock-a-billy', 'man-o-war', 'ne-ne-need', 'g-g-going', 'lo-lo-love']) {
+    assert.equal(cleanLyricTextBrackets(t), t, t);
+  }
+  const keep = line('just a normal line', [['just', 0, 0.3], ['a', 0.3, 0.5], ['normal', 0.5, 1], ['line', 1, 1.4]]);
+  assert.equal(cleanLyricLineBrackets(keep), keep);
+});

@@ -72,7 +72,7 @@ export const IlhamV3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
           {sl('textY', 'Height on screen', '%')}
           {sl('maxWords', 'Most words per line')}
         </Grid>
-        <p className={panelHint}>Long lyric lines are cut into short lines of at most Most words per line (6, like the reference). One centred line is on screen at a time (it never wraps); a line wider than the frame shrinks to fit.</p>
+        <p className={panelHint}>Long lyric lines are cut into short lines of at most Most words per line (4, like the reference), balanced (5 words become 3 + 2, 6 become 3 + 3) so a line is only as long as it needs to be. One centred line is on screen at a time (it never wraps); a line wider than the frame shrinks to fit.</p>
       </PSection>
 
       {/* ---------------- background ---------------- */}

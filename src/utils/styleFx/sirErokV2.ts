@@ -46,15 +46,15 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
     },
     {
       id: 'camera',
-      label: 'Camera (whole video)',
+      label: 'Wobble movement (whole video)',
       mode: 'multi',
       rows: [
-        bool('frameCam', 'Camera movement (whole frame)', 'frameCam', {
-          hint: 'The whole frame (text, CD, case, handle and bars) moves as one: v2 is your clip’s own camera, a 3 s handheld loop of zoom, roll and pan measured frame by frame; v1 is riri’s older curve.',
+        bool('frameCam', 'Wobble movement v2 (whole frame)', 'frameCam', {
+          hint: 'The whole frame (text, CD, case, handle and bars) sways as one: v2 is the clip’s 3 s loop, tamed to a gentle wobble about the frame centre; v1 is riri’s older curve.',
           main: [
             sl('frameCamStrength', 'Strength', '%'),
             sl('frameCamSpeed', 'Speed', '%'),
-            { t: 'seg', key: 'frameCamVersion', label: 'Camera', options: [['v2', 'Your clip (v2)'], ['v1', 'riri v1']] },
+            { t: 'seg', key: 'frameCamVersion', label: 'Movement', options: [['v2', 'Wobble v2'], ['v1', 'riri v1']] },
           ],
         }),
         bool('moveGlow', 'Glow on camera moves', 'moveGlow', {

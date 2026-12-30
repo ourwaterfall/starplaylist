@@ -60,6 +60,7 @@ import {
   type SirErokV2Settings,
 } from './sirErokV2Style';
 import { EROK2_CAM_V2_DX, EROK2_CAM_V2_DY, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_ROT_DEG, EROK2_CAM_V2_SCALE, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
+import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
 import { ANIMATION_STYLES } from '../data/presets';
 import { familyCreator, familyOf } from '../data/styleLibrary';
 import { presetDefaults } from './styleSettings';
@@ -598,43 +599,56 @@ test('whole-frame camera: riri v1 measured curve about rest, strength / speed / 
   assert.ok(D.frameCam && D.frameCamStrength === 100);
 });
 
-test('whole-frame camera v2: the clip\'s measured 3 s loop, strength / speed / off, before-loop rest', () => {
+test('wobble movement v2: the clip\'s 3 s loop tamed about the frame centre, strength / speed / off, rest before', () => {
   const D = SIR_EROK_V2_DEFAULTS;
   assert.equal(D.frameCamVersion, 'v2');
   assert.equal(EROK2_CAM_V2_PERIOD_SEC, 3);
-  assert.equal(EROK2_CAM_V2_SCALE.length, 180);
+  assert.equal(EROK2_WOBBLE_V2_SCALE.length, 180);
+  assert.deepEqual([EROK2_WOBBLE_V2_SCALE.length, EROK2_WOBBLE_V2_ROT_DEG.length, EROK2_WOBBLE_V2_DX.length, EROK2_WOBBLE_V2_DY.length], [180, 180, 180, 180]);
+  // the wobble tables are the measured loop tamed: no big zoom-out, no big roll, no big swing, mean at rest
+  const mean = (a: readonly number[]) => a.reduce((p, c) => p + c, 0) / a.length;
+  assert.ok(Math.min(...EROK2_WOBBLE_V2_SCALE) > 0.976 && Math.min(...EROK2_WOBBLE_V2_SCALE) < 0.978, 'zoom-out floor');
+  assert.ok(Math.max(...EROK2_WOBBLE_V2_SCALE) > 1.02 && Math.max(...EROK2_WOBBLE_V2_SCALE) < 1.022, 'zoom-in ceiling');
+  assert.ok(Math.abs(mean(EROK2_WOBBLE_V2_SCALE) - 1) < 1e-3);
+  assert.ok(Math.min(...EROK2_WOBBLE_V2_ROT_DEG) > -1.1 && Math.max(...EROK2_WOBBLE_V2_ROT_DEG) < 1.16);
+  assert.ok(Math.min(...EROK2_WOBBLE_V2_DX) > -28 && Math.max(...EROK2_WOBBLE_V2_DX) < 32.5);
+  assert.ok(Math.min(...EROK2_WOBBLE_V2_DY) > -33 && Math.max(...EROK2_WOBBLE_V2_DY) < 13.5);
+  assert.ok(Math.abs(mean(EROK2_WOBBLE_V2_DX)) < 0.05 && Math.abs(mean(EROK2_WOBBLE_V2_DY)) < 0.05, 'mean offset 0: the layout stays in place');
+  // the measured source is untouched (the full swing it was derived from)
   assert.deepEqual([EROK2_CAM_V2_SCALE.length, EROK2_CAM_V2_ROT_DEG.length, EROK2_CAM_V2_DX.length, EROK2_CAM_V2_DY.length], [180, 180, 180, 180]);
-  // table starts at rest (phase 0 = identity)
-  assert.deepEqual([EROK2_CAM_V2_SCALE[0], EROK2_CAM_V2_ROT_DEG[0], EROK2_CAM_V2_DX[0], EROK2_CAM_V2_DY[0]], [1, 0, 0, 0]);
   // off / strength 0 / before the loop's first frame (t <= 91/60 s): rest
   assert.deepEqual(erok2FrameCamV2(3, { ...D, frameCam: false }, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
   assert.deepEqual(erok2FrameCamV2(3, { ...D, frameCamStrength: 0 }, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
   assert.deepEqual(erok2FrameCamV2(0, D, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
   assert.deepEqual(erok2FrameCamV2(EROK2_CAM_V2_T0, D, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
   assert.deepEqual(erok2FrameCamV2(EROK2_CAM_V2_T0 - 0.5, D, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
-  // it moves at the loop's first frame after the start, and exactly repeats every 3 s
+  // it eases in from the layout (first frame after the start is a tiny move, no jump), then moves fully
   const first = erok2FrameCamV2(EROK2_CAM_V2_T0 + 1 / 60, D, EROK2_LAND);
-  assert.ok(Math.abs(first.rot) > 0.01 && Math.abs(first.dx) + Math.abs(first.dy) > 0.1);
-  for (const t of [2.2, 3.7, 7.9, 15.4]) {
+  assert.ok(Math.abs(first.rot) < 0.01 && Math.abs(first.dx) + Math.abs(first.dy) < 0.1, 'no jump at the start');
+  assert.ok(Math.abs(first.rot) > 0 || Math.abs(first.dx) + Math.abs(first.dy) > 0, 'already moving');
+  const eased = erok2FrameCamV2(EROK2_CAM_V2_T0 + EROK2_WOBBLE_V2_EASE_SEC + 0.05, D, EROK2_LAND);
+  assert.ok(Math.abs(eased.rot) > 0.1 || Math.abs(eased.dx) + Math.abs(eased.dy) > 5, 'eased in');
+  // after the ease-in it repeats exactly every 3 s
+  for (const t of [2.4, 3.7, 7.9, 15.4]) {
     const a = erok2FrameCamV2(t, D, EROK2_LAND);
     const b = erok2FrameCamV2(t + 3, D, EROK2_LAND);
     const c = erok2FrameCamV2(t + 9, D, EROK2_LAND);
-    assert.ok(Math.abs(a.s - b.s) < 1e-12 && Math.abs(a.rot - b.rot) < 1e-12 && Math.abs(a.dx - b.dx) < 1e-12 && Math.abs(a.dy - b.dy) < 1e-12, `loop at ${t}`);
-    assert.deepEqual(b, c);
+    assert.ok(Math.abs(a.s - b.s) < 1e-9 && Math.abs(a.rot - b.rot) < 1e-9 && Math.abs(a.dx - b.dx) < 1e-9 && Math.abs(a.dy - b.dy) < 1e-9, `loop at ${t}`);
+    assert.ok(Math.abs(b.s - c.s) < 1e-9 && Math.abs(b.rot - c.rot) < 1e-9 && Math.abs(b.dx - c.dx) < 1e-9 && Math.abs(b.dy - c.dy) < 1e-9, `loop x3 at ${t}`);
   }
-  // measured ranges over one loop at strength 100 on the 1440x1080 landscape stage (px factor 1)
+  // ranges over one loop at strength 100 on the 1440x1080 landscape stage (px factor 1): the frame-centre offsets
   let sMin = Infinity, sMax = -Infinity, rMin = 0, rMax = 0, dxMin = Infinity, dxMax = -Infinity, dyMin = Infinity, dyMax = -Infinity;
   for (let j = 0; j < 180; j++) {
-    const c = erok2FrameCamV2(EROK2_CAM_V2_T0 + (j + 0.5) / 60 + 0.0001, D, EROK2_LAND);
+    const c = erok2FrameCamV2(EROK2_CAM_V2_T0 + 3 + (j + 0.5) / 60 + 0.0001, D, EROK2_LAND);
     sMin = Math.min(sMin, c.s); sMax = Math.max(sMax, c.s);
     rMin = Math.min(rMin, c.rot); rMax = Math.max(rMax, c.rot);
     dxMin = Math.min(dxMin, c.dx); dxMax = Math.max(dxMax, c.dx);
     dyMin = Math.min(dyMin, c.dy); dyMax = Math.max(dyMax, c.dy);
   }
-  assert.ok(sMin > 0.86 && sMin < 0.88 && sMax > 1.0 && sMax < 1.02, `scale ${sMin}..${sMax}`);
-  assert.ok(rMin < -4.2 && rMin > -4.5 && rMax <= 0.2 && rMax >= -0.1, `rot ${rMin}..${rMax}`);
-  assert.ok(dxMin > -20 && dxMin < 0 && dxMax > 110 && dxMax < 116, `dx ${dxMin}..${dxMax}`);
-  assert.ok(dyMin < -87 && dyMin > -90 && dyMax > 1 && dyMax < 3, `dy ${dyMin}..${dyMax}`);
+  assert.ok(sMin > 0.976 && sMin < 0.978 && sMax > 1.02 && sMax < 1.022, `scale ${sMin}..${sMax}`);
+  assert.ok(rMin < -1.07 && rMin > -1.1 && rMax > 1.14 && rMax < 1.16, `rot ${rMin}..${rMax}`);
+  assert.ok(dxMin > -28 && dxMin < -27 && dxMax > 31.5 && dxMax < 32.5, `dx ${dxMin}..${dxMax}`);
+  assert.ok(dyMin > -33 && dyMin < -32 && dyMax > 13 && dyMax < 14, `dy ${dyMin}..${dyMax}`);
   // strength scales every term toward rest; speed plays the same curve twice as fast; it is pure
   const t = 3.3;
   const a = erok2FrameCamV2(t, D, EROK2_LAND);
@@ -644,35 +658,35 @@ test('whole-frame camera v2: the clip\'s measured 3 s loop, strength / speed / o
   const direct = erok2FrameCamV2(EROK2_CAM_V2_T0 + (t - EROK2_CAM_V2_T0) * 2, D, EROK2_LAND);
   assert.ok(Math.abs(fast.rot - direct.rot) < 1e-9 && Math.abs(fast.dx - direct.dx) < 1e-9 && Math.abs(fast.dy - direct.dy) < 1e-9 && Math.abs(fast.s - direct.s) < 1e-12);
   assert.deepEqual(erok2FrameCamV2(t, D, EROK2_LAND), a);
-  // portrait stage scales px by 1080/1080? -> by min(sw, sh) / 1080
-  const port = erok2FrameCamV2(t, D, EROK2_PORT);
-  const pk = Math.min(EROK2_PORT.sw, EROK2_PORT.sh) / 1080;
-  assert.ok(Math.abs(port.dx - a.dx * pk) < 1e-9 && Math.abs(port.dy - a.dy * pk) < 1e-9 && Math.abs(port.rot - a.rot) < 1e-12 && Math.abs(port.s - a.s) < 1e-12);
+  // a taller stage scales the offsets by min(sw, sh) / 1080
+  const big = { ...EROK2_LAND, sw: 2880, sh: 2160 };
+  const b2 = erok2FrameCamV2(t, D, big);
+  assert.ok(Math.abs(b2.dx - a.dx * 2) < 1e-9 && Math.abs(b2.dy - a.dy * 2) < 1e-9 && Math.abs(b2.rot - a.rot) < 1e-12 && Math.abs(b2.s - a.s) < 1e-12);
   // sampling: linear between frames, wraps at the seam
   assert.equal(sampleErok2CamV2([1, 2, 3, 4], 1.25), 2.25);
   assert.equal(sampleErok2CamV2([1, 2, 3, 4], 3.5), 2.5); // wraps: halfway from the last sample back to the first
   assert.equal(sampleErok2CamV2([1, 2, 3, 4], -0.5), 2.5);
-  assert.equal(sampleErok2CamV2(EROK2_CAM_V2_SCALE, 0), EROK2_CAM_V2_SCALE[0]);
+  assert.equal(sampleErok2CamV2(EROK2_WOBBLE_V2_SCALE, 0), EROK2_WOBBLE_V2_SCALE[0]);
   assert.ok(Math.abs(erok2CamV2Phase(EROK2_CAM_V2_T0, 1)) < 1e-9);
   assert.ok(Math.abs(erok2CamV2Phase(EROK2_CAM_V2_T0 + 0.5, 1) - 30) < 1e-9);
   assert.ok(Math.abs(erok2CamV2Phase(EROK2_CAM_V2_T0 + 3.5, 1) - 30) < 1e-9);
   assert.ok(Math.abs(erok2CamV2Phase(EROK2_CAM_V2_T0 + 1.5, 2) - 0) < 1e-9);
-  // the chosen version dispatches: v1 is the old riri camera unchanged, v2 the measured loop
+  // the chosen version dispatches: v1 is the old riri camera unchanged, v2 the wobble loop
   assert.deepEqual(erok2FrameCamFor(4.2, { ...D, frameCamVersion: 'v1' }, EROK2_LAND), erok2FrameCam(4.2, D, EROK2_LAND));
   assert.deepEqual(erok2FrameCamFor(4.2, { ...D, frameCamVersion: 'v2' }, EROK2_LAND), erok2FrameCamV2(4.2, D, EROK2_LAND));
   assert.deepEqual(erok2FrameCamFor(4.2, D, EROK2_LAND), erok2FrameCamV2(4.2, D, EROK2_LAND));
-  // velocity: slow in the loop's quiet stretch, fast on the whip swing (~phase 105)
-  const slowV = erok2FrameCamV2Velocity(EROK2_CAM_V2_T0 + 5 / 60, D, EROK2_LAND);
+  // velocity: slow in the wobble's quiet stretch, fastest on the quick sway
+  const slowV = erok2FrameCamV2Velocity(EROK2_CAM_V2_T0 + 3 + 164.5 / 60, D, EROK2_LAND);
   let maxV = 0, maxAt = 0;
   for (let j = 0; j < 180; j++) {
-    const v = erok2FrameCamV2Velocity(EROK2_CAM_V2_T0 + (j + 0.5) / 60, D, EROK2_LAND);
+    const v = erok2FrameCamV2Velocity(EROK2_CAM_V2_T0 + 3 + (j + 0.5) / 60, D, EROK2_LAND);
     if (v > maxV) { maxV = v; maxAt = j; }
   }
-  assert.ok(slowV < 100, `slow ${slowV}`);
-  assert.ok(maxV > 450 && maxV < 800 && maxAt > 95 && maxAt < 120, `max ${maxV} at ${maxAt}`);
-  // glow envelope for v2: 0 while the camera is slow, > 0.5 on the fast swing; off when the glow, camera or strength is off
-  const slowT = EROK2_CAM_V2_T0 + 5 / 60;
-  const fastT = EROK2_CAM_V2_T0 + (maxAt + 0.5) / 60;
+  assert.ok(slowV < 10, `slow ${slowV}`);
+  assert.ok(maxV > 200 && maxV < 300, `max ${maxV} at ${maxAt}`);
+  // glow envelope for v2: 0 while the wobble is slow, > 0.5 on the fast sway; off when the glow, camera or strength is off
+  const slowT = EROK2_CAM_V2_T0 + 3 + 164.5 / 60;
+  const fastT = EROK2_CAM_V2_T0 + 3 + (maxAt + 0.5) / 60;
   assert.equal(erok2CamV2GlowEnvelope(slowT, D, EROK2_LAND), 0);
   assert.ok(erok2CamV2GlowEnvelope(fastT, D, EROK2_LAND) > 0.5);
   assert.equal(erok2MoveGlowAmount(slowT, D, EROK2_LAND), 0);
@@ -688,7 +702,6 @@ test('whole-frame camera v2: the clip\'s measured 3 s loop, strength / speed / o
   const v1 = { ...D, frameCamVersion: 'v1' as const };
   assert.ok(erok2MoveGlowAmount(2.0, v1, EROK2_LAND) >= 0);
 });
-
 test('overlay: ring dot, iris with the band, sweep line, then nothing (intro)', () => {
   const D = 29.8;
   const I = 0.8;

@@ -32,7 +32,7 @@ import { OP_DECO_PEEK_SHOW_IN,
 } from './ourplaylistShared';
 import { OP_SYMBOLS, OP_SYMBOL_ALIASES, SPIKE_BURST_LENGTHS, SPIKE_BURST_RAYS, opSymbolPen, sanitizeSymbol, traceOpSymbol } from './opSymbols';
 import { wordChunks } from './wordChunks';
-import { OP2_DEFAULTS, OP2_VERSION, OP2_LINE_MAX_W, OP2_STAR_R, buildOp2Plan, op2StarRadius, op2Unit, op2WordGap, migrateOp2, op2DecoIndex, op2WordCount, ourplaylist2Settings, OP2_PALETTES } from './ourplaylist2Style';
+import { OP2_DEFAULTS, OP2_VERSION, OP2_LINE_MAX_W, OP2_STAR_R, buildOp2Plan, op2StarRadius, op2Unit, op2WordGap, migrateOp2, op2DecoIndex, op2StepCount, op2WordCount, ourplaylist2Settings, OP2_PALETTES } from './ourplaylist2Style';
 import { OURPLAYLIST_DEFAULTS, OURPLAYLIST_VERSION, OUR_COLOUR_PRESETS, ourDecoIndex, ourplaylistSettings } from './ourplaylistStyle';
 import type { LyricLine } from '../types/studio';
 
@@ -177,10 +177,42 @@ test('v2 decoration swap count: lines so far, or words so far across the song', 
   assert.equal(op2WordCount(plan, 4.6), 5);
   assert.equal(op2DecoIndex(plan, 1.5, 'line'), 0, 'stays put in the gap');
   assert.equal(op2DecoIndex(plan, 2.1, 'line'), 1);
-  assert.equal(op2DecoIndex(plan, 4.6, 'word'), 4);
   assert.equal(ourDecoIndex(LINES, 2.1, 'line'), 1);
   assert.equal(ourDecoIndex(LINES, 4.6, 'word'), 4);
   assert.equal(ourDecoIndex(LINES, -1, 'word'), 0);
+});
+test('v2 corner swap (every step): swaps on every syllable and word-finisher step too', () => {
+  // 2026-12-30: "when lyrics are doing syllables or word finishers the our playlist v2 symbols
+  // should auto invert on those words like per- perfect it should invert my corner symbols"
+  const s = ourplaylist2Settings({ ourplaylist2: {} });
+  const fin = { mode: 'typing' as const, sym: '-', keepMark: true };
+  const line = { id: 'p', start: 0, end: 2, text: 'so perfect', words: [{ text: 'so', start: 0, end: 0.4 }, { text: 'perfect', start: 0.5, end: 2 }] };
+  const plan = buildOp2Plan([line] as LyricLine[], s, 3, fin);
+  const parts = plan.lines[0].steps.map((x) => x.part);
+  assert.deepEqual(parts, ['so-', 'per-', 'perfect-']);
+  const [tSo, tPer, tPerfect] = plan.lines[0].steps.map((x) => x.t);
+  // the corners flip on every step: so -> per- -> perfect-
+  assert.equal(op2DecoIndex(plan, tSo + 0.001, 'word'), 0);
+  assert.equal(op2DecoIndex(plan, tPer + 0.001, 'word'), 1);
+  assert.equal(op2DecoIndex(plan, tPerfect + 0.001, 'word'), 2);
+  const cornersAt = (t: number) => opDecoCorners(s.decoMode, s.decoPair, op2DecoIndex(plan, t, 'word'));
+  assert.deepEqual(cornersAt(tSo + 0.001), ['tr', 'bl']);
+  assert.deepEqual(cornersAt(tPer + 0.001), ['tl', 'br']);
+  assert.deepEqual(cornersAt(tPerfect + 0.001), ['tr', 'bl']);
+  // without the finisher "perfect" still comes in two syllable steps (per- -> perfect): both swap
+  const plan2 = buildOp2Plan([line] as LyricLine[], s, 3);
+  const st2 = plan2.lines[0].steps;
+  assert.deepEqual(st2.map((x) => x.part), ['so', 'per', 'perfect']);
+  assert.equal(op2StepCount(plan2, st2[1].t + 0.001), 2);
+  assert.equal(op2DecoIndex(plan2, st2[1].t + 0.001, 'word'), 1);
+  assert.equal(op2DecoIndex(plan2, st2[2].t + 0.001, 'word'), 2);
+  // the swap count carries across lines (steps of earlier lines + steps so far on this one)
+  const multi = buildOp2Plan(LINES, s, 6);
+  assert.equal(op2StepCount(multi, 0.6), 2);
+  assert.equal(op2StepCount(multi, 4.6), 6);
+  assert.equal(op2DecoIndex(multi, 4.6, 'word'), 5);
+  assert.equal(op2DecoIndex(multi, 2.1, 'line'), 1, 'every line mode is unchanged');
+  assert.equal(op2WordCount(multi, 4.6), 5, 'word count is unchanged');
 });
 
 test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, gentle strobe off', () => {

@@ -140,7 +140,9 @@ export const OURPLAYLIST4_DEFAULTS: Ourplaylist4Settings = {
   textX: 50.2,
   textY: 50.25,
   maxWidth: 92,
-  maxWords: 6,
+  // 2026-12-30 (the user: "the words are still way too long, up to 1-4 words max per line, it
+  // doesn't always need to end at 4, it could be any number but below 4"): at most 4 words a line.
+  maxWords: 4,
   fadeSec: 0.32,
   wordByWord: true,
   lineChange: 'cut',
@@ -178,7 +180,7 @@ export const OURPLAYLIST4_SPEC = {
   textX: { min: 10, max: 90, step: 0.1 },
   textY: { min: 10, max: 90, step: 0.1 },
   maxWidth: { min: 40, max: 100, step: 1 },
-  maxWords: { min: 2, max: 12, step: 1 },
+  maxWords: { min: 1, max: 4, step: 1 },
   fadeSec: { min: 0, max: 1.5, step: 0.01 },
   lineFadeSec: { min: 0.02, max: 1, step: 0.01 },
   glow: { min: 0, max: 100, step: 1 },
