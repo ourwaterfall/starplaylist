@@ -44,7 +44,7 @@ import {
 } from './natlusStyle';
 import { withResolvedWatermark } from './watermarkCreator';
 import { noteTikTokAnchor } from './tiktokWatermark';
-import { beatInvertSettings, drawGapSymbol, gapStateFromFlips, instrGapPlan, type BeatInvertSettings } from './beatInvert';
+import { beatInvertSettings, drawGapSymbol, gapStateFromFlips, instrGapPlan, styleLyricFlipAt, type BeatInvertSettings } from './beatInvert';
 
 export interface NatlusFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -78,7 +78,7 @@ function linesSig(lines: LyricLine[]): string {
 let lastPlan: { key: string; plan: NatPlan } | null = null;
 
 export function natlusPlan(lines: LyricLine[], s: NatlusSettings, durationSec: number, bi: BeatInvertSettings | null = null, beats: readonly number[] | null = null): NatPlan {
-  const bk = bi && bi.enabled ? [bi.symOn, bi.every, bi.offsetMs, bi.minGap, beats && beats.length ? `${beats.length}:${beats[0]}:${beats[beats.length - 1]}` : 'grid'].join(',') : '-';
+  const bk = bi && bi.enabled ? [bi.symOn, bi.beatOn ? 1 : 0, bi.every, bi.offsetMs, bi.minGap, beats && beats.length ? `${beats.length}:${beats[0]}:${beats[beats.length - 1]}` : 'grid'].join(',') : '-';
   const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.autoInvert, s.invertBy, s.syllables, s.syllables ? syllableTimingKey() : '', Math.round(durationSec * 10), bk].join('/');
   const hit = planCache.get(lines);
   if (hit && hit.key === key) return hit.plan;
@@ -330,7 +330,14 @@ export function renderNatlusFrame(i: NatlusFrameInput): void {
   const bi = beatInvertSettings(style);
   const plan = natlusPlan(lines, s, i.durationSec ?? 0, bi, i.beats ?? null);
   const u = natUnit(W, H);
-  const light = natBgLight(plan, t);
+  const pi = natPhraseAt(plan, t);
+  const p = pi >= 0 ? plan.phrases[pi] : null;
+  let light = natBgLight(plan, t);
+  // Flip on lyrics (beatInvert lyricMode): every line or every word
+  if (p && p.kind !== 'dots' && bi.lyricMode !== 'off') {
+    const lf = styleLyricFlipAt(style, lines, t);
+    if (lf) light = lf.parity ? !plan.startLight : plan.startLight;
+  }
   const bg = light ? col.bgLight : col.bgDark;
   const fg = light ? col.textOnLight : col.textOnDark;
 
@@ -341,9 +348,6 @@ export function renderNatlusFrame(i: NatlusFrameInput): void {
   ctx.filter = 'none';
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
-
-  const pi = natPhraseAt(plan, t);
-  const p = pi >= 0 ? plan.phrases[pi] : null;
   if (p) {
     const layer = scratchCanvas('natlus-layer', W, H);
     const c: ScratchCtx = layer ? layer.ctx : ctx;
@@ -355,8 +359,8 @@ export function renderNatlusFrame(i: NatlusFrameInput): void {
     if (p.kind === 'dots') {
       // instrumental beat invert: the picked symbol (music notes, "..." or one of 18) with its
       // entrance animation and beat pulse instead of the three dots; no beats = the dots as before
-      const gap = bi.enabled ? instrGapPlan(lines, i.durationSec ?? 0, bi, i.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }).find((g) => p.start >= g.start - 1e-6 && p.end <= g.end + 1e-6) : null;
-      if (bi.enabled && bi.symOn && gap) drawGapSymbol(c, W / 2, H / 2, u, gapStateFromFlips(gap, plan.flips, t), t, bi, fg);
+      const gap = bi.enabled ? instrGapPlan(lines, i.durationSec ?? 0, bi, i.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn }).find((g) => p.start >= g.start - 1e-6 && p.end <= g.end + 1e-6) : null;
+      if (bi.symOn && gap) drawGapSymbol(c, W / 2, H / 2, u, gapStateFromFlips(gap, plan.flips, t), t, bi, fg);
       else drawDots(c, W, H, u, p, t, s, fg);
     } else {
       const lay = getLayout(plan, pi, p, c, W, H, u, s, style);

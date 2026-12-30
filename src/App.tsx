@@ -1,4 +1,4 @@
-import { setActiveAudio } from './utils/beatStore';
+import { activeBeatsFor, ensureBeats, onActiveBeats, setActiveAudio } from './utils/beatStore';
 import { setActiveVocalAudio } from './utils/vocalOnsetStore';
 import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
@@ -572,6 +572,38 @@ export default function App() {
     () => projects.find((p) => p.id === activeProjectId) || projects[0],
     [projects, activeProjectId]
   );
+  // Detected beats of the active song for the timeline beat marks (worked out once per file and
+  // shared with the styles' auto beat invert; updates when the analysis finishes or the style changes)
+  const [timelineBeats, setTimelineBeats] = useState<number[] | null>(null);
+  useEffect(() => {
+    const style = activeProject?.style;
+    let stop = false;
+    let iv = 0;
+    const refresh = () => {
+      if (stop) return;
+      const b = activeBeatsFor(style);
+      if (b && b.length) {
+        setTimelineBeats(b);
+        return;
+      }
+      const blob = activeMediaBlobRef.current;
+      if (blob) {
+        void ensureBeats(blob).then((r) => {
+          if (stop || !r || !r.beats.length) return;
+          setTimelineBeats(r.beats);
+          if (iv) window.clearInterval(iv);
+        });
+      }
+    };
+    refresh();
+    const off = onActiveBeats(refresh);
+    iv = window.setInterval(refresh, 2500);
+    return () => {
+      stop = true;
+      off();
+      window.clearInterval(iv);
+    };
+  }, [activeProject?.style, activeProject?.id]);
   const usesVideoBackdrop = activeProject ? styleUsesVideoBackdrop(activeProject.style) : false;
 
   // Background photos of the active style, decoded + pre-scaled once (cached by asset id).
@@ -5414,6 +5446,7 @@ export default function App() {
         currentTimeRef={currentTimeRef}
         subscribeTime={subscribeTime}
         lyrics={activeProject.lyrics}
+        beats={timelineBeats}
         selectedLineId={selectedLineId}
         activeLineId={activeLineId}
         onSeek={handleSeek}
