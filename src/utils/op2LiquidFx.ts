@@ -375,7 +375,19 @@ export interface Op2DripSite {
    * 0 for a stem or a round bottom (the lower half of the letter flows).
    */
   band: number;
+  /**
+   * Height of the letter's bottom band that flows into the drip, px: the bar of a foot, the bottom
+   * stroke + counter of a bowl (so the counter stretches into the hollow tube), 0 = default.
+   */
+  hb?: number;
+  /** What the letter's bottom is here: a bar (foot), a curved bottom / bowl, or a stem (leg). */
+  kind?: Op2DripKind;
+  /** Width of the enclosed counter above a hollow bowl's bottom (the drip's bore), px. */
+  bore?: number;
 }
+
+/** The three bottoms a drip can come from (see Op2DripSite.kind). */
+export type Op2DripKind = 'foot' | 'bowl' | 'stem';
 
 /**
  * Drip sites from the letters' bottom profile: `bottoms[i]` = the lowest ink row of column i (frame
@@ -393,11 +405,20 @@ export function op2DripSites(
   /** Columns with any ink in the row (for the free space beside each funnel); optional. */
   inked?: ArrayLike<number>,
   /** Ink thickness of each column up from its bottom, px (tells a foot from a stem); optional. */
-  walls?: ArrayLike<number>
+  walls?: ArrayLike<number>,
+  /** Height of the gap above each counter column's bottom stroke, px (how far a hollow tube reaches); optional. */
+  counterH?: ArrayLike<number>
 ): Op2DripSite[] {
   const n = bottoms.length;
   const near = (i: number, tol: number) => Number.isFinite(bottoms[i]) && bottoms[i] >= baseline - tol;
-  const thick = (c: number) => (walls ? walls[c] > cap * 0.55 : false);
+  // a tall column: a stem or a bowl's side wall (most of the letter's height; a G's short right
+  // stem is about half the cap); a bar's column is thin
+  const tall = (c: number) => (walls ? walls[c] > cap * 0.5 : false);
+  // an end of a run that is a cut edge (the square end of a bar, the side of a stem): the column
+  // beside it is empty or its bottom jumps up by a good part of the cap; a bottom curve just goes
+  // on rising gently (so the run of an S, a G, a D's bowl or an A's leg is no bar)
+  const cutEnd = (edge: number, c: number) =>
+    c < 0 || c >= n || !Number.isFinite(bottoms[c]) || bottoms[edge] - bottoms[c] >= cap * 0.04;
   const out: Op2DripSite[] = [];
   let i = 0;
   while (i < n) {
@@ -408,50 +429,37 @@ export function op2DripSites(
     let j = i;
     while (j + 1 < n && near(j + 1, cap * 0.04)) j++;
     const next = j + 1;
-    // a run with a stem and a thin bar (L, E, the flat bottom of D): only the bar drips
-    let foot = false;
+    // the bottom curve zone: the columns within 0.3 caps of the baseline around the run
+    let fa = i;
+    let fb = j;
     if (walls) {
-      let hasThick = false;
-      let bi = -1;
-      let bj = -2;
-      for (let c = i; c <= j; c++) {
-        if (thick(c)) {
-          hasThick = true;
-          continue;
-        }
-        let e = c;
-        while (e + 1 <= j && !thick(e + 1)) e++;
-        if (e - c > bj - bi) {
-          bi = c;
-          bj = e;
-        }
-        c = e;
-      }
-      // thick on both sides of the thin part is a bowl (U, D, O, Q: the whole bottom flows, like the
-      // reference); thick on one side only is a bar beside a stem (L, E)
-      const thickL = bi > i;
-      const thickR = bj < j;
-      if (hasThick && !(thickL && thickR) && (bj - bi + 1) * colW >= cap * 0.15) {
-        i = bi;
-        j = bj;
-        foot = true;
-      }
+      while (fa - 1 >= 0 && near(fa - 1, cap * 0.3)) fa--;
+      while (fb + 1 < n && near(fb + 1, cap * 0.3)) fb++;
     }
-    // a long flat bottom (the bar of a z, an E) is a foot too: a drip runs from its middle, the
-    // rest of the bar stays (the letter stays readable)
-    if (!foot && walls && (j - i + 1) * colW > cap * 0.42) {
-      let anyThick = false;
-      for (let c = i; c <= j; c++) if (thick(c)) anyThick = true;
-      if (!anyThick) foot = true;
+    const runW = (j - i + 1) * colW;
+    const extW = (fb - fa + 1) * colW;
+    // flat = the run is as wide as its whole curve zone (a bar's bottom); a round bottom (S, e, o,
+    // a) only touches the baseline on a short arc. barLike = there are bar-thickness columns in the
+    // run (a stem's columns are tall). tall walls on both sides = an enclosed bowl (D, U), on one
+    // side only (or none) = a bar beside a stem (E, L, z): only the bar flows.
+    const flat = runW / Math.max(extW, colW) >= 0.55;
+    let minWall = Infinity;
+    if (walls) for (let c = i; c <= j; c++) minWall = Math.min(minWall, walls[c]);
+    const barLike = walls ? minWall <= cap * 0.36 : false;
+    let tl = false;
+    let tr = false;
+    if (walls) {
+      // tall walls beside the run (in its curve zone, outside it): an enclosed bowl (D, U, O) has
+      // them on both sides; a foot (E, L) only on the stem's side; a stem has none beside it
+      for (let c = fa; c < i; c++) if (tall(c)) tl = true;
+      for (let c = j + 1; c <= fb; c++) if (tall(c)) tr = true;
     }
-    // a foot drips from where it is only the bar (not where a stem or a diagonal joins it)
-    let barWall = 0;
-    if (foot && walls) {
-      let mn = Infinity;
-      for (let c = i; c <= j; c++) mn = Math.min(mn, walls[c]);
-      const lim = mn * 1.6 + 1;
-      let bi = i;
-      let bj = i - 1;
+    // the longest stretch of bar-thickness columns in the run: the clean part of a bar (a foot's
+    // stem or a diagonal leg's thick end is not part of it)
+    const lim = walls ? minWall * 1.6 + 1 : 0;
+    let bi = i;
+    let bj = i - 1;
+    if (walls) {
       for (let c = i; c <= j; c++) {
         if (walls[c] > lim) continue;
         let e = c;
@@ -462,41 +470,131 @@ export function op2DripSites(
         }
         c = e;
       }
-      if (bj >= bi) {
-        i = bi;
-        j = bj;
-      }
-      barWall = mn;
     }
-    const ok = (c: number, tol: number) => near(c, tol) && !(foot && thick(c)) && !(foot && walls && walls[c] > barWall * 1.6 + 1);
-    const mid = (i + j) / 2;
-    let a = i;
-    let b = j;
-    while (a - 1 >= 0 && ok(a - 1, cap * 0.18)) a--;
-    while (b + 1 < n && ok(b + 1, cap * 0.18)) b++;
-    let stroke = (b - a + 1) * colW;
-    let maxWall = 0;
-    if (foot && walls) for (let c = i; c <= j; c++) maxWall = Math.max(maxWall, walls[c]);
-    if (foot) stroke = maxWall;
-    const maxStroke = cap * 0.42;
-    if (stroke > maxStroke) stroke = maxStroke;
-    stroke = Math.max(stroke, cap * 0.12);
-    let cnt = 0;
-    let all = 0;
-    const r = Math.max(1, Math.round(stroke / colW / 3));
-    for (let c = Math.max(0, Math.round(mid) - r); c <= Math.min(n - 1, Math.round(mid) + r); c++) {
-      all++;
-      if (counters[c]) cnt++;
+    const cleanW = (bj - bi + 1) * colW;
+    // a foot: a flat bar with square ends, thin (not a stem), tall walls on one side at most (the
+    // stem of an E / L, nothing for a z / Z), and the clean bar is most of the run
+    const foot =
+      !!walls &&
+      flat &&
+      barLike &&
+      !(tl && tr) &&
+      runW >= cap * 0.3 &&
+      cutEnd(i, i - 1) &&
+      cutEnd(j, j + 1) &&
+      cleanW >= runW * 0.5;
+    if (foot && bj >= bi) {
+      i = bi;
+      j = bj;
+    }
+    const barWall = foot ? minWall : 0;
+    // the bottom contact: the columns at the baseline itself (a round bottom overshoots it a little
+    // and only touches over a short arc; a bar touches over its whole width)
+    let ci = -1;
+    let cj = -1;
+    for (let c = i; c <= j; c++) {
+      if (near(c, cap * 0.014)) {
+        if (ci < 0) ci = c;
+        cj = c;
+      }
+    }
+    if (ci < 0) {
+      ci = i;
+      cj = j;
+    }
+    const contactW = (cj - ci + 1) * colW;
+    // a stem / leg: solid columns through most of the letter's height; a bowl's bottom is a stroke
+    let solidN = 0;
+    if (walls) for (let c = ci; c <= cj; c++) if (tall(c)) solidN++;
+    const solid = !!walls && solidN / Math.max(1, cj - ci + 1) >= 0.5;
+    // the counter above the bottom stroke: its width, how tall the gap is, and whether the letter's
+    // own walls enclose it (a D's counter has its stem on one side and the bowl's side on the
+    // other; a G's or an R leg's gap is open on one side, an S's is too shallow): only an enclosed
+    // one can be a hollow drip's bore
+    let cw = 0;
+    let ch = 0;
+    let chN = 0;
+    let c0 = -1;
+    let c1 = -1;
+    // over the whole run, not just its flat contact arc: a D's counter goes on a little past the
+    // arc (the bowl starts to curve) and its centre is the middle of all of it
+    for (let c = i; c <= j; c++) {
+      if (!counters[c]) continue;
+      cw++;
+      if (c0 < 0) c0 = c;
+      c1 = c;
+      if (counterH) {
+        ch = Math.max(ch, counterH[c]);
+        chN++;
+      }
+    }
+    const counterW = cw * colW;
+    let wallL = false;
+    let wallR = false;
+    if (walls && c0 >= 0) {
+      // a wall right beside the counter (within 0.15 caps): a D's stem and bowl side; a G's or an
+      // R leg's gap has thin columns beside it
+      const kw = Math.max(1, Math.ceil((cap * 0.15) / colW));
+      for (let c = c0 - 1; c >= Math.max(i, c0 - kw); c--) if (tall(c)) wallL = true;
+      for (let c = c1 + 1; c <= Math.min(j, c1 + kw); c++) if (tall(c)) wallR = true;
+    }
+    // the counter over the bottom is a real opening when it is enclosed by walls on both sides,
+    // tall enough and wide enough to matter - a D's; the gap of a G / S / R leg / e is not
+    const rawCounter =
+      !!walls && wallL && wallR && counterW >= runW * 0.3 && (!counterH || (chN > 0 && ch >= cap * 0.3));
+    let kind: Op2DripKind;
+    if (foot) kind = 'foot';
+    else if (!walls || (tl && tr) || rawCounter || !solid) kind = 'bowl';
+    else kind = 'stem';
+    // stroke: the thickness of the letter's bottom (a bar's thickness, a stem's width, a bowl's
+    // bottom stroke)
+    let stroke: number;
+    if (foot) stroke = barWall;
+    else if (!walls) {
+      let a = i;
+      let b = j;
+      while (a - 1 >= 0 && near(a - 1, cap * 0.18)) a--;
+      while (b + 1 < n && near(b + 1, cap * 0.18)) b++;
+      stroke = (b - a + 1) * colW;
+    } else if (kind === 'stem') stroke = contactW;
+    else stroke = Math.min(minWall, cap * 0.42);
+    stroke = Math.max(Math.min(stroke, cap * 0.42), cap * 0.12);
+    // a hollow drip: the enclosed counter is narrower than the tube, so the tube's walls are the
+    // letter's own ink on both sides of it and the drip is centred on the counter
+    const counter = kind === 'bowl' && rawCounter && counterW <= contactW * 0.55;
+    const bore = counter ? counterW : 0;
+    let funnel: number;
+    let mid: number;
+    if (kind === 'foot') {
+      funnel = Math.min(cleanW * 0.7, barWall * 1.5, cap * 0.62);
+      mid = (ci + cj) / 2;
+    } else if (counter) {
+      // the counter plus its walls, each about half the stroke thick (reference D: counter 70,
+      // stroke 60, mouth 126), the tube below narrowing to ~0.67 of it (84)
+      funnel = Math.min(counterW + stroke * 0.94, cap * 0.8);
+      mid = (c0 + c1) / 2;
+    } else if (kind === 'bowl') {
+      funnel = Math.max(contactW, stroke * 1.45);
+      mid = (ci + cj) / 2;
+    } else {
+      funnel = contactW;
+      mid = (ci + cj) / 2;
+    }
+    funnel = Math.max(Math.min(funnel, cap * 0.8), cap * 0.1);
+    let band = 0;
+    let hb = 0;
+    if (kind === 'foot') {
+      // the bar's clean middle flows; the rest of the bar stays (the letter stays readable)
+      band = Math.max(cap * 0.1, Math.min(cap * 0.5, barWall));
+      hb = band;
+    } else if (kind === 'bowl') {
+      // the bottom stroke, and the counter above it when it is a hollow bowl (D, O): the counter
+      // stretches down into the tube as its bore
+      if (counter && chN > 0) hb = Math.max(cap * 0.35, Math.min(cap * 0.95, stroke + ch));
+      else hb = Math.max(cap * 0.25, Math.min(cap * 0.55, stroke + cap * 0.3));
     }
     let bot = -Infinity;
-    for (let c = i; c <= j; c++) bot = Math.max(bot, bottoms[c]);
-    // the funnel: the columns within 0.3 caps of the baseline (a round bottom pulls in wide)
-    let fa = i;
-    let fb = j;
-    while (fa - 1 >= 0 && ok(fa - 1, cap * 0.3)) fa--;
-    while (fb + 1 < n && ok(fb + 1, cap * 0.3)) fb++;
-    const fl = Math.min(mid - fa + 0.5, fb - mid + 0.5) * 2 * colW;
-    const funnel = foot ? Math.max(cap * 0.15, Math.min((j - i + 1) * colW * 0.55, cap * 0.38)) : Math.max(stroke, Math.min(fl, cap * 0.95));
+    for (let c = ci; c <= cj; c++) bot = Math.max(bot, bottoms[c]);
     const cx = x0 + (mid + 0.5) * colW;
     // free space beside the funnel: the first inked column outside it, each side
     let gapL = Infinity;
@@ -517,8 +615,7 @@ export function op2DripSites(
         }
       }
     }
-    const band = foot ? Math.min(cap * 0.62, Math.max(cap * 0.2, barWall * 2.2)) : 0;
-    out.push({ x: cx, stroke, bottom: bot, counter: all > 0 && cnt / all >= 0.5, funnel, cap, gapL, gapR, band });
+    out.push({ x: cx, stroke, bottom: bot, counter, funnel, cap, gapL, gapR, band, hb, kind, bore });
     i = Math.max(j + 1, next);
   }
   // two sites whose funnels overlap (the bowl of a Q and its tail) are one letter's bottom: keep the
@@ -631,7 +728,12 @@ export function op2Liq2Fall(m: number): number {
  * Width of a drip's body at 100 % width, caps (the reference, side by side: an I's stem thins to ~0.62
  * of itself, a bowl - D, U, Q - narrows to a tube ~0.42 of its width), never wider than its funnel.
  */
-export function op2Liq2BodyCaps(strokeCaps: number, funnelCaps: number): number {
+export function op2Liq2BodyCaps(strokeCaps: number, funnelCaps: number, kind?: Op2DripKind, hollow = false): number {
+  // with the site's kind (op2DripSites): the body is a share of the funnel - a foot's bar thins to a
+  // neck ~0.46 of the mouth, a bowl's tube is ~0.62 of it (0.67 when it is hollow, its bore from the
+  // counter), a stem keeps ~0.62 of its width; the measured reference (SEND, GREAT): foot E mouth 95
+  // -> neck 41-43, bowl G 80 -> 45, hollow D mouth 126 -> tube 84
+  if (kind) return Math.min(funnelCaps, (kind === 'foot' ? 0.46 : kind === 'bowl' && hollow ? 0.67 : 0.62) * funnelCaps);
   return Math.min(funnelCaps, Math.max(0.62 * strokeCaps, 0.42 * funnelCaps));
 }
 

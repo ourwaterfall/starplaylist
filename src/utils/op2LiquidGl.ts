@@ -48,6 +48,11 @@ export interface LiqDrip {
   hollow: boolean;
   /** A foot (bar of an L / E): how much of the letter flows, px; 0 = the default band. */
   band: number;
+  /** Height of the letter's bottom band that flows into the drip, px (0 = default: 0.5 cap solid, 0.72 hollow). */
+  hb?: number;
+  /** Hollow drips only: width of the counter that becomes the bore, px. The walls beside it keep their
+   *  own thickness; the bore takes the squeeze. */
+  bore?: number;
   /** Phase: grow (false) / fall (true). Lengths in px. */
   fall: boolean;
   depth: number;
@@ -85,6 +90,7 @@ uniform vec4 u_S[MAXD];    // cx, bottom, funnel half-width, cap
 uniform vec4 u_G[MAXD];    // gapL, gapR, body half-width, hollow
 uniform vec4 u_P[MAXD];    // fall (0/1), depth, pinch, neck
 uniform vec4 u_F[MAXD];    // shift, stretch, m, band (px; 0 = default)
+uniform vec4 u_H[MAXD];    // flow band height px (0 = default), foot, hollow bore half-width px, -
 out vec4 o;
 
 const vec2 FAR = vec2(-1.0e6);
@@ -100,85 +106,118 @@ float fldAt(vec2 p) {
 }
 float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 
-// how far each column of the funnel runs: all of it to the tip D, tapering off just past the funnel
-float colRun(float xn, float D, float Rt) {
-  // (the round end itself is shaped in growMap, as a teardrop in screen space; a per-column circle
-  // here on top of it would sharpen the tip to a point)
-  return D * (1.0 - sstep(0.82, 1.0, xn));
-}
-// stretch weight of the source position s (0 = top of the band .. 1 = the letter's bottom): the lower
-// part of the letter is pulled, the very bottom moves as one piece (the drip's round end)
+// stretch weight of the source position s (0 = top of the band .. 1 = the column's own bottom): the
+// lower part of the band is pulled, the very bottom moves as one piece (the drip's round end)
 float wS(float s, float hol) {
+  s = clamp(s, 0.0, 1.0);
   return hol > 0.5 ? sstep(0.2, 0.84, s) : sstep(0.55, 0.96, s);
 }
 
-// set by growMap: signed distance (px, + inside) to the drip's own side below the letter, so its
+// set by growMap: signed distance (px, + inside) to the drip's own outline below the letter, so its
 // silhouette is a smooth curve anti-aliased in screen space (not the texel grid of the funnel's edge)
 float g_side;
 
-// The warp of one drip in its "grow" form: output point o (relative to cx / bottom, px) -> source
-// point (relative). D tip depth, pinch 0-1 at depth P (all px).
-vec2 growMap(vec2 o, float hw, float gl, float gr, float bodyHalf, float hol, float cap, float D, float pinch, float P, float band) {
-  g_side = 1.0e4;
-  if (D < 0.02) return o;
-  // a foot (bar of an L / E / z): only the bar's own bottom runs, nothing above it is hollowed out
-  if (band > 0.0) hol = 0.0;
-  float d = o.y;
-  // drawing-in towards the axis: grows with the drip, from the letter's middle down
-  float a = sstep(0.0, 1.0 * cap, D);
-  // (a foot - the bar of an L / E / Z - keeps its upper half: only its lower edge is drawn in)
-  // (a stem or a bowl keeps its own width down to its bottom; the funnel forms below it, reference)
-  float cz = band > 0.0 ? sstep(-0.35 * band, 0.5 * cap, d) : sstep(-0.3 * cap, 0.7 * cap, d);
-  float cmin = min(1.0, bodyHalf / hw);
-  float c = mix(1.0, cmin, a * cz);
-  // the tip: a rounded teardrop, narrowing over the last ~quarter of the drip (reference I: 0.58 of
-  // the body 0.25 cap above the tip, 0.77 at 0.5, 0.88 at 0.75)
-  // (a drip shorter than that is a round bulge: the whole of it is the round end)
-  float tl = min(max(0.24 * D, 1.2 * bodyHalf), D);
-  float tq = clamp((d - (D - tl)) / tl, 0.0, 1.0);
-  c *= sqrt(max(1.0 - tq * tq, 0.0));
-  // the neck closes around depth P
-  // the neck thins away over ~0.16 of the drip's length (reference: stub to 0.1, drop from 0.26)
-  float nw = 0.45 * P + 0.04 * cap;
-  float nk = pinch * exp(-((d - P) * (d - P)) / (nw * nw));
-  c *= 1.0 - nk;
-  c = max(c, 1.0e-4);
-  float u = abs(o.x);
-  float g = o.x < 0.0 ? gl : gr;
-  float R = hw + g;
-  float ch = c * hw;
-  float xs;
-  bool gapBand = false;
-  if (u <= ch) {
-    xs = u / c;
-    // a foot's funnel edge is inside the bar (ink on both sides): under the letter the drip's sides
-    // are cut a little inside it, smoothly (a stem's or a bowl's edge is the ink's own edge)
-    if (band > 0.0) {
-      // (inside the bar nothing is cut; under it the cut eases in, so there is no step)
-      g_side = (d < 0.0 ? 12.0 : mix(1.0, 0.8, sstep(0.0, 0.5 * cap, d))) * ch - u;
-    }
-  } else if (u < R) {
-    xs = hw + (u - ch) * g / max(R - ch, 1.0e-4);
-    gapBand = true;
-  } else xs = u;
-  // under the letter the free space beside the drip is just that: nothing is drawn in there (a
-  // neighbour's descender stays exactly where it is)
-  if (gapBand && d > 0.08 * cap) return vec2(o.x, d);
-  float Dx = colRun(xs / hw, D, bodyHalf);
-  float Hb = band > 0.0 ? band : (hol > 0.5 ? 0.72 : 0.5) * cap;
-  float sg = d;
-  if (d > -Hb && Dx > 1.0e-3) {
-    // invert d = σ + Dx·w((σ + Hb) / Hb) (monotonic in σ) by bisection
-    float lo = max(-Hb, d - Dx);
-    float hi = d;
-    for (int i = 0; i < 22; i++) {
-      float m = 0.5 * (lo + hi);
-      float f = m + Dx * wS((m + Hb) / Hb, hol) - d;
-      if (f > 0.0) hi = m; else lo = m;
-    }
-    sg = 0.5 * (lo + hi);
+// height (px) of the source column's ink bottom above the site's bottom line y0: 0 on a flat bottom,
+// more where a round bowl's curve rises; read from the soft coverage field (its 0.5 crossing)
+float colBottom(float xa, float y0, float hmax) {
+  float dh = max(hmax, 1.0) / 8.0;
+  float hp = 0.0;
+  float fp = fldAt(vec2(xa, y0)) - 0.5;
+  if (fp >= 0.0) return 0.0;
+  for (int k = 1; k <= 8; k++) {
+    float h = float(k) * dh;
+    float f = fldAt(vec2(xa, y0 - h)) - 0.5;
+    if (f >= 0.0) return clamp(mix(hp, h, -fp / max(f - fp, 1.0e-4)), 0.0, hmax);
+    hp = h;
+    fp = f;
   }
-  return vec2(o.x < 0.0 ? -xs : xs, sg);
+  return hmax;
+}
+
+// The warp of one drip in its "grow" form: output point o (relative to the site org = cx / bottom,
+// px) -> source point (frame px). D tip depth, pinch 0-1 at depth P, Hb the band height (px).
+//
+// Below the letter the drip's outline is one smooth curve (wHalf): the funnel's own width hw where
+// it leaves the letter's own bottom contour (a fillet: horizontal tangent off the contour, so no
+// step where a flat base or a round bowl turns into its drip), narrowing down the neck (bodyHalf),
+// swelling into a round bulb and closing on a circular end at the tip D. The outline only clips:
+// every pixel inside it is a sample of the letter's own bottom band, squeezed horizontally to the
+// outline's width at that depth and stretched down by the taffy map (each source column from its
+// own ink bottom up, so a bowl's curve flows as well as a flat base). Inverted by bisection.
+// pinch > 1.5: a fallen drop: the tube and bulb below its top P, rounded off at P.
+// cg: hollow drips only, half-width of the counter that becomes the bore (px, 0 = solid drip).
+vec2 growMap(vec2 o, float hw, float bodyHalf, float hol, float cap, float D, float pinch, float P, float band, float Hb, vec2 org, float cg) {
+  g_side = 1.0e4;
+  if (D < 0.02) return org + o;
+  if (band > 0.0) hol = 0.0;
+  if (!(Hb > 0.0)) Hb = (hol > 0.5 ? 0.72 : 0.5) * cap;
+  float u = abs(o.x);
+  if (o.y <= -Hb || u > hw + 1.5) return org + o;
+  // the letter's own bottom contour at this column: the drip's outline leaves it (not a straight
+  // line across the mouth), so a round bowl or a sloped leg flows into its drip
+  float b0 = min(colBottom(org.x + u, org.y, 0.72 * Hb), 0.72 * Hb);
+  float raw = o.y + b0;
+  // a strip just above the contour is warped too: the letter's own bottom anti-aliasing row is
+  // replaced by the drip's ink, no hairline seam across the mouth
+  if (raw <= -1.5) return org + o;
+  // depth below the contour; the contour's rise fades out down the neck so the bulb stays round
+  float ds = max(0.6 * hw, 1.5);
+  float d = o.y + b0 * (1.0 - sstep(0.0, ds, max(raw, 0.0)));
+  // the outline's half-width at depth d
+  float Rb = min(1.6 * bodyHalf, 0.96 * hw);
+  float R = min(Rb, 0.55 * D);
+  float dc = D - R;
+  float w;
+  // the shoulder: a fillet off the contour (horizontal tangent at d = 0: no step), then a long
+  // slow taper down the neck: the mouth is hw, the neck is bodyHalf just above the bulb
+  float L = max(0.14 * D, 1.5);
+  float wu = bodyHalf + (hw - bodyHalf) * exp(-sqrt(max(d, 0.0) / L));
+  float z0 = max(0.0, dc - 0.85 * R);
+  float sb = sstep(z0, max(dc, z0 + 1.0e-3), d);
+  float tq = (d - dc) / max(R, 1.0e-3);
+  float wc = R * sqrt(max(1.0 - tq * tq, 0.0));
+  w = mix(wu, wc, sb);
+  if (pinch > 1.5) {
+    // the fallen drop: the same tube and bulb, below its top P, the top rounding off over about the
+    // tube's own width (a round cap, no thread or needle trailing behind the drop)
+    float ht = max(min(bodyHalf, R), 0.5);
+    float x = clamp((d - P) / ht, 0.0, 1.0);
+    w *= sqrt(max(1.0 - (1.0 - x) * (1.0 - x), 0.0));
+  } else if (pinch > 0.0) {
+    float nw = 0.45 * P + 0.04 * cap;
+    w *= 1.0 - pinch * exp(-((d - P) * (d - P)) / (nw * nw));
+  }
+  w = max(w, 0.0);
+  float g = w - u;
+  if (d > dc) g = min(g, R - length(vec2(u, d - dc)));
+  g_side = g;
+  if (g < -1.5) return org + o;
+  float xs;
+  if (hol > 0.5 && cg > 0.5 && cg < hw - 0.5) {
+    // hollow: the counter becomes the bore and takes the squeeze; the walls beside it are the
+    // letter's own side strokes and keep their thickness (they thin only once the tube is too
+    // narrow to hold a wall and a bore, so a hollow drip never draws as two hairlines)
+    float wallSrc = hw - cg;
+    float wallOut = min(wallSrc, max(w - max(0.12 * hw, 1.0), 0.0));
+    float boreOut = max(w - wallOut, 1.0e-3);
+    float a = min(u, w);
+    xs = a <= boreOut ? a * (cg / boreOut) : cg + (a - boreOut) * (wallSrc / max(wallOut, 1.0e-3));
+    xs = min(xs, hw);
+  } else {
+    xs = min(u / max(w / hw, 1.0e-4), hw);
+  }
+  // the source column's own ink bottom, then the taffy inverse: d = sigma + (D + b) wS((sigma + Hb)/(Hb - b))
+  float b = min(colBottom(org.x + xs, org.y, 0.72 * Hb), 0.72 * Hb);
+  float span = max(Hb - b, 0.05 * cap);
+  float lo = -Hb;
+  float hi = -b;
+  for (int i = 0; i < 20; i++) {
+    float m = 0.5 * (lo + hi);
+    float f = m + (D + b) * wS((m + Hb) / span, hol) - d;
+    if (f > 0.0) hi = m; else lo = m;
+  }
+  float sg = 0.5 * (lo + hi);
+  return vec2(org.x + (o.x < 0.0 ? -xs : xs), org.y + sg);
 }
 
 // One drip's warp at output point p (frame px) -> source point (frame px), or FAR (nothing there)
@@ -193,37 +232,44 @@ vec2 dripMap(int i, vec2 p) {
   float hw = max(S.z, 0.5);
   float gl = max(G.x, 0.03 * cap);
   float gr = max(G.y, 0.03 * cap);
-  vec2 o = vec2(p.x - S.x, p.y - S.y);
+  vec2 org = S.xy;
+  vec2 o = p - org;
   if (abs(o.x) > hw + max(gl, gr) + 2.0 || o.y < -0.9 * cap) return p;
+  float Hb = u_H[i].x;
   vec2 q;
   if (P.x < 0.5) {
-    q = growMap(o, hw, gl, gr, G.z, G.w, cap, P.y, P.z, P.w, F.w);
+    q = growMap(o, hw, G.z, G.w, cap, P.y, P.z, P.w, F.w, Hb, org, u_H[i].z);
     g_dm = min(g_dm, g_side);
   } else {
     float Pn = P.w;
     float shift = F.x;
     float split = Pn + 0.5 * shift;
     if (o.y < split) {
-      // the stub left on the letter springs back: its neck rises and opens, its pull relaxes
+      // the stub left on the letter springs back: the break point retracts up into the letter and
+      // the torn end rounds off at once (the surface tension of the drop, not a point or a cone):
+      // the same pulled band, a shorter depth, a round tip
       float m = F.z;
       // reference: 0.1 of the drip's length right after, 0.03 ten frames later, settled by ~16
       float lam = pow(m + 1.0, -0.6) * (1.0 - sstep(${STUB_F} - 6.0, ${STUB_F}, m));
-      float Ps = Pn * lam;
-      float Ds = Ps + (P.y - Pn) * exp(-m * 1.1);
-      float pin = 1.0 - sstep(5.0, 12.0, m);
-      if (o.y > Ps + 0.12 * cap * (1.0 - pin) + 0.5 && pin > 0.02) return FAR;
-      q = growMap(o, hw, gl, gr, G.z, G.w, cap, Ds, pin, Ps, F.w);
+      float Ds = Pn * lam;
+      q = growMap(o, hw, G.z, G.w, cap, Ds, 0.0, Pn, F.w, Hb, org, u_H[i].z);
       g_dm = min(g_dm, g_side);
     } else {
       // the drop: the material under the closed neck, as it was when it let go, fallen and stretched
       float sv = max(F.y, 1.0);
+      float m = F.z;
+      float R = min(min(1.6 * G.z, 0.96 * hw), 0.55 * P.y);
+      float dc = P.y - R;
+      // the thread it hung by has let go: the drop's tail pulls back into its bulb in a few frames
+      // (surface tension), leaving a teardrop - not a thread of liquid trailing behind it
+      float top = dc - mix(max(dc - Pn, 0.6 * R), 1.9 * R, sstep(0.0, 1.0, m));
       float d2 = Pn + (o.y - Pn - shift) / sv;
-      if (d2 <= Pn) return FAR;
-      q = growMap(vec2(o.x * sqrt(sv), d2), hw, gl, gr, G.z, G.w, cap, P.y, 1.0, Pn, F.w);
+      if (d2 <= top) return FAR;
+      q = growMap(vec2(o.x * sqrt(sv), d2), hw, G.z, G.w, cap, P.y, 2.0, top, F.w, Hb, org, u_H[i].z);
       g_dm = min(g_dm, g_side / sqrt(sv));
     }
   }
-  return q + vec2(S.x, S.y);
+  return q;
 }
 
 // coverage of the warped text at a source point: hw-coverage threshold, anti-aliased with fwidth
@@ -248,15 +294,19 @@ void main() {
     q = dripMap(i, q);
   }
   vec4 orig = texAt(p);
-  vec4 sm = texAt(q);
-  float cm = cover(fldAt(q));
-  float fw = clamp(fwidth(g_dm), 1.0e-3, 1.5);
-  cm *= clamp(g_dm / fw + 0.5, 0.0, 1.0);
-  vec3 colM = sm.a > 0.003 ? sm.rgb / sm.a : orig.a > 0.003 ? orig.rgb / orig.a : vec3(0.0);
-  float disp = length(q - p);
-  float wgt = sstep(0.15, 0.85, disp);
-  vec4 col = mix(orig, vec4(colM * cm, cm), wgt);
-  if (under > 0.5 && wgt > 0.0) col = orig + col * (1.0 - orig.a);
+  vec4 col = orig;
+  if (g_dm < 9.0e3) {
+    // inside the drip (and in the pulled band of the letter itself): the letter's own pixels, warped;
+    // outside the outline: the original pixels (nothing below the letter, the text above stays)
+    float fw = clamp(fwidth(g_dm), 1.0e-3, 1.5);
+    float aa = clamp(g_dm / fw + 0.5, 0.0, 1.0);
+    vec4 sm = texAt(q);
+    float cm = cover(fldAt(q)) * aa;
+    vec3 colM = sm.a > 0.003 ? sm.rgb / sm.a : orig.a > 0.003 ? orig.rgb / orig.a : vec3(0.0);
+    vec4 warped = vec4(colM * cm, cm);
+    col = mix(orig, warped, aa);
+    if (under > 0.5 && aa > 0.0) col = orig + col * (1.0 - orig.a);
+  }
   o = col;
 }`;
 
@@ -364,7 +414,7 @@ function getGl(): GlState | null {
       disabled = true;
       return null;
     }
-    const liq = program(gl, FS_LIQ, ['u_tex', 'u_fld', 'u_size', 'u_n', 'u_S', 'u_G', 'u_P', 'u_F']);
+    const liq = program(gl, FS_LIQ, ['u_tex', 'u_fld', 'u_size', 'u_n', 'u_S', 'u_G', 'u_P', 'u_F', 'u_H']);
     const blur = program(gl, FS_BLUR, ['u_src', 'u_size', 'u_dir', 'u_alpha']);
     const vao = gl.createVertexArray();
     const buf = gl.createBuffer();
@@ -428,12 +478,13 @@ function clampRegion(r: Region, W: number, H: number): Region | null {
 }
 
 /** The uniforms of a pass (exported for tests). */
-export function liqUniforms(drips: LiqDrip[]): { n: number; S: Float32Array; G: Float32Array; P: Float32Array; F: Float32Array } {
+export function liqUniforms(drips: LiqDrip[]): { n: number; S: Float32Array; G: Float32Array; P: Float32Array; F: Float32Array; H: Float32Array } {
   const N = OP2_GL_MAX_DRIPS;
   const S = new Float32Array(N * 4);
   const G = new Float32Array(N * 4);
   const P = new Float32Array(N * 4);
   const F = new Float32Array(N * 4);
+  const H = new Float32Array(N * 4);
   const n = Math.min(N, drips.length);
   for (let i = 0; i < n; i++) {
     const d = drips[i];
@@ -441,8 +492,9 @@ export function liqUniforms(drips: LiqDrip[]): { n: number; S: Float32Array; G: 
     G.set([Number.isFinite(d.gapL) ? d.gapL : d.cap, Number.isFinite(d.gapR) ? d.gapR : d.cap, d.body / 2, d.hollow ? 1 : 0], i * 4);
     P.set([d.fall ? 1 : 0, d.depth, d.pinch, d.neck], i * 4);
     F.set([d.shift, d.stretch, d.m, d.band || 0], i * 4);
+    H.set([d.hb && Number.isFinite(d.hb) ? d.hb : 0, d.band > 0 ? 1 : 0, d.bore && Number.isFinite(d.bore) && d.bore > 0 ? d.bore / 2 : 0, 0], i * 4);
   }
-  return { n, S, G, P, F };
+  return { n, S, G, P, F, H };
 }
 
 /**
@@ -525,6 +577,7 @@ export function renderOp2Liquid(layer: AnyCanvas, dst: CanvasRenderingContext2D 
     gl.uniform4fv(P.u.u_G, U.G);
     gl.uniform4fv(P.u.u_P, U.P);
     gl.uniform4fv(P.u.u_F, U.F);
+    gl.uniform4fv(P.u.u_H, U.H);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.disable(gl.SCISSOR_TEST);
     const w = r.x1 - r.x0;
