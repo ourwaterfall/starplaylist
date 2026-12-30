@@ -109,8 +109,8 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
         amount('spin', 'CD spin', 'spin', D.spin, { hint: 'Your CD image (or the first background photo) spins clockwise on the disc.', preview: () => ({ spin: 360 }), main: [sl('spin', 'Speed', '°/s')], more: [{ t: 'seg', key: 'discSource', label: 'Disc picture', options: [['cover', 'CD image / photo'], ['print', 'Built-in print']] }, { t: 'toggle', key: 'discMono', label: 'Black and white picture' }] }),
         {
           id: 'cdStyle',
-          label: 'CD style (disc & case artwork)',
-          hint: '16 disc and jewel-case designs: Classic (your CD image printed on the disc in the white line-art case, the original look) and 15 procedural styles — X-ray Glass (clear disc, glowing wireframe case, the reference image), Holographic Foil, Liquid Chrome, Brushed Gold, Neon Wireframe, Vinyl Record in a paper sleeve, Frosted Glass, CD-R Rainbow, Obsidian Gold, Blueprint, Pearl Porcelain, Oil-Slick Aurora, Carbon Fibre, Diamond Crystal and Soft Pastel. Switch off for Classic.',
+          label: 'CD style (disc, tape & case artwork)',
+          hint: '16 disc and media types, each a different physical object: Classic (your CD image printed on the disc in the white line-art case, the original look), X-ray Glass (clear disc, glowing wireframe case, the reference image), Cassette Tape, MiniDisc, Mini CD Sleeve, Vinyl Record, 7" Single, Picture Disc, Card Digipak, Slim Case, Tyvek Envelope, Spindle Stack, Wallet Sleeve, Floppy Disk, Tape Reel and 8-Track Cart. Switch off for Classic.',
           on: (s) => s.cdStyle !== 'classic',
           set: (s, on) => ({ cdStyle: (on ? (s.cdStyle !== 'classic' ? s.cdStyle : 'xray') : 'classic') as Erok2CdStyle }),
           preview: () => ({ cdStyle: 'xray' }),
