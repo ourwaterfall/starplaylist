@@ -16,6 +16,7 @@
 import type { LyricAnimationStyle, LyricStyleConfig } from '../types/studio';
 import { presetDefaults } from './styleSettings';
 import { evxSettings } from './evxStyle';
+import { evx2Settings } from './evx2Style';
 import { natlusSettings } from './natlusStyle';
 import { kennSettings } from './kennStyle';
 import { primoSettings } from './primoStyle';
@@ -52,6 +53,7 @@ type Obj = Record<string, unknown>;
 const NESTED: Record<string, (s: Style) => Obj> = {
   ezretV1: (s) => ezretV1Settings(s) as unknown as Obj,
   evx: (s) => evxSettings(s) as unknown as Obj,
+  evx2: (s) => evx2Settings(s) as unknown as Obj,
   natlus: (s) => natlusSettings(s) as unknown as Obj,
   kenn: (s) => kennSettings(s) as unknown as Obj,
   primo: (s) => primoSettings(s) as unknown as Obj,
@@ -633,6 +635,19 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('wmFlicker', 'Watermark flicker', 'The handle flickers in.', 'evx.wmFlicker'),
     FINISHER,
   ],
+  'evxlyrics-v2': [
+    toggle('invert', 'Auto invert', 'Background and text swap light / dark on every word.', 'evx2.autoInvert'),
+    amount('glide', 'Sideways glide', 'Words drift sideways while they show.', 'evx2.glide', 100),
+    amount('slide', 'Entry slide', 'Words slide in from the right.', 'evx2.slide', 100),
+    amount('pushIn', 'Push in', 'The camera slowly pushes in.', 'evx2.pushIn', 40),
+    toggle('flicker', 'Word flicker', 'Words flicker as they land.', 'evx2.flicker'),
+    toggle('echo', 'Blurred echo', 'A big blurred copy of the words behind.', 'evx2.echo'),
+    amount('vignette', 'Vignette', 'Darker edges.', 'evx2.vignette', 45),
+    amount('fadeIn', 'Fade in', 'Words fade in.', 'evx2.fadeMs', 160),
+    toggle('dots', '"..." in gaps', 'Dots during instrumental gaps.', 'evx2.dots'),
+    toggle('watermark', 'Watermark', 'Shows your handle on some phrases.', 'evx2.wmShow'),
+    toggle('wmFlicker', 'Watermark flicker', 'The handle flickers in.', 'evx2.wmFlicker'),
+  ],
 };
 
 /** Every style's effect switches, in the order they show (Galaxy particles, then Raindrops last, on every style). */
@@ -693,6 +708,7 @@ const KEEP_TOP = ['watermarkText', 'watermarkCreator', 'backgroundPhotoIds', 'cu
 /** Nested fields that are the user's own content (typed text, uploads, clips). */
 const KEEP_NESTED: Record<string, string[]> = {
   evx: ['wmText'],
+  evx2: ['wmText', 'seed'],
   natlus: ['wmText'],
   kenn: ['wmText', 'giantWords', 'scriptWords'],
   primo: ['wmText', 'stickerTop', 'stickerMid', 'stickerBottom', 'cdImageId'],

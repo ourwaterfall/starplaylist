@@ -1855,6 +1855,15 @@ label:has(input[type='file']) {
   font-style: normal;
   font-display: swap;
 }
+@font-face {
+  /* evxlyrics v2 lyric face (reference 1000042462): the editorial serif italic = Instrument Serif
+     Italic (SIL OFL), registered as its own family so the canvas never synthesises a slant */
+  font-family: 'Evx2 Serif';
+  src: url('/fonts/InstrumentSerif-Italic.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
 
 @font-face {
   /* ezret v1 lyric line choice: Bodoni Moda Medium Italic (SIL OFL); the italic file is

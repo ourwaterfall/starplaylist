@@ -9,6 +9,7 @@ import { primoFontLoads } from './primoFonts';
 import { vibeyV1FontLoads } from './vibeyV1Style';
 import { rincvzV1FontLoads } from './rincvzV1Style';
 import { ezretV1FontLoads } from './ezretV1Style';
+import { evx2FontLoads } from './evx2Style';
 import { sirErokV1FontLoads } from './sirErokV1Style';
 import { sirErokV2FontLoads } from './sirErokV2Style';
 import { rainLyricsV1FontLoads } from './rainLyricsV1Style';
@@ -155,6 +156,7 @@ export function fontsForAnimationStyle(
     ...vibeyV1FontLoads(typedStyle),
     ...rincvzV1FontLoads(typedStyle),
     ...ezretV1FontLoads(typedStyle),
+    ...evx2FontLoads(typedStyle),
     ...sirErokV1FontLoads(typedStyle),
     ...sirErokV2FontLoads(typedStyle),
     ...rainLyricsV1FontLoads(typedStyle),

@@ -238,6 +238,13 @@ export const STYLE_FAMILIES: StyleFamily[] = [
           'Bold condensed words pack into a tight block word by word (big and small, tucked together, never touching); the block glides to stay centred on a slowly turning 3D plane, with blurred echoes and a vignette.',
         tags: ['clusters', '3d tilt', 'two colour', 'bold'],
       },
+      {
+        id: 'evxlyrics-v2',
+        version: 'v2',
+        description:
+          'Loose centred rows of words in three random fonts (Coolvetica Rg, Arial Narrow Bold and a serif italic); every word lands with a flicker, slides in from the right and drifts sideways while the background flips colour on each word, with one big blurred echo and three square dots in the gaps.',
+        tags: ['three fonts', 'random', 'flicker', 'glide', 'echo', 'two colour'],
+      },
     ],
   },
   {

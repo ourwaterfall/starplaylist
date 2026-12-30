@@ -107,6 +107,7 @@ export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   },
   'natlusmd-v1': { styles: ['natlusmd-v1'], renderers: ['src/utils/natlusRenderer.ts'], ui: ['src/components/NatlusPanel.tsx', 'src/utils/styleFx/natlus.ts'], exposed: [...SHARED, 'textCase', 'natlus'] },
   'evxlyrics-v1': { styles: ['evxlyrics-v1'], renderers: ['src/utils/evxRenderer.ts'], ui: ['src/components/EvxPanel.tsx', 'src/utils/styleFx/evx.ts', INSPECTOR], exposed: [...SHARED, 'textCase', 'evx', 'finisher'] },
+  'evxlyrics-v2': { styles: ['evxlyrics-v2'], renderers: ['src/utils/evx2Renderer.ts'], ui: ['src/components/Evx2Panel.tsx', 'src/utils/styleFx/evx2.ts', INSPECTOR], exposed: [...SHARED, 'textCase', 'evx2'] },
   // ourplaylist v2 takes the app's Fractal warp (Inspector section), drawn in canvasRenderer.ts
   'ourplaylist-v2': { styles: ['ourplaylist-v2'], renderers: ['src/utils/ourplaylist2Renderer.ts'], ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS, INSPECTOR], exposed: [...SHARED, 'textCase', 'ourplaylist2', ...WARP_KEYS] },
   'primo-v1': { styles: ['primo-v1'], renderers: ['src/utils/primoRenderer.ts'], ui: ['src/components/PrimoPanel.tsx', 'src/utils/styleFx/primo.ts', INSPECTOR], exposed: ['deepGlow', 'blurProfanity', 'primo', 'finisher'] },
@@ -173,6 +174,7 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'tiktokWm', ui: ['src/components/TikTokWatermarkSection.tsx'], internal: {} },
   { field: 'natlus', ui: ['src/components/NatlusPanel.tsx', 'src/utils/styleFx/natlus.ts'], internal: { v: VERSION } },
   { field: 'evx', ui: ['src/components/EvxPanel.tsx', 'src/utils/styleFx/evx.ts'], internal: { v: VERSION } },
+  { field: 'evx2', ui: ['src/components/Evx2Panel.tsx', 'src/utils/styleFx/evx2.ts'], internal: { v: VERSION } },
   { field: 'ourplaylist', ui: ['src/components/OurplaylistPanel.tsx', 'src/utils/styleFx/ourplaylist.ts', OP_CONTROLS], internal: {} },
   { field: 'ourplaylist2', ui: ['src/components/Ourplaylist2Panel.tsx', OP_CONTROLS], internal: { v: VERSION, fillStyle: 'old Fill style (v2 un-filled sung syllables); since v13 the fill follows the reveal steps and never un-fills, so it is no longer read', sweepLook: 'Line sweep look: since v21 there is one look (inside the letters only); the old "line over the text" reads as it' } },
   { field: 'primo', ui: ['src/components/PrimoPanel.tsx', 'src/utils/styleFx/primo.ts'], internal: { v: VERSION, caseSize: 'old case size, replaced by CD size and no longer read', cdImageId: CD_IMAGE } },

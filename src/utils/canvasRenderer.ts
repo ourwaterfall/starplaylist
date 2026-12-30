@@ -66,6 +66,7 @@ import { renderKennFrame } from './kennRenderer';
 import { renderPrimoFrame } from './primoRenderer';
 import { renderNatlusFrame } from './natlusRenderer';
 import { renderEvxFrame } from './evxRenderer';
+import { renderEvx2Frame } from './evx2Renderer';
 
 import { renderOurplaylist2Frame } from './ourplaylist2Renderer';
 import { renderThunder2Frame } from './thunder2Renderer';
@@ -1408,7 +1409,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     return;
   }
 
-  if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1' || style.animationStyle === 'evxlyrics-v1') {
+  if (style.animationStyle === 'kenn-v1' || style.animationStyle === 'natlusmd-v1' || style.animationStyle === 'evxlyrics-v1' || style.animationStyle === 'evxlyrics-v2') {
     // kenn v1 / natlusmd v1 / evxlyrics v1: self-contained two-colour styles (own background, type,
     // overlays). They lay out whole phrases ahead of time, so they read the display lines as they are.
     // Word finisher (kenn, evx): the static "line-end" mark comes in the lyrics; "typing" is drawn by
@@ -1421,7 +1422,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       width,
       height,
       timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-      lyrics: style.animationStyle === 'natlusmd-v1' ? displayLines : lineEndFinisherLyrics(displayLines, style),
+      lyrics: style.animationStyle === 'natlusmd-v1' || style.animationStyle === 'evxlyrics-v2' ? displayLines : lineEndFinisherLyrics(displayLines, style),
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',
@@ -1451,6 +1452,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           );
         } else renderKennFrame({ ...input, ctx: target });
       } else if (style.animationStyle === 'evxlyrics-v1') renderEvxFrame({ ...input, ctx: target });
+      else if (style.animationStyle === 'evxlyrics-v2') renderEvx2Frame({ ...input, ctx: target });
       else renderNatlusFrame({ ...input, ctx: target });
     });
     ctx.restore();

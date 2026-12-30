@@ -32,6 +32,7 @@ import { TYPO_V5_SPEC, typographyEditV5Settings } from './typographyEditV5Style'
 import { KennPanel } from '../components/KennPanel';
 import { NatlusPanel } from '../components/NatlusPanel';
 import { EvxPanel } from '../components/EvxPanel';
+import { Evx2Panel } from '../components/Evx2Panel';
 import { RincvzV1Panel } from '../components/RincvzV1Panel';
 import { EzretV1Panel } from '../components/EzretV1Panel';
 import { SirErokV1Panel } from '../components/SirErokV1Panel';
@@ -77,6 +78,7 @@ const PANELS: Record<string, React.ComponentType<any>> = {
   'kenn-v1': KennPanel,
   'natlusmd-v1': NatlusPanel,
   'evxlyrics-v1': EvxPanel,
+  'evxlyrics-v2': Evx2Panel,
   'rincvz-v1': RincvzV1Panel,
   'ezret-v1': EzretV1Panel,
   'sir-erok-v1': SirErokV1Panel,
@@ -110,10 +112,10 @@ const PANELS: Record<string, React.ComponentType<any>> = {
 
 const ctlsOf = (a: AnyAdapter): FxCtl[] => [...(a.more ?? []), ...a.groups.flatMap((g) => [...(g.more ?? []), ...g.rows.flatMap((r) => [...(r.main ?? []), ...(r.more ?? [])])])];
 
-test('effect picker: 31 styles are converted (rain lyrics v1 and ourplaylist v2 keep their own pickers)', () => {
+test('effect picker: 32 styles are converted (rain lyrics v1 and ourplaylist v2 keep their own pickers)', () => {
   const ids = allAdapters().map((x) => x.a.styleId);
   assert.equal(new Set(ids).size, ids.length, 'one adapter per style');
-  assert.equal(ids.length, 31);
+  assert.equal(ids.length, 32);
   assert.ok(!ids.includes('rain-lyrics-v1') && !ids.includes('ourplaylist-v2'));
   for (const id of ids) assert.ok(PANELS[id], `${id} has its panel in this test`);
 });

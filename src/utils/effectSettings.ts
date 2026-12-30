@@ -926,6 +926,24 @@ const EVX: Record<string, EffectSetting[]> = {
     ]),
   ],
 };
+const EVX2: Record<string, EffectSetting[]> = {
+  glide: [pct('evx2.glide', 'Amount', 1, 200)],
+  slide: [pct('evx2.slide', 'Amount', 1, 200)],
+  pushIn: [pct('evx2.pushIn', 'Amount', 1, 100)],
+  flicker: [pct('evx2.flickerChance', 'Flicker chance')],
+  echo: [pct('evx2.echoStrength', 'Echo strength'), pct('evx2.echoBlur', 'Echo blur', 0, 300), pct('evx2.echoScale', 'Echo size', 100, 200), pct('evx2.echoShift', 'Echo offset', 0, 200)],
+  vignette: [pct('evx2.vignette', 'Amount', 1, 100)],
+  fadeIn: [sl('evx2.fadeMs', 'Fade in', 1, 1000, ' ms')],
+  dots: [sl('evx2.gapMin', 'Shortest gap', 0.3, 10, ' s', 0.1, 1), sl('evx2.gapFlipSec', 'Flip every', 0, 10, ' s', 0.05, 2)],
+  watermark: [pct('evx2.wmChance', 'On phrases'), pct('evx2.wmSize', 'Size', 40, 250)],
+  invert: [
+    seg('evx2.invertBy', 'Invert by', [
+      ['word', 'Word'],
+      ['line', 'Line'],
+    ]),
+    sl('evx2.flipLeadMs', 'Flip ahead', 0, 500, ' ms'),
+  ],
+};
 
 const SIREROK2: Record<string, EffectSetting[]> = {
   wordKick: [pct('sirErokV2.wordKick', 'Blur', 0, 200), sl('sirErokV2.rowLen', 'Longest row', 2, 10, ' em', 0.1, 1), sl('sirErokV2.maxWords', 'Max words on screen', 1, 10, '', 1, 0), sl('sirErokV2.maxRows', 'Max rows', 1, 5, '', 1, 0)],
@@ -988,6 +1006,7 @@ const PER_STYLE: Partial<Record<LyricAnimationStyle, Record<string, EffectSettin
   'kenn-v1': KENN,
   'natlusmd-v1': NATLUS,
   'evxlyrics-v1': EVX,
+  'evxlyrics-v2': EVX2,
 };
 
 /**
@@ -1046,6 +1065,7 @@ export const NO_SETTINGS = new Set<string>([
   'kenn-v1:outline',
   'natlusmd-v1:syllables',
   'evxlyrics-v1:wmFlicker',
+  'evxlyrics-v2:wmFlicker',
 ]);
 
 /** Every setting an effect reveals when on (empty when the switch is the whole effect). */

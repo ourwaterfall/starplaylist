@@ -35,7 +35,7 @@ export const DEFAULT_COPY_GROUPS: SettingsGroupId[] = ['style', 'look', 'text', 
 type StyleKey = keyof LyricStyleConfig;
 
 /** Nested per-style settings objects (one field each, see types/studio.ts). */
-const LOOK_KEYS: StyleKey[] = ['riri', 'riri3', 'vibeyV1', 'rincvzV1', 'ezretV1', 'sirErokV1', 'sirErokV2', 'rainLyricsV1', 'ilhamV3', 'ilhamV5', 'typographyEditV1', 'typographyEditV2', 'typographyEditV3', 'typographyEditV4', 'typographyEditV5', 'ilhamFx', 'ourplaylist', 'kenn', 'natlus', 'evx', 'primo', 'ourplaylist2', 'thunder2', 'thunder1'];
+const LOOK_KEYS: StyleKey[] = ['riri', 'riri3', 'vibeyV1', 'rincvzV1', 'ezretV1', 'sirErokV1', 'sirErokV2', 'rainLyricsV1', 'ilhamV3', 'ilhamV5', 'typographyEditV1', 'typographyEditV2', 'typographyEditV3', 'typographyEditV4', 'typographyEditV5', 'ilhamFx', 'ourplaylist', 'kenn', 'natlus', 'evx', 'evx2', 'primo', 'ourplaylist2', 'thunder2', 'thunder1'];
 const TEXT_KEYS: StyleKey[] = [
   'fontFamily', 'fontSize', 'fontWeight', 'textAlign', 'textCase', 'lineSpacing', 'verticalPosition', 'customFontFamily',
   'textWidthPct', 'normalTextSize', 'bigWordSize', 'finisher', 'showContextLines', 'blurInactive', 'blurProfanity',
