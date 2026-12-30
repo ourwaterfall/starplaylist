@@ -33,6 +33,7 @@
  */
 import type { LyricLine, LyricWord } from '../types/studio';
 import { isNonLyricTag, tagWordIndexes } from './lyricTags.ts';
+import { stretchWordRank } from '../data/stretchWords.ts';
 
 const OPEN = '[({\uFF08\uFF3B\u3010\uFF5B\u3014\u3008<';
 const CLOSE = '])}\uFF09\uFF3D\u3011\uFF5D\u3015\u3009>';
@@ -43,7 +44,77 @@ const HAS_NOTE = /[\u2669-\u266F\u{1F3B5}\u{1F3B6}\u{1F3BC}]/u;
 const ALNUM = /[\p{L}\p{N}]/u;
 /** 1-2 lowercase letters glued to a word by a bracket: the plural / gender part of "girl(s)", "(s)he". */
 const SHORT_AFFIX = /^(?:\p{Ll}|es|ed|er|ly|in)$/u;
-
+/**
+ * Stretched spellings (2026-12-30, the user: "when lyrics does the ne-e-ed it should just be need"):
+ * a vowel drawn out with hyphens inside the word - "ne-e-ed" -> "need", "lo-o-ove" -> "love",
+ * "ye-e-es" -> "yes", "ba-a-ack" -> "back", "ple-e-ease" -> "please", "go-o-oone" -> "gone". The
+ * first part is the start of the word up to the stretched vowel ("ne"), the middle parts repeat that
+ * vowel ("e", "e-e") and the last part starts with it again ("ed", "ove", "es"). The plain word is
+ * the first part plus the last part with the repeated vowel written once: "ne" + "ed" = "need",
+ * "lo" + "ove" = "love" (the repeated vowel overlaps the last part's vowel run). Every such
+ * spelling gives a few candidates ("need"/"ned"); the most common real word wins (stretchWords.ts).
+ * Real stutters ("tha-tha-tha-that", "s-s-s-star", "la-la-la", "o-o-oh", "g-g-going"), repeated
+ * words ("bye-bye", "go-go-go") and ordinary hyphenated words ("twenty-one", "good-bye",
+ * "rock-and-roll", "jack-o-lantern") do not fit and stay as they are.
+ */
+const STRETCH_MAX_LETTERS = 16;
+const STRETCH_VOWEL = /^[aeiou]+$/;
+export function unstretchWord(raw: string): string | null {
+  const t = String(raw ?? '');
+  const core = t.replace(/^[^A-Za-z]+/, '').replace(/[^A-Za-z]+$/, '');
+  if (core.indexOf('-') < 0) return null;
+  const lead = t.slice(0, t.indexOf(core));
+  const tail = t.slice(t.indexOf(core) + core.length);
+  const parts = core.split('-');
+  if (parts.length < 3 || parts.some((p) => !/^[A-Za-z]+$/.test(p))) return null;
+  if (parts.join('').length > STRETCH_MAX_LETTERS) return null;
+  const lower = parts.map((p) => p.toLowerCase());
+  if (new Set(lower).size === 1) return null;
+  const first = lower[0];
+  const v = first.match(/[aeiou]+$/)?.[0] ?? '';
+  // the stretched vowel needs a start before it ("ne-e-ed" has "n"; "o-o-oh" has none: a stutter)
+  if (!v || first.length <= v.length) return null;
+  for (let i = 1; i < lower.length - 1; i++) {
+    const p = lower[i];
+    if (!STRETCH_VOWEL.test(p) || !v.startsWith(p)) return null;
+  }
+  const lastRaw = parts[parts.length - 1];
+  const lastLower = lower[lower.length - 1];
+  const vLast = lastLower.match(/^[aeiou]+/)?.[0] ?? '';
+  const onset = first.slice(0, first.length - v.length);
+  // candidates: the first part + the last part, with the repeated vowel written once. When the
+  // last part starts with the stretched vowel again ("ed", "ove", "es", "ease") the vowel run can
+  // overlap by 0..len of it, and the vowel itself can be one letter ("me-e-e" -> "me") or all of
+  // it ("go-o-oone" -> "gone"); when it does not ("ba-a-by": "by"), the parts just join ("baby").
+  const cands: string[] = [];
+  const add = (c: string) => {
+    if (c.length >= 2 && !cands.includes(c)) cands.push(c);
+  };
+  if (vLast && vLast[0] === v[0]) {
+    for (let k = 0; k <= vLast.length; k++) {
+      add(first + lastLower.slice(k));
+      add(onset + v[0] + lastLower.slice(k));
+      add(onset + v + lastLower.slice(k));
+    }
+  } else {
+    add(first + lastLower);
+  }
+  let best: string | null = null;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const c of cands) {
+    const r = stretchWordRank(c);
+    if (r >= 0 && r < bestRank) {
+      bestRank = r;
+      best = c;
+    }
+  }
+  if (!best) return null;
+  // keep the original casing: "NE-E-ED" -> "NEED", "Ne-e-ed" -> "Need"
+  const coreLetters = parts.join('');
+  const word = coreLetters === coreLetters.toUpperCase() ? best.toUpperCase() : /^[A-Z]/.test(parts[0]) ? best[0].toUpperCase() + best.slice(1) : best;
+  return `${lead}${word}${tail}`;
+}
+const hasStretchedWord = (text: string): boolean => String(text ?? '').split(/\s+/).some((w) => unstretchWord(w) !== null);
 /** Does this text hold anything the cleaner removes (a bracket or a music note)? */
 export function hasBracketOrNote(text: string | null | undefined): boolean {
   const t = String(text ?? '');
@@ -195,7 +266,11 @@ function cleanTokens(tokens: Tok[], timed: boolean): Tok[] | null {
   out[0].text = out[0].text.replace(/^[^\p{L}\p{N}'"\u2018\u201C¿¡&]+/u, '');
   const last = out[out.length - 1];
   last.text = last.text.replace(/\s*[,;:\u2013\u2014-]+$/u, '');
-  for (const t of out) t.text = t.text.replace(/\s+/g, ' ').trim();
+  for (const t of out) {
+    t.text = t.text.replace(/\s+/g, ' ').trim();
+    const plain = unstretchWord(t.text);
+    if (plain !== null) t.text = plain;
+  }
   const final = out.filter((t) => ALNUM.test(t.text));
   return final.length ? final : null;
 }
@@ -209,6 +284,8 @@ export function lineNeedsCleaning(line: { text?: string; words?: ReadonlyArray<{
   if (hasBracketOrNote(line.text)) return true;
   const ws = Array.isArray(line.words) ? line.words : [];
   if (ws.some((w) => w && hasBracketOrNote(w.text))) return true;
+  if (ws.some((w) => w && unstretchWord(w.text) !== null)) return true;
+  if (hasStretchedWord(line.text ?? '')) return true;
   if (ws.length) return tagWordIndexes(ws).size > 0;
   return typeof line.text === 'string' && line.text.trim() !== '' && tagWordIndexes(line.text.trim().split(/\s+/).map((text) => ({ text }))).size > 0;
 }

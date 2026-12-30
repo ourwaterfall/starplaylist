@@ -150,7 +150,9 @@ export const ILHAM_V3_DEFAULTS: IlhamV3Settings = {
   textCase: 'asis',
   textX: 50,
   textY: 49.7,
-  maxWords: 6,
+  // 2026-12-30 (the user: "the words are still way too long, up to 1-4 words max per line, it
+  // doesn't always need to end at 4, it could be any number but below 4"): at most 4 words a line.
+  maxWords: 4,
   typeOn: true,
   wordFade: 0.04,
   activeColor: '#8FD8EE',
@@ -192,7 +194,7 @@ export const ILHAM_V3_SPEC = {
   letterSpacing: { min: -10, max: 30, step: 1 },
   textX: { min: 10, max: 90, step: 1 },
   textY: { min: 15, max: 85, step: 1 },
-  maxWords: { min: 2, max: 12, step: 1 },
+  maxWords: { min: 1, max: 4, step: 1 },
   wordFade: { min: 0, max: 0.3, step: 0.01 },
   settleSec: { min: 0, max: 2, step: 0.01 },
   settleFade: { min: 0, max: 0.5, step: 0.01 },

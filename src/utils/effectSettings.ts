@@ -936,8 +936,8 @@ const SIREROK2: Record<string, EffectSetting[]> = {
   frameCam: [
     pct('sirErokV2.frameCamStrength', 'Strength', 0, 200),
     pct('sirErokV2.frameCamSpeed', 'Speed', 25, 200),
-    seg('sirErokV2.frameCamVersion', 'Camera', [
-      ['v2', 'Your clip (v2)'],
+    seg('sirErokV2.frameCamVersion', 'Movement', [
+      ['v2', 'Wobble v2'],
       ['v1', 'riri v1'],
     ]),
   ],

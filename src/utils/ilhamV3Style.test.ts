@@ -347,13 +347,15 @@ test('registered: preset (Arial Narrow, 16:9, dark flat background), library ent
   assert.equal(styleUsesVideoBackdrop({ animationStyle: 'ilham-v3', backdropMode: 'solid' }), true);
 });
 
-test('maxWords: lines are cut into short chunks of 6 words by default, clamped to 2..12', () => {
-  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1 } }).maxWords, 6);
-  assert.equal(ILHAM_V3_DEFAULTS.maxWords, 6);
-  assert.deepEqual([ILHAM_V3_SPEC.maxWords.min, ILHAM_V3_SPEC.maxWords.max, ILHAM_V3_SPEC.maxWords.step], [2, 12, 1]);
-  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 1 } as never }).maxWords, 2);
-  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 99 } as never }).maxWords, 12);
-  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 4.6 } as never }).maxWords, 5);
-  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 'x' } as never }).maxWords, 6);
-  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 4 } as never }).maxWords, 4);
+test('maxWords: lines are cut into short chunks of at most 4 words by default, clamped to 1..4', () => {
+  // 2026-12-30: the user wants 1-4 words per line, not always 4 (balanced chunks: 5 -> 3+2, 6 -> 3+3)
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1 } }).maxWords, 4);
+  assert.equal(ILHAM_V3_DEFAULTS.maxWords, 4);
+  assert.deepEqual([ILHAM_V3_SPEC.maxWords.min, ILHAM_V3_SPEC.maxWords.max, ILHAM_V3_SPEC.maxWords.step], [1, 4, 1]);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 0 } as never }).maxWords, 1);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 99 } as never }).maxWords, 4);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 6 } as never }).maxWords, 4, 'older saves of 6 are clamped to 4');
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 3.4 } as never }).maxWords, 3);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 'x' } as never }).maxWords, 4);
+  assert.equal(ilhamV3Settings({ ilhamV3: { v: 1, maxWords: 2 } as never }).maxWords, 2);
 });

@@ -333,7 +333,7 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
               value={s.decoSwitchOn}
               options={[
                 ['line', 'Every line'],
-                ['word', 'Every word'],
+                ['word', 'Every step'],
               ]}
               onChange={(v) => set({ decoSwitchOn: v })}
             />
@@ -364,7 +364,7 @@ export function DecoControls(p: { s: OpDecoSettings; set: (patch: Partial<OpDeco
         onChange={(v) => set({ decoColorMode: v })}
       />
       {s.decoColorMode === 'custom' && <PColor label="Symbol colour" value={s.decoColor} onChange={(v) => set({ decoColor: v })} />}
-      <p className={panelHint}>Swap corners: the symbols jump to the other corners on every new line (or word). Stay there: they keep their place.</p>
+      <p className={panelHint}>Swap corners: the symbols jump to the other corners on every new line, or on every lyric step (each word, each syllable like 'per-' and its word finisher 'perfect'). Stay there: they keep their place.</p>
     </>
   );
   if (p.bare) return body;

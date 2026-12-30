@@ -1,5 +1,5 @@
 /**
- * "sir.erok v2" camera (Camera movement v2): the whole-frame camera of the new reference clip
+ * "sir.erok v2" camera (the measured source of Wobble movement v2): the whole-frame camera of the new reference clip
  * (work/sir-erok-cam2: 1440 x 1080, 60 fps, the "Telephone" lyric clip), measured per frame.
  *
  * Measured on the clip's jewel case, handle and audio bars (the spinning disc and the lyrics are

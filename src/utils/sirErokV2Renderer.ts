@@ -836,7 +836,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   // the reference stays black after the intro until the first lyric
   const waiting = s.waitFirst && plan.length > 0 && t < plan[0].start - 1e-6;
 
-  // stage space -> the whole-frame camera (v2: the clip's own loop, v1: riri v1's curve; about the disc centre) -> CD movement
+  // stage space -> the whole-frame camera (v2 wobble movement: about the frame centre; v1: riri v1's curve about the disc centre) -> CD movement
   const fcam = erok2FrameCamFor(t, s, stage);
   const cam = s.camOn ? erok2Move(t, s, beat.pulse) : EROK2_MOVE_REST;
   // CD offsets are in case heights; size and roll pivot on the case centre
@@ -846,10 +846,19 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   const toFrame = () => {
     c.setTransform(k, 0, 0, k, ox, oy);
     if (fcam !== EROK2_FRAMECAM_REST) {
-      c.translate(geo.discX + fcam.dx, geo.discY + fcam.dy);
-      c.rotate((fcam.rot * Math.PI) / 180);
-      c.scale(fcam.s, fcam.s);
-      c.translate(-geo.discX, -geo.discY);
+      if (s.frameCamVersion === 'v1') {
+        // riri v1's curve was measured about the disc centre: dx, dy are the disc centre's offset
+        c.translate(geo.discX + fcam.dx, geo.discY + fcam.dy);
+        c.rotate((fcam.rot * Math.PI) / 180);
+        c.scale(fcam.s, fcam.s);
+        c.translate(-geo.discX, -geo.discY);
+      } else {
+        // wobble movement v2 turns and sways the whole picture about the frame centre: dx, dy are its offset
+        c.translate(stage.camX + fcam.dx, stage.camY + fcam.dy);
+        c.rotate((fcam.rot * Math.PI) / 180);
+        c.scale(fcam.s, fcam.s);
+        c.translate(-stage.camX, -stage.camY);
+      }
     }
   };
   const toCam = () => {
