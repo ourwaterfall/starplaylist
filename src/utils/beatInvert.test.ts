@@ -11,6 +11,9 @@ import {
   BEAT_INVERT_STYLES,
   INSTR_ANIMS,
   INSTR_BEAT_ANIMS,
+  INSTR_SYMBOL_SIZE_BASE,
+  INSTR_SYMBOL_SIZE_MAX,
+  INSTR_SYMBOL_SIZE_MIN,
   INSTR_SYMBOLS,
   beatInvertSettings,
   drawGapSymbol,
@@ -20,9 +23,12 @@ import {
   instrEntrance,
   instrGapAt,
   instrGapPlan,
+  lyricFlipAt,
+  lyricFlipTimes,
   styleGapStateAt,
   styleHasBeatInvert,
 } from './beatInvert';
+import { erok2IsLight, erok2LightAt } from './sirErokV2Style';
 import { styleNeedsBeats } from './beatStore';
 import { buildNatPlan, natlusSettings, NATLUS_DEFAULTS } from './natlusStyle';
 import { buildEvxPlan, evxSettings } from './evxStyle';
@@ -37,22 +43,39 @@ const W = (text: string, start: number, per: number): LyricLine => {
   });
   return { id: text, text, start, end: t } as unknown as LyricLine;
 };
+/** A lyric line with timed words. */
+const WL = (text: string, start: number, per: number): LyricLine => {
+  const w = W(text, start, per);
+  let t = start;
+  const words = text.split(' ').map((x) => {
+    const o = { text: x, start: t, end: t + per * 0.9 };
+    t += per;
+    return o;
+  });
+  return { ...w, words } as unknown as LyricLine;
+};
 // two sung lines: 2.0 - 3.5 s and 6.0 - 7.5 s. Gaps: [0, 2.0) (intro), [4.1, 6.0) (break), [8.1, 12) (outro)
 const LINES = [W('hello there', 2, 0.5), W('good bye', 6, 0.5)];
 const BEATS = [0.5, 1.0, 1.5, 4.5, 5.0, 5.5, 8.5, 9.0, 9.5, 10.0, 10.5, 11.0, 11.5];
 
-test('defaults: on, music notes ♪♪♪, size 100 %, pop entrance, every beat; bad saves fall back', () => {
+test('defaults: on, music notes ♪♪♪, size 130 % (big by default), pop entrance, every beat; bad saves fall back', () => {
   const d = beatInvertSettings(null);
   assert.deepEqual(d, BEAT_INVERT_DEFAULTS);
   assert.equal(d.enabled, true);
+  assert.equal(d.beatOn, true);
   assert.equal(d.symOn, true);
+  assert.equal(d.lyricMode, 'off');
   assert.equal(d.symbol, 'notes');
-  assert.equal(d.size, 100);
+  assert.equal(d.size, 130);
+  assert.ok(d.size > 100, 'default symbol size is bigger than before');
+  assert.ok(INSTR_SYMBOL_SIZE_BASE >= 0.2, 'the symbol base size was raised (was 0.12 of the frame unit)');
+  assert.equal(INSTR_SYMBOL_SIZE_MIN, 20);
+  assert.equal(INSTR_SYMBOL_SIZE_MAX, 400);
   assert.equal(d.every, 1);
   const bad = beatInvertSettings({ beatInvert: { symbol: 'nope', anim: 'wobble', size: 9999, every: 3, minGap: -4, offsetMs: 999 } } as never);
   assert.equal(bad.symbol, 'notes');
   assert.equal(bad.anim, 'pop');
-  assert.equal(bad.size, 300);
+  assert.equal(bad.size, INSTR_SYMBOL_SIZE_MAX);
   assert.equal(bad.every, 1);
   assert.equal(bad.minGap, 0.3);
   assert.equal(bad.offsetMs, 100);
@@ -63,6 +86,102 @@ test('defaults: on, music notes ♪♪♪, size 100 %, pop entrance, every beat;
   assert.equal(custom.animSec, 0.8);
   assert.equal(custom.every, 2);
   assert.equal(custom.enabled, false);
+});
+
+test('separate switches: the symbol and the beat invert work on their own; v1 saves migrate', () => {
+  // v1 save with enabled false: neither the beat flips nor the symbol (v1 showed the symbol only with enabled)
+  const v1off = beatInvertSettings({ beatInvert: { v: 1, enabled: false, symOn: true } } as never);
+  assert.equal(v1off.beatOn, false);
+  assert.equal(v1off.symOn, false);
+  assert.equal(v1off.enabled, false);
+  // v1 save with enabled true: both on, as before
+  const v1on = beatInvertSettings({ beatInvert: { v: 1, enabled: true, symOn: true } } as never);
+  assert.equal(v1on.beatOn, true);
+  assert.equal(v1on.symOn, true);
+  // v2: symbol only (beat invert off) -> gaps have no beat flips but the symbol still shows
+  const symOnly = beatInvertSettings({ beatInvert: { v: 2, beatOn: false, symOn: true } } as never);
+  assert.equal(symOnly.beatOn, false);
+  assert.equal(symOnly.symOn, true);
+  assert.equal(symOnly.enabled, true);
+  const gaps = instrGapPlan(LINES, 12, symOnly, BEATS);
+  assert.equal(gaps.length, 3);
+  assert.deepEqual(gaps[0].flips, [], 'no beat flips when Auto beat invert is off');
+  const gs = instrGapAt(gaps, 0.8)!;
+  assert.equal(gs.parity, false);
+  let fills = 0;
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (_t, k) => {
+      if (k === 'globalAlpha') return 1;
+      if (k === 'fillStyle' || k === 'strokeStyle') return '#fff';
+      return () => {
+        if (k === 'fill' || k === 'fillRect' || k === 'fillText') fills++;
+      };
+    },
+    set: () => true,
+  });
+  drawGapSymbol(ctx as never, 100, 100, 1000, gs, 0.8, symOnly, '#ffffff');
+  assert.ok(fills > 0, 'the symbol draws with the beat invert off');
+  assert.ok(styleGapStateAt({ animationStyle: 'kinetic-flip', beatInvert: { v: 2, beatOn: false, symOn: true } } as never, LINES, 12, 0.8, BEATS));
+  // v2: beat invert only (symbol off) -> gap flips exist, the symbol draws nothing
+  const beatOnly = beatInvertSettings({ beatInvert: { v: 2, beatOn: true, symOn: false } } as never);
+  const gb = instrGapPlan(LINES, 12, beatOnly, BEATS);
+  assert.deepEqual(gb[0].flips, [0.5, 1.0, 1.5]);
+  fills = 0;
+  drawGapSymbol(ctx as never, 100, 100, 1000, instrGapAt(gb, 0.8)!, 0.8, beatOnly, '#ffffff');
+  assert.equal(fills, 0, 'no symbol when the symbol switch is off');
+  // both off -> no gap state at all
+  assert.equal(styleGapStateAt({ animationStyle: 'kinetic-flip', beatInvert: { v: 2, beatOn: false, symOn: false } } as never, LINES, 12, 0.8, BEATS), null);
+});
+
+test('flip on lyrics: every line or every word (times sorted, deduplicated, parity toggles)', () => {
+  const LINES_W = [WL('hello there', 2, 0.5), WL('good bye', 6, 0.5)];
+  assert.deepEqual(lyricFlipTimes(LINES, 'off'), []);
+  assert.deepEqual(lyricFlipTimes(LINES, 'line'), [2, 6]);
+  // words of LINES: hello 2, there 2.5, good 6, bye 6.5
+  assert.deepEqual(lyricFlipTimes(LINES_W, 'word'), [2, 2.5, 6, 6.5]);
+  // two words closer than 1/30 s count as one flip
+  const fast = [WL('a b', 1, 0.01)] as LyricLine[];
+  assert.equal(lyricFlipTimes(fast, 'word').length, 1);
+  // a line with no words flips at its start
+  const noWords = [{ id: 'x', text: 'la', start: 3, end: 4 } as unknown as LyricLine];
+  assert.deepEqual(lyricFlipTimes(noWords, 'word'), [3]);
+  const lineTimes = lyricFlipTimes(LINES, 'line');
+  assert.equal(lyricFlipAt(lineTimes, 1.9).parity, false);
+  assert.equal(lyricFlipAt(lineTimes, 2.1).parity, true, 'first line start flips the colours');
+  assert.equal(lyricFlipAt(lineTimes, 5.9).parity, true);
+  assert.equal(lyricFlipAt(lineTimes, 6.1).parity, false, 'second line flips back');
+  const wordTimes = lyricFlipTimes(LINES_W, 'word');
+  assert.equal(lyricFlipAt(wordTimes, 2.1).parity, true);
+  assert.equal(lyricFlipAt(wordTimes, 2.6).parity, false);
+  assert.equal(lyricFlipAt(wordTimes, 6.1).parity, true);
+  assert.equal(lyricFlipAt(wordTimes, 6.6).parity, false);
+  assert.equal(lyricFlipAt(wordTimes, 6.6).count, 4);
+  // the style resolves lyricMode and clamps bad values to 'off'
+  assert.equal(beatInvertSettings({ beatInvert: { v: 2, lyricMode: 'word' } } as never).lyricMode, 'word');
+  assert.equal(beatInvertSettings({ beatInvert: { v: 2, lyricMode: 'syllable' } } as never).lyricMode, 'off');
+});
+
+test('sir erok v2: Background flips Every word / Every other line work on the real word times', () => {
+  // erok2IsLight word parity
+  assert.equal(erok2IsLight(0, 0, 'word', false, 0), false);
+  assert.equal(erok2IsLight(0, 0, 'word', false, 1), true);
+  assert.equal(erok2IsLight(0, 0, 'word', false, 2), false);
+  const lyrics = [WL('one two', 1, 0.5), WL('three four', 3, 0.5)] as LyricLine[];
+  const style = (bgFlip: 'off' | 'line' | 'word' | 'beat') => ({ animationStyle: 'sir-erok-v2', sirErokV2: { bgFlip } }) as never;
+  // line: even segments dark, odd light (a flip on every line)
+  assert.equal(erok2LightAt(style('line'), lyrics, 10, 1.5, null), false);
+  assert.equal(erok2LightAt(style('line'), lyrics, 10, 3.5, null), true);
+  // word: flips on each word (one 1.0, two 1.5, three 3.0, four 3.5)
+  assert.equal(erok2LightAt(style('word'), lyrics, 10, 0.5, null), false);
+  assert.equal(erok2LightAt(style('word'), lyrics, 10, 1.2, null), true);
+  assert.equal(erok2LightAt(style('word'), lyrics, 10, 1.7, null), false);
+  assert.equal(erok2LightAt(style('word'), lyrics, 10, 3.2, null), true);
+  assert.equal(erok2LightAt(style('word'), lyrics, 10, 3.7, null), false);
+  // the shared Flip on lyrics overrides the style's own Background flips
+  const withLyric = { animationStyle: 'sir-erok-v2', sirErokV2: { bgFlip: 'off' }, beatInvert: { v: 2, beatOn: false, symOn: false, lyricMode: 'word' } } as never;
+  assert.equal(erok2LightAt(withLyric, lyrics, 10, 0.5, null), false);
+  assert.equal(erok2LightAt(withLyric, lyrics, 10, 1.2, null), true);
+  assert.equal(erok2LightAt(withLyric, lyrics, 10, 1.7, null), false);
 });
 
 test('12+ symbols: 18 selectable, all drawn by drawInstrSymbol, and 9 entrance animations', () => {

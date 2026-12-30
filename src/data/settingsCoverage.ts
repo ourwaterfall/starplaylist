@@ -168,7 +168,7 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   // Motion blur: shared by every style (one section in the Style tab, Effects)
   { field: 'motionBlur', ui: ['src/components/MotionBlurSection.tsx'], internal: {} },
   // Instrumental beat invert: shared by the styles that have an auto invert (one section in the Style tab, Effects)
-  { field: 'beatInvert', ui: ['src/components/BeatInvertSection.tsx'], internal: { v: VERSION } },
+  { field: 'beatInvert', ui: ['src/components/BeatInvertSection.tsx'], internal: { v: VERSION, enabled: 'legacy v1 switch, split into beatOn + symOn in v2 and no longer written (derived flag)' } },
   // TikTok watermark: shared by the styles in TIKTOK_WM_STYLES (inside each style's Watermark section)
   { field: 'tiktokWm', ui: ['src/components/TikTokWatermarkSection.tsx'], internal: {} },
   { field: 'natlus', ui: ['src/components/NatlusPanel.tsx', 'src/utils/styleFx/natlus.ts'], internal: { v: VERSION } },

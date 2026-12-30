@@ -18,7 +18,7 @@ import { syllableTimingKey } from './syllableTiming';
 import { withResolvedWatermark } from './watermarkCreator';
 import { noteTikTokAnchor } from './tiktokWatermark';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
-import { beatInvertSettings, drawGapSymbol, gapStateFromFlips, instrGapPlan } from './beatInvert';
+import { beatInvertSettings, drawGapSymbol, gapStateFromFlips, instrGapPlan, styleLyricFlipAt } from './beatInvert';
 import {
   ILHAM_V5_GEOM,
   ILHAM_V5_WHOLE_LINE,
@@ -96,13 +96,13 @@ function planFor(lyrics: LyricLine[], s: IlhamV5Settings, durationSec: number, s
   // 2026-12-30 Instrumental beat invert (beatInvert.ts): the gaps between sung stretches flip on the
   // song's beats, in the same colour swap the words use
   const bi = beatInvertSettings(style);
-  const bk = bi.enabled ? [bi.every, bi.offsetMs, bi.minGap, beats && beats.length ? `${beats.length}:${beats[0]}:${beats[beats.length - 1]}` : 'grid'].join(',') : '-';
+  const bk = bi.enabled ? [bi.beatOn ? 1 : 0, bi.every, bi.offsetMs, bi.minGap, beats && beats.length ? `${beats.length}:${beats[0]}:${beats[beats.length - 1]}` : 'grid'].join(',') : '-';
   const key = [s.reveal, s.maxWords, s.syllables, s.syllableMinLetters, s.syllableMinSec, s.holdSec, Math.round(durationSec * 10), syllableTimingKey(), finKey, bk].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
   const segs = planIlhamV5(lyrics, s, durationSec, undefined, fin ?? undefined);
   const word = ilhamV5InvertBeats(segs, 'word');
   const line = ilhamV5InvertBeats(segs, 'line');
-  if (bi.enabled) {
+  if (bi.beatOn) {
     const gaps = instrGapPlan(lyrics, durationSec, bi, beats, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap });
     for (const g of gaps) {
       // skip a beat right next to a word step (a one-frame flash)
@@ -444,7 +444,12 @@ export function renderIlhamV5Frame(o: IlhamV5FrameInput): void {
   const segs = plan.segs;
   // auto invert: on every word (with its syllables and word-finisher steps), or on every line, the
   // colours swap — background, video, text, glow, shadow, watermark and the TikTok stamp all follow
-  const inverted = s.autoInvert && ilhamV5InvertedAt(plan.beats[s.invertBy], t);
+  let inverted = s.autoInvert && ilhamV5InvertedAt(plan.beats[s.invertBy], t);
+  // Flip on lyrics (beatInvert lyricMode): every line or every word
+  if (bi.lyricMode !== 'off') {
+    const lf = styleLyricFlipAt(o.style, o.lyrics || [], t);
+    if (lf) inverted = lf.parity;
+  }
   const bgNow = inverted ? ink : bg;
   const inkNow = inverted ? bg : ink;
 
@@ -455,9 +460,9 @@ export function renderIlhamV5Frame(o: IlhamV5FrameInput): void {
   // the warp's WebGL pass reads the text layer as premultiplied, so a soft see-through glow would come
   // out as a hard white rim: lyrics-only warp draws the letters without it
   if (si >= 0) drawSegment(textOut, segs[si], si, t, o.textCtx ? { ...s, glow: 0 } : s, o.style, W, H, unit, inkNow);
-  else if (bi.enabled && bi.symOn && s.autoInvert) {
+  else if (bi.symOn) {
     // instrumental beat invert: the picked symbol in a gap (it follows the beat flips' colour swap)
-    const gap = instrGapPlan(o.lyrics || [], o.durationSec, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }).find((g) => t >= g.start && t < g.end);
+    const gap = instrGapPlan(o.lyrics || [], o.durationSec, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn }).find((g) => t >= g.start && t < g.end);
     if (gap) drawGapSymbol(textOut, W / 2, H / 2, Math.min(W, H), gapStateFromFlips(gap, plan.beats[s.invertBy], t), t, bi, css(inkNow));
   }
 

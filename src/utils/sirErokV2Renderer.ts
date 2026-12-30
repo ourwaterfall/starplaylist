@@ -51,6 +51,7 @@ import {
   erok2SegAt,
   erok2Spin,
   erok2View,
+  erok2WordIndexAt,
   planErok2,
   sirErokV2Settings,
   type Erok2Layout,
@@ -58,7 +59,7 @@ import {
   type Erok2Seg,
   type SirErokV2Settings,
 } from './sirErokV2Style';
-import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan } from './beatInvert';
+import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes } from './beatInvert';
 
 export interface SirErokV2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -863,8 +864,14 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   // 2026-12-30 Instrumental beat invert (beatInvert.ts): in an instrumental gap the page flips on
   // the song's beats and shows the picked symbol (music notes, "..." or one of 18)
   const bi = beatInvertSettings(style);
-  const gapState = bi.enabled && s.bgFlip !== 'off' && !seg ? instrGapAt(instrGapPlan(lyrics, duration, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }), t) : null;
-  const light = gapState ? gapState.parity : s.bgFlip !== 'off' && erok2IsLight(seg ? seg.index : 0, beat.index, s.bgFlip, false);
+  const gapState = (bi.beatOn || bi.symOn) && !seg ? instrGapAt(instrGapPlan(lyrics, duration, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn }), t) : null;
+  // light page: gap beat flips, then Flip on lyrics (every line / every word), then the style's own
+  // Background flips (every other line / every word / on the beat)
+  const light = gapState
+    ? gapState.parity
+    : seg && bi.lyricMode !== 'off'
+      ? lyricFlipAt(lyricFlipTimes(lyrics, bi.lyricMode), t).parity
+      : s.bgFlip !== 'off' && erok2IsLight(seg ? seg.index : 0, beat.index, s.bgFlip, false, erok2WordIndexAt(plan, t));
   const bg = light ? s.bgAlt : s.bg;
   const ink = light ? s.inkAlt : s.ink;
   const energy = sampleWaveformEnergy(o.waveformPeaks, t, duration);
