@@ -1,5 +1,5 @@
 /** sir.erok v2 effects (settings in `style.sirErokV2`). See types.ts. */
-import { EROK2_FONTS, SIR_EROK_V2_DEFAULTS, SIR_EROK_V2_SPEC, erok2IsReferenceMove, sirErokV2Settings, type Erok2BgFlip, type SirErokV2Settings } from '../sirErokV2Style';
+import { EROK2_CD_STYLES, EROK2_FONTS, SIR_EROK_V2_DEFAULTS, SIR_EROK_V2_SPEC, erok2IsReferenceMove, sirErokV2Settings, type Erok2BgFlip, type Erok2CdStyle, type SirErokV2Settings } from '../sirErokV2Style';
 import { rowKit, specSlider, type FxCtl, type StyleFxAdapter } from './types';
 
 const D = SIR_EROK_V2_DEFAULTS;
@@ -107,6 +107,15 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
           ],
         }),
         amount('spin', 'CD spin', 'spin', D.spin, { hint: 'Your CD image (or the first background photo) spins clockwise on the disc.', preview: () => ({ spin: 360 }), main: [sl('spin', 'Speed', '°/s')], more: [{ t: 'seg', key: 'discSource', label: 'Disc picture', options: [['cover', 'CD image / photo'], ['print', 'Built-in print']] }, { t: 'toggle', key: 'discMono', label: 'Black and white picture' }] }),
+        {
+          id: 'cdStyle',
+          label: 'CD style (disc & case artwork)',
+          hint: '16 disc and jewel-case designs: Classic (your CD image printed on the disc in the white line-art case, the original look) and 15 procedural styles — X-ray Glass (clear disc, glowing wireframe case, the reference image), Holographic Foil, Liquid Chrome, Brushed Gold, Neon Wireframe, Vinyl Record in a paper sleeve, Frosted Glass, CD-R Rainbow, Obsidian Gold, Blueprint, Pearl Porcelain, Oil-Slick Aurora, Carbon Fibre, Diamond Crystal and Soft Pastel. Switch off for Classic.',
+          on: (s) => s.cdStyle !== 'classic',
+          set: (s, on) => ({ cdStyle: (on ? (s.cdStyle !== 'classic' ? s.cdStyle : 'xray') : 'classic') as Erok2CdStyle }),
+          preview: () => ({ cdStyle: 'xray' }),
+          main: [{ t: 'select', key: 'cdStyle', label: 'CD style', options: EROK2_CD_STYLES.map((st) => [st.id, st.label] as [string, string]) }],
+        },
         {
           id: 'tilt',
           label: 'CD tilt (3D case)',

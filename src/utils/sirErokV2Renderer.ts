@@ -61,6 +61,7 @@ import {
   type SirErokV2Settings,
 } from './sirErokV2Style';
 import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes } from './beatInvert';
+import { cdCaseBackBitmap, cdCaseBitmap, cdDiscBitmap, cdOverlayBitmap, cdPlaneBackBitmap, setErok2PrintPicture } from './sirErokV2CdArt';
 
 export interface SirErokV2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -134,7 +135,12 @@ export function preloadSirErokV2Art(): Promise<void> {
 }
 function artImage(url: string): HTMLImageElement | null {
   const st = artImages.get(url) ?? loadArtImage(url);
-  return st.ready && st.img ? st.img : null;
+  if (st.ready && st.img) {
+    // the picker previews use the built-in print as their disc picture
+    if (url === DISC_URL) setErok2PrintPicture(st.img as unknown as Drawable);
+    return st.img;
+  }
+  return null;
 }
 /** Barcode strip for the intro band (vertical lines on transparent, cached; light = white lines). */
 const barcodeCache = new Map<string, ScratchCanvas | null>();
@@ -940,27 +946,59 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
     // disc: the picture in the tilted disc plane (affine fit of the 3D view), spinning clockwise
     const ds = discSource(s, o.backdropPhotos);
     const pxR = R * k * cam.s * fcam.s;
-    const disc = ds.src ? discBitmap(ds.src, pxR * 2 * (o.exporting ? 1 : 0.85), s.discMono, ds.print) : null;
-    if (disc) {
-      const pR = erok2Project(1, 0, tilt.yaw, tilt.pitch);
-      const pL = erok2Project(-1, 0, tilt.yaw, tilt.pitch);
-      const pD = erok2Project(0, 1, tilt.yaw, tilt.pitch);
-      const pU = erok2Project(0, -1, tilt.yaw, tilt.pitch);
-      const exx = (pR.x - pL.x) / 2;
-      const exy = (pR.y - pL.y) / 2;
-      const eyx = (pD.x - pU.x) / 2;
-      const eyy = (pD.y - pU.y) / 2;
-      const cx0 = (pR.x + pL.x + pD.x + pU.x) / 4;
-      const cy0 = (pR.y + pL.y + pD.y + pU.y) / 4;
+    const cdStyle = s.cdStyle;
+    const discPx = pxR * 2 * (o.exporting ? 1 : 0.85);
+    const disc = cdStyle === 'classic' ? (ds.src ? discBitmap(ds.src, discPx, s.discMono, ds.print) : null) : cdDiscBitmap(cdStyle, discPx, ds.src, ds.print, s.discMono, ink, light);
+    // the tilted disc plane (affine fit of the 3D view), shared by the disc and the style's layers
+    const pR = erok2Project(1, 0, tilt.yaw, tilt.pitch);
+    const pL = erok2Project(-1, 0, tilt.yaw, tilt.pitch);
+    const pD = erok2Project(0, 1, tilt.yaw, tilt.pitch);
+    const pU = erok2Project(0, -1, tilt.yaw, tilt.pitch);
+    const exx = (pR.x - pL.x) / 2;
+    const exy = (pR.y - pL.y) / 2;
+    const eyx = (pD.x - pU.x) / 2;
+    const eyy = (pD.y - pU.y) / 2;
+    const cx0 = (pR.x + pL.x + pD.x + pU.x) / 4;
+    const cy0 = (pR.y + pL.y + pD.y + pU.y) / 4;
+    const toPlane = () => {
       c.save();
       c.translate(geo.discX + cx0 * R, geo.discY + cy0 * R);
       c.transform(exx * R, exy * R, eyx * R, eyy * R, 0, 0);
-      c.rotate(erok2Spin(t, s.spin));
+    };
+    if (cdStyle !== 'classic') {
+      // vinyl: the paper sleeve behind the record (drawn in the disc plane)
+      const pb = cdPlaneBackBitmap(cdStyle, pxR);
+      if (pb) {
+        toPlane();
+        c.drawImage(pb.cv as unknown as CanvasImageSource, pb.x0, pb.y0, pb.w, pb.h);
+        c.restore();
+      }
+      // the filled body of the case, behind the disc and under the line art
+      const back = cdCaseBackBitmap(cdStyle, pxR, tilt.yaw, tilt.pitch, ink, light);
+      if (back) {
+        const bsc = R / back.px;
+        c.drawImage(back.cv as unknown as CanvasImageSource, geo.discX - back.ox * bsc, geo.discY - back.oy * bsc, back.cv.width * bsc, back.cv.height * bsc);
+      }
+    }
+    if (disc) {
+      const spin = erok2Spin(t, s.spin);
+      toPlane();
+      c.rotate(spin);
       c.drawImage(disc as unknown as CanvasImageSource, -1, -1, 2, 2);
+      if (cdStyle !== 'classic') {
+        // the style's live layer: a sheen, foil or glow that turns with its own share of the spin
+        const ov = cdOverlayBitmap(cdStyle, discPx, ink, light);
+        if (ov) {
+          c.rotate(spin * ov.spinK + ov.phase);
+          c.globalCompositeOperation = ov.mode;
+          c.globalAlpha = ov.alpha * ov.pulse(t);
+          c.drawImage(ov.cv as unknown as CanvasImageSource, -1, -1, 2, 2);
+        }
+      }
       c.restore();
     }
     // case line art (perspective), cached at the frame resolution
-    const cb = caseBitmap(pxR, tilt.yaw, tilt.pitch, ink);
+    const cb = cdStyle === 'classic' ? caseBitmap(pxR, tilt.yaw, tilt.pitch, ink) : cdCaseBitmap(cdStyle, pxR, tilt.yaw, tilt.pitch, ink, light);
     if (cb) {
       const sc = R / cb.px;
       c.drawImage(cb.cv as unknown as CanvasImageSource, geo.discX - cb.ox * sc, geo.discY - cb.oy * sc, cb.cv.width * sc, cb.cv.height * sc);
