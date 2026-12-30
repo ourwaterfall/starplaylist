@@ -74,11 +74,11 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
         {
           id: 'bgFlip',
           label: 'Background flips to white',
-          hint: 'The background turns white (black text) on every other line or on the beat.',
+          hint: 'The background turns white (black text) on every other line, on every word or on the beat.',
           on: (s) => s.bgFlip !== 'off',
           set: (s, on) => ({ bgFlip: (on ? (s.bgFlip !== 'off' ? s.bgFlip : 'line') : 'off') as Erok2BgFlip }),
           preview: () => ({ bgFlip: 'line' }),
-          main: [{ t: 'seg', key: 'bgFlip', label: 'Flips', options: [['line', 'Every other line'], ['beat', 'On the beat']] }],
+          main: [{ t: 'seg', key: 'bgFlip', label: 'Flips', options: [['line', 'Every other line'], ['word', 'Every word'], ['beat', 'On the beat']] }],
         },
       ],
     },

@@ -48,7 +48,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
 import { RIRI_GLOW_RELEASE_SEC, RIRI_GLOW_STEP_SEC, RIRI_GLOW_TAPS, RIRI_MOTION_RADIUS, computeRiriCamera, ririGlowAmount, ririGlowEnvelope } from './ririStyle';
-import { beatInvertSettings, instrGapAt, instrGapPlan } from './beatInvert';
+import { beatInvertSettings, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes } from './beatInvert';
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 import { EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
@@ -94,7 +94,7 @@ export const EROK2_COLORS = {
 
 // ---- settings ----------------------------------------------------------------------------------------------
 
-export type Erok2BgFlip = 'off' | 'line' | 'beat';
+export type Erok2BgFlip = 'off' | 'line' | 'word' | 'beat';
 /** Words revealed whole ('off', the only animation since v5) or syllable by syllable (kept for the pure helpers). */
 export type Erok2Syllables = 'off' | 'long' | 'all';
 export type Erok2Align = 'left' | 'center';
@@ -501,7 +501,7 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   out.maxWords = Math.round(out.maxWords);
   out.font = typeof r9.font === 'string' && (EROK2_FONT_IDS.includes(r9.font) || /^custom:.{1,80}$/.test(r9.font)) ? r9.font : D.font;
   out.textCase = oneOf(r9.textCase, ['asis', 'upper'] as const, D.textCase);
-  out.bgFlip = oneOf(r9.bgFlip, ['off', 'line', 'beat'] as const, D.bgFlip);
+  out.bgFlip = oneOf(r9.bgFlip, ['off', 'line', 'word', 'beat'] as const, D.bgFlip);
   out.align = oneOf(r9.align, ['left', 'center'] as const, D.align);
   out.frameCamVersion = oneOf(r9.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
   out.discSource = oneOf(r9.discSource, ['cover', 'print'] as const, D.discSource);
@@ -1816,11 +1816,19 @@ export function erok2BarHeights(t: number, energy: number, beat: number): number
   });
 }
 
-/** Background lightness over time: flips per line or on the beat (off = always dark). */
-export function erok2IsLight(segIndex: number, beatIndex: number, mode: Erok2BgFlip, startLight = false): boolean {
+/** Background lightness over time: flips every line, every word or on the beat (off = always dark). */
+export function erok2IsLight(segIndex: number, beatIndex: number, mode: Erok2BgFlip, startLight = false, wordIndex = 0): boolean {
   if (mode === 'line') return (segIndex + (startLight ? 1 : 0)) % 2 === 1;
+  if (mode === 'word') return (Math.max(0, wordIndex) + (startLight ? 1 : 0)) % 2 === 1;
   if (mode === 'beat') return (Math.max(0, beatIndex) + (startLight ? 1 : 0)) % 2 === 1;
   return false;
+}
+
+/** How many words of the whole song have landed at or before t (every word flips the page). */
+export function erok2WordIndexAt(segs: Erok2Seg[], t: number): number {
+  let n = 0;
+  for (const seg of segs) for (const w of seg.words) if (w.start <= t + 1e-6) n++;
+  return n;
 }
 
 /**
@@ -1837,15 +1845,19 @@ export function erok2LightAt(
   beats?: number[] | null
 ): boolean {
   const s = sirErokV2Settings(style);
-  if (s.bgFlip === 'off') return false;
+  const bi = beatInvertSettings(style as Pick<LyricStyleConfig, 'beatInvert'>);
+  if (s.bgFlip === 'off' && bi.lyricMode === 'off' && !bi.beatOn && !bi.symOn) return false;
   const plan = planErok2(Array.isArray(lyrics) ? lyrics : [], Math.max(0.2, durationSec || 0), 0.4, 'off');
   const tt = Math.max(0, t);
   const seg = erok2SegAt(plan, tt);
   // 2026-12-30 Instrumental beat invert: in a gap the page follows the gap's beat flips
-  const bi = beatInvertSettings(style as Pick<LyricStyleConfig, 'beatInvert'>);
-  if (bi.enabled && !seg) {
-    const gs = instrGapAt(instrGapPlan(Array.isArray(lyrics) ? lyrics : [], durationSec, bi, beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }), tt);
+  if (!seg && (bi.beatOn || bi.symOn)) {
+    const gs = instrGapAt(instrGapPlan(Array.isArray(lyrics) ? lyrics : [], durationSec, bi, beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn }), tt);
     if (gs) return gs.parity;
+  }
+  // Flip on lyrics (beatInvert lyricMode): every line or every word
+  if (seg && bi.lyricMode !== 'off') {
+    return lyricFlipAt(lyricFlipTimes(Array.isArray(lyrics) ? lyrics : [], bi.lyricMode), tt).parity;
   }
   let beatIndex = 0;
   if (Array.isArray(beats) && beats.length) {
@@ -1856,7 +1868,7 @@ export function erok2LightAt(
     }
     beatIndex = Math.max(0, idx);
   } else beatIndex = Math.floor(tt * 2);
-  return erok2IsLight(seg ? seg.index : 0, beatIndex, s.bgFlip, false);
+  return s.bgFlip !== 'off' && erok2IsLight(seg ? seg.index : 0, beatIndex, s.bgFlip, false, erok2WordIndexAt(plan, tt));
 }
 
 /** Font faces the style needs (the lyric face and the slab-serif handle), for styleFontLoads.ts. */

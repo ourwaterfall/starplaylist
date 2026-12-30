@@ -110,7 +110,7 @@ import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTiming
 import { barsRects, clipOutRects, drawBars, drawWordExplosions, explodeHideRect, wordFxColor, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 import { sizeAltFinalScale, sizeAltFitted, sizeAltKey, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
-import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan } from './beatInvert';
+import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan, styleLyricFlipAt } from './beatInvert';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -214,9 +214,9 @@ function linesSig(lines: LyricLine[]): string {
   return sig;
 }
 
-export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin?: Op2Finisher, beats: number[] | null = null): Op2Plan {
+export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec: number, fin?: Op2Finisher, beats: number[] | null = null, beatOn = true): Op2Plan {
   const f = fin ?? { mode: 'none', sym: '', keepMark: false };
-  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.invertMode, s.beatOffsetMs, s.beatsPerInvert, s.invertMode === 'smart' ? beatsSig(beats) : '', s.holdSec, s.wmEvery, s.normalMaxWords, s.invertOff, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark, syllableTimingKey()].join('/');
+  const key = [linesSig(lines), s.bigRule, s.bigEvery, s.bigMaxWords, s.blackWhere, s.reveal, s.flipOnWords, s.idleFlipSec, s.invertMode, s.beatOffsetMs, s.beatsPerInvert, s.invertMode === 'smart' ? beatsSig(beats) : '', s.holdSec, s.wmEvery, s.normalMaxWords, s.invertOff, Math.round(durationSec * 10), f.mode, f.sym, f.keepMark, syllableTimingKey(), beatOn ? 1 : 0].join('/');
   const i = planCache.findIndex((c) => c.key === key);
   if (i >= 0) {
     const hit = planCache[i];
@@ -226,7 +226,7 @@ export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, du
     }
     return hit.plan;
   }
-  const plan = buildOp2Plan(lines, s, durationSec, f, beats);
+  const plan = buildOp2Plan(lines, s, durationSec, f, beats, beatOn);
   planCache.unshift({ key, plan });
   if (planCache.length > PLAN_CACHE_MAX) planCache.pop();
   return plan;
@@ -476,11 +476,14 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   if (wordFxHidesSymbols(s.wordFx)) s = { ...s, symbol: false, decoOn: false };
   const col = op2Colors(s);
   const dur = input.durationSec ?? 0;
+  // 2026-12-30 Instrumental beat invert (beatInvert.ts): separate Instrumental symbol / Auto beat
+  // invert / Flip on lyrics settings on the style
+  const biS = beatInvertSettings(style);
   const fs = wordFinisherSettings(style);
   const fin: Op2Finisher = { mode: fs.mode, sym: finisherText(fs), keepMark: fs.keepMark === true };
   // Word explode 'Make room for explosion': the screen after an exploding line waits a moment when the
   // explosion would not fit (op2RoomLyrics; display only)
-  const plan = ourplaylist2Plan(op2RoomLyrics(input.lyrics, s, dur, fin, input.beats ?? null), s, dur, fin, input.beats ?? null);
+  const plan = ourplaylist2Plan(op2RoomLyrics(input.lyrics, s, dur, fin, input.beats ?? null), s, dur, fin, input.beats ?? null, biS.beatOn);
   framePlan = plan;
   frameFonts = op2FontChoices(plan, s, s.seed);
   const u = op2Unit(W, H);
@@ -508,7 +511,12 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   const line = op2LineAt(plan, t);
   // inverted = an odd number of colour swaps so far (strobe flash included): the same flag the script
   // overlay's 'Follow invert' and the edge effects' "Custom, inverted with screen" colours use
-  const inverted = (op2FlipCount(plan.flips, t) % 2 === 1) !== swapped;
+  let inverted = (op2FlipCount(plan.flips, t) % 2 === 1) !== swapped;
+  // Flip on lyrics (every line / every word): the colours follow the lyric flips while a line is on
+  if (line && !s.invertOff && biS.lyricMode !== 'off') {
+    const lf = styleLyricFlipAt(style, input.lyrics, t);
+    if (lf) inverted = lf.parity !== swapped;
+  }
   // 2026-12-28 Moving line (movingLineFx.ts): one line crossing the video, over everything (default: after the lyrics,
   // watermarks, every symbol and the edge effects) or behind the lyrics
   const mlSeed = s.movingLine.on ? mlVideoSeed(input.videoKey || mlVideoKey(undefined, undefined, input.lyrics), s.movingLine.seed) : 0;
@@ -585,9 +593,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   // 2026-12-30 Instrumental beat invert (beatInvert.ts): in a Smart gap (no lyric on screen) the
   // colours flip on the song's beats and a centred symbol (music notes, "..." or one of 18) enters
   // with the picked animation, in the text colour
-  const biS = beatInvertSettings(style);
-  if (biS.enabled && s.invertMode === 'smart' && !s.invertOff && line === null && biS.symOn) {
-    const gs = instrGapAt(instrGapPlan(input.lyrics, dur, biS, input.beats ?? null, { every: s.beatsPerInvert, offsetMs: s.beatOffsetMs, allFlips: plan.flips }), t, plan.flips);
+  if (biS.symOn && !s.invertOff && line === null) {
+    const gs = instrGapAt(instrGapPlan(input.lyrics, dur, biS, input.beats ?? null, { every: s.beatsPerInvert, offsetMs: s.beatOffsetMs, allFlips: plan.flips, beatOn: biS.beatOn }), t, plan.flips);
     if (gs) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);

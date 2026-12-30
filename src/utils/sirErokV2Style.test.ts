@@ -972,10 +972,11 @@ test('erok2LightAt: light pages follow bgFlip line / beat, off is never light', 
   assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.2, null), false);
   assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.7, null), true);
   assert.equal(erok2LightAt(style('beat'), lyrics, 10, 1.2, null), false);
-  // with beat times the flips follow them
+  // with beat times the flips follow them (the 1 s intro is an instrumental gap at the 0.45 s default
+  // shortest gap, so its beats 0.1 and 0.45 flip the page)
   const beats = [0.1, 0.45, 0.8, 1.2, 1.6];
-  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.2, beats), false);
-  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.5, beats), true);
+  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.2, beats), true);
+  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.5, beats), false);
   assert.equal(erok2LightAt(style('beat'), lyrics, 10, 1.3, beats), true);
   assert.equal(erok2LightAt(style('beat'), lyrics, 10, 1.7, beats), false);
 });

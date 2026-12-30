@@ -1443,7 +1443,7 @@ export function op2SplitLine(
   return { chunks, screen: lastBig ? base + k - 1 : base + k - 2 };
 }
 
-export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec = 0, fin: Op2Finisher = { mode: 'none', sym: '', keepMark: false }, beats: number[] | null = null): Op2Plan {
+export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durationSec = 0, fin: Op2Finisher = { mode: 'none', sym: '', keepMark: false }, beats: number[] | null = null, beatOn = true): Op2Plan {
   const src = (Array.isArray(lines) ? lines : []).filter((l) => l && Number.isFinite(l.start)).slice().sort((a, b) => a.start - b.start);
   const out: Op2Line[] = [];
   let normalCount = 0;
@@ -1589,7 +1589,7 @@ export function buildOp2Plan(lines: LyricLine[], s: Ourplaylist2Settings, durati
     }
   }
   // v14 Smart auto invert: on the beat wherever no lyrics are sung (smartInvert.ts)
-  if (s.invertMode === 'smart') {
+  if (s.invertMode === 'smart' && beatOn) {
     const windows = sungWindows(out.map((l) => ({ start: l.start, sungEnd: Math.max(l.doneAt, ...l.wordTimes.map((w) => w.sungEnd)) })));
     flips.push(...smartBeatFlips(windows, { beats, durationSec, offsetMs: s.beatOffsetMs, every: s.beatsPerInvert, stepFlips: flips, minGap: OP2_MIN_REVEAL_GAP }));
   }

@@ -39,7 +39,7 @@ import {
 } from './evxStyle';
 import { withResolvedWatermark } from './watermarkCreator';
 import { noteTikTokAnchor } from './tiktokWatermark';
-import { beatInvertSettings, drawGapSymbol, gapStateFromFlips, instrGapPlan } from './beatInvert';
+import { beatInvertSettings, drawGapSymbol, gapStateFromFlips, instrGapPlan, styleLyricFlipAt } from './beatInvert';
 import type { EvxBox } from './evxStyle';
 
 export interface EvxFrameInput {
@@ -75,7 +75,7 @@ export function evxPlan(lines: LyricLine[], s: EvxSettings, durationSec: number,
   const fin = wordFinisherSettings(style);
   const sym = s.autoInvert && s.invertBy === 'word' && s.fadeMs <= 0 && fin.mode === 'typing' ? finisherText(fin) : '';
   const bi = beatInvertSettings(style);
-  const bk = bi.enabled ? [bi.symOn, bi.every, bi.offsetMs, bi.minGap, beats && beats.length ? `${beats.length}:${beats[0]}:${beats[beats.length - 1]}` : 'grid'].join(',') : '-';
+  const bk = bi.enabled ? [bi.symOn, bi.beatOn ? 1 : 0, bi.every, bi.offsetMs, bi.minGap, beats && beats.length ? `${beats.length}:${beats[0]}:${beats[beats.length - 1]}` : 'grid'].join(',') : '-';
   const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, s.autoInvert, s.invertBy, Math.round(durationSec * 10), sym, sym ? `${fin.keepMark}|${syllableTimingKey()}` : '', bk].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
   let plan = buildEvxPlan(lines, bi.enabled ? ({ ...s, beatInvert: bi, beats } as EvxSettings) : s, durationSec);
@@ -415,7 +415,14 @@ export function renderEvxFrame(i: EvxFrameInput): void {
   const bi = beatInvertSettings(style);
   const plan = evxPlan(lines, s, i.durationSec ?? 0, style, i.beats ?? null);
   const u = evxUnit(W, H);
-  const light = evxBgLight(plan, t);
+  const pi = evxPhraseAt(plan, t);
+  const p = pi >= 0 ? plan.phrases[pi] : null;
+  let light = evxBgLight(plan, t);
+  // Flip on lyrics (beatInvert lyricMode): every line or every word
+  if (p && p.kind !== 'dots' && bi.lyricMode !== 'off') {
+    const lf = styleLyricFlipAt(style, lines, t);
+    if (lf) light = lf.parity ? !plan.startLight : plan.startLight;
+  }
   const bg = light ? col.bgLight : col.bgDark;
   const fg = light ? col.textOnLight : col.textOnDark;
 
@@ -427,8 +434,6 @@ export function renderEvxFrame(i: EvxFrameInput): void {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  const pi = evxPhraseAt(plan, t);
-  const p = pi >= 0 ? plan.phrases[pi] : null;
   if (p) {
     const layer = scratchCanvas('evx-layer', W, H);
     const c: ScratchCtx = layer ? layer.ctx : ctx;
@@ -439,7 +444,7 @@ export function renderEvxFrame(i: EvxFrameInput): void {
     }
     if (p.kind === 'dots') {
       // instrumental beat invert: the picked symbol instead of the three dots (evx has no own dots setting)
-      const gap = bi.enabled && bi.symOn ? instrGapPlan(lines, i.durationSec ?? 0, bi, i.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }).find((g) => p.start >= g.start - 1e-6 && p.end <= g.end + 1e-6) : null;
+      const gap = bi.symOn ? instrGapPlan(lines, i.durationSec ?? 0, bi, i.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn }).find((g) => p.start >= g.start - 1e-6 && p.end <= g.end + 1e-6) : null;
       if (gap) drawGapSymbol(c, W / 2, H / 2, u, gapStateFromFlips(gap, plan.flips, t), t, bi, fg);
       else drawDots(c, W, H, u, p, t, s, fg);
       if (layer) ctx.drawImage(layer.canvas, 0, 0);

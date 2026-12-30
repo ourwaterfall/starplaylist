@@ -229,6 +229,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           options={[
             ['off', 'Never'],
             ['line', 'Every other line'],
+            ['word', 'Every word'],
             ['beat', 'On the beat'],
           ]}
           onChange={(v) => set({ bgFlip: v })}

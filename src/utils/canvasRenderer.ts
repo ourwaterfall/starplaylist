@@ -54,7 +54,7 @@ import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
 import { translatedDisplayLyrics, translateSettingsOf } from './lyricTranslate';
 import { heldDisplayLyrics } from './displayHold';
 import { activeBeatsFor } from './beatStore';
-import { beatInvertSettings, drawGapSymbol, styleGapStateAt, styleHasBeatInvert } from './beatInvert';
+import { beatInvertSettings, drawGapSymbol, styleGapStateAt, styleHasBeatInvert, styleLyricFlipAt } from './beatInvert';
 import { noteVocalLyrics } from './vocalOnsetStore';
 import { wordFadeIn } from './wordFade';
 import { renderOurplaylistFrame } from './ourplaylistRenderer';
@@ -1578,6 +1578,11 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     : lineIdx % 2 === 1;
   const isBigWordLine = isKinetic && Boolean(active.line) && (kineticSplit ? kineticSplit.big : bigByIndex);
 
+  // 2026-12-30 Instrumental beat invert (beatInvert.ts): in an instrumental gap (no lyric on screen)
+  // the colours flip on the song's beats (Auto beat invert) and a centred symbol (music notes, "..."
+  // or one of 18) shows (Instrumental symbol), each switch independent of the other.
+  const beatBi = beatInvertSettings(style);
+  const beatStyle = styleHasBeatInvert(style);
   // Separate Auto-Invert: flips Color A <-> Color B on each word or line when enabled
   let isInverted = false;
   if (autoInvertOn && active.line) {
@@ -1590,12 +1595,13 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       isInverted = active.lineIndex % 2 === 1;
     }
   }
-  // 2026-12-30 Instrumental beat invert (beatInvert.ts): in an instrumental gap (no lyric on screen)
-  // the colours flip on the song's beats and a centred symbol (music notes, "..." or one of 18)
-  // enters with the picked animation. No gap = the normal word / line invert above, untouched.
-  const beatBi = beatInvertSettings(style);
+  // Flip on lyrics (beatInvert lyricMode): every line or every word, in every style with an invert
+  if (beatStyle && beatBi.lyricMode !== 'off' && active.line) {
+    const lf = styleLyricFlipAt(style, lyrics, adjustedTime);
+    if (lf) isInverted = lf.parity;
+  }
   const beatGap =
-    autoInvertOn && styleHasBeatInvert(style) && beatBi.enabled && !active.line
+    beatStyle && (beatBi.beatOn || beatBi.symOn) && !active.line
       ? styleGapStateAt(style, lyrics, durationSec, adjustedTime, opts.beats !== undefined ? opts.beats : activeBeatsFor(style), { every: beatBi.every, offsetMs: beatBi.offsetMs, minGap: beatBi.minGap })
       : null;
   if (beatGap) isInverted = beatGap.parity;
