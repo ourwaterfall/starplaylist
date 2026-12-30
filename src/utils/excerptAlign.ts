@@ -631,6 +631,8 @@ export function buildExcerptLines(
   }
   // 4. order, minimum durations, ends, clip bounds
   const MIN_WORD = 0.08;
+  // Each word's own time (its heard anchor, or the LRC-mapped estimate), before spacing / clamping.
+  const intended = new Map(starts);
   let floor = -Infinity;
   for (const j of idx) {
     let s = starts.get(j) as number;
@@ -639,28 +641,32 @@ export function buildExcerptLines(
     starts.set(j, s);
     floor = s;
   }
-  // clip bounds: a tail that runs past the clip end is fitted inside it without pulling back real
-  // anchored words that already sit cleanly inside the clip.
-  const lastIdx = idx[idx.length - 1];
-  const TAIL_WORD = 0.12;
-  if (Number.isFinite(dur) && (starts.get(lastIdx) as number) > dur - TAIL_WORD) {
-    let k = idx.length - 1;
-    for (let cap = dur - TAIL_WORD; k >= 0; k--, cap -= TAIL_WORD) {
-      const sk = starts.get(idx[k]) as number;
-      if (sk <= cap) break;
-      if (anchors.has(idx[k]) && sk <= dur - 0.06) break;
+  // clip bounds: the clip can end in the middle of a line, so only the words that are actually sung
+  // inside it stay. A word with no heard time whose own (mapped) time falls past the clip end, or
+  // inside its last 0.12 s (too little time to read it), is not in this clip and is dropped. The old
+  // clamp squeezed the whole tail into the last frames at ~0.08 s a word, which played as rapid
+  // untimed lyrics (clip 1000040070: "...I don't know, don't know, so don't ask me why" and the next
+  // two lines were stacked into the last 2.2 s). A heard word is kept only when it really sits in
+  // the clip; nothing is ever moved earlier to make room.
+  const TAIL_KEEP = 0.12;
+  if (Number.isFinite(dur)) {
+    while (idx.length) {
+      const j = idx[idx.length - 1];
+      const t = intended.get(j);
+      const tOk = Number.isFinite(t);
+      const cut = anchors.has(j) ? (tOk ? (t as number) > dur - 0.03 : false) : tOk ? (t as number) > dur - TAIL_KEEP : (starts.get(j) as number) > dur - TAIL_KEEP;
+      if (!cut) break;
+      idx.pop();
     }
-    const from = k + 1;
-    const n = idx.length - from;
-    if (n > 0) {
-      const before = k >= 0 ? (starts.get(idx[k]) as number) : 0;
-      const hi = dur - 0.06;
-      const lo = k >= 0 ? Math.min(hi, before + Math.min(TAIL_WORD, Math.max(0.04, (hi - before) / (n + 1)))) : 0;
-      const step = n > 1 ? Math.min(0.3, Math.max(0, hi - lo) / (n - 1)) : 0;
-      const s0 = Math.max(lo, hi - step * (n - 1));
-      for (let q = 0; q < n; q++) starts.set(idx[from + q], Math.min(dur, s0 + step * q));
+    // the spacing floor can still push the last unanchored words past the clip end: drop them too
+    while (idx.length) {
+      const j = idx[idx.length - 1];
+      if (anchors.has(j)) break;
+      if ((starts.get(j) as number) <= dur - TAIL_KEEP) break;
+      idx.pop();
     }
   }
+  if (!idx.length) return [];
   const lines: ExcerptLine[] = [];
   for (let li = first; li <= last; li++) {
     const js = idx.filter((j) => ref[j].line === li);
@@ -678,7 +684,8 @@ export function buildExcerptLines(
       e = Math.min(dur, Math.max(e, s + 0.05), s + 2.5);
       return { text: ref[j].text, start: r3(s), end: r3(Math.max(e, s + 0.05)), heard: anchors.has(j) };
     });
-    lines.push({ text: lineTokens(refLines[li].text).join(' '), start: words[0].start, end: words[words.length - 1].end, refLine: li, words });
+    // the text is the words that are really in the clip (a line cut by the clip end keeps its prefix)
+    lines.push({ text: words.map((w) => w.text).join(' '), start: words[0].start, end: words[words.length - 1].end, refLine: li, words });
   }
   // drop lines that ended up entirely outside the clip (a wrong extension)
   return lines.filter((l) => l.end > 0.05 && l.start < dur - 0.05);
@@ -903,4 +910,3 @@ export function placeLrcOnClip(p: {
   if (dur * speed >= songLen * 0.7) return build(1 / speed, 0, 'whole-song');
   return null;
 }
-

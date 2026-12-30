@@ -284,8 +284,10 @@ function pullWords(words: LyricWord[], cut: number, min: number, floor: number):
  * Crammed runs (see CRAM_GAP_SEC): words of consecutive lines, in time order, whose starts are under
  * CRAM_GAP_SEC apart, CRAM_MIN_WORDS or more of them, with no room ahead (the next word / line / clip
  * end) to give each minWordSec. They are re-spaced evenly, ending where the run ended, back into the
- * empty time before them (never before the previous word, which keeps at least minWordSec and its
- * sung time up to 2 s). Locked lines are never touched (a run stops at them). In place on `out`.
+ * empty time before them only: after the sung end of every earlier word (never over a word that is
+ * still being sung) and at least minWordSec after the word just before the run, and only when that
+ * room gives every word minWordSec (otherwise the run is left alone for the display's pace limiter).
+ * Locked lines are never touched (a run stops at them). In place on `out`.
  */
 function unsqueezeRuns(out: LyricLine[], o: Required<TimingDoctorOptions>, frozen: (l: LyricLine) => boolean, changes: TimingChange[]): void {
   type F = { li: number; wi: number; w: LyricWord };
@@ -322,9 +324,21 @@ function unsqueezeRuns(out: LyricLine[], o: Required<TimingDoctorOptions>, froze
       i = j + 1;
       continue;
     }
-    const floor = Math.max(prev.start + o.minWordSec, Math.min(Math.max(prev.end, prev.start), prev.start + 2));
+    // The run may only reach back into EMPTY time: after every earlier word's sung end (never over a
+    // word that is still being sung, which used to cut the line before it short and show the run
+    // before its voice), and at least minWordSec after the word just before it.
+    let sungEnd = prev.end;
+    for (let k = 0; k < i; k++) if (flat[k].w.end > sungEnd) sungEnd = flat[k].w.end;
+    const floor = Math.max(prev.start + o.minWordSec, sungEnd);
     const end = Math.min(hiLimit, Math.max(lastS, first));
-    const span = Math.min((n - 1) * CRAM_PACE_SEC, Math.max(0, end - floor));
+    const room = Math.max(0, end - floor);
+    // The spread has to give every word minWordSec, or it would only trade one flash for another;
+    // with no real room the run is left where it is (the display's pace limiter spreads it later).
+    if (room < (n - 1) * o.minWordSec - EPS) {
+      i = j + 1;
+      continue;
+    }
+    const span = Math.min((n - 1) * CRAM_PACE_SEC, room);
     if (span <= lastS - first + 0.2) {
       i = j + 1;
       continue;

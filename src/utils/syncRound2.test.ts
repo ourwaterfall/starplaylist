@@ -99,7 +99,7 @@ test('fast but singable words (0.12 s apart) are not treated as crammed', () => 
 });
 
 // ---- import (excerptAlign): the tail past the clip end ---------------------------------------------
-test('import: a heard section whose last lines map past the clip end is not stacked 0.08 s apart in the last frames', async () => {
+test('import: a heard section whose last lines map past the clip end keeps only the sung words (no tail crammed into the last frames)', async () => {
   const { buildExcerptLines } = await import('./excerptAlign');
   const refLines = [
     { text: 'Every man in sight', time: 10, next: 18 },
@@ -116,10 +116,14 @@ test('import: a heard section whose last lines map past the clip end is not stac
   const cand = { firstLine: 0, lastLine: 2, scale: 1, offset: -9.5, pairs: heard.map((_, i) => ({ h: i, r: i, sim: 1 })), textScore: 8, heardCoverage: 1, refCoverage: 0.3, residual: 0.1, inliers: 4, timeTrusted: true };
   const lines = buildExcerptLines(heard, refLines, cand as never, 6);
   const words = lines.flatMap((l) => l.words);
-  const hookStarts = words.slice(4).map((w) => w.start);
-  assert.equal(hookStarts.length, 12);
-  for (let i = 1; i < hookStarts.length; i++) assert.ok(hookStarts[i] - hookStarts[i - 1] >= 0.12 - 1e-6, `words ${i - 1}/${i} ${hookStarts[i - 1]} → ${hookStarts[i]}`);
-  assert.ok(hookStarts[hookStarts.length - 1] <= 6);
+  // the hook lines are mapped 9.5 s and 11.5 s into a 6 s clip: they are not in this cut, so they are
+  // dropped instead of being squeezed into the clip's last frames at 0.08 s a word
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, 'Every man in sight');
+  assert.equal(words.length, 4);
+  assert.equal(words[0].start, 0.5, 'the heard words keep their own times');
+  for (let i = 1; i < words.length; i++) assert.ok(words[i].start - words[i - 1].start >= 0.12 - 1e-6, `words ${i - 1}/${i} ${words[i - 1].start} → ${words[i].start}`);
+  assert.ok(words[words.length - 1].end <= 6);
 });
 
 test('clip 1000033805: a long first word that is really sung ("Neutralize", 2.4 s) is not moved to the next word', () => {
@@ -127,4 +131,64 @@ test('clip 1000033805: a long first word that is really sung ("Neutralize", 2.4 
   const neut = held.find((l) => l.id === 'neut')!;
   assert.equal(neut.words[0].start, 11.4);
   assert.equal(measureTimingHealth(ANGEL, { minWordSec: 0.1 }).strays, 0);
+});
+
+// ---- 1000040070: ourplaylist v2, "La Seine (and I)", 21.504 s -------------------------------------
+// The clip cuts the song mid-phrase. Five lines are sung; the LRC's next three lines ("...so don't
+// ask me why" and two "That's how we are, the Seine and I") come after the cut. The export showed all
+// eight: from 19.3 s to the end, two full repeats (about 38 words) in 2.2 s, 0.03-0.15 s a screen.
+
+/** The clip's lyrics as the import builds them (LRC + heard words -> excerpt align -> display). */
+async function seineLines(): Promise<LyricLine[]> {
+  const { parseSyncedLrc } = await import('./syncCore');
+  const { alignExcerpt } = await import('./excerptAlign');
+  const { CLIP_1000040070_LRC, CLIP_1000040070_HEARD, CLIP_1000040070_DURATION } = await import('./__fixtures__/clip1000040070');
+  const entries = parseSyncedLrc(CLIP_1000040070_LRC);
+  const heardLines = [{ start: 4.6, end: CLIP_1000040070_DURATION, words: CLIP_1000040070_HEARD.map(([text, start, end]) => ({ text, start, end })) }];
+  const r = alignExcerpt({ heardLines, durationSec: CLIP_1000040070_DURATION, entries });
+  assert.ok(r, 'the clip is located in the LRC');
+  return r.lines.map((l, i) => ({ id: 's' + i, text: l.text, start: l.start, end: l.end, words: l.words.map((w) => ({ text: w.text, start: w.start, end: w.end })) }));
+}
+
+test('clip 1000040070: only the five sung lines show; the lines past the clip end never appear', async () => {
+  const { CLIP_1000040070_DURATION } = await import('./__fixtures__/clip1000040070');
+  const held = holdLyricsForDisplay(await seineLines(), CLIP_1000040070_DURATION, DEFAULT_DISPLAY_HOLD);
+  assert.deepEqual(
+    held.map((l) => l.text),
+    ["I feel alive when I'm beside", 'La Seine, La Seine, La Seine', 'From this angle like an angel', 'La Seine, La Seine, La Seine', "I don't know,"]
+  );
+  const all = held.map((l) => l.text).join(' / ');
+  assert.doesNotMatch(all, /ask me why|That's how we are|Seine and I/i, 'no un-sung tail words');
+  // the two "La Seine" hooks and the last line sit on the heard times
+  assert.ok(Math.abs(held[1].start - 8.58) < 0.05, `hook 1 at ${held[1].start}`);
+  assert.ok(Math.abs(held[3].start - 17.04) < 0.05, `hook 2 at ${held[3].start}`);
+  assert.ok(Math.abs(held[4].start - 20.8) < 0.05, `"I don't know," at ${held[4].start}`);
+  assert.ok(held[4].end <= CLIP_1000040070_DURATION + 1e-6);
+});
+
+test('clip 1000040070: no line starts before its first word is sung and no screen is shorter than 0.1 s', async () => {
+  const { CLIP_1000040070_DURATION } = await import('./__fixtures__/clip1000040070');
+  const held = holdLyricsForDisplay(await seineLines(), CLIP_1000040070_DURATION, DEFAULT_DISPLAY_HOLD);
+  for (const l of held) assert.ok(l.start >= l.words[0].start - 1e-6, `"${l.text}" starts at ${l.start}, sung at ${l.words[0].start}`);
+  // what ourplaylist v2 draws: one screen per word reveal, sampled at 60 fps like the export
+  const { buildOp2Plan, ourplaylist2Settings, op2Visible } = await import('./ourplaylist2Style');
+  const plan = buildOp2Plan(held, ourplaylist2Settings(null), CLIP_1000040070_DURATION);
+  const seen = new Map<string, number>();
+  for (let f = 0; f < CLIP_1000040070_DURATION * 60; f++) {
+    const t = f / 60;
+    const l = plan.lines.find((x) => t >= x.start && t < x.end);
+    const txt = l ? `${l.big ? 'B' : 'N'}:${op2Visible(l, t).text}` : '';
+    seen.set(txt, (seen.get(txt) || 0) + 1 / 60);
+  }
+  seen.delete('');
+  const short = [...seen].filter(([, v]) => v < 0.1 - 1e-9);
+  assert.deepEqual(short.map(([k, v]) => `${k} ${v.toFixed(3)}`), [], 'no screen flashes');
+  // no screen of the un-sung repeats ever appears, and the whole last line (3 words) is shown
+  for (const k of seen.keys()) assert.doesNotMatch(k, /why|ask|That's|how we are|Seine and/i, `screen "${k}"`);
+  const shown = [...seen.keys()].join(' | ');
+  assert.match(shown, /I don't know,/);
+  // every word of the five sung lines reaches the screen (nothing is dropped on this clip)
+  const words = held.flatMap((l) => l.words);
+  assert.equal(words.length, 6 + 6 + 6 + 6 + 3);
+  for (const w of words) assert.ok(shown.includes(w.text.replace(/[.,]$/, '')), `"${w.text}" reaches the screen`);
 });
