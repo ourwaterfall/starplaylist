@@ -90,8 +90,8 @@ import { ilhamV3Settings } from './ilhamV3Style';
 import { ourplaylist4Settings } from './ourplaylist4Style';
 import { renderThunder1Lazy } from './thunder1Lazy';
 import { sharedWatermarkText } from './watermarkCreator';
-import { prepareMotionBlurReference, renderMotionBlurGpu } from './motionBlurGl';
-import { accumulateFrame, motionBlurActive, motionBlurGpuWanted, motionBlurSettings, motionBlurTimes, motionBlurTrailKeep, motionBlurWeights, resolveFrame, type MotionBlurSettings } from './motionBlur';
+import { hasMotionBlurCachedFrame, isMotionBlurGpuAvailable, renderMotionBlurOpticalFlow } from './motionBlurGl';
+import { accumulateFrame, motionBlurActive, motionBlurGpuWanted, motionBlurSettings, motionBlurTimes, motionBlurTrailKeep, motionBlurWeights, resolveFrame, v2BlendMix, v2CutRange, v2CutScore, v2StackWeights, v2SubFrameTimes, v2ThumbFromPixels, type MotionBlurSettings } from './motionBlur';
 import { newCanvas, scratchCanvas, type ScratchCanvas } from './scratchCanvas';
 
 export interface RenderFrameOptions {
@@ -385,9 +385,9 @@ export function renderLyricFrame(opts: RenderFrameOptions) {
   // Motion blur (every style, off by default): one cheap check when off
   const mb = motionBlurSettings(opts.style);
   if (mb.enabled) {
-    if (mb.version !== 'v1') {
-      // v2 (JFA) / v3 (CapCut-style): per-pixel velocity + a GPU gather, the same in preview and export
-      if ((opts.renderQuality === 'export' || (mb.preview && !opts.fastSample)) && motionBlurGpuWanted(mb, opts.currentTimeSec) && renderMotionBlurV23(opts, mb)) return;
+    if (mb.version === 'v2') {
+      // v2 (optical flow): multi-frame ghosting, the same in the live preview and the export
+      if ((opts.renderQuality === 'export' || (mb.preview && !opts.fastSample)) && motionBlurGpuWanted(mb) && renderMotionBlurV2(opts, mb)) return;
     } else if (opts.renderQuality === 'export') {
       if (motionBlurActive(mb, opts.fps) && renderMotionBlurred(opts, mb)) return;
     } else if (mb.preview && opts.isPlaying && !opts.fastSample) {
@@ -439,40 +439,113 @@ function renderMotionBlurred(opts: RenderFrameOptions, mb: MotionBlurSettings): 
 let mbAcc: Float32Array | null = null;
 
 /**
- * Motion blur v2 / v3 (motionBlurGl.ts): the reference frame 1 / shutterFps s earlier is drawn first
- * when no recent frame fits (so time only moves forward), then the frame itself, then the GPU blur is
- * drawn over it. False only when nothing was drawn (the caller then draws the plain frame).
+ * Motion blur v2 (motionBlurGl.ts): optical-flow frame blending / multi-frame ghosting. The real
+ * sub-frames along the motion path (Direction, Times, Intensity) are rendered first; the GPU then
+ * estimates the optical flow between each consecutive pair, synthesises ghost sub-frames along it,
+ * stacks everything with shutter weights, gates the blur to moving pixels (static background stays
+ * sharp) and mixes the sharp frame back by Blend. Without WebGL2 float render targets the same real
+ * sub-frames are averaged on the CPU instead. False when nothing was drawn (caller draws plain frame).
  */
-function renderMotionBlurV23(opts: RenderFrameOptions, mb: MotionBlurSettings): boolean {
+function renderMotionBlurV2(opts: RenderFrameOptions, mb: MotionBlurSettings): boolean {
   const cv = opts.ctx.canvas as HTMLCanvasElement | OffscreenCanvas | undefined;
   const W = Math.max(1, Math.round(opts.width));
   const H = Math.max(1, Math.round(opts.height));
   if (!cv || cv.width !== W || cv.height !== H) return false;
+  const t = opts.currentTimeSec;
+  const times = v2SubFrameTimes(t, mb);
+  const R = times.length;
+  if (R < 2) return false;
   const key = mbKey(opts);
-  const ok = prepareMotionBlurReference(opts.currentTimeSec, W, H, key, mb, (tRef) => {
-    const ref = scratchCanvas('motion-blur-ref', W, H);
-    if (!ref) return null;
-    const rctx = ref.ctx as CanvasRenderingContext2D;
-    rctx.setTransform(1, 0, 0, 1, 0, 0);
-    rctx.globalAlpha = 1;
-    rctx.globalCompositeOperation = 'source-over';
-    rctx.fillStyle = '#000';
-    rctx.fillRect(0, 0, W, H);
-    renderComposedFrame({ ...opts, ctx: rctx, width: W, height: H, currentTimeSec: tRef });
-    return ref.canvas;
-  });
-  if (!ok) return false; // no WebGL2: the plain frame
-  renderComposedFrame(opts);
-  const out = renderMotionBlurGpu({ frame: cv, w: W, h: H, t: opts.currentTimeSec, key, s: mb });
-  if (out) {
-    const c = opts.ctx;
-    c.save();
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.globalAlpha = 1;
-    c.globalCompositeOperation = 'copy';
-    c.drawImage(out as CanvasImageSource, 0, 0, W, H);
-    c.restore();
+  const sharpIndex = times.reduce((bi, x, i) => (Math.abs(x - t) < Math.abs(times[bi] - t) ? i : bi), 0);
+  const drawSub = (ctx: CanvasRenderingContext2D, tSub: number) => {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    renderComposedFrame({ ...opts, ctx, width: W, height: H, currentTimeSec: tSub });
+    motionBlurStats.subFrames++;
+  };
+  if (isMotionBlurGpuAvailable()) {
+    // sub-frames already on the GPU (same composition, size and time) are reused as-is
+    const frames: Array<ScratchCanvas | null> = [];
+    for (let i = 0; i < R; i++) {
+      if (hasMotionBlurCachedFrame(times[i], W, H, key)) {
+        frames.push(null);
+        continue;
+      }
+      const sub = scratchCanvas(`motion-blur-v2-sub-${i}`, W, H);
+      if (!sub) return false;
+      drawSub(sub.ctx as CanvasRenderingContext2D, times[i]);
+      frames.push(sub.canvas);
+    }
+    const out = renderMotionBlurOpticalFlow({ frames, times, sharpIndex, w: W, h: H, t, key, s: mb });
+    if (out) {
+      const c = opts.ctx;
+      c.save();
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalAlpha = 1;
+      c.globalCompositeOperation = 'copy';
+      c.drawImage(out as CanvasImageSource, 0, 0, W, H);
+      c.restore();
+      return true;
+    }
   }
+  return renderMotionBlurV2Cpu(opts, mb, times, sharpIndex);
+}
+
+/**
+ * Motion blur v2 without WebGL2: the same real sub-frames are stacked with the shutter weights
+ * (v2StackWeights with no ghosts) and the sharp frame is mixed back by Blend (v2BlendMix). Real
+ * multi-frame motion blur; only the flow-warped ghosts and the motion gate are skipped.
+ */
+function renderMotionBlurV2Cpu(opts: RenderFrameOptions, mb: MotionBlurSettings, times: number[], sharpIndex: number): boolean {
+  const W = Math.max(1, Math.round(opts.width));
+  const H = Math.max(1, Math.round(opts.height));
+  const sub = scratchCanvas('motion-blur-sub', W, H);
+  const outC = scratchCanvas('motion-blur-out', W, H);
+  if (!sub || !outC) return false;
+  const sctx = sub.ctx as CanvasRenderingContext2D;
+  // draw every real sub-frame, then keep the run of the shutter on the sharp frame's side of a cut
+  const drawn: Array<{ data: Uint8ClampedArray; thumb: Float32Array }> = [];
+  for (let i = 0; i < times.length; i++) {
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.globalAlpha = 1;
+    sctx.globalCompositeOperation = 'source-over';
+    sctx.fillStyle = '#000';
+    sctx.fillRect(0, 0, W, H);
+    renderComposedFrame({ ...opts, ctx: sctx, width: W, height: H, currentTimeSec: times[i] });
+    motionBlurStats.subFrames++;
+    const data = sctx.getImageData(0, 0, W, H).data;
+    drawn.push({ data, thumb: v2ThumbFromPixels(data, W, H) });
+  }
+  const diffs: number[] = [];
+  for (let i = 0; i < drawn.length - 1; i++) diffs.push(v2CutScore(drawn[i].thumb, drawn[i + 1].thumb));
+  const [lo, hi] = v2CutRange(diffs, sharpIndex);
+  const kept = drawn.slice(lo, hi + 1);
+  const weights = kept.length > 1 ? v2StackWeights(kept.length, 0) : [1];
+  let acc = mbAcc;
+  if (!acc || acc.length !== W * H * 4) acc = mbAcc = new Float32Array(W * H * 4);
+  else acc.fill(0);
+  for (let i = 0; i < kept.length; i++) accumulateFrame(acc, kept[i].data, weights[i]);
+  const img = (outC.ctx as CanvasRenderingContext2D).createImageData(W, H);
+  resolveFrame(acc, img.data);
+  const sharp = drawn[Math.max(0, Math.min(drawn.length - 1, sharpIndex))].data;
+  const blend = mb.v2Blend;
+  for (let p = 0; p < img.data.length; p += 4) {
+    img.data[p] = v2BlendMix(img.data[p], sharp[p], blend);
+    img.data[p + 1] = v2BlendMix(img.data[p + 1], sharp[p + 1], blend);
+    img.data[p + 2] = v2BlendMix(img.data[p + 2], sharp[p + 2], blend);
+    img.data[p + 3] = v2BlendMix(img.data[p + 3], sharp[p + 3], blend);
+  }
+  motionBlurStats.frames++;
+  (outC.ctx as CanvasRenderingContext2D).putImageData(img, 0, 0);
+  const c = opts.ctx;
+  c.save();
+  c.globalAlpha = 1;
+  c.globalCompositeOperation = 'copy';
+  c.drawImage(outC.canvas as CanvasImageSource, 0, 0, W, H, 0, 0, opts.width, opts.height);
+  c.restore();
   return true;
 }
 /** Cached frames are only compared within one composition: the same style, lyrics and media. */
