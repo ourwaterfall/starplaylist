@@ -154,7 +154,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
             {sl('frameCamSpeed', 'Speed', '%')}
           </Grid>
           <PToggle label="Glow on camera moves" checked={s.moveGlow} onChange={(v) => set({ moveGlow: v })}>
-            <p className={panelHint} data-testid="sirerokv2-moveglow">A bloom burst on camera moves (50 % = reference). Wobble movement v2 has no glow of its own, so it only blooms on the faster sways; riri v1 blooms on every move and settles on each hold.</p>
+            <p className={panelHint} data-testid="sirerokv2-moveglow">A bloom burst on camera moves (50 % = reference). Wobble movement v2 has no glow of its own, so it only blooms on the faster sways; riri v1 blooms on every move and settles on each hold. On the white flipped pages it becomes a soft dark halo, so the page never washes out.</p>
             <Grid>{sl('moveGlowStrength', 'Glow strength', '%')}</Grid>
           </PToggle>
         </PToggle>
