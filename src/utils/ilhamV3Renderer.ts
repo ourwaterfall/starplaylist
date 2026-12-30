@@ -1,8 +1,9 @@
 /**
- * ilham v3 renderer: centred Arial Narrow lines over the user's night-drive video graded dark
- * blue-grey (or a flat very dark blue-black). Each word types in whole in its final place, light
- * cyan that brightens and then swaps to white; the line floats and settles on every line; a small
- * grey handle sits at the bottom centre. Rules and measurements live in ilhamV3Style.ts (pure,
+ * ilham v3 renderer: centred Arial Narrow lines over the user's video as it is (or a flat very
+ * dark blue-black). Each word types in whole in its final place, light cyan that brightens to
+ * white in 0.15 s; the line floats and settles on every line; a small grey handle sits at the
+ * bottom centre. The letters carry the style's Deep glow (applied in canvasRenderer.ts on the text
+ * layer only). Rules and measurements live in ilhamV3Style.ts (pure,
  * tested).
  *
  * Everything is a function of the lyric clock (no state between frames), so the preview and the
@@ -11,6 +12,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { canvasFontReady } from './fonts';
+import { withResolvedWatermark } from './watermarkCreator';
 import {
   ILHAM_V3_GEOM,
   ilhamV3ActiveMix,
@@ -54,7 +56,7 @@ type Ctx = CanvasRenderingContext2D & { letterSpacing?: string; filter?: string 
 let settingsCache: { src: unknown; s: IlhamV3Settings } | null = null;
 function settingsFor(style: LyricStyleConfig): IlhamV3Settings {
   if (settingsCache && settingsCache.src === style.ilhamV3 && style.ilhamV3) return settingsCache.s;
-  const s = ilhamV3Settings(style);
+  const s = withResolvedWatermark(ilhamV3Settings(style), style);
   settingsCache = { src: style.ilhamV3, s };
   return s;
 }

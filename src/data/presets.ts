@@ -657,7 +657,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ilham-v3',
     label: 'ilham v3',
-    summary: 'Night-highway video graded dark blue-grey, centred Arial Narrow lyrics: each word types in light cyan, brightens and settles to white, the line floats and settles on every line, a soft glow on the letters, a small grey handle at the bottom centre, 16:9',
+    summary: 'Your own video untouched, centred Arial Narrow lyrics: each word types in light cyan, brightens and settles to white in 0.15 s, the line floats and settles on every line, a deep glow tuned to the reference halo, a small grey handle at the bottom centre, 16:9',
     swatchBg: '#05070A',
     swatchFg: '#FFFFFF',
     patch: {
@@ -706,6 +706,22 @@ export const ANIMATION_STYLES: StylePreset[] = [
       gradientTo: '#05070A',
       activeColor: '#FFFFFF',
       accentColor: '#FFFFFF',
+      // Deep glow on the lyrics only (canvasRenderer draws the text on its own layer): wide soft halo
+      // measured from the reference clip's glow profile (near-flat core, slow inverse-square tail).
+      deepGlow: {
+        enabled: true,
+        radius: 45,
+        exposure: 0.1,
+        threshold: 30,
+        thresholdSmooth: 20,
+        repeatEdgePixels: true,
+        colorMode: 'original',
+        glowColor: '#FFFFFF',
+        falloff: 92,
+        saturation: 100,
+        aspect: 0,
+        chromatic: 0,
+      },
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
       ilhamV3: { v: 1 },
     },
@@ -1285,7 +1301,7 @@ export const ANIMATION_STYLES: StylePreset[] = [
   {
     id: 'ourplaylist-v4',
     label: 'ourplaylist v4',
-    summary: 'White Inter words (squeezed to 57 %) centred on a very dark black & white night drive, each word fading in on its own beat, hard cuts to the next line, a tiny glow, and a handle at the bottom that types itself on with a cursor bar and wipes away again, 16:9',
+    summary: 'White Inter words (squeezed to 55 %) centred on a very dark black & white night drive, each word fading in on its own beat in 0.32 s, hard cuts to the next line, a tight deep glow tuned to the reference halo, and a handle at the bottom that grows, types itself on with a cursor bar, shrinks to the text, wipes away and returns, 16:9',
     swatchBg: '#0A0A0A',
     swatchFg: '#FFFFFF',
     patch: {
@@ -1334,6 +1350,22 @@ export const ANIMATION_STYLES: StylePreset[] = [
       gradientTo: '#0A0A0A',
       activeColor: '#FFFFFF',
       accentColor: '#FFFFFF',
+      // Deep glow on the lyrics only: tight halo (falls to ~15 % by 10 px, gone by 50 px) measured
+      // from the reference clip's glow profile.
+      deepGlow: {
+        enabled: true,
+        radius: 60,
+        exposure: 0.1,
+        threshold: 30,
+        thresholdSmooth: 20,
+        repeatEdgePixels: true,
+        colorMode: 'original',
+        glowColor: '#FFFFFF',
+        falloff: 0,
+        saturation: 100,
+        aspect: 0,
+        chromatic: 0,
+      },
       // All of this style's own knobs live in ONE nested field (Firestore caps a style map at 80 keys).
       ourplaylist4: { v: OURPLAYLIST4_VERSION },
     },

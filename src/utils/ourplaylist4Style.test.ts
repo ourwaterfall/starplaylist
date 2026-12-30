@@ -26,32 +26,34 @@ import {
 
 const style = (o: Partial<LyricStyleConfig> = {}): LyricStyleConfig => ({ animationStyle: 'ourplaylist-v4', ...o } as LyricStyleConfig);
 
-test('defaults: the reference look (Inter 400 squeezed to 57 %, 0.28 s word fades, hard cuts, dark grey video, typing handle)', () => {
+test('defaults: the reference look (Inter 400 squeezed to 54.9 %, 0.32 s word fades, hard cuts, plain dark grey video, Deep glow, typing handle)', () => {
   const s = ourplaylist4Settings(style());
   assert.deepEqual(s, OURPLAYLIST4_DEFAULTS);
   assert.equal(s.v, OURPLAYLIST4_VERSION);
   assert.equal(s.font, 'inter');
-  assert.equal(s.letterWidth, 57);
-  assert.equal(s.fadeSec, 0.28);
+  assert.equal(s.letterWidth, 54.9);
+  assert.equal(s.textX, 50.2);
+  assert.equal(s.textY, 50.25);
+  assert.equal(s.fadeSec, 0.32);
   assert.equal(s.wordByWord, true);
   assert.equal(s.lineChange, 'cut');
   assert.equal(s.textCase, 'asis');
-  assert.equal(s.glow, 35);
+  assert.equal(s.glow, 0, 'no tight glow (the reference halo is Deep glow)');
   assert.equal(s.bgGrey, true);
-  assert.equal(s.bgDim, 70);
-  assert.equal(s.bgContrast, 115);
-  assert.equal(s.bgBlur, 2.5);
-  assert.equal(s.bgBloom, 45);
-  assert.equal(s.vignette, 45);
+  assert.equal(s.bgDim, 0, 'the video is only turned black & white, not darkened');
+  assert.equal(s.bgContrast, 100);
+  assert.equal(s.bgBlur, 0);
+  assert.equal(s.bgBloom, 0);
+  assert.equal(s.vignette, 0);
   assert.equal(s.bg, '#0A0A0A');
   assert.equal(s.wmAnim, 'type');
   assert.equal(s.wmCursor, true);
-  assert.equal(s.wmY, 94.9);
-  assert.equal(s.wmCycleSec, 15.08);
+  assert.equal(s.wmY, 95.05);
+  assert.equal(s.wmCycleSec, 15.06);
   assert.equal(s.wmStartSec, 0.13);
   assert.equal(s.wmTypeSec, 0.66);
-  assert.equal(s.wmHoldSec, 0.72);
-  assert.equal(s.wmHoldTextSec, 1.28);
+  assert.equal(s.wmHoldSec, 0, 'the cursor shrinks away as soon as it settles');
+  assert.equal(s.wmHoldTextSec, 1.31);
   // The handle text is blank by default: never prefill a handle.
   assert.equal(s.wmText, '');
 });
@@ -82,9 +84,9 @@ test('settings: missing / broken fields fall back to the defaults, numbers clamp
 });
 
 test('reset to reference restores every look setting but keeps the user\'s own handle text', () => {
-  const r = ourplaylist4ResetToReference({ ...OURPLAYLIST4_DEFAULTS, textSize: 200, glow: 0, bgGrey: false, wmText: '@mine', wmAnim: 'static' });
+  const r = ourplaylist4ResetToReference({ ...OURPLAYLIST4_DEFAULTS, textSize: 200, glow: 40, bgGrey: false, wmText: '@mine', wmAnim: 'static' });
   assert.equal(r.textSize, 100);
-  assert.equal(r.glow, 35);
+  assert.equal(r.glow, 0);
   assert.equal(r.bgGrey, true);
   assert.equal(r.wmAnim, 'type');
   assert.equal(r.wmText, '@mine');
@@ -167,60 +169,94 @@ test('end fade: the last line fades out over 0.2 s finishing 0.3 s before the cl
   assert.equal(ourplaylist4EndFade(21.9, 0, s), 1, 'no duration known');
 });
 
-test('handle: the typing loop matches the measured reference phases (t0 0.13 s, loop 15.08 s, type 0.66 s)', () => {
+test('handle: the typing loop matches the measured reference phases (t0 0.13 s, loop 15.06 s, type 0.66 s)', () => {
   const s = { ...OURPLAYLIST4_DEFAULTS };
+  const G = OURPLAYLIST4_GEOM;
   const textW = 5.96;
+  const type = s.wmTypeSec;
+  const t0 = s.wmStartSec;
+  const restX = textW + G.wmGapRight;
+  const restTop = G.wmBarTop;
+  const liftedTop = restTop - 0.17;
+  const near = (a: number, b: number, what: string, tol = 1e-6) => {
+    assert.ok(Math.abs(a - b) < tol, `${what}: ${a} vs ${b}`);
+    return true;
+  };
+  const smooth = (u: number) => u * u * (3 - 2 * u);
+  // phase starts, all timed off wmTypeSec (the reference timings)
+  const aType = t0 + type * (1.29 + 0.175);
+  const aSettle = aType + type * 0.985;
+  const aShrink = aSettle + type * 0.3 + s.wmHoldSec;
+  const aHoldText = aShrink + type * 0.94;
+  const aDel = aHoldText + s.wmHoldTextSec;
+  const aBack = aDel + type * 1.16;
+  const aBackShrink = aBack + type * 0.27;
+  const aEnd = aBackShrink + type * 1.03;
+  assert.ok(aEnd < t0 + s.wmCycleSec, 'the whole loop fits in one cycle');
   // before the first loop: nothing
   assert.deepEqual(ourplaylist4WmState(0.05, s, textW), { wipe: null, cursor: null });
-  // grow (0.13 -> ~1.0): cursor left of the text, growing from the top
-  const g0 = ourplaylist4WmState(0.13, s, textW);
+  // grow (1.29 x type): the bar hangs from its lifted top and grows down, left of the text
+  const g0 = ourplaylist4WmState(t0, s, textW);
   assert.equal(g0.wipe, null);
-  assert.ok(g0.cursor && g0.cursor.h < 0.05 && Math.abs(g0.cursor.x + OURPLAYLIST4_GEOM.wmGapLeft) < 1e-9);
-  const g1 = ourplaylist4WmState(0.13 + 0.66 * 1.32 * 0.9, s, textW);
-  assert.ok(g1.cursor && g1.cursor.h > 0.9);
-  // type on (after grow + slide ~1.0 s -> ~1.62 s): the text wipes on left to right, cursor on the front
-  const t0 = 0.13 + 0.66 * 1.32 + 0.66 * 0.15;
-  const ty = ourplaylist4WmState(t0 + 0.66 * 0.94 * 0.5, s, textW);
-  assert.ok(ty.wipe && Math.abs(ty.wipe[0]) < 1e-9 && Math.abs(ty.wipe[1] - 0.5) < 1e-6);
-  assert.ok(ty.cursor && Math.abs(ty.cursor.x - 0.5 * textW) < 1e-6);
-  // fully typed + settled (t0 + 0.94x + 0.2x): full text, cursor after it
-  const done = t0 + 0.66 * (0.94 + 0.2) + 0.05;
-  const full = ourplaylist4WmState(done, s, textW);
-  assert.deepEqual(full.wipe, [0, 1]);
-  assert.ok(full.cursor && Math.abs(full.cursor.x - (textW + OURPLAYLIST4_GEOM.wmGapRight)) < 1e-6 && full.cursor.h === 1);
-  // hold with cursor 0.72 s, then hold the text alone 1.28 s
-  const holdEnd = t0 + 0.66 * (0.94 + 0.2) + 0.72;
-  assert.ok(ourplaylist4WmState(holdEnd - 0.02, s, textW).cursor);
-  const alone = ourplaylist4WmState(holdEnd + 0.02, s, textW);
-  assert.deepEqual(alone.wipe, [0, 1]);
-  assert.equal(alone.cursor, null);
-  const aloneEnd = holdEnd + 1.28;
-  assert.deepEqual(ourplaylist4WmState(aloneEnd - 0.02, s, textW).wipe, [0, 1]);
-  // wipe away from the left (1.14 x 0.66 s), then rest until the next loop
-  const del = ourplaylist4WmState(aloneEnd + 0.66 * 1.14 * 0.5, s, textW);
-  assert.ok(del.wipe && Math.abs(del.wipe[0] - 0.5) < 1e-6 && del.wipe[1] === 1 && del.cursor === null);
-  // the bar returns at its rest place, then shrinks to nothing over 0.9 s
-  const delEnd = aloneEnd + 0.66 * 1.14;
-  const back = ourplaylist4WmState(delEnd + 0.05, s, textW);
-  assert.equal(back.wipe, null);
-  assert.ok(back.cursor && Math.abs(back.cursor.x - (textW + OURPLAYLIST4_GEOM.wmGapRight)) < 1e-6 && back.cursor.h > 0.9);
-  const mid = ourplaylist4WmState(delEnd + 0.45, s, textW);
-  assert.ok(mid.cursor && mid.cursor.h > 0.3 && mid.cursor.h < 0.8);
-  assert.deepEqual(ourplaylist4WmState(delEnd + 0.95, s, textW), { wipe: null, cursor: null });
-  // rest until the next loop (0.13 + 15.08), which starts with the bar growing again
-  assert.deepEqual(ourplaylist4WmState(0.13 + 5.8, s, textW), { wipe: null, cursor: null });
-  assert.deepEqual(ourplaylist4WmState(0.13 + 15.08 - 0.05, s, textW), { wipe: null, cursor: null });
-  const re = ourplaylist4WmState(0.13 + 15.08 + 0.05, s, textW);
+  assert.ok(g0.cursor && near(g0.cursor.top, liftedTop, 'grow start top') && near(g0.cursor.h, 0.17, 'grow start h') && near(g0.cursor.x, -G.wmGapLeft, 'grow start x'));
+  const g1 = ourplaylist4WmState(t0 + type * 1.29 * 0.5, s, textW);
+  assert.ok(g1.cursor && near(g1.cursor.h, 0.17 * 0.5 + G.wmBarH * 0.5, 'grow half h') && near(g1.cursor.top + g1.cursor.h, restTop + (restTop + G.wmBarH - restTop) * 0.5, 'bottom falls linearly'));
+  // slide (0.175 x type): full bar at its rest height slides from the left gap to the text start
+  const sl = ourplaylist4WmState(aType - type * 0.175 * 0.5, s, textW);
+  assert.equal(sl.wipe, null);
+  assert.ok(sl.cursor && near(sl.cursor.x, -G.wmGapLeft * 0.5, 'slide half x') && sl.cursor.top === restTop && sl.cursor.h === G.wmBarH);
+  // type on (0.985 x type): the text wipes on left to right (ease-out 1.3), the bar riding its front 0.17 em up
+  const pTy = 1 - Math.pow(0.5, 1.3);
+  const ty = ourplaylist4WmState(aType + type * 0.985 * 0.5, s, textW);
+  assert.ok(ty.wipe && ty.wipe[0] === 0 && near(ty.wipe[1], pTy, 'typeOn p'));
+  assert.ok(ty.cursor && near(ty.cursor.x, pTy * textW, 'cursor on the front') && near(ty.cursor.top, restTop - 0.17 * pTy, 'bar lifts with the front') && ty.cursor.h === G.wmBarH);
+  // settle (0.30 x type): full text, the bar steps right to its rest place, still lifted
+  const st = ourplaylist4WmState(aSettle + type * 0.3 * 0.5, s, textW);
+  assert.deepEqual(st.wipe, [0, 1]);
+  assert.ok(st.cursor && near(st.cursor.x, textW + G.wmGapRight * 0.5, 'settle half x') && st.cursor.top === liftedTop && st.cursor.h === G.wmBarH);
+  // hold with cursor: 0 s in the reference, so the shrink starts right after the settle
+  const hs = ourplaylist4WmState(aShrink - 0.002, s, textW);
+  assert.deepEqual(hs.wipe, [0, 1]);
+  assert.ok(hs.cursor && near(hs.cursor.x, restX, 'rest x', 1e-3) && hs.cursor.top === liftedTop && near(hs.cursor.h, G.wmBarH, 'hold h', 1e-3));
+  // shrink (0.94 x type): the bar shrinks down to the baseline, the text stays alone
+  const pSh = Math.pow(0.5, 1.1);
+  const sh = ourplaylist4WmState(aShrink + type * 0.94 * 0.5, s, textW);
+  assert.deepEqual(sh.wipe, [0, 1]);
+  assert.ok(sh.cursor && near(sh.cursor.h, G.wmBarH * (1 - pSh), 'shrink h') && near(sh.cursor.top, liftedTop + (G.wmBarH + 0.17) * pSh, 'shrink top'));
+  // hold the text alone (1.31 s): no cursor
+  const alone = ourplaylist4WmState(aHoldText + 0.05, s, textW);
+  assert.deepEqual(alone, { wipe: [0, 1], cursor: null });
+  assert.deepEqual(ourplaylist4WmState(aDel - 0.02, s, textW), { wipe: [0, 1], cursor: null });
+  // delete (1.16 x type): the text wipes away from the left (ease in and out), the bar riding its front
+  const dq = ourplaylist4WmState(aDel + type * 1.16 * 0.25, s, textW);
+  const pq = smooth(0.25);
+  assert.ok(dq.wipe && near(dq.wipe[0], pq, 'delete quarter wipe') && dq.wipe[1] === 1);
+  assert.ok(dq.cursor && near(dq.cursor.x, pq * textW, 'cursor on the wipe front') && dq.cursor.top === liftedTop && dq.cursor.h === G.wmBarH);
+  const dh = ourplaylist4WmState(aDel + type * 1.16 * 0.5, s, textW);
+  assert.ok(dh.wipe && near(dh.wipe[0], 0.5, 'delete half wipe') && near(dh.cursor!.x, 0.5 * textW, 'delete half cursor'));
+  // back slide (0.27 x type): the bar returns just right of the text and slides to its rest place
+  const bs = ourplaylist4WmState(aBack + type * 0.27 * 0.5, s, textW);
+  assert.equal(bs.wipe, null);
+  assert.ok(bs.cursor && near(bs.cursor.x, textW + 0.1 + (G.wmGapRight - 0.1) * 0.5, 'back slide half x') && bs.cursor.top === restTop && bs.cursor.h === G.wmBarH);
+  assert.ok(near(ourplaylist4WmState(aBackShrink - 0.002, s, textW).cursor!.x, restX, 'back slide end x', 1e-3));
+  // back shrink (1.03 x type): the bar shrinks to nothing at its rest place
+  const bz = ourplaylist4WmState(aBackShrink + type * 1.03 * 0.5, s, textW);
+  assert.equal(bz.wipe, null);
+  assert.ok(bz.cursor && near(bz.cursor.h, G.wmBarH * 0.5, 'back shrink h') && near(bz.cursor.top, restTop + (G.wmBarH - 0.13) * 0.5, 'back shrink top') && near(bz.cursor.x, restX, 'back shrink x'));
+  assert.deepEqual(ourplaylist4WmState(aEnd + 0.01, s, textW), { wipe: null, cursor: null });
+  // rest until the next loop (0.13 + 15.06), which starts with the bar growing again
+  assert.deepEqual(ourplaylist4WmState(t0 + s.wmCycleSec - 0.05, s, textW), { wipe: null, cursor: null });
+  const re = ourplaylist4WmState(t0 + s.wmCycleSec + 0.01, s, textW);
   assert.equal(re.wipe, null);
-  assert.ok(re.cursor && re.cursor.h < 0.1, 'the bar starts growing again');
-  const next = ourplaylist4WmState(0.13 + 15.08 + 1.3, s, textW);
+  assert.ok(re.cursor && re.cursor.h > 0.17 && re.cursor.h < 0.3 && near(re.cursor.top, liftedTop + 0.17 * (0.01 / (type * 1.29)), 'second grow top'), 'the bar starts growing again');
+  const next = ourplaylist4WmState(t0 + s.wmCycleSec + (aType - t0) + type * 0.985 * 0.5, s, textW);
   assert.ok(next.wipe && next.wipe[1] > 0 && next.wipe[1] < 1, 'second loop types on again');
   // a still handle: full text, cursor resting after it (no animation)
   const still = ourplaylist4WmState(0.5, { ...s, wmAnim: 'static' }, textW);
   assert.deepEqual(still.wipe, [0, 1]);
-  assert.ok(still.cursor && still.cursor.h === 1);
+  assert.deepEqual(still.cursor, { x: restX, top: restTop, h: G.wmBarH });
   // cursor off: no bar at all, text still types on
-  const noBar = ourplaylist4WmState(t0 + 0.66 * 0.94 * 0.5, { ...s, wmCursor: false }, textW);
+  const noBar = ourplaylist4WmState(aType + type * 0.985 * 0.5, { ...s, wmCursor: false }, textW);
   assert.ok(noBar.wipe && noBar.wipe[1] > 0.4);
   assert.equal(noBar.cursor, null);
 });
@@ -237,8 +273,9 @@ test('geometry: the size unit is 1 at 1280x720 and follows the height in landsca
   assert.equal(ourplaylist4Unit(1280, 720), 1);
   assert.equal(ourplaylist4Unit(1920, 1080), 1.5);
   assert.equal(ourplaylist4Unit(720, 1280), 0.5625);
-  // Inter cap height 0.7275 em: the reference cap of 74 px is em 101.7
-  assert.ok(Math.abs(OURPLAYLIST4_GEOM.em * 0.7275 - 74) < 0.2);
+  // Inter cap height ~0.735 em: the measured reference cap of 77.5 px is em 105.4
+  assert.equal(OURPLAYLIST4_GEOM.em, 105);
+  assert.ok(Math.abs(OURPLAYLIST4_GEOM.em * 0.735 - 77.5) < 0.5);
 });
 
 test('maxWords: lines are cut into short chunks of 6 words by default, clamped to 2..12', () => {

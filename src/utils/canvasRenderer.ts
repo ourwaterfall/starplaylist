@@ -653,6 +653,70 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     glowCtx.restore();
     applyDeepGlowToCanvas(ctx, width, height, glowSource, deepGlowSettings, { blackFlashAlpha: 0 });
   };
+  // ourplaylist v4 / ilham v3: Deep glow comes from the LYRICS only (their reference clips have a
+  // text halo, the video never blooms). The background + handle are drawn on a scene canvas, the
+  // lyrics on a transparent layer of their own; the layer is Fractal-warped alone when warp is on,
+  // composited over the scene, and Deep glow is computed from that (post-warp) lyrics layer.
+  const drawWithTextDeepGlow = (
+    timeSec: number,
+    render: (sceneCtx: CanvasRenderingContext2D, textCtx: CanvasRenderingContext2D | null) => void
+  ) => {
+    const field = { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: timeSec };
+    const warpOpts = { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' } as const;
+    const resetCtx = (c: CanvasRenderingContext2D) => {
+      c.save();
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalAlpha = 1;
+      c.globalCompositeOperation = 'source-over';
+      c.clearRect(0, 0, width, height);
+      c.restore();
+    };
+    const textLayer = getTextLayerCanvas(width, height);
+    const tlc = textLayer ? textLayer.getContext('2d') : null;
+    if (!textLayer || !tlc) {
+      render(ctx, null);
+      return;
+    }
+    if (!deepGlowActive) {
+      // Deep glow off: the frame is drawn straight to the canvas, only the lyrics layer is warped.
+      resetCtx(tlc);
+      render(ctx, tlc);
+      if (shouldWarp) renderWarpedFullFrame(ctx, width, height, textLayer, field, warpParams, warpOpts);
+      else {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
+        ctx.drawImage(textLayer, 0, 0, width, height);
+        ctx.restore();
+      }
+      return;
+    }
+    const sceneCanvas = getSceneCanvas(width, height);
+    const frameCanvas = getPostWarpCanvas(width, height);
+    const sc = sceneCanvas ? sceneCanvas.getContext('2d') : null;
+    const fc = frameCanvas ? frameCanvas.getContext('2d') : null;
+    if (!sceneCanvas || !sc || !frameCanvas || !fc) {
+      render(ctx, null);
+      return;
+    }
+    resetCtx(tlc);
+    resetCtx(fc);
+    // background + handle onto the frame, the lyrics onto their transparent layer
+    render(fc, tlc);
+    if (shouldWarp) {
+      resetCtx(sc);
+      renderWarpedFullFrame(sc, width, height, textLayer, field, warpParams, warpOpts);
+    }
+    const glowLayer = shouldWarp ? sceneCanvas : textLayer;
+    fc.save();
+    fc.setTransform(1, 0, 0, 1, 0, 0);
+    fc.globalAlpha = 1;
+    fc.globalCompositeOperation = 'source-over';
+    fc.drawImage(glowLayer, 0, 0, width, height);
+    fc.restore();
+    applyDeepGlowToCanvas(ctx, width, height, frameCanvas, deepGlowSettings, { blackFlashAlpha: 0, glowSource: glowLayer });
+  };
 
   if (style.animationStyle === 'ourplaylist-v2') {
     // ourplaylist v2: self-contained flat two-colour style (own background, type, star, watermark).
@@ -871,28 +935,10 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       backdropVideo: opts.backdropVideo ?? null,
       backdropImage: opts.backdropImage ?? null,
     };
-    drawWithDeepGlow((target) => {
-      const layer = shouldWarp ? getSceneCanvas(width, height) : null;
-      const lc = layer ? layer.getContext('2d') : null;
-      if (!layer || !lc) {
-        renderOurplaylist4Frame({ ...op4Input, ctx: target });
-        return;
-      }
-      lc.save();
-      lc.setTransform(1, 0, 0, 1, 0, 0);
-      lc.clearRect(0, 0, width, height);
-      // background and handle go straight onto the frame, the lyrics onto the layer that is warped
-      renderOurplaylist4Frame({ ...op4Input, ctx: target, textCtx: lc });
-      lc.restore();
-      renderWarpedFullFrame(
-        target,
-        width,
-        height,
-        layer,
-        { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: op4T },
-        warpParams,
-        { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
-      );
+    drawWithTextDeepGlow(op4T, (sceneCtx, textCtx) => {
+      // background and handle go straight onto the frame, the lyrics onto their own layer (warped
+      // alone when Fractal warp is on, and the only source of Deep glow)
+      renderOurplaylist4Frame({ ...op4Input, ctx: sceneCtx, textCtx });
     });
     ctx.restore();
     return;
@@ -916,28 +962,10 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       backdropVideo: opts.backdropVideo ?? null,
       backdropImage: opts.backdropImage ?? null,
     };
-    drawWithDeepGlow((target) => {
-      const layer = shouldWarp ? getSceneCanvas(width, height) : null;
-      const lc = layer ? layer.getContext('2d') : null;
-      if (!layer || !lc) {
-        renderIlhamV3Frame({ ...v3Input, ctx: target });
-        return;
-      }
-      lc.save();
-      lc.setTransform(1, 0, 0, 1, 0, 0);
-      lc.clearRect(0, 0, width, height);
-      // background and handle go straight onto the frame, the lyrics onto the layer that is warped
-      renderIlhamV3Frame({ ...v3Input, ctx: target, textCtx: lc });
-      lc.restore();
-      renderWarpedFullFrame(
-        target,
-        width,
-        height,
-        layer,
-        { width, height, layerCenterX: width / 2, layerCenterY: height / 2, layerScale: 1, currentTimeSec: v3T },
-        warpParams,
-        { fastSample: opts.fastSample, blackFlashAlpha: 0, quality: opts.renderQuality ?? 'preview' }
-      );
+    drawWithTextDeepGlow(v3T, (sceneCtx, textCtx) => {
+      // background and handle go straight onto the frame, the lyrics onto their own layer (warped
+      // alone when Fractal warp is on, and the only source of Deep glow)
+      renderIlhamV3Frame({ ...v3Input, ctx: sceneCtx, textCtx });
     });
     ctx.restore();
     return;

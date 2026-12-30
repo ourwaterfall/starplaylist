@@ -87,7 +87,7 @@ export const IlhamV3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
         </Grid>
         <PColor label="Tint colour" value={s.bgTintColor} onChange={(v) => set({ bgTintColor: v })} />
         {tg('clipFade', 'Export fades from / to black')}
-        <p className={panelHint}>Your night-highway video (or background photo) plays behind the words, graded dark blue-grey; without one the background is a flat blue-black.</p>
+        <p className={panelHint}>Your video (or background photo) plays behind the words as it is: the reference clip is already dark, so no darkening, greyscale, tint, contrast, blur or vignette is applied by default (each is a switch in Effects). Without one the background is a flat blue-black.</p>
         <button type="button" className={panelBtn} onClick={() => set(ilhamV3ResetToReference(s))}>
           <RotateCcw className="w-3 h-3" /> Reset everything to the reference look
         </button>
