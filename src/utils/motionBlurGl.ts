@@ -1,49 +1,53 @@
 /**
- * Motion blur v2 (JFA) and v3 (CapCut-style) on WebGL2, for every style, in the preview and the export.
+ * Motion blur v2 (optical flow) on WebGL2, for every style, in the live preview and the export.
  *
- * ── Velocity (shared by v2 and v3) ─────────────────────────────────────────────────────────────────
- * The app draws 2D canvas frames, so there is no engine velocity buffer. The per-pixel velocity is
- * measured between the frame at t and the "neighbouring" frame 1 / shutterFps s earlier (a recently
- * drawn frame when one is close enough, scaled to the interval; otherwise drawn on purpose; see
- * pickReference in motionBlur.ts), with coarse-to-fine block matching on the GPU:
- *   - both frames are uploaded once and mip-mapped (the mips are the image pyramid);
- *   - at the coarsest level an exhaustive ±4-texel search; at every finer level the coarse vector and its
- *     4 neighbours are tried as seeds and the best is refined ±1 texel; the match cost is the sum of
- *     absolute RGB differences over a 5x5 patch, with a tiny bias towards short vectors so flat areas
- *     stay still;
- *   - a 3x3 vector median, the demo's velocity multiplier / thresholds (pre_blur_processor.glsl) and its
- *     clamp to one screen; a depth stand-in (moving = in front, still = behind) fills the demo's depth.
- * Velocity uses the demo's convention: the UV offset from a pixel to where it was in the earlier frame.
+ * The app draws 2D canvas frames, so there is no engine velocity buffer. Like CapCut's Motion Blur
+ * (optical-flow frame blending, not a directional blur filter), the engine works on REAL sub-frames
+ * the caller rendered along the motion path (motionBlur.ts: v2SubFrameTimes) and:
  *
- * ── v2: port of SphynxSimpleJumpFloodMotionBlur ────────────────────────────────────────────────────
- * From https://github.com/sphynx-owner/JFA_driven_motion_blur_demo (addons/SphynxMotionBlurToolkit,
- * MIT License, Copyright (c) 2024 sphynx-owner; paper "Using the Jump Flood Algorithm to Dilate Velocity
- * Maps in the application of Believable High Range High Fidelity Motion Blur", 2024). Ported passes:
- * jf_guertin_tile_max_x/y.glsl (tile max, here one pass), jfp_simple.glsl (JFA velocity dilation with
- * the demo's fitness test), jf_neighbor_max.glsl and jump_flood_simple_new_blur.glsl (the gather, with
- * McGuire / Guertin weights, interleaved gradient noise and KinoMotion tile jitter credited there).
- * Differences, all forced by the 2D setting or made so preview = export: compute shaders become
- * fragment passes; JFA pass 0 starts from each tile's own position (the demo reads last frame's
- * buffer); the noise frame index comes from song time; colour is read with linear filtering; depth is
- * the stand-in above and there is no camera / z velocity.
+ *  1. Optical flow estimation — between every two consecutive real sub-frames (frame A and frame B):
+ *     coarse-to-fine block matching on the mip-mapped frames (exhaustive +-4 texels at the coarsest
+ *     level, then the coarse vector and its 4 neighbours as seeds and a +-1 texel search at every
+ *     finer level; zero-mean SAD over a 5x5 patch with a small bias towards short vectors so flat
+ *     areas stay still), then Lucas-Kanade (Gauss-Newton) refinement on the image gradients of the
+ *     finest flow level (2 iterations, damped), then a 3x3 vector median and a forward-backward
+ *     consistency check (A->B + B->A at the matched point). The result is a per-pixel motion vector
+ *     field (direction + speed) in full-resolution pixels, plus a consistency flag.
  *
- * ── v3: CapCut-style directional blur (written for this app) ───────────────────────────────────────
- * The same velocity map; each pixel averages colours along its velocity (the neighbourhood's when it is
- * still itself, so streaks reach past the edges, but still pixels only take moving colours, so the
- * background is not smeared), Forward / Backward / Both, stacked 1 / 2 / 4 / 6 times, then mixed with
- * the sharp frame by Blend. No extra frames.
+ *  2. Multi-frame ghosting (Times / Speed) — between every two consecutive real sub-frames the
+ *     engine synthesises ghost sub-frames along the optical-flow motion path (bidirectional optical
+ *     flow frame interpolation: I_f(x) = (1-f) A(x - f F(x)) + f B(x - (1-f) Bk(x))). The ghosts are
+ *     sampled DENSELY along the motion path — as many as the motion needs so two samples are at
+ *     most a few px apart (motionBlur.ts: v2GhostCount, v2GhostSpacing), so a long shutter (Times
+ *     4x / 6x) is one continuous streak, not a few stacked copies — and each gap between two real
+ *     sub-frames is averaged with the trapezoid rule and weighted 1/(R-1) (v2GapWeight).
+ *     Disocclusions are handled explicitly: where the two flows disagree, the moving side's warp
+ *     alone is used; where a motion path leaves the frame or no flow is usable, the ghost is the
+ *     plain mix of the real sub-frames (never a hole, a black or a clamped-border sample).
  *
- * Returns null when WebGL2 or float render targets are unavailable: the caller keeps the sharp frame.
+ *  3. Subject segmentation — a solid letter is flat inside and a moving edge can fail its match, so
+ *     the flow is flooded into the object first: wherever the two real sub-frames actually differ at
+ *     a pixel but the flow there is unusable, the pixel adopts the average of the neighbours that do
+ *     have a reliable, non-zero flow (FS_FILL, FLOW_FILL_ITERS passes), so a moved object carries
+ *     its motion over its whole shape, interior and the area it uncovers / covers included. Pixels
+ *     that did not change (static background, a fade) stay still. The motion magnitude map is then
+ *     the max over all forward and backward (filled) flow fields at each pixel, covering where the
+ *     subject is now and where it was during the shutter (the trail), while static background has no
+ *     motion. The final pass gates the blurred stack with a smooth threshold (v2Gate): stationary
+ *     areas are exactly the sharp frame, never smeared; then Blend mixes the sharp frame back.
+ *
+ *  4. Scene-cut guard — the shutter never spans a cut: tiny thumbnails of the sub-frames detect a
+ *     global jump between two of them (a flash, a fade to black, a new scene) and only the run of
+ *     the shutter on the sharp frame's side of the cut is blended (v2CutRange). Flow is trusted only
+ *     where the forward-backward match is consistent AND photometrically matches over a patch, so a
+ *     cut, a flash or a word popping into existence never opens the motion gate nor warps a ghost.
+ *
+ * Everything is a pure function of the sub-frame times (deterministic per t, preview = export);
+ * uploaded sub-frames are cached per composition / size / time so consecutive output frames reuse
+ * the frames they share. Returns null when WebGL2 or float render targets are unavailable (the
+ * caller then falls back to CPU multi-frame blending of the same sub-frames).
  */
-import {
-  frameNoiseIndex,
-  jfaMaxDilationRadius,
-  jfaStepSizes,
-  pickReference,
-  v3PassPhase,
-  v3StreakScale,
-  type MotionBlurSettings,
-} from './motionBlur';
+import { MOTION_BLUR_V2_THUMB_H, MOTION_BLUR_V2_THUMB_W, v2CutRange, v2CutScore, v2GapWeight, v2GateThresholds, v2GhostSpacing, v2QualitySpec, v2ThumbFromPixels, type MotionBlurSettings } from './motionBlur';
 
 type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
 
@@ -56,44 +60,43 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 #define FLT_MAX 3.402823466e+38
-#define FLT_MIN 1.175494351e-38
-#define M_PI 3.1415926535897932384626433832795
 out vec4 o;
 `;
 
-// ── velocity: coarse-to-fine block matching ──────────────────────────────────────────────────────
+// ── optical flow: coarse-to-fine block matching (A -> B: where content at uv in A is in B, full-res px)
 const FS_FLOW = `${HEAD}
 uniform sampler2D u_cur, u_ref;   // mip-mapped frames (texture space: v = 0 is the top row)
 uniform sampler2D u_prev;         // the coarser level's flow (full-res px), nearest
-uniform int u_hasPrev, u_R;
+uniform int u_hasPrev, u_R, u_P;
 uniform float u_lod;
 uniform vec2 u_size, u_prevSize, u_full;
 vec3 cp[25];
 vec3 rp[25];
-// zero-mean SAD over a 5x5 patch: robust to fades / brightness changes of the moving content
+// zero-mean SAD over a (2 u_P + 1) square patch: robust to fades / brightness changes of the content
 float cost(vec2 uv, vec2 v) {
   vec2 off = v / u_full;
   vec3 m = vec3(0.0);
   int k = 0;
-  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { rp[k] = textureLod(u_ref, uv + off + vec2(float(i), float(j)) / u_size, u_lod).rgb; m += rp[k]; k++; }
-  m /= 25.0;
+  for (int j = -u_P; j <= u_P; j++) for (int i = -u_P; i <= u_P; i++) { rp[k] = textureLod(u_ref, uv + off + vec2(float(i), float(j)) / u_size, u_lod).rgb; m += rp[k]; k++; }
+  m /= float(k);
   float c = 0.0;
-  for (int q = 0; q < 25; q++) { vec3 d = abs((rp[q] - m) - cp[q]); c += d.r + d.g + d.b; }
+  for (int q = 0; q < k; q++) { vec3 d = abs((rp[q] - m) - cp[q]); c += d.r + d.g + d.b; }
   return c;
 }
 void main() {
   vec2 uv = gl_FragCoord.xy / u_size;
   vec3 mc = vec3(0.0);
   int k = 0;
-  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { cp[k] = textureLod(u_cur, uv + vec2(float(i), float(j)) / u_size, u_lod).rgb; mc += cp[k]; k++; }
-  mc /= 25.0;
+  for (int j = -u_P; j <= u_P; j++) for (int i = -u_P; i <= u_P; i++) { cp[k] = textureLod(u_cur, uv + vec2(float(i), float(j)) / u_size, u_lod).rgb; mc += cp[k]; k++; }
+  mc /= float(k);
   float contrast = 0.0;
-  for (int q = 0; q < 25; q++) { cp[q] -= mc; contrast += abs(cp[q].r) + abs(cp[q].g) + abs(cp[q].b); }
+  for (int q = 0; q < k; q++) { cp[q] -= mc; contrast += abs(cp[q].r) + abs(cp[q].g) + abs(cp[q].b); }
   vec2 texel = u_full / u_size; // one texel of this level, in full-res px
-  float lam = 0.05;             // bias towards short vectors (per texel), so flat areas stay still
+  float lam = 0.002 * float(k); // small bias towards short vectors (per texel), so flat areas stay still
   vec2 seed0 = u_hasPrev == 1 ? texture(u_prev, uv).xy : vec2(0.0);
-  // a flat patch has nothing to match: keep the coarser level's vector
-  if (contrast < 0.3) { o = vec4(seed0, 0.0, 0.0); return; }
+  // a flat patch has nothing to match: no motion here (never inherit a neighbour's vector into
+  // flat background, or the motion gate would open there and smear the background)
+  if (contrast < 0.012 * float(k)) { o = vec4(vec2(0.0), 0.0, 0.0); return; }
   float zero = cost(uv, vec2(0.0));
   vec2 bv = vec2(0.0);
   float best = zero;
@@ -127,18 +130,51 @@ void main() {
   o = vec4(bv, best, ok ? 1.0 : 0.0);
 }`;
 
-// 3x3 vector median + the demo's pre-blur weighting / clamp, to the "custom velocity" (UV, depth stand-in in w)
-const FS_VEL = `${HEAD}
-uniform sampler2D u_flow;   // finest flow, full-res px (frame -> reference)
-uniform sampler2D u_back;   // the same from the reference back to the frame (consistency check)
+// ── Lucas-Kanade (Gauss-Newton) refinement of the flow on the image gradients, full-res px
+const FS_LK = `${HEAD}
+uniform sampler2D u_cur, u_ref, u_flow;
 uniform vec2 u_size, u_full;
-uniform float u_scale;      // interval / dt of the reference frame
-uniform float u_mult, u_lower, u_upper, u_px1080;
+uniform float u_lod, u_damp;
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_size;
+  vec2 v = texture(u_flow, uv).xy;
+  vec2 tx = 1.0 / u_size;          // one flow texel in uv
+  float px = exp2(u_lod);          // full-res px per flow texel
+  mat2 G = mat2(0.0);
+  vec2 b = vec2(0.0);
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    vec2 q = uv + vec2(float(i), float(j)) * tx;
+    float ic = luma(textureLod(u_cur, q, u_lod).rgb);
+    float ix = (luma(textureLod(u_cur, q + vec2(tx.x, 0.0), u_lod).rgb) - luma(textureLod(u_cur, q - vec2(tx.x, 0.0), u_lod).rgb)) / (2.0 * px);
+    float iy = (luma(textureLod(u_cur, q + vec2(0.0, tx.y), u_lod).rgb) - luma(textureLod(u_cur, q - vec2(0.0, tx.y), u_lod).rgb)) / (2.0 * px);
+    float ir = luma(textureLod(u_ref, q + v / u_full, u_lod).rgb);
+    float it = ir - ic;
+    G[0][0] += ix * ix; G[0][1] += ix * iy; G[1][0] += ix * iy; G[1][1] += iy * iy;
+    b += vec2(ix * it, iy * it);
+  }
+  G[0][0] += u_damp; G[1][1] += u_damp;
+  float det = G[0][0] * G[1][1] - G[0][1] * G[1][0];
+  vec2 dv = vec2(0.0);
+  if (det > 1e-12) dv = -vec2(G[1][1] * b.x - G[0][1] * b.y, -G[1][0] * b.x + G[0][0] * b.y) / det;
+  float dl = length(dv);
+  if (dl > 2.0) dv *= 2.0 / dl;
+  o = vec4(v + dv, 0.0, 0.0);
+}`;
+
+// ── flow post: 3x3 vector median + forward-backward consistency + structural photometric check
+//    (z = reliability 0..1: the match must be consistent both ways AND the neighbourhood around the
+//    matched point must actually look like the neighbourhood here — a flash, a cut or a word popping
+//    into existence can match a single pixel by accident but never a whole patch)
+const FS_POST = `${HEAD}
+uniform sampler2D u_fwd, u_bwd, u_cur, u_ref;
+uniform vec2 u_size, u_full;
+uniform float u_consist, u_maxFlow, u_lod, u_photoTol;   // tolerance / plausible max vector, full-res px
 void main() {
   vec2 uv = gl_FragCoord.xy / u_size;
   vec2 c[9];
   int k = 0;
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) c[k++] = texture(u_flow, uv + vec2(float(i), float(j)) / u_size).xy;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) c[k++] = texture(u_fwd, uv + vec2(float(i), float(j)) / u_size).xy;
   vec2 m = c[4];
   float bestD = FLT_MAX;
   for (int a = 0; a < 9; a++) {
@@ -146,249 +182,199 @@ void main() {
     for (int b = 0; b < 9; b++) d += abs(c[a].x - c[b].x) + abs(c[a].y - c[b].y);
     if (d < bestD) { bestD = d; m = c[a]; }
   }
-  // forward-backward consistency: where the pixel came from must point back here, else it is not motion
-  vec2 back = texture(u_back, uv + m / u_full).xy;
-  if (length(m + back) > max(2.0 * u_full.x / u_size.x, 0.25 * length(m))) m = vec2(0.0);
-  vec2 v = m * u_scale;                       // px over one shutter interval
-  float x = length(v) * u_px1080 * u_mult;     // speed in px of a 1080 px frame
-  float g = u_upper <= u_lower ? step(u_lower + 1e-6, x) : clamp((x - u_lower) / (u_upper - u_lower), 0.0, 1.0);
-  vec2 vuv = v / u_full * u_mult * g;
-  float l = max(FLT_MIN, length(vuv));
-  vuv = vuv * clamp(l, 0.0, 1.0) / l;           // the demo clamps velocity to one screen
-  float moving = step(0.5, length(vuv * u_full));
-  o = vec4(vuv, 0.0, mix(0.5, 1.0, moving));   // w: depth stand-in (moving content is in front)
+  vec2 back = texture(u_bwd, uv + m / u_full).xy;
+  float tol = max(u_consist, 0.25 * length(m));
+  float len = length(m);
+  float ok = step(len, u_maxFlow) * step(length(m + back), tol);
+  if (len > u_maxFlow) m *= u_maxFlow / len;
+  // photometric / structural check over a 3x3 patch (one flow texel apart, at the flow's mip level)
+  vec2 tx = 1.0 / u_size;
+  vec3 pa[9];
+  vec3 pb[9];
+  vec3 mc = vec3(0.0);
+  int n = 0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 q = uv + vec2(float(i), float(j)) * tx;
+    pa[n] = textureLod(u_cur, q, u_lod).rgb;
+    pb[n] = textureLod(u_ref, q + m / u_full, u_lod).rgb;
+    mc += pa[n];
+    n++;
+  }
+  mc /= 9.0;
+  float e = 0.0;
+  float ct = 0.0;
+  for (int q = 0; q < 9; q++) {
+    vec3 d = abs(pa[q] - pb[q]);
+    vec3 g = abs(pa[q] - mc);
+    e += d.r + d.g + d.b;
+    ct += g.r + g.g + g.b;
+  }
+  e /= 9.0;
+  ct /= 9.0;
+  // fractional reliability: a patch that matches just barely counts less than a clean match
+  float pt = max(u_photoTol, 0.3 * ct);
+  ok *= clamp((pt - e) / max(1e-4, 0.5 * pt), 0.0, 1.0);
+  o = vec4(m, ok, 0.0);
 }`;
 
-// ── v2: tile max (jf_guertin_tile_max_x/y in one pass) ───────────────────────────────────────────
-const FS_TILEMAX = `${HEAD}
-uniform sampler2D u_vel;
+// ── flow fill (object-level motion): a solid letter is flat inside, so block matching finds no
+//    motion there and a pixel on a moving edge can fail its match; the motion would then stop at
+//    the outline and the interior / the freshly uncovered or newly covered area would look static.
+//    Wherever the two real sub-frames actually differ at a pixel but the flow there is unusable, the
+//    pixel adopts the average of its neighbours that DO have a reliable, non-zero flow; repeated,
+//    this floods the whole moved object (interior included) with its motion, while pixels that did
+//    not change (static background, a fade) stay still.
+const FS_FILL = `${HEAD}
+uniform sampler2D u_flow, u_a, u_b;
 uniform vec2 u_size, u_full;
-uniform int u_tile, u_stride;
+uniform float u_lod, u_minMove, u_diffTol;
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 void main() {
-  ivec2 uvi = ivec2(gl_FragCoord.xy);
-  vec2 base = vec2(uvi * u_tile);
-  vec4 max_velocity = vec4(0.0);
-  float max_velocity_length = -1.0;
-  for (int j = 0; j < u_tile; j += u_stride) for (int i = 0; i < u_tile; i += u_stride) {
-    vec4 velocity_sample = texture(u_vel, (base + vec2(float(i), float(j)) + 0.5) / u_full);
-    float current_velocity_length = dot(velocity_sample.xy, velocity_sample.xy);
-    if (current_velocity_length > max_velocity_length) {
-      max_velocity_length = current_velocity_length;
-      max_velocity = velocity_sample;
-    }
+  vec2 uv = gl_FragCoord.xy / u_size;
+  vec4 v = texture(u_flow, uv);
+  if (v.z > 0.5 && length(v.xy) > u_minMove) { o = vec4(v.xy, v.z, 0.0); return; }
+  float d = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 q = uv + vec2(float(i), float(j)) / u_size;
+    d = max(d, abs(luma(textureLod(u_a, q, u_lod).rgb) - luma(textureLod(u_b, q, u_lod).rgb)));
   }
-  o = max_velocity;
+  if (d < u_diffTol) { o = vec4(vec2(0.0), 1.0, 0.0); return; }
+  vec2 s = vec2(0.0);
+  float n = 0.0;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    if (i == 0 && j == 0) continue;
+    vec4 nb = texture(u_flow, uv + vec2(float(i), float(j)) / u_size);
+    if (nb.z > 0.5 && length(nb.xy) > u_minMove) { s += nb.xy; n += 1.0; }
+  }
+  o = n > 0.0 ? vec4(s / n, 1.0, 0.0) : vec4(vec2(0.0), 0.0, 0.0);
 }`;
 
-// ── v2: jfp_simple.glsl ──────────────────────────────────────────────────────────────────────────
-const FS_JFA = `${HEAD}
-uniform sampler2D tile_max_sampler;
-uniform sampler2D buffer_sampler;   // the previous pass (seed UVs)
-uniform int u_first;
-uniform vec2 render_size;
-uniform float step_size_px;         // round(pow(2 + step_exponent_modifier, last_iteration_index - iteration_index))
-uniform float perpen_error_thresh;
-uniform float motion_blur_intensity;
-const int kernel_size = 8;
-const vec2 check_step_kernel[kernel_size] = vec2[](
-  vec2(-1, 0), vec2(1, 0), vec2(0, -1), vec2(0, 1), vec2(-1, 1), vec2(1, -1), vec2(1, 1), vec2(-1, -1));
-vec2 get_value(vec2 uv) { return u_first == 1 ? uv : textureLod(buffer_sampler, uv, 0.0).xy; }
-void sample_fitness(vec2 uv_offset, vec4 uv_sample, inout vec4 current_sample_fitness) {
-  vec2 sample_velocity = -uv_sample.xy;
-  if (dot(sample_velocity, sample_velocity) <= FLT_MIN || uv_sample.w == 0.0) {
-    current_sample_fitness = vec4(10, 10, 0, 0);
-    return;
-  }
-  float velocity_space_distance = dot(sample_velocity, uv_offset) / dot(sample_velocity, sample_velocity);
-  float mid_point = motion_blur_intensity / 2.0;
-  float absolute_velocity_space_distance = abs(velocity_space_distance - mid_point);
-  float within_velocity_range = step(absolute_velocity_space_distance, mid_point);
-  float side_offset = abs(dot(vec2(uv_offset.y, -uv_offset.x), sample_velocity)) / dot(sample_velocity, sample_velocity);
-  float within_perpen_error_range = step(side_offset, perpen_error_thresh * motion_blur_intensity);
-  current_sample_fitness = vec4(absolute_velocity_space_distance, velocity_space_distance, uv_sample.w + uv_sample.z * velocity_space_distance, within_velocity_range * within_perpen_error_range);
-}
+// ── flow smooth: 3x3 average over the reliable non-zero vectors (still pixels are never dragged
+//    in), so the flooded interior of a moved object carries one coherent vector instead of the
+//    seams between the outline vectors it was filled from — the ghost warp then stays smooth
+const FS_SMOOTH = `${HEAD}
+uniform sampler2D u_flow;
+uniform vec2 u_size;
+uniform float u_minMove;
 void main() {
-  vec2 uvn = gl_FragCoord.xy / render_size;
-  vec2 uv_step = vec2(step_size_px) / render_size;
-  vec4 best_sample_fitness = vec4(10, 10, 0, 0);
-  vec2 chosen_uv = uvn;
-  vec4 current_sample_fitness;
-  for (int i = 0; i < kernel_size; i++) {
-    vec2 step_offset = check_step_kernel[i] * uv_step;
-    vec2 check_uv = uvn + step_offset;
-    if (any(notEqual(check_uv, clamp(check_uv, vec2(0.0), vec2(1.0))))) continue;
-    check_uv = get_value(check_uv);
-    step_offset = check_uv - uvn;
-    vec4 uv_sample = textureLod(tile_max_sampler, check_uv, 0.0);
-    sample_fitness(step_offset, uv_sample, current_sample_fitness);
-    float sample_better = 1. - step(current_sample_fitness.z * current_sample_fitness.w, best_sample_fitness.z * best_sample_fitness.w);
-    best_sample_fitness = mix(best_sample_fitness, current_sample_fitness, sample_better);
-    chosen_uv = mix(chosen_uv, check_uv, sample_better);
+  vec2 uv = gl_FragCoord.xy / u_size;
+  vec4 self = texture(u_flow, uv);
+  vec2 s = vec2(0.0);
+  float n = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec4 nb = texture(u_flow, uv + vec2(float(i), float(j)) / u_size);
+    if (nb.z > 0.5 && length(nb.xy) > u_minMove) { s += nb.xy; n += 1.0; }
   }
-  o = vec4(chosen_uv, 0, 0);
+  o = n > 0.0 ? vec4(s / n, 1.0, 0.0) : vec4(self.xy * step(0.5, self.z), self.z, 0.0);
 }`;
 
-// ── v2: jf_neighbor_max.glsl ─────────────────────────────────────────────────────────────────────
-const FS_NEIGHBOR = `${HEAD}
-uniform sampler2D tile_max;
-uniform sampler2D tile_max_map;
-uniform vec2 render_size;
-void main() {
-  vec2 uvn = gl_FragCoord.xy / render_size;
-  vec2 best_sample_uv = uvn;
-  float max_neighbor_velocity_length = -1.0;
-  for (int i = -1; i < 2; i++) for (int j = -1; j < 2; j++) {
-    vec2 current_uv = uvn + vec2(1) / render_size * vec2(i, j);
-    if (current_uv.x < 0.0 || current_uv.x > 1.0 || current_uv.y < 0.0 || current_uv.y > 1.0) continue;
-    vec2 velocity_map_sample = textureLod(tile_max_map, current_uv, 0.0).xy;
-    vec4 velocity_sample = textureLod(tile_max, velocity_map_sample, 0.0);
-    float current_velocity_length = dot(velocity_sample.xy, velocity_sample.xy);
-    if (current_velocity_length > max_neighbor_velocity_length) {
-      max_neighbor_velocity_length = current_velocity_length;
-      best_sample_uv = velocity_map_sample;
-    }
-  }
-  o = vec4(best_sample_uv, 0, 1);
-}`;
-
-// ── v2: jump_flood_simple_new_blur.glsl ──────────────────────────────────────────────────────────
-const FS_V2BLUR = `${HEAD}
-uniform sampler2D color_sampler;
-uniform sampler2D velocity_sampler;
-uniform sampler2D velocity_map;
-uniform sampler2D tile_max;
-uniform vec2 render_size, tile_size;
-uniform int motion_blur_samples, u_jitter;
-uniform float motion_blur_intensity, frame, max_dilation_radius;
-
-// McGuire's functions https://docs.google.com/document/d/1IIlAKTj-O01hcXEdGxTErQbCHO9iBmRx6oFUy_Jm0fI/edit
-// Guertin's functions https://research.nvidia.com/sites/default/files/pubs/2013-11_A-Fast-and/Guertin2013MotionBlur-small.pdf
-float z_compare(float a, float b, float sze) { return clamp(1. - sze * (a - b), 0., 1.); }
-// from https://www.shadertoy.com/view/ftKfzc
-float interleaved_gradient_noise(vec2 uv) {
-  uv += frame * (vec2(47, 17) * 0.695);
-  vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
-  return fract(magic.z * fract(dot(uv, magic.xy)));
-}
-// from https://github.com/bradparks/KinoMotion__unity_motion_blur/tree/master
-vec2 safenorm(vec2 v) { float l = max(length(v), 1e-6); return v / l * float(l >= 0.5); }
-vec2 jitter_tile(vec2 uvi) {
-  float angle = interleaved_gradient_noise(uvi + vec2(2, 0)) * M_PI * 2.;
-  return vec2(cos(angle), sin(angle)) / tile_size / 4.;
-}
-void main() {
-  // output straight to the canvas: flip to texture space (v = 0 is the top row)
-  vec2 uvi = vec2(floor(gl_FragCoord.x), render_size.y - 1.0 - floor(gl_FragCoord.y));
-  vec2 x = (uvi + vec2(0.5)) / render_size;
-  vec2 velocity_map_sample = textureLod(velocity_map, x + (u_jitter == 1 ? jitter_tile(uvi) : vec2(0.0)), 0.0).xy;
-  vec3 vnz = textureLod(tile_max, velocity_map_sample, 0.0).xyz * vec3(render_size, 1);
-  float vn_length = max(0.5, length(vnz.xy));
-  float multiplier = clamp(vn_length, 0., min(max_dilation_radius, vn_length * motion_blur_intensity)) / max(FLT_MIN, vn_length);
-  vnz.xyz *= multiplier;
-  vn_length *= multiplier;
-  vec2 vn = vnz.xy;
-  vec4 col_x = textureLod(color_sampler, x, 0.0);
-  vec2 wn = safenorm(vn);
-  vec4 vxz = textureLod(velocity_sampler, x, 0.0) * vec4(render_size, 1, 1);
-  float vx_length = max(0.5, length(vxz.xy));
-  multiplier = clamp(vx_length, 0., min(max_dilation_radius, vn_length * motion_blur_intensity)) / max(FLT_MIN, vx_length);
-  vxz.xyz *= multiplier;
-  vx_length *= multiplier;
-  vec2 vx = vxz.xy;
-  if (vn_length <= 0.5) { o = vec4(col_x.rgb, 1.0); return; }
-  // pow(r, 1 / (1000 |z|)): moving objects carry no z velocity (the demo clears it), so the exponent is
-  // infinite and the match is 0 on the GPU; 2D content never has z velocity
-  float r = clamp(dot(vx, vn) / dot(vn, vn), 0., 1.);
-  float velocity_match = abs(vnz.z) > 1e-9 ? pow(r, 1. / (1000. * abs(vnz.z))) : 0.0;
-  vn = mix(vn, vx, velocity_match);
-  vnz = mix(vnz, vxz.xyz, velocity_match);
-  float zx = vxz.w;
-  float j = u_jitter == 1 ? interleaved_gradient_noise(uvi) - 0.5 : 0.0;
-  float weight = 1e-5;
-  vec4 sum = col_x * weight;
-  float nai_weight = 1e-5;
-  vec4 nai_sum = col_x * weight;
-  float final_sample_count = float(motion_blur_samples);
-  for (int i = 0; i < motion_blur_samples; i++) {
-    float t = mix(0., -1., (float(i) + j + 1.0) / (final_sample_count + 1.0));
-    vec2 nai_y = x + (vx / render_size) * t;
-    float T = abs(t * vn_length);
-    vec2 y = x + (vn / render_size) * t;
-    vec4 nai_vy = textureLod(velocity_sampler, nai_y, 0.0) * vec4(render_size, 1, 1);
-    float nai_zy = nai_vy.w - vxz.z * t;
-    float nai_b = z_compare(-zx, -nai_zy, 20000.);
-    float nai_ay = nai_b;
-    nai_weight += 1.;
-    nai_sum += mix(col_x, textureLod(color_sampler, nai_y, 0.0), nai_ay);
-    vec4 vy = textureLod(velocity_sampler, y, 0.0) * vec4(render_size, 1, 1);
-    float vy_length = max(0.5, length(vy.xy));
-    float zy = vy.w - vnz.z * t;
-    float f = z_compare(-zy, -zx, 20000.);
-    float wa = abs(max(0., dot(vy.xy / vy_length, wn)));
-    float ay_trail = f * step(T, vy_length * wa);
-    float y_inside = step(0., y.x) * step(y.x, 1.) * step(0., y.y) * step(y.y, 1.);
-    weight += ay_trail * y_inside;
-    sum += textureLod(color_sampler, y, 0.0) * ay_trail * y_inside;
-  }
-  sum /= weight;
-  weight /= final_sample_count;
-  nai_sum /= nai_weight;
-  sum = mix(nai_sum, sum, weight);
-  o = vec4(sum.rgb, 1.0);
-}`;
-
-// ── v3: neighbourhood max of the tile max (3x3), the velocity a still pixel follows ──────────────
-const FS_NMAX3 = `${HEAD}
-uniform sampler2D u_tiles;
+// ── motion magnitude map: max over the RELIABLE flow fields only (subject segmentation)
+const FS_MAXMAG = `${HEAD}
+uniform sampler2D u_prev, u_a, u_b;
+uniform int u_first, u_hasB;
 uniform vec2 u_size;
 void main() {
   vec2 uv = gl_FragCoord.xy / u_size;
-  vec4 m = vec4(0.0);
-  float ml = -1.0;
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec4 v = texture(u_tiles, uv + vec2(float(i), float(j)) / u_size);
-    float l = dot(v.xy, v.xy);
-    if (l > ml) { ml = l; m = v; }
-  }
-  o = m;
+  float m = u_first == 1 ? 0.0 : texture(u_prev, uv).x;
+  vec4 a = texture(u_a, uv);
+  m = max(m, length(a.xy) * a.z);
+  if (u_hasB == 1) { vec4 b = texture(u_b, uv); m = max(m, length(b.xy) * b.z); }
+  o = vec4(m, 0.0, 0.0, 1.0);
 }`;
 
-// ── v3: one directional gather pass (the last one mixes the sharp frame back by Blend) ───────────
-const FS_V3 = `${HEAD}
-uniform sampler2D u_src, u_sharp, u_vel, u_nmax;
+// ── accumulator: + w x a real sub-frame
+const FS_ACC = `${HEAD}
+uniform sampler2D u_prev, u_src;
+uniform int u_first;
+uniform float u_weight;
 uniform vec2 u_size;
-uniform int u_dir, u_flip, u_final;   // dir: 0 backward, 1 forward, 2 both
-uniform float u_len, u_phase, u_blend;
-const int N = 16;
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_size;
+  vec3 prev = u_first == 1 ? vec3(0.0) : textureLod(u_prev, uv, 0.0).rgb;
+  o = vec4(prev + textureLod(u_src, uv, 0.0).rgb * u_weight, 1.0);
+}`;
+
+// ── one gap of the shutter: the two real sub-frames A, B and the ghost sub-frames between them,
+//    sampled densely along the optical-flow path and averaged with the trapezoid rule, then added to
+//    the accumulator with the gap weight (v2GapWeight). The ghost at fraction f is
+//    I_f(x) = (1-f) A(x - f F(x)) + f B(x - (1-f) Bk(x)): F points from A to B at x, Bk from B to A
+//    at x, so B's sample is x - (1-f) Bk (Bk is pos_A - x, the opposite sign of F).
+//    Wherever the motion has no valid source — a disocclusion (content entering or leaving: the
+//    flows of the two frames disagree), a failed match, or a motion path that leaves the frame —
+//    the ghost is the plain mix of the real sub-frames there (or the moving side's warp alone when
+//    only one frame moves), so no hole, no black and no clamped-border sample is ever splatted.
+const FS_GAP = `${HEAD}
+uniform sampler2D u_prev, u_a, u_b, u_f, u_bw;
+uniform int u_first, u_kMax;
+uniform float u_gapW, u_spacing;
+uniform vec2 u_size;
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_size;
+  vec3 a0 = textureLod(u_a, uv, 0.0).rgb;
+  vec3 b0 = textureLod(u_b, uv, 0.0).rgb;
+  vec4 f = texture(u_f, uv);                    // A -> B at x (full-res px) + reliability 0..1
+  vec4 bk = texture(u_bw, uv);                  // B -> A at x (full-res px) + reliability 0..1
+  vec2 F = f.xy;
+  vec2 B = bk.xy;
+  float lenF = length(F);
+  float lenB = length(B);
+  float wa = f.z;
+  float wb = bk.z;
+  // A->B and B->A agree at this pixel: one motion, the ghost interpolates between the two warps.
+  // They disagree at a disocclusion (A says still, B says moving, or the reverse): the moving side
+  // is the object in front, so its warp alone is used. No usable flow (a fade, a morph): neither
+  // side warps and the ghost is the plain mix of the real sub-frames.
+  float same = step(length(F + B), max(2.0, 0.25 * max(lenF, lenB)));
+  float mA = wa * mix(step(lenB + 1.0, lenF), 1.0, same);
+  float mB = wb * mix(step(lenF + 1.0, lenB), 1.0, same);
+  float conf = max(mA, mB);
+  // ghost sub-frames between the two real ones, as dense as the motion needs (continuous trail)
+  int k = int(clamp(ceil(max(lenF, lenB) * conf / u_spacing) - 1.0, 0.0, float(u_kMax)));
+  vec3 sum = 0.5 * (a0 + b0);
+  for (int j = 0; j < u_kMax; j++) {
+    if (j >= k) break;
+    float fr = float(j + 1) / float(k + 1);
+    vec2 qa = uv - F * fr / u_size;             // where x's content is at A for this ghost
+    vec2 qb = uv - B * (1.0 - fr) / u_size;     // ... and where it is at B
+    // a sample whose motion path leaves the frame has no source (CLAMP_TO_EDGE would smear the
+    // border pixel into the trail), so each warp is validity-checked where it is sampled and the
+    // other side (or the real sub-frame mix) is used instead
+    float va = step(0.0, qa.x) * step(qa.x, 1.0) * step(0.0, qa.y) * step(qa.y, 1.0);
+    float vb = step(0.0, qb.x) * step(qb.x, 1.0) * step(0.0, qb.y) * step(qb.y, 1.0);
+    float wA = mA * (1.0 - fr) * va;
+    float wB = mB * fr * vb;
+    vec3 ca = textureLod(u_a, clamp(qa, 0.0, 1.0), 0.0).rgb;
+    vec3 cb = textureLod(u_b, clamp(qb, 0.0, 1.0), 0.0).rgb;
+    vec3 real = mix(a0, b0, fr);
+    float den = wA + wB;
+    // the moving side's path left the frame: the content at x is then the other frame's own pixel
+    // there (e.g. background where a word has just moved out), never a half-faded guess
+    vec3 warped = den > 1e-3 ? (ca * wA + cb * wB) / den : (mA > mB ? b0 : a0);
+    sum += mix(real, warped, conf);
+  }
+  vec3 gap = sum / float(k + 1);
+  vec3 prev = u_first == 1 ? vec3(0.0) : textureLod(u_prev, uv, 0.0).rgb;
+  o = vec4(prev + gap * u_gapW, 1.0);
+}`;
+
+// ── final: gate the blurred stack by the motion map, mix the sharp frame back (Blend), flip to canvas
+const FS_FINISH = `${HEAD}
+uniform sampler2D u_acc, u_sharp, u_mag;
+uniform vec2 u_size, u_magSize;
+uniform int u_flip;
+uniform float u_blend, u_gateLo, u_gateHi;
 void main() {
   vec2 p = vec2(gl_FragCoord.x, u_flip == 1 ? u_size.y - gl_FragCoord.y : gl_FragCoord.y);
-  vec2 x = p / u_size;
-  vec4 col_x = texture(u_src, x);
-  vec2 vx = texture(u_vel, x).xy * u_size;     // px to where it was (previous - current)
-  vec2 vn = texture(u_nmax, x).xy * u_size;
-  bool moving = length(vx) >= 0.5;
-  vec2 V = moving ? vx : vn;
-  vec2 M = -V * u_len;                          // the motion (current - previous) x streak length
-  vec4 res = col_x;
-  if (length(M) >= 0.5) {
-    vec4 sum = vec4(0.0);
-    float vnl2 = max(1e-6, dot(vn, vn));
-    for (int i = 0; i < N; i++) {
-      float u = (float(i) + u_phase) / float(N);
-      float s = u_dir == 0 ? u : (u_dir == 1 ? -u : u - 0.5);
-      vec2 y = x + M * s / u_size;
-      vec4 c = texture(u_src, y);
-      if (!moving) {
-        // a still pixel only takes colour from content that moves like its neighbourhood (no background smear)
-        vec2 vy = texture(u_vel, y).xy * u_size;
-        c = mix(col_x, c, step(0.25, dot(vy, vn) / vnl2));
-      }
-      sum += c;
-    }
-    res = sum / float(N);
-  }
-  if (u_final == 1) res = mix(res, texture(u_sharp, x), u_blend);
-  o = vec4(res.rgb, 1.0);
+  vec2 uv = p / u_size;
+  vec3 sharp = textureLod(u_sharp, uv, 0.0).rgb;
+  vec3 blurred = textureLod(u_acc, uv, 0.0).rgb;
+  // motion map, cross-smoothed over one flow texel so the gate never flickers patch by patch
+  vec2 mt = 1.0 / u_magSize;
+  float m = 0.4 * texture(u_mag, uv).x
+    + 0.15 * (texture(u_mag, uv + vec2(mt.x, 0.0)).x + texture(u_mag, uv - vec2(mt.x, 0.0)).x + texture(u_mag, uv + vec2(0.0, mt.y)).x + texture(u_mag, uv - vec2(0.0, mt.y)).x);
+  float g = smoothstep(u_gateLo, u_gateHi, m);
+  vec3 res = mix(mix(blurred, sharp, u_blend), sharp, 1.0 - g);
+  o = vec4(res, 1.0);
 }`;
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -409,34 +395,53 @@ interface Slot {
   key: unknown;
   w: number;
   h: number;
-  used: boolean;
   stamp: number;
+  /** Tiny RGB thumbnail of the uploaded frame (scene-cut guard). */
+  thumb: Float32Array | null;
 }
+type ProgName = 'flow' | 'lk' | 'post' | 'fill' | 'smooth' | 'maxmag' | 'acc' | 'gap' | 'finish';
 interface GlState {
   canvas: AnyCanvas;
   gl: WebGL2RenderingContext;
   vao: WebGLVertexArrayObject;
-  progs: Record<'flow' | 'vel' | 'tilemax' | 'jfa' | 'neighbor' | 'v2' | 'nmax3' | 'v3', Prog>;
+  progs: Record<ProgName, Prog>;
   targets: Map<string, Target>;
   slots: Slot[];
   stamp: number;
   lost: boolean;
 }
 
-const SLOTS = 5;
+/** Uploaded sub-frames kept per composition: enough for the largest plan (Times 6 = 7 sub-frames) + 1. */
+const SLOTS = 8;
+/** Flow fill (object-level motion): a pixel whose two real sub-frames differ by more than this luma
+ *  (0..1) has changed because of motion, so it adopts a neighbouring reliable flow when its own is
+ *  unusable. flowFillIters floods it into the object, 2 flow texels per pass (5x5 window), far
+ *  enough to cover a letter's interior at any frame size. */
+const FLOW_DIFF_TOL = 0.06;
+/** A flow shorter than this (full-res px) counts as still. */
+const FLOW_MIN_MOVE = 1.5;
+const flowFillIters = (minDim: number): number => Math.max(8, Math.min(48, Math.round(minDim / 16)));
+/** Flow smoothing passes after the fill. */
+const FLOW_SMOOTH_ITERS = 2;
 const SCRATCH_UNIT = 7;
 let state: GlState | null = null;
-let lastDrawnRef: Slot | null = null;
 let disabled = false;
 
 /** Counters for tests / cost checks. */
 export const motionBlurGpuStats = {
   frames: 0,
-  refDrawn: 0,
-  refReused: 0,
+  /** Real sub-frames uploaded to the GPU (not cached from an earlier frame). */
+  uploads: 0,
+  /** Consecutive-frame flow pairs estimated (each = forward + backward flow). */
+  flows: 0,
+  /** Ghost sub-frame samples synthesised along the optical flow (per-pixel count varies with the
+   *  motion; this is the cap per gap summed over the gaps). */
+  ghosts: 0,
   skipped: 0,
-  lastScale: 1,
-  /** Cost checks only: wait for the GPU after each blur and add its ms (upload + velocity + blur) here. */
+  lastReal: 0,
+  lastGhosts: 0,
+  lastLevel: 0,
+  /** Cost checks only: wait for the GPU after each blur and add its ms (upload + flow + ghosting) here. */
   measure: false,
   gpuMs: 0,
 };
@@ -504,7 +509,7 @@ function getGl(): GlState | null {
       disabled = true;
       return null;
     }
-    const srcs = { flow: FS_FLOW, vel: FS_VEL, tilemax: FS_TILEMAX, jfa: FS_JFA, neighbor: FS_NEIGHBOR, v2: FS_V2BLUR, nmax3: FS_NMAX3, v3: FS_V3 };
+    const srcs: Record<ProgName, string> = { flow: FS_FLOW, lk: FS_LK, post: FS_POST, fill: FS_FILL, smooth: FS_SMOOTH, maxmag: FS_MAXMAG, acc: FS_ACC, gap: FS_GAP, finish: FS_FINISH };
     const progs = {} as GlState['progs'];
     for (const [k, src] of Object.entries(srcs)) {
       const pr = program(gl, src);
@@ -512,7 +517,7 @@ function getGl(): GlState | null {
         disabled = true;
         return null;
       }
-      progs[k as keyof GlState['progs']] = pr;
+      progs[k as ProgName] = pr;
     }
     const vao = gl.createVertexArray();
     const buf = gl.createBuffer();
@@ -545,7 +550,7 @@ function getGl(): GlState | null {
   }
 }
 
-/** True when the WebGL2 motion blur (v2 / v3) can run here. */
+/** True when the WebGL2 optical-flow motion blur (v2) can run here. */
 export function isMotionBlurGpuAvailable(): boolean {
   return Boolean(getGl());
 }
@@ -557,8 +562,11 @@ function texParams(gl: WebGL2RenderingContext, minF: number, magF: number) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, magF);
 }
 
-/** A render target, reused by name; float targets are nearest-filtered (no float-linear needed). */
-function target(st: GlState, name: string, w: number, h: number, float: boolean, half = false): Target {
+/**
+ * A render target, reused by name. `half` = RGBA16F (linearly filterable in core WebGL2, used for
+ * flows, the motion map and the accumulator); otherwise RGBA32F (nearest).
+ */
+function target(st: GlState, name: string, w: number, h: number, half: boolean): Target {
   const { gl } = st;
   let t = st.targets.get(name);
   if (t && t.w === w && t.h === h) return t;
@@ -570,15 +578,11 @@ function target(st: GlState, name: string, w: number, h: number, float: boolean,
   gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT); // never disturb the textures bound for a pass
   gl.bindTexture(gl.TEXTURE_2D, tex);
   if (half) {
-    // half float: linearly filterable in core WebGL2, so the 1 / velDetail velocity map reads smoothly
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
     texParams(gl, gl.LINEAR, gl.LINEAR);
-  } else if (float) {
+  } else {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, null);
     texParams(gl, gl.NEAREST, gl.NEAREST);
-  } else {
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    texParams(gl, gl.LINEAR, gl.LINEAR);
   }
   const fbo = gl.createFramebuffer()!;
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -588,19 +592,54 @@ function target(st: GlState, name: string, w: number, h: number, float: boolean,
   return t;
 }
 
-/** Uploads a frame into a free cache slot (mip-mapped: the pyramid for the velocity search). */
-function upload(st: GlState, src: AnyCanvas, t: number, key: unknown, w: number, h: number, keep: Slot | null): Slot {
-  const { gl } = st;
-  let slot = st.slots.find((s) => s !== keep && !s.used) ?? null;
-  if (!slot && st.slots.length < SLOTS) {
-    const tex = gl.createTexture()!;
-    slot = { tex, t: 0, key: null, w: 0, h: 0, used: false, stamp: 0 };
+/** A cached sub-frame of this composition / size / time, if one was uploaded already. */
+export function hasMotionBlurCachedFrame(t: number, w: number, h: number, key: unknown): boolean {
+  const st = getGl();
+  if (!st) return false;
+  return Boolean(findSlot(st, t, w, h, key));
+}
+
+function findSlot(st: GlState, t: number, w: number, h: number, key: unknown): Slot | null {
+  for (const s of st.slots) if (s.key === key && s.w === w && s.h === h && Math.abs(s.t - t) < 1e-4) return s;
+  return null;
+}
+// ── scene-cut guard: a 16x9 thumbnail of each sub-frame; two sub-frames whose thumbnails differ
+//    globally (a flash, a fade to black, a jump to another scene) are a cut, and the shutter never
+//    spans a cut (v2CutRange).
+let thumbCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null;
+function frameThumb(src: AnyCanvas): Float32Array | null {
+  try {
+    if (!thumbCtx) {
+      const c = makeCanvas();
+      if (!c) return null;
+      c.width = MOTION_BLUR_V2_THUMB_W;
+      c.height = MOTION_BLUR_V2_THUMB_H;
+      thumbCtx = (c as HTMLCanvasElement).getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | null;
+      if (!thumbCtx) return null;
+    }
+    thumbCtx.drawImage(src as CanvasImageSource, 0, 0, MOTION_BLUR_V2_THUMB_W, MOTION_BLUR_V2_THUMB_H);
+    const d = thumbCtx.getImageData(0, 0, MOTION_BLUR_V2_THUMB_W, MOTION_BLUR_V2_THUMB_H).data;
+    return v2ThumbFromPixels(d, MOTION_BLUR_V2_THUMB_W, MOTION_BLUR_V2_THUMB_H);
+  } catch {
+    return null;
+  }
+}
+/** A free slot for this render: least recently used one not in use, or a new one up to SLOTS. */
+function allocSlot(st: GlState, inUse: Set<Slot>): Slot | null {
+  let cand: Slot | null = null;
+  for (const s of st.slots) if (!inUse.has(s) && (!cand || s.stamp < cand.stamp)) cand = s;
+  if (cand) return cand;
+  if (st.slots.length < SLOTS) {
+    const slot: Slot = { tex: st.gl.createTexture()!, t: 0, key: null, w: 0, h: 0, stamp: 0, thumb: null };
     st.slots.push(slot);
+    return slot;
   }
-  if (!slot) {
-    // the oldest one that is not the reference in use
-    slot = st.slots.filter((s) => s !== keep).sort((a, b) => a.stamp - b.stamp)[0];
-  }
+  return null;
+}
+
+/** Uploads a frame into a slot (RGBA8 + mip-mapped: the mips are the image pyramid for the flow). */
+function uploadSlot(st: GlState, slot: Slot, src: AnyCanvas, t: number, key: unknown, w: number, h: number): void {
+  const { gl } = st;
   gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT);
   gl.bindTexture(gl.TEXTURE_2D, slot.tex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource);
@@ -610,9 +649,6 @@ function upload(st: GlState, src: AnyCanvas, t: number, key: unknown, w: number,
   slot.key = key;
   slot.w = w;
   slot.h = h;
-  slot.used = true;
-  slot.stamp = ++st.stamp;
-  return slot;
 }
 
 function bindTex(gl: WebGL2RenderingContext, prog: Prog, name: string, unit: number, tex: WebGLTexture) {
@@ -627,14 +663,17 @@ function draw(gl: WebGL2RenderingContext, to: Target | null, w: number, h: numbe
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
-/** Drops the cached frames (e.g. after the composition changed). */
+/** Drops the cached sub-frames (e.g. after the composition changed). */
 export function resetMotionBlurGpuCache(): void {
-  if (state) for (const s of state.slots) s.used = false;
+  if (state) state.slots.length = 0;
 }
 
-export interface MotionBlurGpuRequest {
-  /** The sharp frame at t, already drawn (w x h). */
-  frame: AnyCanvas;
+export interface MotionBlurOpticalFlowRequest {
+  /** Real sub-frames in time order (oldest -> newest), one per entry of `times`; null = reuse the cached frame. */
+  frames: Array<AnyCanvas | null>;
+  times: number[];
+  /** Index in `frames` of the sharp frame at `t`. */
+  sharpIndex: number;
   w: number;
   h: number;
   t: number;
@@ -644,64 +683,80 @@ export interface MotionBlurGpuRequest {
 }
 
 /**
- * Step 1, BEFORE the frame at t is drawn: makes sure a reference frame exists (draws one at
- * t - 1 / shutterFps through `drawRef` when no cached frame fits), so time only moves forward.
+ * Runs the optical-flow motion blur on the real sub-frames: flow between every consecutive pair,
+ * ghost sub-frames along the flow, shutter-weighted stack, motion gate and Blend. Returns the GL
+ * canvas (y up the right way, ready for drawImage), or null when WebGL2 / a frame is missing.
  */
-export function prepareMotionBlurReference(t: number, w: number, h: number, key: unknown, s: MotionBlurSettings, drawRef: (tRef: number) => AnyCanvas | null): boolean {
-  const st = getGl();
-  if (!st) return false;
-  const interval = 1 / s.shutterFps;
-  const valid = st.slots.filter((x) => x.used && x.key === key && x.w === w && x.h === h);
-  if (pickReference(valid.map((x) => x.t), t, interval) >= 0) return true;
-  const tRef = Math.max(0, t - interval);
-  if (!(t - tRef > 1e-6)) return true; // the very start: nothing earlier to compare with
-  const c = drawRef(tRef);
-  if (!c) return false;
-  lastDrawnRef = upload(st, c, tRef, key, w, h, null);
-  motionBlurGpuStats.refDrawn++;
-  return true;
-}
-
-/**
- * Step 2, after the sharp frame at t is drawn: velocity, then v2 or v3, into the GL canvas (y up the
- * right way, ready for drawImage). Null: nothing to do here (no reference, or no WebGL2).
- */
-export function renderMotionBlurGpu(req: MotionBlurGpuRequest): AnyCanvas | null {
+export function renderMotionBlurOpticalFlow(req: MotionBlurOpticalFlowRequest): AnyCanvas | null {
   const st = getGl();
   if (!st) return null;
   const { gl, canvas, progs } = st;
-  const { w: W, h: H, t, key, s } = req;
+  const { w: W, h: H, key, s, times } = req;
+  const R = times.length;
   const t0 = motionBlurGpuStats.measure ? performance.now() : 0;
   try {
-    const interval = 1 / s.shutterFps;
-    const valid = st.slots.filter((x) => x.used && x.key === key && x.w === W && x.h === H);
-    const ri = pickReference(valid.map((x) => x.t), t, interval);
-    const ref = ri >= 0 ? valid[ri] : null;
-    // drop frames of other compositions / sizes, or from the future (a seek back)
-    for (const x of st.slots) if (x.used && (x.key !== key || x.w !== W || x.h !== H || x.t >= t)) x.used = false;
-    const cur = upload(st, req.frame, t, key, W, H, ref);
-    if (!ref) {
-      motionBlurGpuStats.skipped++;
-      return null;
+    if (R < 2) return null;
+    // ── scene-cut guard: thumbnails of every sub-frame (fresh canvas or the cached slot's) decide
+    //    the run of the shutter that is on the same side of a cut as the sharp frame
+    const sharpIndex = Math.max(0, Math.min(R - 1, req.sharpIndex));
+    const thumbs: Array<Float32Array | null> = [];
+    for (let i = 0; i < R; i++) {
+      const src = req.frames[i];
+      if (src) thumbs.push(frameThumb(src));
+      else {
+        const cached = findSlot(st, times[i], W, H, key);
+        thumbs.push(cached ? cached.thumb : null);
+      }
     }
-    if (ref !== lastDrawnRef) motionBlurGpuStats.refReused++;
-    lastDrawnRef = null;
-    const scale = interval / (t - ref.t);
-    motionBlurGpuStats.lastScale = scale;
+    let lo = 0;
+    let hi = R - 1;
+    if (thumbs.every(Boolean)) {
+      const diffs: number[] = [];
+      for (let i = 0; i < R - 1; i++) diffs.push(v2CutScore(thumbs[i]!, thumbs[i + 1]!));
+      [lo, hi] = v2CutRange(diffs, sharpIndex);
+    }
+    // A cut right next to the sharp frame leaves a single sub-frame: the frame stays sharp (never a
+    // CPU fallback that would smear across the cut).
+    const n = hi - lo + 1;
+    // ── real sub-frames: cached slots (same composition / size / time) or fresh uploads
+    const inUse = new Set<Slot>();
+    const slots: Slot[] = [];
+    for (let i = lo; i <= hi; i++) {
+      let slot = findSlot(st, times[i], W, H, key);
+      if (!slot) {
+        const src = req.frames[i];
+        if (!src) return null;
+        slot = allocSlot(st, inUse);
+        if (!slot) return null;
+        uploadSlot(st, slot, src, times[i], key, W, H);
+        slot.thumb = thumbs[i];
+        motionBlurGpuStats.uploads++;
+      }
+      slot.stamp = ++st.stamp;
+      inUse.add(slot);
+      slots.push(slot);
+    }
     if (canvas.width !== W || canvas.height !== H) {
       canvas.width = W;
       canvas.height = H;
     }
     gl.bindVertexArray(st.vao);
     gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
 
-    // ── velocity: pyramid levels from the coarsest to 1 / velDetail
-    const baseLvl = Math.round(Math.log2(s.velDetail));
+    const q = v2QualitySpec(s.v2Quality);
+    const baseLvl = Math.max(0, Math.min(3, q.level));
+    const kMax = q.kMax;
+    const spacing = v2GhostSpacing(q, Math.min(W, H));
     const lvlSize = (k: number): [number, number] => [Math.max(1, W >> k), Math.max(1, H >> k)];
     let top = baseLvl;
     while (top < 12 && Math.max(...lvlSize(top + 1)) >= 24 && Math.min(...lvlSize(top + 1)) >= 8) top++;
     top = Math.min(top, baseLvl + 4);
-    const pyramid = (a: WebGLTexture, b: WebGLTexture, name: string): Target => {
+    const [bw, bh] = lvlSize(baseLvl);
+    const dummy = target(st, 'dummy', 1, 1, true);
+
+    // ── optical flow between A and B (coarse-to-fine block matching + Lucas-Kanade refinement)
+    const flowAB = (a: WebGLTexture, b: WebGLTexture, name: string): Target => {
       let prev: Target | null = null;
       gl.useProgram(progs.flow.p);
       const fu = progs.flow.u;
@@ -710,118 +765,184 @@ export function renderMotionBlurGpu(req: MotionBlurGpuRequest): AnyCanvas | null
       gl.uniform2f(fu.u_full, W, H);
       for (let k = top; k >= baseLvl; k--) {
         const [lw, lh] = lvlSize(k);
-        const out = target(st, `${name}${k}`, lw, lh, true);
+        const out = target(st, `${name}p${k}`, lw, lh, true);
         gl.uniform1f(fu.u_lod, k);
         gl.uniform2f(fu.u_size, lw, lh);
         gl.uniform1i(fu.u_hasPrev, prev ? 1 : 0);
         gl.uniform1i(fu.u_R, prev ? 1 : 4);
-        bindTex(gl, progs.flow, 'u_prev', 2, prev ? prev.tex : target(st, 'dummy', 1, 1, true).tex);
+        // the finest level uses a 3x3 patch: a 5x5 patch would drag a moving stroke's vector into
+        // the flat background beside it (a smudge hugging every edge)
+        gl.uniform1i(fu.u_P, k === baseLvl ? 1 : 2);
+        bindTex(gl, progs.flow, 'u_prev', 2, prev ? prev.tex : dummy.tex);
         gl.uniform2f(fu.u_prevSize, prev ? prev.w : 1, prev ? prev.h : 1);
         draw(gl, out, lw, lh);
         prev = out;
       }
-      return prev!;
-    };
-    const fwd = pyramid(cur.tex, ref.tex, 'flowF');
-    const bwd = pyramid(ref.tex, cur.tex, 'flowB');
-    const [bw, bh] = lvlSize(baseLvl);
-    const vel = target(st, 'vel', bw, bh, true, true);
-    gl.useProgram(progs.vel.p);
-    const vu = progs.vel.u;
-    bindTex(gl, progs.vel, 'u_flow', 0, fwd.tex);
-    bindTex(gl, progs.vel, 'u_back', 1, bwd.tex);
-    gl.uniform2f(vu.u_size, bw, bh);
-    gl.uniform2f(vu.u_full, W, H);
-    gl.uniform1f(vu.u_scale, scale);
-    gl.uniform1f(vu.u_mult, s.velScale);
-    gl.uniform1f(vu.u_lower, s.velLower);
-    gl.uniform1f(vu.u_upper, s.velUpper);
-    gl.uniform1f(vu.u_px1080, 1080 / Math.min(W, H));
-    draw(gl, vel, bw, bh);
-
-    // ── tile max (v2: sample_step_multiplier; v3: a 16 px tile)
-    const tileSize = s.version === 'v2' ? s.v2TileSize : 16;
-    const tw = Math.max(1, Math.floor(W / tileSize));
-    const th = Math.max(1, Math.floor(H / tileSize));
-    const tiles = target(st, 'tilemax', tw, th, true);
-    gl.useProgram(progs.tilemax.p);
-    bindTex(gl, progs.tilemax, 'u_vel', 0, vel.tex);
-    gl.uniform2f(progs.tilemax.u.u_size, tw, th);
-    gl.uniform2f(progs.tilemax.u.u_full, W, H);
-    gl.uniform1i(progs.tilemax.u.u_tile, tileSize);
-    gl.uniform1i(progs.tilemax.u.u_stride, Math.max(1, Math.min(tileSize, 1 << baseLvl)));
-    draw(gl, tiles, tw, th);
-
-    if (s.version === 'v2') {
-      // ── JFA velocity dilation (jfp_simple), ping-pong
-      const steps = jfaStepSizes(s.v2Passes, s.v2StepExp);
-      const bufs = [target(st, 'jfaA', tw, th, true), target(st, 'jfaB', tw, th, true)];
-      gl.useProgram(progs.jfa.p);
-      const ju = progs.jfa.u;
-      bindTex(gl, progs.jfa, 'tile_max_sampler', 0, tiles.tex);
-      gl.uniform2f(ju.render_size, tw, th);
-      gl.uniform1f(ju.perpen_error_thresh, s.v2Perpen);
-      gl.uniform1f(ju.motion_blur_intensity, s.v2Intensity);
-      let last: Target | null = null;
-      steps.forEach((step, i) => {
-        const out = bufs[i % 2];
-        gl.uniform1i(ju.u_first, i === 0 ? 1 : 0);
-        bindTex(gl, progs.jfa, 'buffer_sampler', 1, last ? last.tex : tiles.tex);
-        gl.uniform1f(ju.step_size_px, step);
-        draw(gl, out, tw, th);
-        last = out;
-      });
-      const nmax = target(st, 'neighbor', tw, th, true);
-      gl.useProgram(progs.neighbor.p);
-      bindTex(gl, progs.neighbor, 'tile_max', 0, tiles.tex);
-      bindTex(gl, progs.neighbor, 'tile_max_map', 1, (last as Target | null)!.tex);
-      gl.uniform2f(progs.neighbor.u.render_size, tw, th);
-      draw(gl, nmax, tw, th);
-      // ── the gather, straight to the canvas
-      gl.useProgram(progs.v2.p);
-      const bu = progs.v2.u;
-      bindTex(gl, progs.v2, 'color_sampler', 0, cur.tex);
-      bindTex(gl, progs.v2, 'velocity_sampler', 1, vel.tex);
-      bindTex(gl, progs.v2, 'velocity_map', 2, nmax.tex);
-      bindTex(gl, progs.v2, 'tile_max', 3, tiles.tex);
-      gl.uniform2f(bu.render_size, W, H);
-      gl.uniform2f(bu.tile_size, tw, th);
-      gl.uniform1i(bu.motion_blur_samples, s.v2Samples);
-      gl.uniform1i(bu.u_jitter, s.v2Jitter ? 1 : 0);
-      gl.uniform1f(bu.motion_blur_intensity, s.v2Intensity);
-      gl.uniform1f(bu.frame, frameNoiseIndex(t, s.shutterFps));
-      gl.uniform1f(bu.max_dilation_radius, jfaMaxDilationRadius(s.v2Passes, s.v2StepExp, s.v2TileSize));
-      draw(gl, null, W, H);
-    } else {
-      // ── v3: neighbourhood max, then Times stacked gathers; the last one goes to the canvas
-      const nmax = target(st, 'nmax3', tw, th, true);
-      gl.useProgram(progs.nmax3.p);
-      bindTex(gl, progs.nmax3, 'u_tiles', 0, tiles.tex);
-      gl.uniform2f(progs.nmax3.u.u_size, tw, th);
-      draw(gl, nmax, tw, th);
-      gl.useProgram(progs.v3.p);
-      const u3 = progs.v3.u;
-      bindTex(gl, progs.v3, 'u_sharp', 1, cur.tex);
-      bindTex(gl, progs.v3, 'u_vel', 2, vel.tex);
-      bindTex(gl, progs.v3, 'u_nmax', 3, nmax.tex);
-      gl.uniform2f(u3.u_size, W, H);
-      gl.uniform1i(u3.u_dir, s.v3Direction === 'backward' ? 0 : s.v3Direction === 'forward' ? 1 : 2);
-      gl.uniform1f(u3.u_len, v3StreakScale(s.v3Blur));
-      gl.uniform1f(u3.u_blend, s.v3Blend / 100);
-      const ping = [target(st, 'v3A', W, H, false), target(st, 'v3B', W, H, false)];
-      let src: WebGLTexture = cur.tex;
-      for (let k = 0; k < s.v3Times; k++) {
-        const final = k === s.v3Times - 1;
-        bindTex(gl, progs.v3, 'u_src', 0, src);
-        gl.uniform1f(u3.u_phase, v3PassPhase(k, s.v3Times));
-        gl.uniform1i(u3.u_flip, final ? 1 : 0);
-        gl.uniform1i(u3.u_final, final ? 1 : 0);
-        const out = final ? null : ping[k % 2];
-        draw(gl, out, W, H);
-        if (out) src = out.tex;
+      let src = prev!;
+      // Lucas-Kanade refinement on the finest flow level (2 damped Gauss-Newton iterations)
+      gl.useProgram(progs.lk.p);
+      const lu = progs.lk.u;
+      bindTex(gl, progs.lk, 'u_cur', 0, a);
+      bindTex(gl, progs.lk, 'u_ref', 1, b);
+      gl.uniform2f(lu.u_size, bw, bh);
+      gl.uniform2f(lu.u_full, W, H);
+      gl.uniform1f(lu.u_lod, baseLvl);
+      gl.uniform1f(lu.u_damp, 0.05);
+      for (let it = 0; it < 2; it++) {
+        const out = target(st, `${name}lk${it}`, bw, bh, true);
+        bindTex(gl, progs.lk, 'u_flow', 2, src.tex);
+        draw(gl, out, bw, bh);
+        src = out;
       }
+      return src;
+    };
+    const postFlow = (fwd: Target, bwd: Target, cur: WebGLTexture, ref: WebGLTexture, name: string): Target => {
+      const out = target(st, name, bw, bh, true);
+      gl.useProgram(progs.post.p);
+      const pu = progs.post.u;
+      bindTex(gl, progs.post, 'u_fwd', 0, fwd.tex);
+      bindTex(gl, progs.post, 'u_bwd', 1, bwd.tex);
+      bindTex(gl, progs.post, 'u_cur', 2, cur);
+      bindTex(gl, progs.post, 'u_ref', 3, ref);
+      gl.uniform2f(pu.u_size, bw, bh);
+      gl.uniform2f(pu.u_full, W, H);
+      gl.uniform1f(pu.u_consist, 2 * (W / bw));
+      gl.uniform1f(pu.u_maxFlow, 0.08 * Math.max(W, H));
+      gl.uniform1f(pu.u_lod, baseLvl);
+      gl.uniform1f(pu.u_photoTol, 0.02);
+      draw(gl, out, bw, bh);
+      return out;
+    };
+    // flood the motion into the flat / unmatched parts of whatever changed between A and B
+    const fillFlow = (post: Target, a: WebGLTexture, b: WebGLTexture, name: string): Target => {
+      let cur = post;
+      gl.useProgram(progs.fill.p);
+      const fl = progs.fill.u;
+      bindTex(gl, progs.fill, 'u_a', 1, a);
+      bindTex(gl, progs.fill, 'u_b', 2, b);
+      gl.uniform2f(fl.u_size, bw, bh);
+      gl.uniform2f(fl.u_full, W, H);
+      gl.uniform1f(fl.u_lod, baseLvl);
+      gl.uniform1f(fl.u_minMove, FLOW_MIN_MOVE);
+      gl.uniform1f(fl.u_diffTol, FLOW_DIFF_TOL);
+      const iters = flowFillIters(Math.min(W, H));
+      for (let it = 0; it < iters; it++) {
+        const out = target(st, `${name}f${it & 1}`, bw, bh, true);
+        bindTex(gl, progs.fill, 'u_flow', 0, cur.tex);
+        draw(gl, out, bw, bh);
+        cur = out;
+      }
+      // one coherent vector over the flooded shape (2 smoothing passes)
+      gl.useProgram(progs.smooth.p);
+      const su = progs.smooth.u;
+      gl.uniform2f(su.u_size, bw, bh);
+      gl.uniform1f(su.u_minMove, FLOW_MIN_MOVE);
+      for (let it = 0; it < FLOW_SMOOTH_ITERS; it++) {
+        const out = target(st, `${name}s${it & 1}`, bw, bh, true);
+        bindTex(gl, progs.smooth, 'u_flow', 0, cur.tex);
+        draw(gl, out, bw, bh);
+        cur = out;
+      }
+      return cur;
+    };
+
+    // ── motion magnitude map (subject segmentation): max over every flow field at each pixel
+    let magCur: Target | null = null;
+    const magNext = (): Target => target(st, magCur && magCur === st.targets.get('magA') ? 'magB' : 'magA', bw, bh, true);
+    const addMag = (a: Target, b: Target | null) => {
+      const out = magNext();
+      gl.useProgram(progs.maxmag.p);
+      const mu = progs.maxmag.u;
+      bindTex(gl, progs.maxmag, 'u_prev', 0, (magCur ?? dummy).tex);
+      bindTex(gl, progs.maxmag, 'u_a', 1, a.tex);
+      bindTex(gl, progs.maxmag, 'u_b', 2, (b ?? a).tex);
+      gl.uniform1i(mu.u_first, magCur ? 0 : 1);
+      gl.uniform1i(mu.u_hasB, b ? 1 : 0);
+      gl.uniform2f(mu.u_size, bw, bh);
+      draw(gl, out, bw, bh);
+      magCur = out;
+    };
+
+    // ── accumulator (full res, half float): + weight x sample
+    const accA = target(st, 'accA', W, H, true);
+    const accB = target(st, 'accB', W, H, true);
+    let accCur: Target | null = null;
+    const accOut = (): Target => (accCur === accA ? accB : accA);
+    const accReal = (slot: Slot, weight: number) => {
+      const out = accOut();
+      gl.useProgram(progs.acc.p);
+      const au = progs.acc.u;
+      bindTex(gl, progs.acc, 'u_prev', 0, (accCur ?? dummy).tex);
+      bindTex(gl, progs.acc, 'u_src', 1, slot.tex);
+      gl.uniform1i(au.u_first, accCur ? 0 : 1);
+      gl.uniform1f(au.u_weight, weight);
+      gl.uniform2f(au.u_size, W, H);
+      draw(gl, out, W, H);
+      accCur = out;
+    };
+    // one gap of the shutter: the trapezoid average of A, B and the dense ghost sub-frames between
+    // them (as many as the motion needs, v2GhostCount), added with the gap weight
+    const accGap = (a: Slot, b: Slot, f: Target, bw_: Target, gapW: number) => {
+      const out = accOut();
+      gl.useProgram(progs.gap.p);
+      const gu = progs.gap.u;
+      bindTex(gl, progs.gap, 'u_prev', 0, (accCur ?? dummy).tex);
+      bindTex(gl, progs.gap, 'u_a', 1, a.tex);
+      bindTex(gl, progs.gap, 'u_b', 2, b.tex);
+      bindTex(gl, progs.gap, 'u_f', 3, f.tex);
+      bindTex(gl, progs.gap, 'u_bw', 4, bw_.tex);
+      gl.uniform1i(gu.u_first, accCur ? 0 : 1);
+      gl.uniform1i(gu.u_kMax, kMax);
+      gl.uniform1f(gu.u_gapW, gapW);
+      gl.uniform1f(gu.u_spacing, spacing);
+      gl.uniform2f(gu.u_size, W, H);
+      draw(gl, out, W, H);
+      accCur = out;
+    };
+
+    // ── shutter: every gap between two real sub-frames contributes its average with weight 1/(n-1)
+    //    (v2GapWeight): the shutter window is the union of the gaps, the weights sum to 1
+    const gapW = v2GapWeight(n);
+    if (n === 1) {
+      // cut right beside the sharp frame: only the sharp sub-frame, no motion map -> the gate is 0
+      // everywhere -> the sharp frame
+      accReal(slots[0], 1);
+      const zero = target(st, 'magZero', bw, bh, true);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, zero.fbo);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      magCur = zero;
     }
+    for (let i = 0; i < n - 1; i++) {
+      const rawF = flowAB(slots[i].tex, slots[i + 1].tex, 'f');
+      const rawB = flowAB(slots[i + 1].tex, slots[i].tex, 'b');
+      const fwd = fillFlow(postFlow(rawF, rawB, slots[i].tex, slots[i + 1].tex, 'postF'), slots[i].tex, slots[i + 1].tex, 'fillF');
+      const bwd = fillFlow(postFlow(rawB, rawF, slots[i + 1].tex, slots[i].tex, 'postB'), slots[i].tex, slots[i + 1].tex, 'fillB');
+      motionBlurGpuStats.flows++;
+      addMag(fwd, bwd);
+      accGap(slots[i], slots[i + 1], fwd, bwd, gapW);
+      motionBlurGpuStats.ghosts += kMax;
+    }
+
+    // ── final: motion gate (subject segmentation) + Blend, straight to the canvas
+    const gt = v2GateThresholds(Math.min(W, H));
+    gl.useProgram(progs.finish.p);
+    const fu2 = progs.finish.u;
+    bindTex(gl, progs.finish, 'u_acc', 0, (accCur ?? accA).tex);
+    bindTex(gl, progs.finish, 'u_sharp', 1, slots[Math.max(0, Math.min(n - 1, sharpIndex - lo))].tex);
+    bindTex(gl, progs.finish, 'u_mag', 2, (magCur ?? dummy).tex);
+    gl.uniform2f(fu2.u_size, W, H);
+    gl.uniform2f(fu2.u_magSize, bw, bh);
+    gl.uniform1i(fu2.u_flip, 1);
+    gl.uniform1f(fu2.u_blend, Math.min(1, Math.max(0, s.v2Blend / 100)));
+    gl.uniform1f(fu2.u_gateLo, gt.lower);
+    gl.uniform1f(fu2.u_gateHi, gt.upper);
+    draw(gl, null, W, H);
+
     motionBlurGpuStats.frames++;
+    motionBlurGpuStats.lastReal = n;
+    motionBlurGpuStats.lastGhosts = kMax;
+    motionBlurGpuStats.lastLevel = baseLvl;
     if (motionBlurGpuStats.measure) {
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
       motionBlurGpuStats.gpuMs += performance.now() - t0;
@@ -834,7 +955,7 @@ export function renderMotionBlurGpu(req: MotionBlurGpuRequest): AnyCanvas | null
     }
     return canvas;
   } catch (e) {
-    if (typeof console !== 'undefined') console.warn('motion blur v2/v3 failed:', e);
+    if (typeof console !== 'undefined') console.warn('motion blur v2 failed:', e);
     return null;
   }
 }
