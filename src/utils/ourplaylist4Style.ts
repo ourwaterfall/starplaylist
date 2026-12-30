@@ -3,21 +3,26 @@
  * logic. Drawing lives in ourplaylist4Renderer.ts. Every setting is nested in `style.ourplaylist4`
  * (one Firestore field).
  *
- * Measured frame by frame on the reference clip 1000039940 (1280x720, 30 fps, 21.96 s):
- *  - Text: white Inter Regular squeezed to ~57 % width, cap height 74 px at 720p (em ~101.7), one
- *    row centred on the frame (cap box centre y 49.9 %), straight apostrophes, case as written
- *    ("I don't need no fake love"). Tight subtle white glow on the letters.
- *  - Each word fades in linearly from 0 to white over ~0.28 s at its own start time: no move, no
+* Measured frame by frame on the reference clip 1000039940 (1280x720, 30 fps, 21.96 s):
+ *  - Text: white Inter Regular squeezed to ~56 % width, cap height 77.5 px at 720p (em 105), one
+ *    row centred on the frame (cap box centre y 50.15 %), straight apostrophes, case as written
+ *    ("I don't need no fake love"). A wide, soft white glow around the letters (reaches ~45 px
+ *    out, ~15 luma at 10 px, ~10 at 15 px, ~5 at 26 px): the Deep glow of the style's effect list.
+ *  - Each word fades in linearly from 0 to white over ~0.32 s at its own start time: no move, no
  *    scale, no smear. The "grey" word in the reference is simply mid-fade.
- *  - Line change: hard cut — the old line is on screen until the moment the next line's first word
- *    starts to fade in. At the end of the clip the last line fades out in ~0.2 s.
- *  - Background: the user's video graded to a very dark black & white night look (grayscale, dimmed,
- *    slight contrast, soft, bloom on the lights, vignette); flat near-black without a video.
- *  - Handle: "@yourname" small at the bottom centre, same face at its natural (not squeezed) width, with a cursor bar. It loops every
- *    ~15.1 s: the bar grows from the top, slides to the text start, the handle wipes on left to
- *    right while the bar rides the front, the bar steps aside, holds, vanishes, then the text wipes
- *    away from the left. Blank by default; a still (non-animated) handle is one switch away.
- */
+*  - Line change: hard cut — the old line is on screen until the moment the next line's first word
+*    starts to fade in. At the end of the clip the last line fades out in ~0.2 s.
+ *  - Background: the reference clip is already a dark black & white night video (mean luma ~9,
+ *    90th percentile 23) and the style leaves it as it is: grayscale on, no darkening, no contrast,
+ *    no blur, no bloom, no vignette (all are settings). Flat near-black without a video.
+*  - Handle: "@yourname" small at the bottom centre, same face at its natural (not squeezed) width, with a cursor bar. It loops every
+ *    ~15.06 s: the bar grows down from 4 px to full height, drops to its rest height and slides to
+ *    the text start, the handle wipes on left to right while the bar rides the front and sits 4 px
+ *    higher, the bar steps aside, holds, shrinks down to the baseline, the text stays alone, wipes
+ *    away from the left with the bar riding the front, then the bar comes back right of the text,
+ *    slides to its rest place and shrinks to nothing. Blank by default; a still (non-animated)
+ *    handle is one switch away.
+*/
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 
 /** v1: first release (2026-12-29). */
@@ -60,9 +65,9 @@ export interface Ourplaylist4Settings {
   text: string;
   /** Lyric face: 'inter' (reference) | 'arial' | 'narrow' | 'custom:<family>'. */
   font: string;
-  /** Text size, % of the reference (cap height 74 px at 720p). */
+  /** Text size, % of the reference (cap height 77.5 px at 720p). */
   textSize: number;
-  /** Letter width: the reference is squeezed to 57 % (Inter is a little wider than the reference face). */
+  /** Letter width: the reference is squeezed to 55 % (Inter is a little wider than the reference face). */
   letterWidth: number;
   /** Letter spacing, % of the em. */
   letterSpacing: number;
@@ -75,14 +80,14 @@ export interface Ourplaylist4Settings {
   maxWidth: number;
   /** Most words on one screen line: a longer lyric line is cut into short balanced chunks (reference ~6). */
   maxWords: number;
-  /** Fade-in of each word, s (reference 0.28). */
+  /** Fade-in of each word, s (reference 0.32). */
   fadeSec: number;
   /** Each word fades in at its own start (off: the whole line fades in together). */
   wordByWord: boolean;
   lineChange: Ourplaylist4LineChange;
   /** Fade-out of the old line when Line change is Fade, s. */
   lineFadeSec: number;
-  /** Glow around the letters, % (reference 35). */
+  /** Canvas glow around the letters, % (reference 0: the halo of the clip is the Deep glow effect). */
   glow: number;
   /** Glow size, %. */
   glowSize: number;
@@ -92,15 +97,15 @@ export interface Ourplaylist4Settings {
   endFadeSec: number;
   /** Black & white video (reference). */
   bgGrey: boolean;
-  /** Darken the video, % (reference 70). */
+  /** Darken the video, % (reference 0: the clip is already a dark night video). */
   bgDim: number;
-  /** Contrast, % (reference 115). */
+  /** Contrast, % (reference 100). */
   bgContrast: number;
-  /** Soften the video, px at 720p (reference 2.5). */
+  /** Soften the video, px at 720p (reference 0). */
   bgBlur: number;
-  /** Bloom on the bright parts (street lamps), % (reference 45). */
+  /** Bloom on the bright parts (street lamps), % (reference 0). */
   bgBloom: number;
-  /** Vignette, % (reference 45). */
+  /** Vignette, % (reference 0). */
   vignette: number;
   /** Flat background when there is no video. */
   bg: string;
@@ -110,17 +115,17 @@ export interface Ourplaylist4Settings {
   wmCursor: boolean;
   wmSize: number;
   wmOpacity: number;
-  /** Handle baseline, % of the frame height (reference 94.9). */
+  /** Handle baseline, % of the frame height (reference 95.05). */
   wmY: number;
-  /** One loop of the handle animation, s (reference 15.08). */
+  /** One loop of the handle animation, s (reference 15.06). */
   wmCycleSec: number;
   /** When the first loop starts, s (reference 0.13). */
   wmStartSec: number;
   /** Typing time of the handle (and the same speed to wipe it away), s (reference 0.66). */
   wmTypeSec: number;
-  /** Hold with the cursor on, s (reference 0.72). */
+  /** Hold with the cursor on after it settles, s (reference 0: it shrinks away straight away). */
   wmHoldSec: number;
-  /** Hold the text alone after the cursor vanishes, s (reference 1.28). */
+  /** Hold the text alone after the cursor vanishes, s (reference 1.31). */
   wmHoldTextSec: number;
 }
 
@@ -129,27 +134,27 @@ export const OURPLAYLIST4_DEFAULTS: Ourplaylist4Settings = {
   text: '#FFFFFF',
   font: 'inter',
   textSize: 100,
-  letterWidth: 57,
+  letterWidth: 54.9,
   letterSpacing: 0,
   textCase: 'asis',
-  textX: 50,
-  textY: 50,
+  textX: 50.2,
+  textY: 50.25,
   maxWidth: 92,
   maxWords: 6,
-  fadeSec: 0.28,
+  fadeSec: 0.32,
   wordByWord: true,
   lineChange: 'cut',
   lineFadeSec: 0.18,
-  glow: 35,
+  glow: 0,
   glowSize: 100,
   endFade: true,
   endFadeSec: 0.2,
   bgGrey: true,
-  bgDim: 70,
-  bgContrast: 115,
-  bgBlur: 2.5,
-  bgBloom: 45,
-  vignette: 45,
+  bgDim: 0,
+  bgContrast: 100,
+  bgBlur: 0,
+  bgBloom: 0,
+  vignette: 0,
   bg: '#0A0A0A',
   wmText: '',
   wmShow: true,
@@ -157,21 +162,21 @@ export const OURPLAYLIST4_DEFAULTS: Ourplaylist4Settings = {
   wmCursor: true,
   wmSize: 100,
   wmOpacity: 100,
-  wmY: 94.9,
-  wmCycleSec: 15.08,
+  wmY: 95.05,
+  wmCycleSec: 15.06,
   wmStartSec: 0.13,
   wmTypeSec: 0.66,
-  wmHoldSec: 0.72,
-  wmHoldTextSec: 1.28,
+  wmHoldSec: 0,
+  wmHoldTextSec: 1.31,
 };
 
 /** Slider ranges (the panel and the clamping read the same table). */
 export const OURPLAYLIST4_SPEC = {
   textSize: { min: 40, max: 250, step: 1 },
-  letterWidth: { min: 40, max: 130, step: 1 },
+  letterWidth: { min: 40, max: 130, step: 0.1 },
   letterSpacing: { min: -10, max: 30, step: 1 },
-  textX: { min: 10, max: 90, step: 1 },
-  textY: { min: 10, max: 90, step: 1 },
+  textX: { min: 10, max: 90, step: 0.1 },
+  textY: { min: 10, max: 90, step: 0.1 },
   maxWidth: { min: 40, max: 100, step: 1 },
   maxWords: { min: 2, max: 12, step: 1 },
   fadeSec: { min: 0, max: 1.5, step: 0.01 },
@@ -267,8 +272,8 @@ export function ourplaylist4Case(text: string, mode: Ourplaylist4Case): string {
 
 /** Reference geometry at unit 1 (1280x720 frame). */
 export const OURPLAYLIST4_GEOM = {
-  /** Text em (px) at size 100 %: Inter's cap height is 0.7275 em, the reference cap is 74 px. */
-  em: 101.7,
+  /** Text em (px) at size 100 %: the reference cap height is 77.5 px at 720p (Inter's cap is ~0.735 em). */
+  em: 105,
   /** Reference frame width the unit is measured against. */
   refW: 1280,
   /** Handle em (px) at size 100 % (ascender 17 px, x-height 12 px). */
@@ -276,11 +281,11 @@ export const OURPLAYLIST4_GEOM = {
   /** The handle is NOT squeezed like the lyrics: it is drawn at its natural width (reference 137 px wide). */
   wmSx: 1,
   /** Handle cursor bar (em): gap before the text, gap after it, bar width, top above baseline, height. */
-  wmGapLeft: 0.52,
-  wmGapRight: 0.38,
+  wmGapLeft: 0.6,
+  wmGapRight: 0.42,
   wmBarW: 0.11,
-  wmBarTop: -0.83,
-  wmBarH: 1.18,
+  wmBarTop: -0.8,
+  wmBarH: 1.12,
 };
 
 /** Size unit: 1 at 1280x720; the height in landscape, the width in portrait. */
@@ -363,7 +368,7 @@ export function ourplaylist4SegAt(segs: readonly Ourplaylist4Seg[], t: number): 
 }
 
 /**
- * Opacity of a word at t: a linear fade-in over `fadeSec` from its own start (reference ~0.28 s),
+ * Opacity of a word at t: a linear fade-in over `fadeSec` from its own start (reference 0.32 s),
  * or from the line's start when Word by word is off.
  */
 export function ourplaylist4WordAlpha(t: number, wordStart: number, segStart: number, s: Pick<Ourplaylist4Settings, 'fadeSec' | 'wordByWord'>): number {
@@ -392,66 +397,95 @@ export function ourplaylist4EndFade(t: number, durationSec: number, s: Pick<Ourp
 export interface Ourplaylist4WmState {
   /** Text visible part as fractions of its width [from, to]; null = text hidden. */
   wipe: [number, number] | null;
-  /** Cursor bar: x in em from the text's left edge, height as a fraction (0..1) of the full bar.
-   *  `anchor: 'bottom'` keeps the bar's bottom edge in place while it shrinks (the rest-phase shrink). */
-  cursor: { x: number; h: number; anchor?: 'bottom' } | null;
+  /** Cursor bar, in em of the handle: x from the text's left edge, top and height measured up from
+   *  the text baseline (negative = above the baseline). Null = no bar. */
+  cursor: { x: number; top: number; h: number } | null;
 }
-
 const smooth = (x: number) => {
   const u = Math.max(0, Math.min(1, x));
   return u * u * (3 - 2 * u);
 };
-
+/** How far (em) the bar sits above its rest place while it rides the typing / wiping text. */
+const BAR_LIFT = 0.17;
+/** The bar's rest place: top wmBarTop, bottom wmBarTop + wmBarH (= 0.32 em above the baseline). */
 /**
  * The handle's loop at time t (reference timings, all scaled by wmTypeSec):
- *   grow (1.32x) — cursor grows from the top, left of the text
- *   slide (0.15x) — cursor slides to the text start
- *   type (0.94x) — the text wipes on left to right, cursor on the front
- *   settle (0.2x) — cursor steps right to its rest place (text end + gap)
- *   hold        — cursor on
- *   holdText    — cursor gone, text alone
- *   delete (1.14x) — text wipes away from the left
- *   shrink (1.36x) — the bar returns at its rest place and shrinks to nothing
+ *   grow (1.29x) — the bar grows down from its lifted top (reference rows 662 -> 691)
+ *   slide (0.175x) — the bar drops to its rest height and slides to the text start
+ *   type (0.985x) — the text wipes on left to right, the bar riding its front and lifting 4 px
+ *   settle (0.30x) — the bar steps right to its rest place (text end + gap)
+ *   hold        — the bar on at rest (wmHoldSec, 0 in the reference)
+ *   shrink (0.94x) — the bar shrinks down to the baseline, the text stays alone
+ *   holdText    — the text alone (reference 1.31 s)
+ *   delete (1.16x) — the text wipes away from the left (ease in and out), the bar riding its front
+ *   backSlide (0.27x) — the bar comes back just right of the text and slides to its rest place
+ *   backShrink (1.03x) — the bar shrinks down to nothing
  *   rest        — nothing until the next loop
  * `textWem` is the text width in em (the renderer measures it; default is the reference's
  * "@ourplaylist": 137 px at em 23.5, drawn at its natural width).
  */
 export function ourplaylist4WmState(t: number, s: Pick<Ourplaylist4Settings, 'wmAnim' | 'wmCursor' | 'wmCycleSec' | 'wmStartSec' | 'wmTypeSec' | 'wmHoldSec' | 'wmHoldTextSec'>, textWem = 5.85): Ourplaylist4WmState {
+  const G = OURPLAYLIST4_GEOM;
   const none: Ourplaylist4WmState = { wipe: null, cursor: null };
-  if (s.wmAnim === 'static') return { wipe: [0, 1], cursor: s.wmCursor ? { x: textWem + OURPLAYLIST4_GEOM.wmGapRight, h: 1 } : null };
+  const restTop = G.wmBarTop;
+  const liftedTop = G.wmBarTop - BAR_LIFT;
+  if (s.wmAnim === 'static') return { wipe: [0, 1], cursor: s.wmCursor ? { x: textWem + G.wmGapRight, top: restTop, h: G.wmBarH } : null };
   const cycle = Math.max(0.5, s.wmCycleSec);
   if (t < s.wmStartSec) return none;
   const tt = (t - s.wmStartSec) % cycle;
   const type = Math.max(0.05, s.wmTypeSec);
-  const grow = type * 1.32;
-  const slide = type * 0.15;
-  const settle = type * 0.2;
-  const del = type * 1.14;
-  const typeOn = type * 0.94;
-  const bar = (x: number, h: number) => (s.wmCursor ? { x, h: Math.max(0, Math.min(1, h)) } : null);
+  const grow = type * 1.29;
+  const slide = type * 0.175;
+  const typeOn = type * 0.985;
+  const settle = type * 0.3;
+  const shrink = type * 0.94;
+  const del = type * 1.16;
+  const backSlide = type * 0.27;
+  const backShrink = type * 1.03;
+  const bar = (x: number, top: number, h: number): Ourplaylist4WmState['cursor'] =>
+    s.wmCursor ? { x, top, h: Math.max(0, h) } : null;
+  const restX = textWem + G.wmGapRight;
   let a = 0;
-  if (tt < a + grow) return { wipe: null, cursor: bar(-OURPLAYLIST4_GEOM.wmGapLeft, 1 - Math.pow(1 - tt / grow, 1.6)) };
+  // grow: top fixed at the lifted top, bottom falls from the top to the rest bottom (linear)
+  if (tt < a + grow) {
+    const p = tt / grow;
+    return { wipe: null, cursor: bar(-G.wmGapLeft, liftedTop * (1 - p) + restTop * p, BAR_LIFT * (1 - p) + G.wmBarH * p) };
+  }
   a += grow;
-  if (tt < a + slide) return { wipe: null, cursor: bar(-OURPLAYLIST4_GEOM.wmGapLeft * (1 - smooth((tt - a) / slide)), 1) };
+  if (tt < a + slide) return { wipe: null, cursor: bar(-G.wmGapLeft * (1 - smooth((tt - a) / slide)), restTop, G.wmBarH) };
   a += slide;
   if (tt < a + typeOn) {
-    const p = (tt - a) / typeOn;
-    return { wipe: [0, p], cursor: bar(p * textWem, 1) };
+    const p = 1 - Math.pow(1 - (tt - a) / typeOn, 1.3);
+    return { wipe: [0, p], cursor: bar(p * textWem, restTop + (liftedTop - restTop) * p, G.wmBarH) };
   }
   a += typeOn;
-  if (tt < a + settle) return { wipe: [0, 1], cursor: bar(textWem + OURPLAYLIST4_GEOM.wmGapRight * smooth((tt - a) / settle), 1) };
+  if (tt < a + settle) return { wipe: [0, 1], cursor: bar(textWem + G.wmGapRight * smooth((tt - a) / settle), liftedTop, G.wmBarH) };
   a += settle;
-  if (tt < a + s.wmHoldSec) return { wipe: [0, 1], cursor: bar(textWem + OURPLAYLIST4_GEOM.wmGapRight, 1) };
+  if (tt < a + s.wmHoldSec) return { wipe: [0, 1], cursor: bar(restX, liftedTop, G.wmBarH) };
   a += s.wmHoldSec;
+  // the bar shrinks down to the baseline (its bottom drifts the last 4 px down); the text stays alone
+  if (tt < a + shrink) {
+    const p = Math.pow((tt - a) / shrink, 1.1);
+    return { wipe: [0, 1], cursor: bar(restX, liftedTop + (G.wmBarH + BAR_LIFT) * p, G.wmBarH * (1 - p)) };
+  }
+  a += shrink;
   if (tt < a + s.wmHoldTextSec) return { wipe: [0, 1], cursor: null };
   a += s.wmHoldTextSec;
-  if (tt < a + del) return { wipe: [(tt - a) / del, 1], cursor: null };
+  // the text wipes away from the left, the bar riding its front
+  if (tt < a + del) {
+    const p = smooth((tt - a) / del);
+    return { wipe: [p, 1], cursor: bar(p * textWem, liftedTop, G.wmBarH) };
+  }
   a += del;
-  // the bar comes back at its rest place and shrinks down to nothing (reference: 4.61 -> 5.5 s)
-  const shrink = type * 1.36;
-  if (tt < a + shrink) {
-    const c = bar(textWem + OURPLAYLIST4_GEOM.wmGapRight, 1 - Math.pow((tt - a) / shrink, 1.5));
-    return { wipe: null, cursor: c ? { ...c, anchor: 'bottom' } : null };
+  // the bar comes back just right of the text, slides to its rest place, then shrinks to nothing
+  if (tt < a + backSlide) {
+    const u = smooth((tt - a) / backSlide);
+    return { wipe: null, cursor: bar(textWem + 0.1 + (G.wmGapRight - 0.1) * u, restTop, G.wmBarH) };
+  }
+  a += backSlide;
+  if (tt < a + backShrink) {
+    const p = (tt - a) / backShrink;
+    return { wipe: null, cursor: bar(restX, restTop + (G.wmBarH - 0.13) * p, G.wmBarH * (1 - p)) };
   }
   return none;
 }

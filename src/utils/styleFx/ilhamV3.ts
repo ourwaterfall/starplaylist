@@ -7,7 +7,7 @@ export const ILHAM_V3_FX: StyleFxAdapter<IlhamV3Settings> = {
   styleId: 'ilham-v3',
   field: 'ilhamV3',
   read: ilhamV3Settings,
-  keywords: 'type typing word by word cyan light blue active colour settle white glow halo float swing drift line shadow dark grade night blue grey tint desaturate contrast blur vignette fade black hold out watermark handle words per line split chunks',
+  keywords: 'type typing word by word cyan light blue active colour settle white glow halo deep glow float swing drift line shadow dark grade night blue grey tint desaturate contrast blur vignette fade black hold out watermark handle words per line split chunks',
   thumbBase: () => ({ wmShow: false }),
   groups: [
     {
@@ -19,8 +19,8 @@ export const ILHAM_V3_FX: StyleFxAdapter<IlhamV3Settings> = {
           hint: 'Each word appears whole in its final place as it is sung; words already sung stay white.',
           main: [sl('wordFade', 'Word fade-in', ' s', 2)],
         }),
-        amount('settle', 'Cyan, then white', 'settleSec', 0.29, {
-          hint: 'The word being sung is light cyan and brightens to white while it is sung (its own length, like the reference); off = words are white as soon as they appear.',
+        amount('settle', 'Cyan, then white', 'settleSec', 0.15, {
+          hint: 'The word being sung is light cyan and brightens to white in 0.15 s (the reference); off = words are white as soon as they appear.',
           main: [
             sl('settleSec', 'Cyan hold (fixed)', ' s', 2),
             sl('activeDim', 'Starts at brightness', '%'),
@@ -47,11 +47,11 @@ export const ILHAM_V3_FX: StyleFxAdapter<IlhamV3Settings> = {
       mode: 'multi',
       rows: [
         amount('glow', 'Soft glow', 'glow', 30, {
-          hint: 'A soft halo around the letters (white on settled words, cyan on the active word).',
+          hint: 'An extra halo drawn by the style itself (white on settled words, cyan on the active word). The reference halo comes from the Deep glow effect (on by default), so this is off in the reference.',
           main: [sl('glow', 'Amount', '%'), sl('glowSize', 'Size', '%')],
         }),
         amount('shadow', 'Text shadow', 'shadow', 40, {
-          hint: 'A dark shadow behind the letters, for bright footage.',
+          hint: 'A dark shadow behind the letters, for bright footage. Off in the reference.',
           main: [sl('shadow', 'Amount', '%')],
         }),
       ],
@@ -62,7 +62,7 @@ export const ILHAM_V3_FX: StyleFxAdapter<IlhamV3Settings> = {
       mode: 'multi',
       rows: [
         amount('grade', 'Dark blue-grey grade', 'bgDim', 45, {
-          hint: 'Darkens the video, takes all the colour out, tints it a neutral cool grey (14 % of #30303A) and pushes the contrast (118 %), matching the reference frames.',
+          hint: 'Darkens the video, takes the colour out, tints it a cool grey and can push the contrast. The reference clip is already a dark night video and is left as it is (off).',
           main: [sl('bgDim', 'Darken', '%'), sl('bgDesat', 'Greyscale', '%'), sl('bgTint', 'Blue-grey tint', '%')],
           more: [
             { t: 'color', key: 'bgTintColor', label: 'Tint colour' },
@@ -83,7 +83,7 @@ export const ILHAM_V3_FX: StyleFxAdapter<IlhamV3Settings> = {
       mode: 'multi',
       rows: [
         bool('clipFade', 'Fade from / to black', 'clipFade', {
-          hint: 'Exports fade in from black at the start and out to black at the end, like the reference clip (0.25 s in, 0.6 s out).',
+          hint: 'Exports fade in from black at the start and out to black at the end, like the reference clip (0.4 s in, 0.6 s out).',
           main: [sl('clipFadeIn', 'Fade in from black', ' s', 2), sl('clipFadeOut', 'Fade out to black', ' s', 2)],
         }),
         bool('watermark', 'Handle watermark', 'wmShow', {

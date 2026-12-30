@@ -50,7 +50,7 @@ export const Ourplaylist4Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <Grid>
           <PColor label="Text colour" value={s.text} onChange={(v) => set({ text: v })} />
         </Grid>
-        <p className={panelHint}>White, squeezed to 57 % width, one centred row (the reference). The words never move or scale: each one simply fades in.</p>
+        <p className={panelHint}>White, squeezed to 55 % width, one centred row (the reference). The words never move or scale: each one simply fades in over 0.32 s. The reference glow comes from the Deep glow effect (on by default).</p>
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
@@ -68,7 +68,7 @@ export const Ourplaylist4Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
           {sl('textX', 'Across', '%')}
           {sl('textY', 'Height on screen', '%')}
         </Grid>
-        <p className={panelHint}>Text size 100 % is the reference (cap height 74 px at 720p). Long lyric lines are cut into short lines of at most Most words per line (6, like the reference); a line longer than Longest row still shrinks to fit on one row.</p>
+        <p className={panelHint}>Text size 100 % is the reference (cap height 77.5 px at 720p). Long lyric lines are cut into short lines of at most Most words per line (6, like the reference); a line longer than Longest row still shrinks to fit on one row.</p>
       </PSection>
 
       {/* ---------------- background ---------------- */}
@@ -76,7 +76,7 @@ export const Ourplaylist4Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <Grid>
           <PColor label="Background colour" value={s.bg} onChange={(v) => set({ bg: v })} />
         </Grid>
-        <p className={panelHint}>Background colour is used when there is no video or photo (the reference without a video is near-black #0A0A0A). The black & white, darkening, contrast, blur, bloom and vignette of your video are in the Effects section above.</p>
+        <p className={panelHint}>Background colour is used when there is no video or photo (the reference without a video is near-black #0A0A0A). Your video is shown as it is except for the black & white switch (on in the reference); darkening, contrast, blur, bloom and vignette are off in the reference and live in the Effects section above.</p>
         <button type="button" className={panelBtn} onClick={() => set(ourplaylist4ResetToReference(s))}>
           <RotateCcw className="w-3 h-3" /> Reset everything to the reference look
         </button>

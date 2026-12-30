@@ -1,8 +1,10 @@
 /**
  * ourplaylist v4 renderer: one row of white, horizontally squeezed Inter words centred on a very
- * dark black & white night video; each word fades in from nothing over ~0.28 s at its own start,
- * the line hard-cuts to the next one, and a small handle at the bottom centre types itself on with
- * a cursor bar and wipes away again in a 15 s loop. Rules and measurements live in
+ * dark black & white night video; each word fades in from nothing over 0.32 s at its own start,
+ * the line hard-cuts to the next one, and a small handle at the bottom centre runs its 15 s
+ * typewriter loop (bar grows, slides, the handle types on with the bar at its front, holds,
+ * shrinks, wipes away with the bar at its front, then the bar returns and shrinks).
+ * The letters carry the style's Deep glow (applied in canvasRenderer.ts on the text layer only). Rules and measurements live in
  * ourplaylist4Style.ts (pure, tested).
  *
  * Everything is a function of the lyric clock (no state between frames), so the preview and the
@@ -128,9 +130,9 @@ function drawCover(ctx: Ctx, src: CanvasImageSource, sw: number, sh: number, W: 
 }
 
 /**
- * The reference background: the video graded to a very dark black & white night look — greyscale,
- * dimmed, a little contrast, softened, a bloom pass on the bright parts (street lamps) and a
- * vignette. Without a video it is the flat near-black background colour.
+ * The background: the user's video as it is, except that the reference look is black & white
+ * (greyscale on by default; darken, contrast, blur, bloom and vignette all default to off, as
+ * measured on the reference clip). Without a video it is the flat near-black background colour.
  */
 function drawBackground(ctx: Ctx, W: number, H: number, s: Ourplaylist4Settings, o: Ourplaylist4FrameInput, unit: number) {
   ctx.save();
@@ -308,10 +310,8 @@ function drawWatermark(ctx: Ctx, t: number, W: number, H: number, s: Ourplaylist
   }
   if (st.cursor) {
     const cw = Math.max(1.5, OURPLAYLIST4_GEOM.wmBarW * em);
-    const full = OURPLAYLIST4_GEOM.wmBarH * em;
-    const ch = full * st.cursor.h;
-    const top = st.cursor.anchor === 'bottom' ? base + OURPLAYLIST4_GEOM.wmBarTop * em + (full - ch) : base + OURPLAYLIST4_GEOM.wmBarTop * em;
-    if (ch > 0.3) ctx.fillRect(x0 + st.cursor.x * em, top, cw, ch);
+    const ch = st.cursor.h * em;
+    if (ch > 0.3) ctx.fillRect(x0 + st.cursor.x * em, base + st.cursor.top * em, cw, ch);
   }
   ctx.restore();
 }

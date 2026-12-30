@@ -43,8 +43,20 @@ test('settings: missing, broken and out-of-range values fall back to the default
   // the reference look
   assert.equal(ILHAM_V3_DEFAULTS.font, 'narrow');
   assert.equal(ILHAM_V3_DEFAULTS.activeColor, '#8FD8EE');
-  assert.equal(ILHAM_V3_DEFAULTS.settleSec, 0.29);
-  assert.equal(ILHAM_V3_DEFAULTS.activeByWord, true, 'the cyan hold follows each word’s sung length');
+  assert.equal(ILHAM_V3_DEFAULTS.settleSec, 0.15, 'the reference holds the cyan for 0.15 s');
+  assert.equal(ILHAM_V3_DEFAULTS.activeByWord, false, 'the hold is fixed at settleSec, not the word’s sung length');
+  assert.equal(ILHAM_V3_DEFAULTS.glow, 0, 'no tight glow (the reference halo is Deep glow)');
+  assert.equal(ILHAM_V3_DEFAULTS.shadow, 0);
+  assert.equal(ILHAM_V3_DEFAULTS.bgDim, 0, 'the video is left as it is');
+  assert.equal(ILHAM_V3_DEFAULTS.bgDesat, 0);
+  assert.equal(ILHAM_V3_DEFAULTS.bgTint, 0);
+  assert.equal(ILHAM_V3_DEFAULTS.bgContrast, 100);
+  assert.equal(ILHAM_V3_DEFAULTS.bgBlur, 0);
+  assert.equal(ILHAM_V3_DEFAULTS.vignette, 0);
+  assert.equal(ILHAM_V3_DEFAULTS.clipFadeIn, 0.4);
+  assert.equal(ILHAM_V3_DEFAULTS.clipFadeOut, 0.6);
+  assert.equal(ILHAM_V3_DEFAULTS.wmOpacity, 55);
+  assert.equal(ILHAM_V3_DEFAULTS.wmY, 96.8);
   assert.equal(ILHAM_V3_DEFAULTS.holdSec, 0, 'lines cut at their end, like the reference');
   assert.equal(ILHAM_V3_DEFAULTS.fadeOutSec, 0);
   assert.equal(ILHAM_V3_DEFAULTS.wmText, '', 'no handle is prefilled');
@@ -136,31 +148,39 @@ test('float: a damped swing across (14 px) and up / down (16 px) in step, restar
   assert.ok(Math.abs(flat.x - G.floatX) < 1e-6);
 });
 
-test('word state: whole word fades in at its own start, light cyan while sung, then white', () => {
-  const s = ILHAM_V3_DEFAULTS; // wordFade 0.04, settleSec 0.29, settleFade 0
+test('word state: whole word fades in at its own start, light cyan for 0.15 s, then white', () => {
+  const s = ILHAM_V3_DEFAULTS; // wordFade 0.04, settleSec 0.15, settleFade 0
   assert.deepEqual(ilhamV3WordAt(s, -0.01), { alpha: 0, cyan: 0, white: 0 });
   assert.equal(ilhamV3WordAt(s, 0).alpha, 0, 'starts from nothing (one frame fade)');
   const half = ilhamV3WordAt(s, 0.02);
   assert.ok(Math.abs(half.alpha - 0.5) < 1e-9 && half.cyan === 0.5 && half.white === 0);
   const full = ilhamV3WordAt(s, 0.04);
   assert.ok(full.alpha === 1 && full.cyan === 1 && full.white === 0, 'whole word on screen, all cyan');
-  const held = ilhamV3WordAt(s, 0.28);
+  const held = ilhamV3WordAt(s, 0.14);
   assert.ok(held.cyan === 1 && held.white === 0, 'still cyan until the hold ends');
-  assert.ok(ilhamV3WordAt(s, 0.29).white === 1 && ilhamV3WordAt(s, 0.29).cyan === 0, 'settleFade 0 = white as soon as the hold ends');
-  // the hold is the word's own sung length when activeByWord is on
-  assert.ok(Math.abs(ilhamV3WordDur(s, { start: 5.03, end: 5.16 }) - 0.13) < 1e-9);
-  assert.equal(ilhamV3WordDur(s, { start: 5.03, end: 5.031 }), 0.05, 'shortest hold');
+  assert.ok(ilhamV3WordAt(s, 0.15).white === 1 && ilhamV3WordAt(s, 0.15).cyan === 0, 'settleFade 0 = white as soon as the hold ends');
+  // the hold is fixed by default (the reference keeps every word cyan for 0.15 s)
+  assert.equal(s.activeByWord, false);
+  assert.equal(ilhamV3WordDur(s, { start: 5.03, end: 5.16 }), 0.15);
+  assert.equal(ilhamV3WordDur(s, { start: 5.03, end: 5.5 }), 0.15, 'a long word still turns white after 0.15 s');
+  // with activeByWord on the hold is the word's own sung length
+  const byWord = { ...s, activeByWord: true };
+  assert.ok(Math.abs(ilhamV3WordDur(byWord, { start: 5.03, end: 5.16 }) - 0.13) < 1e-9);
+  assert.equal(ilhamV3WordDur(byWord, { start: 5.03, end: 5.031 }), 0.05, 'shortest hold');
+  // a held line stretches `end` to the line's end: sungEnd keeps the word's real sung end
+  assert.ok(Math.abs(ilhamV3WordDur(byWord, { start: 5.03, end: 6.47, sungEnd: 5.16 }) - 0.13) < 1e-9, 'sungEnd is used');
+  assert.ok(Math.abs(ilhamV3WordDur(byWord, { start: 5.03, end: 6.47 }) - 1.44) < 1e-9, 'no sungEnd = the stretched end');
   assert.equal(ilhamV3WordDur({ settleSec: 0.29, activeByWord: false }, { start: 5.03, end: 5.16 }), 0.29, 'fixed hold');
   assert.equal(ilhamV3WordDur({ settleSec: 0, activeByWord: true }, { start: 5.03, end: 5.16 }), 0, 'no hold = no cyan at all');
   assert.ok(ilhamV3WordAt(s, 0.1, 0.13).cyan === 1 && ilhamV3WordAt(s, 0.13, 0.13).white === 1, 'white when the sung word ends');
   // with a cross-fade the switch is gradual
-  const mid = ilhamV3WordAt({ ...s, settleFade: 0.07 }, 0.29 + 0.035);
+  const mid = ilhamV3WordAt({ ...s, settleFade: 0.07 }, 0.15 + 0.035);
   assert.ok(Math.abs(mid.cyan - 0.5) < 1e-9 && Math.abs(mid.white - 0.5) < 1e-9, 'cross-fades to white over settleFade');
   assert.ok(Math.abs(mid.cyan + mid.white - 1) < 1e-9);
-  const white = ilhamV3WordAt({ ...s, settleFade: 0.07 }, 0.36);
+  const white = ilhamV3WordAt({ ...s, settleFade: 0.07 }, 0.15 + 0.07);
   assert.ok(white.alpha === 1 && white.cyan === 0 && white.white === 1, 'white from settleSec + settleFade on');
   // no fade = on at once
-  assert.deepEqual(ilhamV3WordAt({ wordFade: 0, settleSec: 0.29, settleFade: 0 }, 0), { alpha: 1, cyan: 1, white: 0 });
+  assert.deepEqual(ilhamV3WordAt({ wordFade: 0, settleSec: 0.15, settleFade: 0 }, 0), { alpha: 1, cyan: 1, white: 0 });
 });
 
 test('active colour: starts dim cyan (~65 %) and is white by the end of the hold (matches the reference frames)', () => {
@@ -282,14 +302,14 @@ test('line alpha: 1 until until, then a hard cut (reference default) or the fade
   assert.equal(ilhamV3LineAlpha(sf, lone, 3.95), 0);
 });
 
-test('clip fade (export only): from black over 0.25 s at the start, to black over 0.6 s at the end', () => {
+test('clip fade (export only): from black over 0.4 s at the start, to black over 0.6 s at the end', () => {
   const s = ILHAM_V3_DEFAULTS;
   assert.equal(ilhamV3ClipFade(s, 0, 24.8), 0);
   assert.equal(ilhamV3ClipFade(s, 24.8, 24.8), 0);
   assert.equal(ilhamV3ClipFade(s, 12, 24.8), 1);
-  assert.ok(ilhamV3ClipFade(s, 0.125, 24.8) > 0.45 && ilhamV3ClipFade(s, 0.125, 24.8) < 0.55);
+  assert.ok(ilhamV3ClipFade(s, 0.2, 24.8) > 0.45 && ilhamV3ClipFade(s, 0.2, 24.8) < 0.55);
   assert.ok(ilhamV3ClipFade(s, 24.8 - 0.3, 24.8) > 0.45 && ilhamV3ClipFade(s, 24.8 - 0.3, 24.8) < 0.55);
-  assert.equal(ilhamV3ClipFade({ clipFade: false, clipFadeIn: 0.25, clipFadeOut: 0.6 }, 0, 24.8), 1, 'off = no fade');
+  assert.equal(ilhamV3ClipFade({ clipFade: false, clipFadeIn: 0.4, clipFadeOut: 0.6 }, 0, 24.8), 1, 'off = no fade');
   assert.equal(ilhamV3ClipFade({ clipFade: true, clipFadeIn: 0, clipFadeOut: 0 }, 0, 24.8), 1, 'zero times = no fade');
   assert.equal(ilhamV3ClipFade(s, 0, 0), 1, 'no duration (live preview) = no fade');
 });

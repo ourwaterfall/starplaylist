@@ -4,22 +4,25 @@
  *
  * Measured frame by frame on the reference clip 1000039941 (1280x720, 30 fps, 24.8 s). Sizes are at
  * 720p and `ilhamV3Unit` scales them to any frame (16:9, 9:16, 1:1).
- *  - Text: one line at a time, Arial Narrow (regular) white, centred on the frame. Measured em 69 px
- *    ("ah mes copines" ink width 392 px, ascender of "h" 50 px). Soft white glow around the letters.
+ *  - Text: one line at a time, Arial Narrow (regular) white, centred on the frame. Measured em 71.8 px
+ *    ("ah mes copines" ink width 403 px, ascender of "h" 50 px). A wide, soft white glow around
+ *    the letters (reaches ~45 px out, ~24 luma at 10 px, ~17 at 15 px, ~8 at 26 px): the Deep
+ *    glow of the style's effect list.
  *  - Word by word: each word appears whole, in its final place in the centred line, as a dim light
- *    cyan that brightens to white over its own sung length (word start → end), the white mixed in
- *    over the last 85 % of it. Words already sung stay white; words not yet sung are not shown.
+ *    cyan that brightens to white within ~0.15 s (4-5 frames at 30 fps) whatever its sung length,
+ *    the white mixed in over the last 85 % of it. Words already sung stay white; words not yet
+ *    sung are not shown.
  *  - Per-line float: the line starts a little right and low of centre, swings right and down to a
  *    peak 0.5 s in (14 px across, 16 px down), then swings back left and up and around on a
  *    2.05 s period, settling back to centre with an exponential decay (3 s). The float restarts on
  *    every line.
  *  - Line change: a hard cut to the next line (no fade, no hold after the line's last word).
- *  - Background: the user's video, graded dark blue-grey: dimmed, fully greyed, then tinted a
- *    neutral cool grey (14 % of #30303A) and given contrast (118 %); no vignette and no blur in
- *    the reference (both are settings). Measured on the reference frames: mean RGB (12.7, 12.4,
- *    14.0) at 1.13 s and (12.9, 12.8, 15.0) at 6.3 s, a flat radial profile. Without a video: flat
- *    very dark blue-black.
- *  - A small grey handle at the bottom centre (the user's typed handle; nothing drawn when blank).
+ *  - Background: the reference clip is already a dark, colourful night video (mean RGB (14.5,
+ *    12.9, 14.4) at 3.3 s, luma 50th percentile 10, 90th 30) and the style leaves it as it is:
+ *    no darkening, no greyscale, no tint, no contrast, no blur, no vignette (all are settings; the
+ *    tint colour is a neutral dark blue-grey when switched on). Without a video: flat very dark
+ *    blue-black.
+ *  - A small grey handle at the bottom centre (blank = the family handle @ilham, as in the clip).
  *
  * Everything is a function of the lyric clock, so the preview and the export draw the same frame.
  */
@@ -58,7 +61,7 @@ export interface IlhamV3Settings {
 
   /** Lyric face: 'narrow' | 'narrowBold' | 'arial' | 'onest' | 'custom:<family>'. */
   font: string;
-  /** Text size, % (100 = the reference: em 69 px at 720p). */
+  /** Text size, % (100 = the reference: em 71.8 px at 720p). */
   textSize: number;
   /** Extra letter spacing, % of the em (0 = none). */
   letterSpacing: number;
@@ -75,9 +78,9 @@ export interface IlhamV3Settings {
   wordFade: number;
   /** Colour of the word being sung (light cyan). */
   activeColor: string;
-  /** How long a word stays the active colour before it turns white, s (used when the hold does not follow the word's own sung length). */
+  /** How long a word stays the active colour before it turns white, s (reference 0.15: 4-5 frames). */
   settleSec: number;
-  /** The active colour lasts as long as the word is sung (its own start → end), like the reference; off = always settleSec. */
+  /** The active colour lasts as long as the word is sung (its own start → sung end); off (reference) = always settleSec. */
   activeByWord: boolean;
   /** Crossfade from the active colour to white after the hold, s (0 = white as soon as the hold ends, like the reference). */
   settleFade: number;
@@ -97,22 +100,22 @@ export interface IlhamV3Settings {
   /** How fast the float settles to centre, s (reference 3; 0 = never settles). */
   floatDecay: number;
 
-  /** Soft glow around the letters, %. */
+  /** Canvas glow around the letters, % (reference 0: the halo of the clip is the Deep glow effect). */
   glow: number;
   /** Glow size, %. */
   glowSize: number;
   /** Dark shadow under the letters (helps over bright video), %. */
   shadow: number;
 
-  /** Background video / photo: darken, %. */
+  /** Background video / photo: darken, % (reference 0: the clip is already dark). */
   bgDim: number;
-  /** ... grey it, %. */
+  /** ... grey it, % (reference 0: the clip keeps its colour). */
   bgDesat: number;
-  /** ... tint it with the tint colour, %. */
+  /** ... tint it with the tint colour, % (reference 0). */
   bgTint: number;
   /** The tint colour (dark blue-grey). */
   bgTintColor: string;
-  /** ... contrast, % (reference 118). */
+  /** ... contrast, % (reference 100). */
   bgContrast: number;
   /** ... soften it, px at 720p. */
   bgBlur: number;
@@ -120,7 +123,7 @@ export interface IlhamV3Settings {
   vignette: number;
   /** Export: fade in from black at the start and to black at the end (the reference clip does). */
   clipFade: boolean;
-  /** Export: fade in from black at the start and out to black at the end, s. */
+  /** Export: fade in from black at the start and out to black at the end, s (reference 0.4 in). */
   clipFadeIn: number;
   clipFadeOut: number;
 
@@ -146,13 +149,13 @@ export const ILHAM_V3_DEFAULTS: IlhamV3Settings = {
   letterSpacing: 0,
   textCase: 'asis',
   textX: 50,
-  textY: 49.4,
+  textY: 49.7,
   maxWords: 6,
   typeOn: true,
   wordFade: 0.04,
   activeColor: '#8FD8EE',
-  settleSec: 0.29,
-  activeByWord: true,
+  settleSec: 0.15,
+  activeByWord: false,
   settleFade: 0,
   activeDim: 65,
   activeWhite: 56,
@@ -161,18 +164,18 @@ export const ILHAM_V3_DEFAULTS: IlhamV3Settings = {
   floatAmount: 100,
   floatPeriod: 2.05,
   floatDecay: 3,
-  glow: 30,
+  glow: 0,
   glowSize: 100,
   shadow: 0,
-  bgDim: 45,
-  bgDesat: 100,
-  bgTint: 14,
+  bgDim: 0,
+  bgDesat: 0,
+  bgTint: 0,
   bgTintColor: '#30303A',
-  bgContrast: 118,
+  bgContrast: 100,
   bgBlur: 0,
   vignette: 0,
   clipFade: true,
-  clipFadeIn: 0.25,
+  clipFadeIn: 0.4,
   clipFadeOut: 0.6,
   holdSec: 0,
   fadeOutSec: 0,
@@ -291,7 +294,7 @@ export function ilhamV3Case(text: string, c: IlhamV3Case): string {
 /** Reference geometry at unit 1 (1280x720 frame). */
 export const ILHAM_V3_GEOM = {
   /** Text em (px) at size 100 %. */
-  em: 69,
+  em: 71.8,
   /** Watermark em (px) at size 100 % (measured: "@ilhmzhm" 120 px wide, ascender 24 px). */
   wmEm: 32,
   /** Float amplitude across (px) at 100 %. */
@@ -333,10 +336,11 @@ export function ilhamV3Float(s: Pick<IlhamV3Settings, 'floatOn' | 'floatAmount' 
  * How long the active colour holds on a word: the word's own sung length (start → end, like the
  * reference) or settleSec when the hold is fixed; 0 when settleSec is 0 (no active colour at all).
  */
-export function ilhamV3WordDur(s: Pick<IlhamV3Settings, 'settleSec' | 'activeByWord'>, word: { start: number; end: number }): number {
+export function ilhamV3WordDur(s: Pick<IlhamV3Settings, 'settleSec' | 'activeByWord'>, word: { start: number; end: number; sungEnd?: number }): number {
   if (!(s.settleSec > 0)) return 0;
   if (s.activeByWord) {
-    const d = word.end - word.start;
+    // the real sung length: a held line stretches `end` to the line's end, `sungEnd` keeps the word's own end
+    const d = (word.sungEnd ?? word.end) - word.start;
     if (Number.isFinite(d) && d > 0) return Math.min(4, Math.max(0.05, d));
   }
   return s.settleSec;
@@ -374,7 +378,7 @@ export function ilhamV3ActiveMix(s: Pick<IlhamV3Settings, 'activeDim' | 'activeW
 }
 
 /** Brightness (0..1) of the active word at `dt` s after it starts. */
-export function ilhamV3ActiveBright(s: Pick<IlhamV3Settings, 'activeDim' | 'activeWhite'>, dt: number, dur = 0.29): number {
+export function ilhamV3ActiveBright(s: Pick<IlhamV3Settings, 'activeDim' | 'activeWhite'>, dt: number, dur = 0.15): number {
   return ilhamV3ActiveMix(s, dt, dur).b;
 }
 
@@ -384,6 +388,8 @@ export interface IlhamV3Word {
   text: string;
   start: number;
   end: number;
+  /** The sung end before a held line stretches `end` to the line's end (undefined = the same as `end`). */
+  sungEnd?: number;
 }
 export interface IlhamV3Line {
   /** Index of the lyric line this screen line comes from. */
@@ -432,7 +438,12 @@ export function planIlhamV3(lines: LyricLine[], s: Pick<IlhamV3Settings, 'holdSe
     const lineEnd = Number.isFinite(line.end) && (line.end as number) > line.start ? (line.end as number) : line.start + 1.5;
     let words: IlhamV3Word[] = (Array.isArray(line.words) ? line.words : [])
       .filter((w) => w && typeof w.text === 'string' && w.text.trim() && Number.isFinite(w.start))
-      .map((w) => ({ text: w.text.trim(), start: w.start as number, end: Number.isFinite(w.end) ? (w.end as number) : (w.start as number) + 0.3 }));
+      .map((w) => ({
+        text: w.text.trim(),
+        start: w.start as number,
+        end: Number.isFinite(w.end) ? (w.end as number) : (w.start as number) + 0.3,
+        sungEnd: Number.isFinite(w.sungEnd) ? (w.sungEnd as number) : Number.isFinite(w.end) ? (w.end as number) : (w.start as number) + 0.3,
+      }));
     words.sort((a, b) => a.start - b.start);
     if (!words.length || (words.length > 1 && !spread(words.map((w) => w.start)))) words = ilhamV3EvenWords(line.text, line.start, lineEnd);
     if (!words.length) continue;

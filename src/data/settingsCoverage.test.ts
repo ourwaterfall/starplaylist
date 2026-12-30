@@ -198,9 +198,10 @@ test('Deep glow (shown for every style) is applied to the self-contained styles 
   for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {
     assert.ok(src.includes(`${fn}({ ...input, ctx: target })`), `${fn} is drawn without Deep glow`);
   }
-  // ourplaylist v4 and ilham v3 (like ourplaylist v2) draw inside drawWithDeepGlow, warped (lyrics only) or straight onto their target
-  assert.ok(/drawWithDeepGlow\(\(target\) => \{[\s\S]{0,1600}renderOurplaylist4Frame\(\{ \.\.\.op4Input, ctx: target \}\)/.test(src), 'renderOurplaylist4Frame is drawn without Deep glow');
-  assert.ok(/drawWithDeepGlow\(\(target\) => \{[\s\S]{0,1600}renderIlhamV3Frame\(\{ \.\.\.v3Input, ctx: target \}\)/.test(src), 'renderIlhamV3Frame is drawn without Deep glow');
+  // ourplaylist v4 and ilham v3 draw inside drawWithTextDeepGlow: the scene onto the frame and the
+  // lyrics onto their own layer, which is the only source of Deep glow (the background never blooms)
+  assert.ok(/drawWithTextDeepGlow\(op4T, \(sceneCtx, textCtx\) => \{[\s\S]{0,1200}renderOurplaylist4Frame\(\{ \.\.\.op4Input, ctx: sceneCtx, textCtx \}\)/.test(src), 'renderOurplaylist4Frame is drawn without Deep glow');
+  assert.ok(/drawWithTextDeepGlow\(v3T, \(sceneCtx, textCtx\) => \{[\s\S]{0,1200}renderIlhamV3Frame\(\{ \.\.\.v3Input, ctx: sceneCtx, textCtx \}\)/.test(src), 'renderIlhamV3Frame is drawn without Deep glow');
   // ourplaylist v2 (like kenn v1) draws inside drawWithDeepGlow, warped or straight onto its target
   assert.ok(/drawWithDeepGlow\(\(target\) => \{[\s\S]{0,1200}renderOurplaylist2Frame\(\{ \.\.\.op2Input, ctx: target \}\)/.test(src), 'renderOurplaylist2Frame is drawn without Deep glow');
   // rain lyrics v1 (like vibey v1) draws inside drawWithDeepGlow, warped (text or whole video) or straight
