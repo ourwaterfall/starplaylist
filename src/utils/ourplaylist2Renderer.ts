@@ -110,6 +110,7 @@ import { barsGapAt, barsLineAt, explodeHitsAt, explodeRoomFreezes, explodeTiming
 import { barsRects, clipOutRects, drawBars, drawWordExplosions, explodeHideRect, wordFxColor, type ExplodeWordItem } from './wordFxRender';
 import { OP2_PREVIEW_SCOPE, op2PreviewApplies, op2PreviewSettings, type Op2PreviewSpec } from './op2Preview';
 import { sizeAltFinalScale, sizeAltFitted, sizeAltKey, sizeAltMax, sizeAltOnLayer, sizeAltScale, sizeAltStepTimes, type SizeAltEvery } from './sizeAlternator';
+import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan } from './beatInvert';
 
 export interface Ourplaylist2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -579,6 +580,19 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
       // TikTok watermark: under the line (big screens: under the big word), on its left edge
       const tb = lineTextBox(ctx, W, H, u, line, s, style, t);
       noteTikTokAnchor(null, { ...boxAnchor, screen: line.index, start: line.start, end: line.end, box: tb });
+    }
+  }
+  // 2026-12-30 Instrumental beat invert (beatInvert.ts): in a Smart gap (no lyric on screen) the
+  // colours flip on the song's beats and a centred symbol (music notes, "..." or one of 18) enters
+  // with the picked animation, in the text colour
+  const biS = beatInvertSettings(style);
+  if (biS.enabled && s.invertMode === 'smart' && !s.invertOff && line === null && biS.symOn) {
+    const gs = instrGapAt(instrGapPlan(input.lyrics, dur, biS, input.beats ?? null, { every: s.beatsPerInvert, offsetMs: s.beatOffsetMs, allFlips: plan.flips }), t, plan.flips);
+    if (gs) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      drawGapSymbol(ctx, W / 2, H / 2, u, gs, t, biS, ink);
+      ctx.restore();
     }
   }
   // the star in the text colour, solid (light on the dark screens, dark on the light ones)

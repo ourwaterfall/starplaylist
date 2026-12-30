@@ -149,5 +149,14 @@ test('smartBeatFlips: drops beats near a step and inside sung stretches; merges 
   // v15: read from the resolved settings - the default and migrated old saves (no 'invertMode' in them) are Smart
   assert.equal(styleNeedsBeats({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 15 } } as never), true);
   assert.equal(styleNeedsBeats({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 14, invertMode: 'screen', flipOnWords: false } } as never), true);
-  assert.equal(styleNeedsBeats({ animationStyle: 'kinetic-flip' } as never), false);
+  // 2026-12-30 Instrumental beat invert: the styles with an auto invert mark the song's beats for the
+  // gaps (kinetic-flip on by default; switched off, or a style without an auto invert, needs none)
+  assert.equal(styleNeedsBeats({ animationStyle: 'kinetic-flip' } as never), true);
+  assert.equal(styleNeedsBeats({ animationStyle: 'kinetic-flip', beatInvert: { enabled: false } } as never), false);
+  for (const id of ['editorial', 'riri-v4', 'boxed-narrow', 'natlusmd-v1', 'evxlyrics-v1', 'ilham-v5', 'sir-erok-v2', 'ezret-v1']) {
+    assert.equal(styleNeedsBeats({ animationStyle: id } as never), true, `${id} marks the beats for its instrumental gaps`);
+    assert.equal(styleNeedsBeats({ animationStyle: id, beatInvert: { enabled: false } } as never), false, `${id}: off needs none`);
+  }
+  assert.equal(styleNeedsBeats({ animationStyle: 'riri-v1' } as never), false, 'a style without an auto invert needs no beats');
+  assert.equal(styleNeedsBeats({ animationStyle: 'ilham-v3' } as never), false);
 });

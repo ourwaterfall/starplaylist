@@ -47,7 +47,7 @@ const WARP_KEYS = [
   'fractalWarpScreenSpace',
 ];
 /** Shared by every style (Deep glow section, Word finisher where the style has it). */
-const SHARED = ['deepGlow', 'raindrops', 'galaxy', 'blurProfanity', 'customFontFamily'];
+const SHARED = ['deepGlow', 'raindrops', 'galaxy', 'blurProfanity', 'customFontFamily', 'beatInvert'];
 
 export const TOP_LEVEL_FAMILIES: Record<string, TopLevelFamily> = {
   classic: {
@@ -167,6 +167,8 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'galaxy', ui: ['src/components/GalaxySection.tsx'], internal: {} },
   // Motion blur: shared by every style (one section in the Style tab, Effects)
   { field: 'motionBlur', ui: ['src/components/MotionBlurSection.tsx'], internal: {} },
+  // Instrumental beat invert: shared by the styles that have an auto invert (one section in the Style tab, Effects)
+  { field: 'beatInvert', ui: ['src/components/BeatInvertSection.tsx'], internal: { v: VERSION } },
   // TikTok watermark: shared by the styles in TIKTOK_WM_STYLES (inside each style's Watermark section)
   { field: 'tiktokWm', ui: ['src/components/TikTokWatermarkSection.tsx'], internal: {} },
   { field: 'natlus', ui: ['src/components/NatlusPanel.tsx', 'src/utils/styleFx/natlus.ts'], internal: { v: VERSION } },

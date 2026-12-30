@@ -54,6 +54,7 @@ import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
 import { translatedDisplayLyrics, translateSettingsOf } from './lyricTranslate';
 import { heldDisplayLyrics } from './displayHold';
 import { activeBeatsFor } from './beatStore';
+import { beatInvertSettings, drawGapSymbol, styleGapStateAt, styleHasBeatInvert } from './beatInvert';
 import { noteVocalLyrics } from './vocalOnsetStore';
 import { wordFadeIn } from './wordFade';
 import { renderOurplaylistFrame } from './ourplaylistRenderer';
@@ -1061,6 +1062,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       exporting: opts.renderQuality === 'export',
       backdropVideo: opts.backdropVideo ?? null,
       backdropImage: opts.backdropImage ?? null,
+      beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
     };
     drawWithDeepGlow((target) => {
       const layer = shouldWarp ? getSceneCanvas(width, height) : null;
@@ -1335,6 +1337,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         style,
         durationSec,
         exporting: opts.renderQuality === 'export',
+        beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
       })
     );
     ctx.restore();
@@ -1422,6 +1425,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       style,
       durationSec,
       exporting: opts.renderQuality === 'export',
+      beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
     };
     drawWithDeepGlow((target) => {
       if (style.animationStyle === 'kenn-v1') {
@@ -1586,6 +1590,15 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       isInverted = active.lineIndex % 2 === 1;
     }
   }
+  // 2026-12-30 Instrumental beat invert (beatInvert.ts): in an instrumental gap (no lyric on screen)
+  // the colours flip on the song's beats and a centred symbol (music notes, "..." or one of 18)
+  // enters with the picked animation. No gap = the normal word / line invert above, untouched.
+  const beatBi = beatInvertSettings(style);
+  const beatGap =
+    autoInvertOn && styleHasBeatInvert(style) && beatBi.enabled && !active.line
+      ? styleGapStateAt(style, lyrics, durationSec, adjustedTime, opts.beats !== undefined ? opts.beats : activeBeatsFor(style), { every: beatBi.every, offsetMs: beatBi.offsetMs, minGap: beatBi.minGap })
+      : null;
+  if (beatGap) isInverted = beatGap.parity;
   // 2026-12-29 (the user: "when it inverts it moves the text and uncapitalizes the text ... make sure the
   // text doesn't change and works normally without being moved around"): the editorial engine's font face
   // and letter case follow the LINE's invert parity (line index) only. With per-word invert the colours
@@ -2879,6 +2892,10 @@ function renderStyleFrame(opts: RenderFrameOptions) {
           },
         });
       }
+    } else if (beatGap && beatBi.symOn) {
+      // instrumental beat invert: the picked symbol (music notes, "..." or one of 18) with its
+      // entrance animation and beat pulse, in the text colour
+      drawGapSymbol(drawCtx, width / 2, height / 2, Math.min(width, height), beatGap, adjustedTime, beatBi, fgColor);
     } else if (animStyle === 'boxed-narrow') {
       // Instrumental / pre-vocal pause indicator ("...") matching Narrow Box aesthetic
       const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;

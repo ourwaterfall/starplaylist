@@ -44,6 +44,8 @@ interface FrameRequest {
   lines?: Array<{ text: string; start: number; per?: number }>;
   /** Real lyric lines with their own word times (e.g. an LRCLIB song), overriding `lines` / `lyrics`. */
   lyricLines?: LyricLine[];
+  /** Song beats in seconds (the instrumental beat invert flips on them). */
+  beats?: number[];
 }
 
 const bgImages = new Map<string, HTMLImageElement>();
@@ -150,6 +152,7 @@ async function render(req: FrameRequest): Promise<string> {
       lyrics,
       style,
       timingOffsetMs: 0,
+      ...(req.beats ? { beats: req.beats } : {}),
       ...(req.mode === 'export' ? { renderQuality: 'export' as const, fps: req.fps ?? 30 } : { previewScale: 1, isPlaying: !!req.fastSample, fastSample: !!req.fastSample }),
     } as never);
   for (let i = req.warmup ?? 0; i > 0; i--) frame(Math.max(0, req.t - i / 30));

@@ -808,6 +808,8 @@ export interface LyricStyleConfig {
   motionBlur?: Partial<MotionBlurSettings>;
   /** Galaxy particles (every style; a layered starfield galaxy, see galaxy.ts), nested in ONE field. Off by default. */
   galaxy?: Partial<GalaxySettings>;
+  /** Instrumental beat invert (every style that inverts: beat flips + a centred symbol in the gaps; beatInvert.ts), nested in ONE field. */
+  beatInvert?: Partial<import('../utils/beatInvert').BeatInvertSettings>;
   /** TikTok watermark (glass circle + note + @username) on the styles in TIKTOK_WM_STYLES (nested, see tiktokWatermark.ts). */
   tiktokWm?: Partial<import('../utils/tiktokWatermark').TikTokWmSettings>;
   /** Lyric intro before the first line (Primo v1 / v2; lyricIntro.ts). */

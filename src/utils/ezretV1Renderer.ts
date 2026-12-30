@@ -16,6 +16,7 @@ import { canvasFontReady } from './fonts';
 import { scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { withResolvedWatermark } from './watermarkCreator';
 import { noteTikTokAnchor } from './tiktokWatermark';
+import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan } from './beatInvert';
 import {
   EZRET_GEOM,
   EZRET_WM_FAMILY,
@@ -51,6 +52,8 @@ export interface EzretV1FrameInput {
   style: LyricStyleConfig;
   durationSec: number;
   exporting?: boolean;
+  /** Song beats (seconds) for the instrumental beat invert. */
+  beats?: readonly number[] | null;
 }
 
 type Ctx = (CanvasRenderingContext2D | ScratchCtx) & { letterSpacing?: string; filter?: string };
@@ -464,6 +467,25 @@ export function renderEzretV1Frame(o: EzretV1FrameInput) {
   main.filter = 'none';
   main.fillStyle = '#000000';
   main.fillRect(0, 0, W, H);
+  // 2026-12-30 Instrumental beat invert (beatInvert.ts): in an instrumental gap (before the first
+  // lyric, between sung lines, after the last) the screen flips light / dark on the song's beats
+  // and shows the picked symbol, in the same two colours the lyrics use
+  const bi = beatInvertSettings(style);
+  if (bi.enabled && s.flip) {
+    const lines = Array.isArray(o.lyrics) ? o.lyrics : [];
+    const gp = instrGapPlan(lines, o.durationSec, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap });
+    const gs = instrGapAt(gp, t);
+    if (gs) {
+      const col = ezretColors(s);
+      const light = gs.parity ? !s.startLight : s.startLight;
+      const m = ezretFlicker(t, s.seed, s.flicker);
+      main.fillStyle = tint(light ? col.light : col.dark, m);
+      main.fillRect(0, 0, W, H);
+      if (bi.symOn) drawGapSymbol(main, W / 2, H / 2, Math.min(W, H), gs, t, bi, light ? col.inkLight : col.inkDark);
+      main.restore();
+      return;
+    }
+  }
   const k = ezretStateAt(plan, t);
   if (k < 0) {
     main.restore();
