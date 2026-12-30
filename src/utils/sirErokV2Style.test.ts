@@ -20,6 +20,7 @@ import {
   erok2Move,
   erok2MatchReferenceMove,
   erok2IsReferenceMove,
+  erok2LightAt,
   erok2Curly,
   erok2Geo,
   erok2LastStep,
@@ -607,12 +608,13 @@ test('wobble movement v2: the clip\'s 3 s loop tamed about the frame centre, str
   assert.deepEqual([EROK2_WOBBLE_V2_SCALE.length, EROK2_WOBBLE_V2_ROT_DEG.length, EROK2_WOBBLE_V2_DX.length, EROK2_WOBBLE_V2_DY.length], [180, 180, 180, 180]);
   // the wobble tables are the measured loop tamed: no big zoom-out, no big roll, no big swing, mean at rest
   const mean = (a: readonly number[]) => a.reduce((p, c) => p + c, 0) / a.length;
-  assert.ok(Math.min(...EROK2_WOBBLE_V2_SCALE) > 0.976 && Math.min(...EROK2_WOBBLE_V2_SCALE) < 0.978, 'zoom-out floor');
-  assert.ok(Math.max(...EROK2_WOBBLE_V2_SCALE) > 1.02 && Math.max(...EROK2_WOBBLE_V2_SCALE) < 1.022, 'zoom-in ceiling');
+  assert.ok(Math.min(...EROK2_WOBBLE_V2_SCALE) > 0.953 && Math.min(...EROK2_WOBBLE_V2_SCALE) < 0.955, 'zoom-out floor');
+  assert.ok(Math.max(...EROK2_WOBBLE_V2_SCALE) > 1.041 && Math.max(...EROK2_WOBBLE_V2_SCALE) < 1.043, 'zoom-in ceiling');
   assert.ok(Math.abs(mean(EROK2_WOBBLE_V2_SCALE) - 1) < 1e-3);
-  assert.ok(Math.min(...EROK2_WOBBLE_V2_ROT_DEG) > -1.1 && Math.max(...EROK2_WOBBLE_V2_ROT_DEG) < 1.16);
-  assert.ok(Math.min(...EROK2_WOBBLE_V2_DX) > -28 && Math.max(...EROK2_WOBBLE_V2_DX) < 32.5);
-  assert.ok(Math.min(...EROK2_WOBBLE_V2_DY) > -33 && Math.max(...EROK2_WOBBLE_V2_DY) < 13.5);
+  assert.ok(Math.min(...EROK2_WOBBLE_V2_ROT_DEG) > -2.17 && Math.min(...EROK2_WOBBLE_V2_ROT_DEG) < -2.15);
+  assert.ok(Math.max(...EROK2_WOBBLE_V2_ROT_DEG) > 2.29 && Math.max(...EROK2_WOBBLE_V2_ROT_DEG) < 2.31);
+  assert.ok(Math.min(...EROK2_WOBBLE_V2_DX) > -55.2 && Math.max(...EROK2_WOBBLE_V2_DX) > 63.9 && Math.max(...EROK2_WOBBLE_V2_DX) < 64.3);
+  assert.ok(Math.min(...EROK2_WOBBLE_V2_DY) > -64.9 && Math.min(...EROK2_WOBBLE_V2_DY) < -64.7 && Math.max(...EROK2_WOBBLE_V2_DY) > 26.5 && Math.max(...EROK2_WOBBLE_V2_DY) < 26.7);
   assert.ok(Math.abs(mean(EROK2_WOBBLE_V2_DX)) < 0.05 && Math.abs(mean(EROK2_WOBBLE_V2_DY)) < 0.05, 'mean offset 0: the layout stays in place');
   // the measured source is untouched (the full swing it was derived from)
   assert.deepEqual([EROK2_CAM_V2_SCALE.length, EROK2_CAM_V2_ROT_DEG.length, EROK2_CAM_V2_DX.length, EROK2_CAM_V2_DY.length], [180, 180, 180, 180]);
@@ -645,10 +647,10 @@ test('wobble movement v2: the clip\'s 3 s loop tamed about the frame centre, str
     dxMin = Math.min(dxMin, c.dx); dxMax = Math.max(dxMax, c.dx);
     dyMin = Math.min(dyMin, c.dy); dyMax = Math.max(dyMax, c.dy);
   }
-  assert.ok(sMin > 0.976 && sMin < 0.978 && sMax > 1.02 && sMax < 1.022, `scale ${sMin}..${sMax}`);
-  assert.ok(rMin < -1.07 && rMin > -1.1 && rMax > 1.14 && rMax < 1.16, `rot ${rMin}..${rMax}`);
-  assert.ok(dxMin > -28 && dxMin < -27 && dxMax > 31.5 && dxMax < 32.5, `dx ${dxMin}..${dxMax}`);
-  assert.ok(dyMin > -33 && dyMin < -32 && dyMax > 13 && dyMax < 14, `dy ${dyMin}..${dyMax}`);
+  assert.ok(sMin > 0.953 && sMin < 0.955 && sMax > 1.041 && sMax < 1.043, `scale ${sMin}..${sMax}`);
+  assert.ok(rMin < -2.15 && rMin > -2.17 && rMax > 2.29 && rMax < 2.31, `rot ${rMin}..${rMax}`);
+  assert.ok(dxMin > -55.2 && dxMin < -54.9 && dxMax > 63.9 && dxMax < 64.3, `dx ${dxMin}..${dxMax}`);
+  assert.ok(dyMin > -64.9 && dyMin < -64.7 && dyMax > 26.5 && dyMax < 26.7, `dy ${dyMin}..${dyMax}`);
   // strength scales every term toward rest; speed plays the same curve twice as fast; it is pure
   const t = 3.3;
   const a = erok2FrameCamV2(t, D, EROK2_LAND);
@@ -682,8 +684,8 @@ test('wobble movement v2: the clip\'s 3 s loop tamed about the frame centre, str
     const v = erok2FrameCamV2Velocity(EROK2_CAM_V2_T0 + 3 + (j + 0.5) / 60, D, EROK2_LAND);
     if (v > maxV) { maxV = v; maxAt = j; }
   }
-  assert.ok(slowV < 10, `slow ${slowV}`);
-  assert.ok(maxV > 200 && maxV < 300, `max ${maxV} at ${maxAt}`);
+  assert.ok(slowV < 20, `slow ${slowV}`);
+  assert.ok(maxV > 440 && maxV < 520, `max ${maxV} at ${maxAt}`);
   // glow envelope for v2: 0 while the wobble is slow, > 0.5 on the fast sway; off when the glow, camera or strength is off
   const slowT = EROK2_CAM_V2_T0 + 3 + 164.5 / 60;
   const fastT = EROK2_CAM_V2_T0 + 3 + (maxAt + 0.5) / 60;
@@ -906,4 +908,28 @@ test('pages: each page shows from its first word until the next page starts, and
   const em1 = (pg: number[]) => erok2Layout(pg.map((k) => words[k]), S(), EROK2_LAND, roboto, 1, 1).em;
   const emAll = (pg: number[]) => erok2Layout(pg.map((k) => words[k]), S(), EROK2_LAND, roboto).em;
   for (const pg of pages) assert.ok(em1(pg) > emAll(pg) * 1.2, 'starts big then shrinks');
+});
+
+test('erok2LightAt: light pages follow bgFlip line / beat, off is never light', () => {
+  const mk = (n: number): LyricLine[] =>
+    Array.from({ length: n }, (_, i) => ({ id: 'l' + i, text: 'word', start: 1 + i, end: 1.8 + i, words: [{ text: 'word', start: 1 + i, end: 1.8 + i }] })) as LyricLine[];
+  const lyrics = mk(4);
+  const style = (bgFlip: 'off' | 'line' | 'beat') => ({ animationStyle: 'sir-erok-v2', sirErokV2: { bgFlip } }) as never;
+  // off: never light
+  for (const t of [0.5, 1.5, 2.5, 3.5, 4.5]) assert.equal(erok2LightAt(style('off'), lyrics, 10, t, null), false);
+  // line: even segments dark, odd light
+  assert.equal(erok2LightAt(style('line'), lyrics, 10, 1.5, null), false);
+  assert.equal(erok2LightAt(style('line'), lyrics, 10, 2.5, null), true);
+  assert.equal(erok2LightAt(style('line'), lyrics, 10, 3.5, null), false);
+  assert.equal(erok2LightAt(style('line'), lyrics, 10, 4.5, null), true);
+  // beat: odd beat indices light, with the same fallback 120 bpm clock as the renderer when no beats
+  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.2, null), false);
+  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.7, null), true);
+  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 1.2, null), false);
+  // with beat times the flips follow them
+  const beats = [0.1, 0.45, 0.8, 1.2, 1.6];
+  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.2, beats), false);
+  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 0.5, beats), true);
+  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 1.3, beats), true);
+  assert.equal(erok2LightAt(style('beat'), lyrics, 10, 1.7, beats), false);
 });

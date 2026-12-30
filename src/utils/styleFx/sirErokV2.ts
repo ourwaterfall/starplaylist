@@ -50,7 +50,7 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
       mode: 'multi',
       rows: [
         bool('frameCam', 'Wobble movement v2 (whole frame)', 'frameCam', {
-          hint: 'The whole frame (text, CD, case, handle and bars) sways as one: v2 is the clip’s 3 s loop, tamed to a gentle wobble about the frame centre; v1 is riri’s older curve.',
+          hint: 'The whole frame (text, CD, case, handle and bars) wobbles as one: v2 is the clip’s 3 s loop about the frame centre (zoom 95–104 %, roll ±2.3°, sway ±64 px); v1 is riri’s older curve.',
           main: [
             sl('frameCamStrength', 'Strength', '%'),
             sl('frameCamSpeed', 'Speed', '%'),

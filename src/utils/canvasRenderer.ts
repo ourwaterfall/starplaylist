@@ -74,6 +74,7 @@ import { renderRincvzV1Frame } from './rincvzV1Renderer';
 import { renderEzretV1Frame } from './ezretV1Renderer';
 import { renderSirErokV1Frame } from './sirErokV1Renderer';
 import { renderSirErokV2Frame } from './sirErokV2Renderer';
+import { erok2LightAt } from './sirErokV2Style';
 import { renderRainLyricsV1Frame } from './rainLyricsV1Renderer';
 import { rainLyricsV1Settings } from './rainLyricsV1Style';
 import { renderIlhamV3Frame } from './ilhamV3Renderer';
@@ -712,8 +713,10 @@ function renderStyleFrame(opts: RenderFrameOptions) {
 
   // Self-contained styles draw their whole frame themselves; Deep glow (Effects) is laid over that
   // frame the same way as on every other style. Off (the default) draws straight to ctx, unchanged.
-  const drawWithDeepGlow = (draw: (target: CanvasRenderingContext2D) => void) => {
-    const glowSource = deepGlowActive ? getPostWarpCanvas(width, height) : null;
+  // `skipGlow` draws the frame straight to ctx even when Deep glow is on (a style's own white / inverted
+  // pages, where an additive bloom would wash the frame out; the style applies its own page-appropriate glow).
+  const drawWithDeepGlow = (draw: (target: CanvasRenderingContext2D) => void, skipGlow = false) => {
+    const glowSource = deepGlowActive && !skipGlow ? getPostWarpCanvas(width, height) : null;
     const glowCtx = glowSource ? glowSource.getContext('2d') : null;
     if (!glowSource || !glowCtx) {
       draw(ctx);
@@ -1221,22 +1224,27 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     // sir.erok v2: self-contained (the CD image spinning in a 3D jewel case, handle, audio bars, text
     // building word / syllable by syllable, red lines over white, a camera loop and the ring / iris
     // intro); a pure function of the clock.
-    drawWithDeepGlow((target) =>
-      renderSirErokV2Frame({
-        ctx: target,
-        width,
-        height,
-        timeSec: Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000),
-        lyrics: heldLyrics,
-        style,
-        durationSec,
-        exporting: opts.renderQuality === 'export',
-        waveformPeaks,
-        beats: opts.beats !== undefined ? opts.beats : activeBeatsFor(style),
-        fps: opts.fps,
-        backdropPhotos: opts.backdropPhotos ?? null,
-      })
-    );
+    const erokT = Math.max(0, currentTimeSec - (timingOffsetMs || 0) / 1000);
+    const erokBeats = opts.beats !== undefined ? opts.beats : activeBeatsFor(style);
+    // Deep glow is an additive bloom: on the style's white (inverted) pages (bgFlip) it clips the white
+    // and washes the ink, the disc and the jewel case to near nothing (the user's washed-out invert
+    // screenshot). On a light page the frame is drawn straight to the canvas instead, with its own
+    // multiply camera glow; the dark pages keep Deep glow exactly as before.
+    const erokLight = deepGlowActive && erok2LightAt(style, heldLyrics, durationSec, erokT, erokBeats);
+    drawWithDeepGlow((target) => renderSirErokV2Frame({
+      ctx: target,
+      width,
+      height,
+      timeSec: erokT,
+      lyrics: heldLyrics,
+      style,
+      durationSec,
+      exporting: opts.renderQuality === 'export',
+      waveformPeaks,
+      beats: erokBeats,
+      fps: opts.fps,
+      backdropPhotos: opts.backdropPhotos ?? null,
+    }), erokLight);
     ctx.restore();
     return;
   }
