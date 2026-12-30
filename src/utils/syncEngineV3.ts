@@ -335,12 +335,19 @@ export function finalizeSyncV3(p: V3Params): V3Result {
       // fit), or when there is no audio to check against (the pre-v3 behaviour) - as long as they end
       // with exactly the same official words. Otherwise the excerpt's timing (the heard times,
       // misheard words included, with the LRC between them) measured closer on the user's clips.
+      // The excerpt drops the words whose own time falls past the clip end; the legacy candidates
+      // squeeze those into the clip's last frames (clip 1000040070: "...so don't ask me why" at
+      // 0.08 s a word). When that tail is the only difference, the legacy timing is kept for the
+      // excerpt's words and its squeezed tail words are dropped.
       try {
         const legacy = finalizeSyncLegacy(p);
         const lv3 = legacy.report.v3;
-        if (lv3 && legacy.lines.length && sameWords(legacy.lines as LyricLine[], lines)) {
+        const exSeq = wordSeq(lines as LyricLine[]);
+        const tailCut = Boolean(exSeq) && wordSeq(legacy.lines as LyricLine[]).startsWith(exSeq + ' ');
+        if (lv3 && legacy.lines.length && (sameWords(legacy.lines as LyricLine[], lines) || tailCut)) {
+          const legacyLines = tailCut ? trimToWords(legacy.lines as LyricLine[], exSeq.split(' ').length) : (legacy.lines as LyricLine[]);
           if (lv3.candidate !== 'ai-fit' && lv3.candidate !== 'none') {
-            return { ...legacy, report: { ...legacy.report, v3: { ...lv3, candidate: `${lv3.candidate}+excerpt-words` } } };
+            return { ...legacy, lines: legacyLines, report: { ...legacy.report, v3: { ...lv3, candidate: `${lv3.candidate}+excerpt-words` } } };
           }
           // keep what the audio check found out about the AI's speed claim
           report.warnings.push(...lv3.warnings.filter((w) => /said the audio plays|Timing follows/.test(w)));
@@ -365,6 +372,20 @@ function wordSeq(lines: LyricLine[]): string {
 function sameWords(a: LyricLine[], b: LyricLine[]): boolean {
   const x = wordSeq(a);
   return Boolean(x) && x === wordSeq(b);
+}
+/** The first `keep` words of `lines`; a line cut short ends with its last kept word. */
+function trimToWords(lines: LyricLine[], keep: number): LyricLine[] {
+  const out: LyricLine[] = [];
+  let left = keep;
+  for (const l of lines) {
+    if (left <= 0) break;
+    const ws = Array.isArray(l.words) ? l.words : [];
+    if (!ws.length) continue;
+    const take = ws.slice(0, left);
+    left -= take.length;
+    out.push(take.length < ws.length ? { ...l, text: take.map((w) => w.text).join(' '), words: take, end: take[take.length - 1].end } : l);
+  }
+  return out;
 }
 
 /** The pre-overhaul v3 path: the AI's transcript reconciled with the LRC by several timing candidates. */

@@ -5,7 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { autoReviewLyrics, describeFixes, timingProblems, CRAMMED_WORD_SEC, MIN_VISIBLE_SEC, MIN_WORD_SEC, type ReviewLine } from './autoReview';
+import { autoReviewLyrics, describeFixes, timingProblems, MIN_VISIBLE_SEC, MIN_WORD_SEC, type ReviewLine } from './autoReview';
 import { anchorLinesToLrc, estimateSongSecAtClipStart, lineAgreement, pinReferenceLyrics, retimeWithHeard, spreadWords } from './lyricsPin';
 import { confidenceWithLyrics, fetchReferenceLyrics, withoutBackingVocals, findSong, looksLikeFileId, lyricSnippet, songKey, voteSongs } from './songFinder';
 import { parseSyncedLrc } from './syncCore';
@@ -323,7 +323,9 @@ test("review: the user's recording (#238 fixture) comes out with no word piles a
   // first 0.6 s: at most 2 words; last 2.2 s: none shorter than 0.2 s
   assert.ok(words.filter((w) => w.start < 0.6).length <= 2, words.slice(0, 5).map((w) => `${w.text}@${w.start}`).join(' '));
   const tail = words.filter((w) => w.start >= 22.4);
-  assert.ok(tail.length >= 5 && tail.every((w) => w.end - w.start >= CRAMMED_WORD_SEC - 1e-6), tail.map((w) => `${w.text}@${w.start}-${w.end}`).join(' '));
+  // (2026-12-30) the pile keeps its own start time (22.47, no longer 22.17 over "breaking"), so its
+  // words are MIN_WORD_SEC (0.12) to 0.3 s long instead of 0.15-0.4 s
+  assert.ok(tail.length >= 5 && tail.every((w) => w.end - w.start >= MIN_WORD_SEC - 1e-6), tail.map((w) => `${w.text}@${w.start}-${w.end}`).join(' '));
   // 'rage,' is no longer held 3.6 s before rushed words
   const b3 = r.lines.find((l) => l.words[0].text === 'rage,' && l.words[0].start > 8)!;
   assert.ok(b3.words[0].end - b3.words[0].start < 2.5);

@@ -80,7 +80,13 @@ test("the user's recording (2026-12-27): crammed sections no longer race at 1-4 
   const flat = out.flatMap((l) => l.words.map((w) => ({ text: w.text, start: w.start, line: l.id })));
   const steps = flat.slice(1).map((w, i) => w.start - flat[i].start);
   // main: shortest 0.037 s (one frame at 30 fps), 23 of 55 words under 0.15 s
-  assert.ok(Math.min(...steps) >= 0.14, `shortest ${Math.min(...steps)}`);
+  // (2026-12-30) the pile at the clip end may no longer be pulled back before its own words to
+  // make room, so its 15 words share the 1.6 s from the first one's time to the last one's
+  // (0.12-0.14 s a word) instead of 0.15 s from 0.3 s early over "breaking"
+  assert.ok(Math.min(...steps) >= 0.115, `shortest ${Math.min(...steps)}`);
+  // no word is ever shown before its own time (it used to start the pile 0.3 s early)
+  const orig = recordingLyrics.flatMap((l) => l.words.map((w) => w.start));
+  for (let i = 0; i < flat.length; i++) assert.ok(flat[i].start >= orig[i] - 1e-6, `${flat[i].text} at ${flat[i].start} (sung ${orig[i]})`);
   // every word is still shown, in order, before the clip ends, with the last one on screen >= 0.5 s
   assert.equal(flat.length, recordingLyrics.reduce((n, l) => n + l.words.length, 0));
   for (let i = 1; i < flat.length; i++) assert.ok(flat[i].start >= flat[i - 1].start);

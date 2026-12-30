@@ -407,15 +407,17 @@ export function autoReviewLyrics<L extends ReviewLine>(input: ReviewInput<L>): R
     if (tooFast || lineEnd > room + 1e-3) {
       const n = ws.length;
       const want = Math.max(n * 0.2, Math.min(lineEnd - lineStart, Math.max(n * 0.2, room - lineStart)));
+      // never before the line's own first word (clip 1000040070: `room - want` reached back before
+      // it and showed the line ahead of its voice, over the line before it)
       let begin = lineStart;
       let end = begin + want;
       if (end > room) {
         end = room;
-        begin = Math.max(prevEnd, room - want);
+        begin = Math.max(lineStart, prevEnd, room - want);
       }
       if (end - begin < n * MIN_WORD_SEC) {
         // no free time around: the line takes the minimum and the lines after it move on
-        begin = Math.max(prevEnd, Math.min(lineStart, room - n * MIN_WORD_SEC));
+        begin = Math.max(lineStart, prevEnd);
         end = begin + n * MIN_WORD_SEC;
       }
       const re = spread(ws.map((w) => w.text), begin, end);
