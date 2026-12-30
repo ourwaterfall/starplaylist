@@ -168,7 +168,7 @@ function yieldToEventLoop(): Promise<void> {
  * cuts and bands the flats, so they get 40 % more bits (still within the clamp).
  */
 function styleBoostedBitrate(animationStyle: string | undefined, resolution: Parameters<typeof videoBitrate>[0], fps: number, qualityPct?: number): number | undefined {
-  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1' && animationStyle !== 'vibey-v1' && animationStyle !== 'rincvz-v1' && animationStyle !== 'ezret-v1' && animationStyle !== 'sir-erok-v1' && animationStyle !== 'sir-erok-v2' && animationStyle !== 'rain-lyrics-v1' && animationStyle !== 'ilham-v5' && !String(animationStyle).startsWith('typography-edit-v')) return undefined;
+  if (animationStyle !== 'kenn-v1' && animationStyle !== 'natlusmd-v1' && animationStyle !== 'evxlyrics-v1' && animationStyle !== 'evxlyrics-v2' && animationStyle !== 'thunderclouds-v2' && animationStyle !== 'thunderclouds-v1' && animationStyle !== 'vibey-v1' && animationStyle !== 'rincvz-v1' && animationStyle !== 'ezret-v1' && animationStyle !== 'sir-erok-v1' && animationStyle !== 'sir-erok-v2' && animationStyle !== 'rain-lyrics-v1' && animationStyle !== 'ilham-v5' && !String(animationStyle).startsWith('typography-edit-v')) return undefined;
   return clampVideoBitrate(videoBitrate(resolution, fps, qualityPct) * 1.4);
 }
 

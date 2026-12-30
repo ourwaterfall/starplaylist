@@ -83,6 +83,7 @@ import { PrimoPanel } from './PrimoPanel';
 import { NatlusPanel } from './NatlusPanel';
 import { Thunder2Panel } from './Thunder2Panel';
 import { EvxPanel } from './EvxPanel';
+import { Evx2Panel } from './Evx2Panel';
 
 import { Ourplaylist2Panel } from './Ourplaylist2Panel';
 import { Riri3Panel } from './Riri3Panel';
@@ -639,6 +640,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isKenn = style.animationStyle === 'kenn-v1';
   const isNatlus = style.animationStyle === 'natlusmd-v1';
   const isEvx = style.animationStyle === 'evxlyrics-v1';
+  const isEvx2 = style.animationStyle === 'evxlyrics-v2';
   // primo v1 (CD case): own panel (CD picture, lyrics, case, camera, watermark)
   const isPrimoCd = style.animationStyle === 'primo-v1';
   const isOurplaylist2 = style.animationStyle === 'ourplaylist-v2';
@@ -667,7 +669,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   const isTypoEdit = typeof style.animationStyle === 'string' && style.animationStyle.startsWith('typography-edit-v');
   // ourplaylist v4: own panel (lyrics text, effects, layout, background)
   const isOurplaylist4 = style.animationStyle === 'ourplaylist-v4';
-  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1 || isVibeyV1 || isRincvzV1 || isEzretV1 || isSirErokV1 || isSirErokV2 || isRainLyricsV1 || isIlhamV3 || isIlhamV5 || isOurplaylist3 || isOurplaylist4 || isTypoEdit;
+  const isOwnPanel = isOurplaylist || isKenn || isNatlus || isEvx || isEvx2 || isPrimoCd || isOurplaylist2 || isThunder2 || isRiri3 || isThunder1 || isVibeyV1 || isRincvzV1 || isEzretV1 || isSirErokV1 || isSirErokV2 || isRainLyricsV1 || isIlhamV3 || isIlhamV5 || isOurplaylist3 || isOurplaylist4 || isTypoEdit;
   const isStandard = !isIlham && !isRiri && !isFx && !isOwnPanel;
   const fx = ilhamFxSettings(style);
   const setFx = (patch: Partial<IlhamFxSettings>) => onUpdateStyle({ ilhamFx: { ...fx, ...patch } });
@@ -2056,6 +2058,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
               </PSection>
             )}
             {isEvx && <EvxPanel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
+            {isEvx2 && <Evx2Panel style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} />}
             {isEvx && (
               <PSection group="effects" title="Word finisher" order={70} testId="finisher-section" keywords="dash hyphen syllable">
                 {finisherControls}
@@ -2864,7 +2867,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* 5. Watermark Controls (kenn v1 / natlusmd v1 draw their own handle, set in their panels) */}
-            {!isKenn && !isNatlus && !isEvx && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && !isVibeyV1 && !isRincvzV1 && !isEzretV1 && !isSirErokV1 && !isSirErokV2 && !isRainLyricsV1 && !isIlhamV3 && !isIlhamV5 && !isOurplaylist3 && !isTypoEdit && (
+            {!isKenn && !isNatlus && !isEvx && !isEvx2 && !isPrimoCd && !isOurplaylist2 && !isThunder2 && !isRiri3 && !isThunder1 && !isVibeyV1 && !isRincvzV1 && !isEzretV1 && !isSirErokV1 && !isSirErokV2 && !isRainLyricsV1 && !isIlhamV3 && !isIlhamV5 && !isOurplaylist3 && !isTypoEdit && (
             <PSection group="watermark" testId="watermark-section">
               <TikTokWatermarkControls style={style} onUpdateStyle={onUpdateStyle} />
               <ToggleSection label="Show watermark" hint="Your handle on the video." checked={wmMode !== 'off'} onChange={(v) => onUpdateStyle({ watermarkMode: v ? 'always' : 'off' })} testId="watermark-toggle">

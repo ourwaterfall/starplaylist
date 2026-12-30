@@ -92,6 +92,7 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.kenn) copy.kenn = { ...style.kenn };
   if (style.natlus) copy.natlus = { ...style.natlus };
   if (style.evx) copy.evx = { ...style.evx };
+  if (style.evx2) copy.evx2 = { ...style.evx2 };
 
   if (style.primo) copy.primo = { ...style.primo };
   if (style.ourplaylist2) copy.ourplaylist2 = { ...style.ourplaylist2 };

@@ -115,7 +115,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       // kenn v1 / natlusmd v1 are pure type on flat colour: render them at a higher device pixel
       // ratio (up to 1.6x, still capped at the native export size) so edges stay crisp on HiDPI screens.
       const styleId = String(projectRef.current?.style?.animationStyle);
-      const crispStyle = ['kenn-v1', 'natlusmd-v1', 'evxlyrics-v1'].includes(styleId);
+      const crispStyle = ['kenn-v1', 'natlusmd-v1', 'evxlyrics-v1', 'evxlyrics-v2'].includes(styleId);
       // sir.erok v1 / rain lyrics v1 only copy cached sprites (~5 ms a frame on a 4x-throttled phone
       // canvas), so they can afford a sharper buffer on HiDPI phones (still capped at the native size)
       const spriteStyle = styleId === 'sir-erok-v1' || styleId === 'sir-erok-v2' || styleId === 'rain-lyrics-v1';
@@ -211,7 +211,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             // typography edit v2 / v5: glowing letters + particle fields
             p.style.animationStyle === 'typography-edit-v2' || p.style.animationStyle === 'typography-edit-v5' ||
             // layered styles (offscreen text layer, smear / echo blur passes)
-            p.style.animationStyle === 'kenn-v1' || p.style.animationStyle === 'natlusmd-v1' || p.style.animationStyle === 'evxlyrics-v1'
+            p.style.animationStyle === 'kenn-v1' || p.style.animationStyle === 'natlusmd-v1' || p.style.animationStyle === 'evxlyrics-v1' || p.style.animationStyle === 'evxlyrics-v2'
         );
         previewScaleRef.current = budget.scale;
 

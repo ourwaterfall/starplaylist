@@ -124,7 +124,7 @@ export function beatInvertSettings(style: Pick<LyricStyleConfig, 'beatInvert'> |
 }
 
 /** Styles that have an auto invert (their gaps flip on the beat with the symbol). */
-export const BEAT_INVERT_STYLES: readonly string[] = ['kinetic-flip', 'editorial', 'riri-v4', 'boxed-narrow', 'natlusmd-v1', 'evxlyrics-v1', 'ilham-v5', 'sir-erok-v2', 'ezret-v1', 'ourplaylist-v2'];
+export const BEAT_INVERT_STYLES: readonly string[] = ['kinetic-flip', 'editorial', 'riri-v4', 'boxed-narrow', 'natlusmd-v1', 'evxlyrics-v1', 'evxlyrics-v2', 'ilham-v5', 'sir-erok-v2', 'ezret-v1', 'ourplaylist-v2'];
 export function styleHasBeatInvert(style: Pick<LyricStyleConfig, 'animationStyle'> | null | undefined): boolean {
   return Boolean(style && BEAT_INVERT_STYLES.includes(String(style.animationStyle || 'kinetic-flip')));
 }

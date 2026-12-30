@@ -4,6 +4,7 @@ import type { OurplaylistSettings } from '../utils/ourplaylistStyle';
 import type { KennSettings } from '../utils/kennStyle';
 import type { NatlusSettings } from '../utils/natlusStyle';
 import type { EvxSettings } from '../utils/evxStyle';
+import type { Evx2Settings } from '../utils/evx2Style';
 
 import type { PrimoSettings } from '../utils/primoStyle';
 import type { Ourplaylist2Settings } from '../utils/ourplaylist2Style';
@@ -166,6 +167,7 @@ export type LyricAnimationStyle =
   | 'kenn-v1'
   | 'natlusmd-v1'
   | 'evxlyrics-v1'
+  | 'evxlyrics-v2'
   | 'primo-v1'
   | 'ourplaylist-v2'
   | 'ourplaylist-v4'
@@ -838,6 +840,8 @@ export interface LyricStyleConfig {
   natlus?: Partial<NatlusSettings>;
   /** evxlyrics v1 settings (nested in ONE field for the Firestore 80-key cap; see evxStyle.ts). */
   evx?: Partial<EvxSettings>;
+  /** evxlyrics v2 settings (nested in ONE field for the Firestore 80-key cap; see evx2Style.ts). */
+  evx2?: Partial<Evx2Settings>;
 
   /** primo v1 (CD case) settings (nested in ONE field for the Firestore 80-key cap; see primoStyle.ts). */
   primo?: Partial<PrimoSettings>;

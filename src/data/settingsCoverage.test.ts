@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { NESTED_SETTINGS, TOP_LEVEL_FAMILIES, TOP_LEVEL_INTERNAL } from './settingsCoverage';
 import { ANIMATION_STYLES } from './presets';
 import { EVX_DEFAULTS } from '../utils/evxStyle';
+import { EVX2_DEFAULTS } from '../utils/evx2Style';
 import { KENN_DEFAULTS } from '../utils/kennStyle';
 import { NATLUS_DEFAULTS } from '../utils/natlusStyle';
 import { OP2_DEFAULTS } from '../utils/ourplaylist2Style';
@@ -54,6 +55,7 @@ const DEFAULTS: Record<string, object> = {
   kenn: KENN_DEFAULTS,
   natlus: NATLUS_DEFAULTS,
   evx: EVX_DEFAULTS,
+  evx2: EVX2_DEFAULTS,
   ourplaylist: OURPLAYLIST_DEFAULTS,
   ourplaylist2: OP2_DEFAULTS,
   primo: PRIMO_DEFAULTS,
@@ -133,7 +135,7 @@ test('the Effects quick-switch card is gone and every style panel is built from 
   const insp = read('src/components/LyricsInspector.tsx');
   assert.ok(!insp.includes('StyleEffectsCard'), 'the simplified Effects card is back in the Style tab');
   assert.ok(/<SettingsHost[\s>]/.test(insp), 'Style tab is not organised in sections');
-  for (const f of ['Kenn', 'Natlus', 'Evx', 'Ourplaylist', 'Ourplaylist2', 'Ourplaylist3', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1', 'EzretV1', 'SirErokV1', 'SirErokV2', 'RainLyricsV1', 'TypographyEditV1', 'TypographyEditV2', 'TypographyEditV3', 'TypographyEditV4', 'TypographyEditV5']) {
+  for (const f of ['Kenn', 'Natlus', 'Evx', 'Evx2', 'Ourplaylist', 'Ourplaylist2', 'Ourplaylist3', 'Primo', 'Riri3', 'Thunder1', 'Thunder2', 'VibeyV1', 'RincvzV1', 'EzretV1', 'SirErokV1', 'SirErokV2', 'RainLyricsV1', 'TypographyEditV1', 'TypographyEditV2', 'TypographyEditV3', 'TypographyEditV4', 'TypographyEditV5']) {
     const src = read(`src/components/${f}Panel.tsx`);
     // the typography edit panels declare their sections as data, drawn by TypoEditPanelKit.tsx (PSections)
     const viaKit = src.includes('<TypoEditPanel') && read('src/components/TypoEditPanelKit.tsx').includes('<PSection');
@@ -147,6 +149,7 @@ const INTERFACES: Record<string, [string, string]> = {
   kenn: ['src/utils/kennStyle.ts', 'KennSettings'],
   natlus: ['src/utils/natlusStyle.ts', 'NatlusSettings'],
   evx: ['src/utils/evxStyle.ts', 'EvxSettings'],
+  evx2: ['src/utils/evx2Style.ts', 'Evx2Settings'],
   ourplaylist: ['src/utils/ourplaylistStyle.ts', 'OurplaylistSettings'],
   ourplaylist2: ['src/utils/ourplaylist2Style.ts', 'Ourplaylist2Settings'],
   primo: ['src/utils/primoStyle.ts', 'PrimoSettings'],
@@ -198,7 +201,7 @@ test('Deep glow (shown for every style) is applied to the self-contained styles 
   for (const fn of ['renderThunder2Frame', 'renderThunder1Lazy', 'renderRiri3Frame', 'renderRincvzV1Frame', 'renderEzretV1Frame', 'renderSirErokV1Frame', 'renderSirErokV2Frame', 'renderPrimoFrame', 'renderTypographyEditV1Frame', 'renderTypographyEditV2Frame', 'renderTypographyEditV3Frame', 'renderTypographyEditV4Frame', 'renderTypographyEditV5Frame']) {
     assert.ok(new RegExp(`drawWithDeepGlow\\(\\(target\\) =>\\s*${fn}\\(\\{\\s*ctx: target`).test(src), `${fn} is drawn without Deep glow`);
   }
-  for (const fn of ['renderEvxFrame', 'renderNatlusFrame', 'renderKennFrame']) {
+  for (const fn of ['renderEvxFrame', 'renderEvx2Frame', 'renderNatlusFrame', 'renderKennFrame']) {
     assert.ok(src.includes(`${fn}({ ...input, ctx: target })`), `${fn} is drawn without Deep glow`);
   }
   // ourplaylist v4 and ilham v3 draw inside drawWithTextDeepGlow: the scene onto the frame and the
