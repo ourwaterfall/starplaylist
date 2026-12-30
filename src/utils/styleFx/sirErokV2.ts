@@ -49,12 +49,16 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
       label: 'Camera (whole video)',
       mode: 'multi',
       rows: [
-        bool('frameCam', 'Camera movement (riri v1)', 'frameCam', {
-          hint: 'riri v1’s measured camera (zoom, roll and drift) moves the whole frame (text, CD, handle and bars) for the entire video.',
-          main: [sl('frameCamStrength', 'Strength', '%'), sl('frameCamSpeed', 'Speed', '%')],
+        bool('frameCam', 'Camera movement (whole frame)', 'frameCam', {
+          hint: 'The whole frame (text, CD, case, handle and bars) moves as one: v2 is your clip’s own camera, a 3 s handheld loop of zoom, roll and pan measured frame by frame; v1 is riri’s older curve.',
+          main: [
+            sl('frameCamStrength', 'Strength', '%'),
+            sl('frameCamSpeed', 'Speed', '%'),
+            { t: 'seg', key: 'frameCamVersion', label: 'Camera', options: [['v2', 'Your clip (v2)'], ['v1', 'riri v1']] },
+          ],
         }),
         bool('moveGlow', 'Glow on camera moves', 'moveGlow', {
-          hint: 'riri v1’s camera glow: the frame blooms in a burst on every camera move and settles on each hold (needs the camera movement on).',
+          hint: 'A bloom burst on camera moves (needs the camera movement on). v2 blooms only on your clip’s fast swings (the clip has no glow of its own); v1 blooms on every move and settles on each hold.',
           preview: () => ({ moveGlowStrength: 100 }),
           main: [sl('moveGlowStrength', 'Strength', '%')],
         }),

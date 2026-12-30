@@ -14,6 +14,7 @@ import {
   sirErokV2Settings,
   type Erok2BgFlip,
   type Erok2Case,
+  type Erok2FrameCamVersion,
   type SirErokV2Settings,
 } from '../utils/sirErokV2Style';
 import type { UserFont } from '../utils/fontStore';
@@ -137,14 +138,23 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
 
       {/* ---------------- camera / CD / transitions ---------------- */}
       <PSection group="motion" title="CD movement, camera & transitions" testId="sirerokv2-motion" keywords="riri whole frame camera movement motion loop amplitude speed angle slack lag overshoot shake z shake depth lean zoom pulse beat kick seed spin disc cd tilt 3d turn sway size morph smear blur intro outro ring iris black wait reference">
-        <PToggle label="Camera movement (riri v1, whole video)" checked={s.frameCam} onChange={(v) => set({ frameCam: v })}>
-          <p className={panelHint} data-testid="sirerokv2-framecam">riri v1’s measured camera (zoom, roll and drift on a 5.65 s loop) moves the whole frame: text, CD, handle and bars.</p>
+        <PToggle label="Camera movement (whole video)" checked={s.frameCam} onChange={(v) => set({ frameCam: v })}>
+          <p className={panelHint} data-testid="sirerokv2-framecam">The whole frame moves as one: text, CD, case, handle and bars. <b>Your clip (v2)</b> is this clip’s own camera, measured frame by frame: a 3 s handheld loop (zoom 87–101 %, roll −4.4–0°, swings 114 px across and 89 px up), pivoting on the disc. <b>riri v1</b> is riri’s older 5.65 s zoom / roll / drift curve.</p>
+          <PSeg<Erok2FrameCamVersion>
+            label="Camera"
+            value={s.frameCamVersion}
+            options={[
+              ['v2', 'Your clip (v2)'],
+              ['v1', 'riri v1'],
+            ]}
+            onChange={(v) => set({ frameCamVersion: v })}
+          />
           <Grid>
             {sl('frameCamStrength', 'Strength', '%')}
             {sl('frameCamSpeed', 'Speed', '%')}
           </Grid>
           <PToggle label="Glow on camera moves" checked={s.moveGlow} onChange={(v) => set({ moveGlow: v })}>
-            <p className={panelHint} data-testid="sirerokv2-moveglow">riri v1’s camera glow: a bloom burst on every camera move, back to nothing on each hold (50 % = riri v1).</p>
+            <p className={panelHint} data-testid="sirerokv2-moveglow">A bloom burst on camera moves (50 % = reference). Your clip (v2) has no glow of its own, so v2 only blooms on the fast swings; riri v1 blooms on every move and settles on each hold.</p>
             <Grid>{sl('moveGlowStrength', 'Glow strength', '%')}</Grid>
           </PToggle>
         </PToggle>

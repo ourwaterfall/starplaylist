@@ -933,7 +933,14 @@ const SIREROK2: Record<string, EffectSetting[]> = {
   swing: [pct('sirErokV2.swing', 'Swing', 0, 300), sl('sirErokV2.swingSpeed', 'Speed', 0.25, 3, 'x', 0.05, 2)],
   sway: [pct('sirErokV2.sway', 'Sway', 0, 300)],
   persp: [pct('sirErokV2.persp', '3D turn', 0, 250), sl('sirErokV2.textRoll', 'Roll', -15, 15, '°', 0.5, 1)],
-  frameCam: [pct('sirErokV2.frameCamStrength', 'Strength', 0, 200), pct('sirErokV2.frameCamSpeed', 'Speed', 25, 200)],
+  frameCam: [
+    pct('sirErokV2.frameCamStrength', 'Strength', 0, 200),
+    pct('sirErokV2.frameCamSpeed', 'Speed', 25, 200),
+    seg('sirErokV2.frameCamVersion', 'Camera', [
+      ['v2', 'Your clip (v2)'],
+      ['v1', 'riri v1'],
+    ]),
+  ],
   camera: [pct('sirErokV2.camAmount', 'Amplitude', 0, 300), sl('sirErokV2.camSpeed', 'Speed', 0.25, 3, 'x', 0.05, 2), pct('sirErokV2.camStrength', 'Camera strength', 0, 200)],
   spin: [sl('sirErokV2.spin', 'Speed', 0, 400, '°/s', 1, 0)],
   handle: [pct('sirErokV2.handleSize', 'Size', 40, 220), tg('sirErokV2.handleHideAt', 'Without the "@"')],
