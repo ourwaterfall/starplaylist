@@ -44,6 +44,7 @@ import {
 } from './natlusStyle';
 import { withResolvedWatermark } from './watermarkCreator';
 import { noteTikTokAnchor } from './tiktokWatermark';
+import { beatInvertSettings, drawGapSymbol, gapStateFromFlips, instrGapPlan, type BeatInvertSettings } from './beatInvert';
 
 export interface NatlusFrameInput {
   ctx: CanvasRenderingContext2D;
@@ -55,6 +56,8 @@ export interface NatlusFrameInput {
   style: LyricStyleConfig;
   durationSec?: number;
   exporting?: boolean;
+  /** Song beats (seconds) for the instrumental beat invert. */
+  beats?: readonly number[] | null;
 }
 
 // ---- caches ----------------------------------------------------------------------------------------
@@ -74,13 +77,14 @@ function linesSig(lines: LyricLine[]): string {
 
 let lastPlan: { key: string; plan: NatPlan } | null = null;
 
-export function natlusPlan(lines: LyricLine[], s: NatlusSettings, durationSec: number): NatPlan {
-  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.autoInvert, s.invertBy, s.syllables, s.syllables ? syllableTimingKey() : '', Math.round(durationSec * 10)].join('/');
+export function natlusPlan(lines: LyricLine[], s: NatlusSettings, durationSec: number, bi: BeatInvertSettings | null = null, beats: readonly number[] | null = null): NatPlan {
+  const bk = bi && bi.enabled ? [bi.symOn, bi.every, bi.offsetMs, bi.minGap, beats && beats.length ? `${beats.length}:${beats[0]}:${beats[beats.length - 1]}` : 'grid'].join(',') : '-';
+  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.autoInvert, s.invertBy, s.syllables, s.syllables ? syllableTimingKey() : '', Math.round(durationSec * 10), bk].join('/');
   const hit = planCache.get(lines);
   if (hit && hit.key === key) return hit.plan;
   // the renderer gets a new display-lines array every frame: reuse the last plan when its content
   // matches, so the plan (and the cluster layouts cached on it) are built once, not every frame
-  const plan = lastPlan && lastPlan.key === key ? lastPlan.plan : buildNatPlan(lines, s, durationSec);
+  const plan = lastPlan && lastPlan.key === key ? lastPlan.plan : buildNatPlan(lines, bi && bi.enabled ? { ...s, beatInvert: bi, beats } : s, durationSec);
   lastPlan = { key, plan };
   planCache.set(lines, { key, plan });
   return plan;
@@ -323,7 +327,8 @@ export function renderNatlusFrame(i: NatlusFrameInput): void {
   const s = withResolvedWatermark(natlusSettings(style), style);
   const col = natlusColors(s);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
-  const plan = natlusPlan(lines, s, i.durationSec ?? 0);
+  const bi = beatInvertSettings(style);
+  const plan = natlusPlan(lines, s, i.durationSec ?? 0, bi, i.beats ?? null);
   const u = natUnit(W, H);
   const light = natBgLight(plan, t);
   const bg = light ? col.bgLight : col.bgDark;
@@ -347,8 +352,13 @@ export function renderNatlusFrame(i: NatlusFrameInput): void {
       c.globalAlpha = 1;
       c.clearRect(0, 0, W, H);
     }
-    if (p.kind === 'dots') drawDots(c, W, H, u, p, t, s, fg);
-    else {
+    if (p.kind === 'dots') {
+      // instrumental beat invert: the picked symbol (music notes, "..." or one of 18) with its
+      // entrance animation and beat pulse instead of the three dots; no beats = the dots as before
+      const gap = bi.enabled ? instrGapPlan(lines, i.durationSec ?? 0, bi, i.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }).find((g) => p.start >= g.start - 1e-6 && p.end <= g.end + 1e-6) : null;
+      if (bi.enabled && bi.symOn && gap) drawGapSymbol(c, W / 2, H / 2, u, gapStateFromFlips(gap, plan.flips, t), t, bi, fg);
+      else drawDots(c, W, H, u, p, t, s, fg);
+    } else {
       const lay = getLayout(plan, pi, p, c, W, H, u, s, style);
       drawCluster(c, lay, p, t, u, s, style, fg, phraseAlpha(p, t, s.outMs));
     }

@@ -58,6 +58,7 @@ import {
   type Erok2Seg,
   type SirErokV2Settings,
 } from './sirErokV2Style';
+import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan } from './beatInvert';
 
 export interface SirErokV2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -859,7 +860,11 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
 
   const beat = beatInfo(o.beats, t);
   const seg = erok2SegAt(plan, t);
-  const light = s.bgFlip !== 'off' && erok2IsLight(seg ? seg.index : 0, beat.index, s.bgFlip, false);
+  // 2026-12-30 Instrumental beat invert (beatInvert.ts): in an instrumental gap the page flips on
+  // the song's beats and shows the picked symbol (music notes, "..." or one of 18)
+  const bi = beatInvertSettings(style);
+  const gapState = bi.enabled && s.bgFlip !== 'off' && !seg ? instrGapAt(instrGapPlan(lyrics, duration, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }), t) : null;
+  const light = gapState ? gapState.parity : s.bgFlip !== 'off' && erok2IsLight(seg ? seg.index : 0, beat.index, s.bgFlip, false);
   const bg = light ? s.bgAlt : s.bg;
   const ink = light ? s.inkAlt : s.ink;
   const energy = sampleWaveformEnergy(o.waveformPeaks, t, duration);
@@ -1027,8 +1032,16 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   }
   if (lateText) lateText();
 
-  // ---- back to frame space: intro / outro overlay ----
+  // ---- back to frame space: the gap symbol, intro / outro overlay ----
   c.restore();
+  if (gapState && bi.symOn) {
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 1;
+    c.globalCompositeOperation = 'source-over';
+    drawGapSymbol(c, W / 2, H / 2, Math.min(W, H), gapState, t, bi, ink);
+    c.restore();
+  }
   c.save();
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.globalAlpha = 1;

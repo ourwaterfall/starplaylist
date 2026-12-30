@@ -39,6 +39,7 @@ import {
 } from './evxStyle';
 import { withResolvedWatermark } from './watermarkCreator';
 import { noteTikTokAnchor } from './tiktokWatermark';
+import { beatInvertSettings, drawGapSymbol, gapStateFromFlips, instrGapPlan } from './beatInvert';
 import type { EvxBox } from './evxStyle';
 
 export interface EvxFrameInput {
@@ -50,6 +51,8 @@ export interface EvxFrameInput {
   style: LyricStyleConfig;
   durationSec?: number;
   exporting?: boolean;
+  /** Song beats (seconds) for the instrumental beat invert. */
+  beats?: readonly number[] | null;
 }
 
 /** Regular Arial Narrow (reference 1000032853); Bold is a setting. Set per frame in renderEvxFrame. */
@@ -66,14 +69,16 @@ function linesSig(lines: LyricLine[]): string {
   return sig;
 }
 
-export function evxPlan(lines: LyricLine[], s: EvxSettings, durationSec: number, style?: Pick<LyricStyleConfig, 'finisher'> | null): NatPlan {
+export function evxPlan(lines: LyricLine[], s: EvxSettings, durationSec: number, style?: Pick<LyricStyleConfig, 'finisher' | 'beatInvert'> | null, beats: readonly number[] | null = null): NatPlan {
   // 'Invert by: Word' with the word finisher ("typing", drawn when words come in without a fade):
   // every finisher step ("per-" -> "perfect-" -> "perfection") inverts too, on the step's own frame
   const fin = wordFinisherSettings(style);
   const sym = s.autoInvert && s.invertBy === 'word' && s.fadeMs <= 0 && fin.mode === 'typing' ? finisherText(fin) : '';
-  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, s.autoInvert, s.invertBy, Math.round(durationSec * 10), sym, sym ? `${fin.keepMark}|${syllableTimingKey()}` : ''].join('/');
+  const bi = beatInvertSettings(style);
+  const bk = bi.enabled ? [bi.symOn, bi.every, bi.offsetMs, bi.minGap, beats && beats.length ? `${beats.length}:${beats[0]}:${beats[beats.length - 1]}` : 'grid'].join(',') : '-';
+  const key = [linesSig(lines), s.startLight, s.dots, s.gapMin, s.gapFlipSec, s.flipLeadMs, s.midFlipSec, s.autoInvert, s.invertBy, Math.round(durationSec * 10), sym, sym ? `${fin.keepMark}|${syllableTimingKey()}` : '', bk].join('/');
   if (lastPlan && lastPlan.key === key) return lastPlan.plan;
-  let plan = buildEvxPlan(lines, s, durationSec);
+  let plan = buildEvxPlan(lines, bi.enabled ? ({ ...s, beatInvert: bi, beats } as EvxSettings) : s, durationSec);
   if (sym) {
     // the same schedule the renderer draws the steps by (finisherDrawText: the word's text, start, end)
     const extra: number[] = [];
@@ -407,7 +412,8 @@ export function renderEvxFrame(i: EvxFrameInput): void {
   TRACK_EM = s.bold ? -0.025 : -0.01;
   const col = evxColors(s);
   const lines = Array.isArray(i.lyrics) ? i.lyrics : [];
-  const plan = evxPlan(lines, s, i.durationSec ?? 0, style);
+  const bi = beatInvertSettings(style);
+  const plan = evxPlan(lines, s, i.durationSec ?? 0, style, i.beats ?? null);
   const u = evxUnit(W, H);
   const light = evxBgLight(plan, t);
   const bg = light ? col.bgLight : col.bgDark;
@@ -432,7 +438,10 @@ export function renderEvxFrame(i: EvxFrameInput): void {
       c.clearRect(0, 0, W, H);
     }
     if (p.kind === 'dots') {
-      drawDots(c, W, H, u, p, t, s, fg);
+      // instrumental beat invert: the picked symbol instead of the three dots (evx has no own dots setting)
+      const gap = bi.enabled && bi.symOn ? instrGapPlan(lines, i.durationSec ?? 0, bi, i.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }).find((g) => p.start >= g.start - 1e-6 && p.end <= g.end + 1e-6) : null;
+      if (gap) drawGapSymbol(c, W / 2, H / 2, u, gapStateFromFlips(gap, plan.flips, t), t, bi, fg);
+      else drawDots(c, W, H, u, p, t, s, fg);
       if (layer) ctx.drawImage(layer.canvas, 0, 0);
     } else {
       const lay = getLayout(pi, p, c, W, H, u, s, style);

@@ -36,6 +36,7 @@ import { ILHAM_V5_DEFAULTS } from '../utils/ilhamV5Style';
 import { OURPLAYLIST3_DEFAULTS } from '../utils/ourplaylist3Style';
 import { OURPLAYLIST4_DEFAULTS } from '../utils/ourplaylist4Style';
 import { MOTION_BLUR_DEFAULTS } from '../utils/motionBlur';
+import { BEAT_INVERT_DEFAULTS } from '../utils/beatInvert';
 import { TYPO_V1_DEFAULTS } from '../utils/typographyEditV1Style';
 import { TYPO_V2_DEFAULTS } from '../utils/typographyEditV2Style';
 import { TYPO_V3_DEFAULTS } from '../utils/typographyEditV3Style';
@@ -83,6 +84,7 @@ const DEFAULTS: Record<string, object> = {
   galaxy: GALAXY_DEFAULTS,
   tiktokWm: TIKTOK_WM_DEFAULTS,
   motionBlur: MOTION_BLUR_DEFAULTS,
+  beatInvert: BEAT_INVERT_DEFAULTS,
 };
 
 function styleConfigKeys(): Set<string> {
@@ -121,7 +123,7 @@ test('every top-level setting a renderer reads is exposed in that style\'s panel
     const ui = fam.ui.map(read).join('\n');
     // the shared controls live in styleControls.tsx (CensorToggle / StyleFontPicker), the inspector and
     // RaindropsSection.tsx (Raindrops v1 / v2 / v3, every style)
-    const shared = read('src/components/styleControls.tsx') + read('src/components/LyricsInspector.tsx') + read('src/components/RaindropsSection.tsx') + read('src/components/GalaxySection.tsx');
+    const shared = read('src/components/styleControls.tsx') + read('src/components/LyricsInspector.tsx') + read('src/components/RaindropsSection.tsx') + read('src/components/GalaxySection.tsx') + read('src/components/BeatInvertSection.tsx');
     const unwritten = fam.exposed.filter((k) => keys.has(k) && !writes(ui, k) && !writes(shared, k));
     assert.deepEqual(unwritten, [], `${name}: listed as exposed but nothing writes ${unwritten.join(', ')}`);
   }
@@ -175,6 +177,7 @@ const INTERFACES: Record<string, [string, string]> = {
   galaxy: ['src/types/studio.ts', 'GalaxySettings'],
   tiktokWm: ['src/utils/tiktokWatermark.ts', 'TikTokWmSettings'],
   motionBlur: ['src/utils/motionBlur.ts', 'MotionBlurSettings'],
+  beatInvert: ['src/utils/beatInvert.ts', 'BeatInvertSettings'],
 };
 
 test('every key of each nested settings interface has a default (so Reset, presets and export carry it)', () => {

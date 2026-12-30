@@ -18,6 +18,7 @@ import { syllableTimingKey } from './syllableTiming';
 import { withResolvedWatermark } from './watermarkCreator';
 import { noteTikTokAnchor } from './tiktokWatermark';
 import { finisherText, wordFinisherSettings } from './wordFinisher';
+import { beatInvertSettings, drawGapSymbol, gapStateFromFlips, instrGapPlan } from './beatInvert';
 import {
   ILHAM_V5_GEOM,
   ILHAM_V5_WHOLE_LINE,
@@ -63,6 +64,8 @@ export interface IlhamV5FrameInput {
   exporting?: boolean;
   backdropVideo?: HTMLVideoElement | null;
   backdropImage?: HTMLImageElement | HTMLCanvasElement | null;
+  /** Song beats (seconds) for the instrumental beat invert. */
+  beats?: readonly number[] | null;
 }
 
 type Ctx = (CanvasRenderingContext2D | ScratchCtx) & { letterSpacing?: string; filter?: string };
@@ -84,16 +87,34 @@ interface V5Plan {
 }
 
 let planCache: { lyrics: LyricLine[]; key: string; plan: V5Plan } | null = null;
-function planFor(lyrics: LyricLine[], s: IlhamV5Settings, durationSec: number, style: LyricStyleConfig): V5Plan {
+function planFor(lyrics: LyricLine[], s: IlhamV5Settings, durationSec: number, style: LyricStyleConfig, beats: readonly number[] | null = null): V5Plan {
   // the shared word finisher (typing steps / line-end mark) is part of the plan, like reveal and syllables
   const f = wordFinisherSettings(style);
   const sym = finisherText(f);
   const fin = f.mode === 'none' || !sym ? null : { mode: f.mode, sym, keepMark: f.keepMark };
   const finKey = fin ? `${fin.mode}|${fin.sym}|${fin.keepMark ? 'k' : '-'}|${syllableTimingKey()}` : '';
-  const key = [s.reveal, s.maxWords, s.syllables, s.syllableMinLetters, s.syllableMinSec, s.holdSec, Math.round(durationSec * 10), syllableTimingKey(), finKey].join('|');
+  // 2026-12-30 Instrumental beat invert (beatInvert.ts): the gaps between sung stretches flip on the
+  // song's beats, in the same colour swap the words use
+  const bi = beatInvertSettings(style);
+  const bk = bi.enabled ? [bi.every, bi.offsetMs, bi.minGap, beats && beats.length ? `${beats.length}:${beats[0]}:${beats[beats.length - 1]}` : 'grid'].join(',') : '-';
+  const key = [s.reveal, s.maxWords, s.syllables, s.syllableMinLetters, s.syllableMinSec, s.holdSec, Math.round(durationSec * 10), syllableTimingKey(), finKey, bk].join('|');
   if (planCache && planCache.lyrics === lyrics && planCache.key === key) return planCache.plan;
   const segs = planIlhamV5(lyrics, s, durationSec, undefined, fin ?? undefined);
-  const plan: V5Plan = { segs, beats: { word: ilhamV5InvertBeats(segs, 'word'), line: ilhamV5InvertBeats(segs, 'line') } };
+  const word = ilhamV5InvertBeats(segs, 'word');
+  const line = ilhamV5InvertBeats(segs, 'line');
+  if (bi.enabled) {
+    const gaps = instrGapPlan(lyrics, durationSec, bi, beats, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap });
+    for (const g of gaps) {
+      // skip a beat right next to a word step (a one-frame flash)
+      const add = (list: number[]) => {
+        for (const b of g.flips) if (!list.some((x) => Math.abs(x - b) < 0.09)) list.push(b);
+        list.sort((a, b) => a - b);
+      };
+      add(word);
+      add(line);
+    }
+  }
+  const plan: V5Plan = { segs, beats: { word, line } };
   planCache = { lyrics, key, plan };
   return plan;
 }
@@ -418,7 +439,8 @@ export function renderIlhamV5Frame(o: IlhamV5FrameInput): void {
   const bg = rgb(col.bg);
   const ink = rgb(col.text);
 
-  const plan = planFor(o.lyrics || [], s, o.durationSec, o.style);
+  const bi = beatInvertSettings(o.style);
+  const plan = planFor(o.lyrics || [], s, o.durationSec, o.style, o.beats ?? null);
   const segs = plan.segs;
   // auto invert: on every word (with its syllables and word-finisher steps), or on every line, the
   // colours swap — background, video, text, glow, shadow, watermark and the TikTok stamp all follow
@@ -433,6 +455,11 @@ export function renderIlhamV5Frame(o: IlhamV5FrameInput): void {
   // the warp's WebGL pass reads the text layer as premultiplied, so a soft see-through glow would come
   // out as a hard white rim: lyrics-only warp draws the letters without it
   if (si >= 0) drawSegment(textOut, segs[si], si, t, o.textCtx ? { ...s, glow: 0 } : s, o.style, W, H, unit, inkNow);
+  else if (bi.enabled && bi.symOn && s.autoInvert) {
+    // instrumental beat invert: the picked symbol in a gap (it follows the beat flips' colour swap)
+    const gap = instrGapPlan(o.lyrics || [], o.durationSec, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }).find((g) => t >= g.start && t < g.end);
+    if (gap) drawGapSymbol(textOut, W / 2, H / 2, Math.min(W, H), gapStateFromFlips(gap, plan.beats[s.invertBy], t), t, bi, css(inkNow));
+  }
 
   // the handle, and (export) close to black at the end like the reference
   let edge = 1;

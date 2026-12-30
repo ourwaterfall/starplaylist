@@ -85,6 +85,7 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   if (style.raindrops) copy.raindrops = { ...style.raindrops };
   if (style.galaxy) copy.galaxy = { ...style.galaxy };
   if (style.motionBlur) copy.motionBlur = { ...style.motionBlur };
+  if (style.beatInvert) copy.beatInvert = { ...style.beatInvert };
   if (style.tiktokWm) copy.tiktokWm = { ...style.tiktokWm };
   if (style.riri) copy.riri = { ...style.riri };
   if (style.finisher) copy.finisher = { ...style.finisher };

@@ -15,6 +15,7 @@ export { audioKey };
 import { ourplaylist2Settings } from './ourplaylist2Style';
 import { rincvzV1Settings } from './rincvzV1Style';
 import { vibeyV1Settings } from './vibeyV1Style';
+import { beatInvertSettings, styleHasBeatInvert } from './beatInvert';
 
 const LS_PREFIX = 'cadence-beats-v1:';
 const mem = new Map<string, BeatTrackResult | null>();
@@ -22,22 +23,24 @@ const pending = new Map<string, Promise<BeatTrackResult | null>>();
 
 /** Does this style need the song's beats (ourplaylist v2 with Auto invert 'Smart', the default)? */
 export function styleNeedsBeats(style: LyricStyleConfig | null | undefined): boolean {
+  if (!style) return false;
   // rincvz v1: the background keeps cutting on the beat while a line holds
-  if (style?.animationStyle === 'rincvz-v1') {
+  if (style.animationStyle === 'rincvz-v1') {
     const r = rincvzV1Settings(style);
     return r.holdFlips && r.flip;
   }
   // vibey v1: the Automatic effect director (and the letter stutter) read the beats
-  if (style?.animationStyle === 'vibey-v1') {
+  if (style.animationStyle === 'vibey-v1') {
     const v = vibeyV1Settings(style);
     return v.audioCues && (v.director === 'auto' || v.wStutter > 0);
   }
-  // ezret v1 is driven by the lyric clock alone (no beat data)
-  if (style?.animationStyle === 'ezret-v1') return false;
-  if (!style || style.animationStyle !== 'ourplaylist-v2') return false;
-  // the resolved setting, not the raw save: Smart is the default (v15) and old saves migrate to it
-  // without 'invertMode' written in them
-  return ourplaylist2Settings(style).invertMode === 'smart';
+  // ourplaylist v2: Auto invert Smart (the default; the resolved setting, not the raw save: old saves
+  // migrate to it without 'invertMode' written in them). Smart also reads the instrumental beat invert.
+  if (style.animationStyle === 'ourplaylist-v2') return ourplaylist2Settings(style).invertMode === 'smart';
+  // 2026-12-30 Instrumental beat invert (beatInvert.ts): every other style that inverts flips on the
+  // song's beats in its instrumental gaps and shows the gap symbol there
+  if (styleHasBeatInvert(style)) return beatInvertSettings(style).enabled;
+  return false;
 }
 
 

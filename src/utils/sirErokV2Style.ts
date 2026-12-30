@@ -48,6 +48,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
 import { RIRI_GLOW_RELEASE_SEC, RIRI_GLOW_STEP_SEC, RIRI_GLOW_TAPS, RIRI_MOTION_RADIUS, computeRiriCamera, ririGlowAmount, ririGlowEnvelope } from './ririStyle';
+import { beatInvertSettings, instrGapAt, instrGapPlan } from './beatInvert';
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 import { EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
@@ -1778,7 +1779,7 @@ export function erok2IsLight(segIndex: number, beatIndex: number, mode: Erok2BgF
  * to near nothing.
  */
 export function erok2LightAt(
-  style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined,
+  style: Pick<LyricStyleConfig, 'sirErokV2' | 'beatInvert'> | null | undefined,
   lyrics: LyricLine[],
   durationSec: number,
   t: number,
@@ -1789,6 +1790,12 @@ export function erok2LightAt(
   const plan = planErok2(Array.isArray(lyrics) ? lyrics : [], Math.max(0.2, durationSec || 0), 0.4, 'off');
   const tt = Math.max(0, t);
   const seg = erok2SegAt(plan, tt);
+  // 2026-12-30 Instrumental beat invert: in a gap the page follows the gap's beat flips
+  const bi = beatInvertSettings(style as Pick<LyricStyleConfig, 'beatInvert'>);
+  if (bi.enabled && !seg) {
+    const gs = instrGapAt(instrGapPlan(Array.isArray(lyrics) ? lyrics : [], durationSec, bi, beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }), tt);
+    if (gs) return gs.parity;
+  }
   let beatIndex = 0;
   if (Array.isArray(beats) && beats.length) {
     let idx = -1;

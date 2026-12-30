@@ -124,6 +124,7 @@ import { SyncEffortPicker } from './SyncEffortPicker';
 import { PSection, Reveal, SettingsHost, ToggleSection, WatermarkTextField } from './styleControls';
 import { RaindropsSection } from './RaindropsSection';
 import { GalaxySection } from './GalaxySection';
+import { BeatInvertSection } from './BeatInvertSection';
 import { MotionBlurSection } from './MotionBlurSection';
 import { TikTokWarpToggle, TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { creatorHandle } from '../utils/watermarkCreator';
@@ -3678,6 +3679,8 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
 
           {/* Galaxy particles (every style): the React Bits "Galaxy" starfield, behind or over the lyrics */}
           <GalaxySection style={style} onUpdateStyle={onUpdateStyle} />
+          {/* Instrumental beat invert (every style with an auto invert): gap symbol + beat flips */}
+          <BeatInvertSection style={style} onUpdateStyle={onUpdateStyle} />
 
           {/* Raindrops v1 / v2 / v3 (every style): over the finished frame */}
           <RaindropsSection style={style} onUpdateStyle={onUpdateStyle} />

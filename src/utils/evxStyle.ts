@@ -281,6 +281,9 @@ export function buildEvxPlan(lines: LyricLine[], s: Omit<EvxSettings, 'autoInver
     flipLeadMs: s.flipLeadMs,
     autoInvert: invertOn,
     invertBy: invertBy === 'word' ? 'word' : 'line',
+    // instrumental beat invert (beatInvert.ts): the gap symbol + beat-timed gap flips (evxPlan fills these in)
+    beatInvert: (s as NatPlanSettings).beatInvert ?? null,
+    beats: (s as NatPlanSettings).beats ?? null,
   };
   const plan = buildNatPlan(lines, like, durationSec);
   // the breath flips inside long lines belong to the 'auto' (reference) timing only

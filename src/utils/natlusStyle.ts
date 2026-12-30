@@ -35,6 +35,7 @@
  */
 import { syllableSteps } from './syllableTiming';
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { gapBeatFlipsIn, type BeatInvertSettings } from './beatInvert';
 import { hash01 } from './kennStyle';
 
 // ---- Settings ----------------------------------------------------------------------------------
@@ -337,7 +338,13 @@ export interface NatPlan {
 }
 
 /** Plan options read from the settings (any missing field = the reference: auto invert on, per line). */
-export type NatPlanSettings = Pick<NatlusSettings, 'startLight' | 'dots' | 'gapMin' | 'gapFlipSec' | 'flipLeadMs'> & Partial<Pick<NatlusSettings, 'autoInvert' | 'invertBy' | 'syllables'>>;
+export type NatPlanSettings = Pick<NatlusSettings, 'startLight' | 'dots' | 'gapMin' | 'gapFlipSec' | 'flipLeadMs'> &
+  Partial<Pick<NatlusSettings, 'autoInvert' | 'invertBy' | 'syllables'>> & {
+    /** Instrumental beat invert (beatInvert.ts): gap flips land on the song's beats instead of gapFlipSec. */
+    beatInvert?: BeatInvertSettings | null;
+    /** Song beats (seconds); null = the fallback grid. */
+    beats?: readonly number[] | null;
+  };
 
 /** Two flips closer than this (one frame at 60 fps) would cancel out: per-word flips keep only the first. */
 export const NAT_FLIP_MIN_GAP = 1 / 60;
@@ -356,10 +363,17 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
   items.sort((a, b) => a.start - b.start);
   const phrases: NatPhrase[] = [];
   const flips: number[] = [];
+  // instrumental beat invert: the gap shows the picked symbol (even with the dots switched off) and
+  // flips on the beats; without it the old fixed-interval gapFlipSec dots stay exactly as before
+  const bi = s.beatInvert && s.beatInvert.enabled ? s.beatInvert : null;
+  const gapRanges: Array<[number, number]> = [];
   const addDots = (from: number, to: number) => {
-    if (!s.dots || to - from < s.gapMin) return;
+    if (to - from < s.gapMin) return;
+    if (!s.dots && !(bi && bi.symOn)) return;
     phrases.push({ kind: 'dots', line: -1, words: [], start: from, end: to });
-    if (invertOn && s.gapFlipSec > 0) for (let f = from + s.gapFlipSec; f < to - 0.3; f += s.gapFlipSec) flips.push(f);
+    if (!invertOn) return;
+    if (bi) gapRanges.push([from, to]);
+    else if (s.gapFlipSec > 0) for (let f = from + s.gapFlipSec; f < to - 0.3; f += s.gapFlipSec) flips.push(f);
   };
   if (items.length) addDots(0, items[0].start);
   let lastWordStart: number | null = null;
@@ -404,6 +418,14 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
   // the dots before the first phrase start the alternation one step early
   if (invertOn && phrases[0]?.kind === 'dots') flips.push(phrases[0].start - 1e-3);
   flips.sort((a, b) => a - b);
+  if (bi && gapRanges.length) {
+    // beats inside each gap, skipping any beat right next to a word / line flip (a one-frame flash)
+    const near = (t: number) => flips.some((f) => Math.abs(f - t) < 0.09);
+    for (const [from, to] of gapRanges) {
+      for (const f of gapBeatFlipsIn(from, to, s.beats, bi.every, bi.offsetMs)) if (!near(f)) flips.push(f);
+    }
+    flips.sort((a, b) => a - b);
+  }
   if (byWord) {
     // a word flip landing on a line's flip (or a gap flip) would make a one-frame flash: keep one
     const merged: number[] = [];
