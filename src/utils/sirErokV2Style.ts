@@ -52,7 +52,7 @@ import { beatInvertSettings, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTim
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 import { EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
-export const SIR_EROK_V2_VERSION = 10;
+export const SIR_EROK_V2_VERSION = 11;
 // ---- fonts -------------------------------------------------------------------------------------------------
 
 export const EROK2_FONTS = [
@@ -103,6 +103,30 @@ export type Erok2Case = 'asis' | 'upper';
 export type Erok2FrameCamVersion = 'v1' | 'v2';
 /** Auto text stretch: the whole text block (reference) or only the newest word. */
 export type Erok2StretchScope = 'block' | 'word';
+/**
+ * The CD + jewel case artwork: 'classic' is the original look (the disc picture printed on the disc
+ * in the white line-art case); the other 15 are procedural designs (see sirErokV2CdArt.ts).
+ */
+export const EROK2_CD_STYLES = [
+  { id: 'classic', label: 'Classic', hint: 'Your CD image printed on the disc in the white line-art case (the original look)' },
+  { id: 'xray', label: 'X-ray Glass', hint: 'Clear see-through disc with glowing rings in a glowing white wireframe case on black (the reference)' },
+  { id: 'holo', label: 'Holographic Foil', hint: 'Rainbow diffraction foil with prism rays over your disc picture' },
+  { id: 'chrome', label: 'Liquid Chrome', hint: 'Mirror-polished spun metal with a liquid reflection' },
+  { id: 'gold', label: 'Brushed Gold', hint: 'Radially brushed gold with engraved rings and a polished bevel' },
+  { id: 'neon', label: 'Neon Wireframe', hint: 'Glowing cyan and magenta rings on deep space blue' },
+  { id: 'vinyl', label: 'Vinyl Record', hint: 'Black grooved vinyl in a paper sleeve, your picture on the centre label' },
+  { id: 'frosted', label: 'Frosted Glass', hint: 'Satin frosted glass with soft etched rings' },
+  { id: 'cdr', label: 'CD-R Rainbow', hint: 'Silver recordable disc with a rainbow diffraction flare' },
+  { id: 'obsidian', label: 'Obsidian Gold', hint: 'Glossy black stone with fine gold rings and accents' },
+  { id: 'blueprint', label: 'Blueprint', hint: 'Technical drawing on blueprint blue: grid, dimensions, labels' },
+  { id: 'pearl', label: 'Pearl Porcelain', hint: 'Glossy ivory porcelain with pearlescent sheen and embossed rings' },
+  { id: 'aurora', label: 'Oil-Slick Aurora', hint: 'Iridescent oil-slick colours and aurora ribbons on deep black' },
+  { id: 'carbon', label: 'Carbon Fibre', hint: 'Twill carbon-fibre weave under gloss with a red racing ring' },
+  { id: 'crystal', label: 'Diamond Crystal', hint: 'Brilliant-cut crystal facets with ice-blue light and glints' },
+  { id: 'pastel', label: 'Soft Pastel', hint: 'Soft-touch pastel gradient with raised embossed rings' },
+] as const;
+export type Erok2CdStyle = (typeof EROK2_CD_STYLES)[number]['id'];
+export const EROK2_CD_STYLE_IDS = EROK2_CD_STYLES.map((s) => s.id) as readonly Erok2CdStyle[];
 export interface SirErokV2Settings {
   v: number;
   /** Background (reference black) and its flipped light colour. */
@@ -200,6 +224,8 @@ export interface SirErokV2Settings {
   discSource: 'cover' | 'print';
   /** Black and white disc picture. */
   discMono: boolean;
+  /** CD + case artwork style (classic = the original printed disc in the line-art case). */
+  cdStyle: Erok2CdStyle;
   /** Case turned in 3D: yaw (right side toward you, reference 15 deg) and pitch (bottom toward you). */
   caseYaw: number;
   casePitch: number;
@@ -289,6 +315,7 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   spin: 170,
   discSource: 'cover',
   discMono: false,
+  cdStyle: 'classic',
   caseYaw: 15,
   casePitch: 0,
   tiltSway: 0,
@@ -478,6 +505,16 @@ function migrateV9(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * v11 (2026-12-30): 15 new CD / case artwork styles (`cdStyle`). v1-v10 saves have no stored style:
+ * the missing key takes the default 'classic', so every old project keeps exactly its current look.
+ */
+function migrateV10(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  delete out.cdStyle;
+  return out;
+}
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
   const raw = (style?.sirErokV2 && typeof style.sirErokV2 === 'object' ? style.sirErokV2 : {}) as Record<string, unknown>;
@@ -490,25 +527,27 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   const r7 = typeof raw.v === 'number' && raw.v < 8 ? migrateV7(r6) : r6;
   const r = typeof raw.v === 'number' && raw.v < 9 ? migrateV8(r7) : r7;
   const r9 = typeof raw.v === 'number' && raw.v < 10 ? migrateV9(r) : r;
+  const r10 = typeof raw.v === 'number' && raw.v < 11 ? migrateV10(r9) : r9;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
-  for (const k of Object.keys(SIR_EROK_V2_SPEC) as Erok2NumKey[]) o[k] = num(r9[k], k, D[k] as number);
-  for (const k of ['bg', 'bgAlt', 'ink', 'inkAlt'] as const) out[k] = hex(r9[k], D[k]);
-  for (const k of ['camOn', 'frameCam', 'moveGlow', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'waitFirst', 'stretch', 'curly'] as const) out[k] = bool(r9[k], D[k]);
+  for (const k of Object.keys(SIR_EROK_V2_SPEC) as Erok2NumKey[]) o[k] = num(r10[k], k, D[k] as number);
+  for (const k of ['bg', 'bgAlt', 'ink', 'inkAlt'] as const) out[k] = hex(r10[k], D[k]);
+  for (const k of ['camOn', 'frameCam', 'moveGlow', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'waitFirst', 'stretch', 'curly'] as const) out[k] = bool(r10[k], D[k]);
   out.fontWeight = Math.round(out.fontWeight / 100) * 100;
   out.maxRows = Math.round(out.maxRows);
   out.maxWords = Math.round(out.maxWords);
-  out.font = typeof r9.font === 'string' && (EROK2_FONT_IDS.includes(r9.font) || /^custom:.{1,80}$/.test(r9.font)) ? r9.font : D.font;
-  out.textCase = oneOf(r9.textCase, ['asis', 'upper'] as const, D.textCase);
-  out.bgFlip = oneOf(r9.bgFlip, ['off', 'line', 'word', 'beat'] as const, D.bgFlip);
-  out.align = oneOf(r9.align, ['left', 'center'] as const, D.align);
-  out.frameCamVersion = oneOf(r9.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
-  out.discSource = oneOf(r9.discSource, ['cover', 'print'] as const, D.discSource);
-  out.stretchScope = oneOf(r9.stretchScope, ['block', 'word'] as const, D.stretchScope);
-  out.handleText = typeof r9.handleText === 'string' ? r9.handleText.slice(0, 64) : D.handleText;
-  out.cdImageId = typeof r9.cdImageId === 'string' ? r9.cdImageId.slice(0, 120) : D.cdImageId;
-  out.seed = typeof r9.seed === 'number' && Number.isFinite(r9.seed) ? Math.round(Math.min(99999, Math.max(0, r9.seed))) : D.seed;
+  out.font = typeof r10.font === 'string' && (EROK2_FONT_IDS.includes(r10.font) || /^custom:.{1,80}$/.test(r10.font)) ? r10.font : D.font;
+  out.textCase = oneOf(r10.textCase, ['asis', 'upper'] as const, D.textCase);
+  out.bgFlip = oneOf(r10.bgFlip, ['off', 'line', 'word', 'beat'] as const, D.bgFlip);
+  out.align = oneOf(r10.align, ['left', 'center'] as const, D.align);
+  out.frameCamVersion = oneOf(r10.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
+  out.discSource = oneOf(r10.discSource, ['cover', 'print'] as const, D.discSource);
+  out.cdStyle = oneOf(r10.cdStyle, EROK2_CD_STYLE_IDS, D.cdStyle);
+  out.stretchScope = oneOf(r10.stretchScope, ['block', 'word'] as const, D.stretchScope);
+  out.handleText = typeof r10.handleText === 'string' ? r10.handleText.slice(0, 64) : D.handleText;
+  out.cdImageId = typeof r10.cdImageId === 'string' ? r10.cdImageId.slice(0, 120) : D.cdImageId;
+  out.seed = typeof r10.seed === 'number' && Number.isFinite(r10.seed) ? Math.round(Math.min(99999, Math.max(0, r10.seed))) : D.seed;
   out.moveSeed = Math.round(out.moveSeed);
   out.v = SIR_EROK_V2_VERSION;
   return out;

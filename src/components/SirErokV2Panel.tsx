@@ -26,6 +26,7 @@ import { SIR_EROK_V2_FX } from '../utils/styleFx/sirErokV2';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { FacePicker } from './FacePicker';
 import { CdImagePicker } from './CdImagePicker';
+import { CdStylePicker } from './CdStylePicker';
 
 interface Props {
   style: LyricStyleConfig;
@@ -66,6 +67,12 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           </button>
         </div>
       </StyleFxSection>
+
+      {/* ---------------- CD style (artwork) ---------------- */}
+      <PSection group="background" title="CD style" testId="sirerokv2-cd-style-section" keywords="cd disc jewel case style artwork xray glass holographic holo chrome gold neon vinyl record frosted glass cdr rainbow obsidian blueprint pearl aurora carbon fibre crystal pastel">
+        <CdStylePicker value={s.cdStyle} onChange={(v) => set({ cdStyle: v })} />
+        <p className={panelHint}>16 disc and jewel-case designs. <b>Classic</b> is the original look (your CD image printed on the disc in the white line-art case). <b>X-ray Glass</b> is the clear see-through disc in a glowing white wireframe case. Each style is its own artwork; the spin, tilt, size and camera movement apply to all of them.</p>
+      </PSection>
 
       {/* ---------------- CD image ---------------- */}
       {onSetCdImage && onClearCdImage && (
