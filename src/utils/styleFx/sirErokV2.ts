@@ -10,7 +10,7 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
   styleId: 'sir-erok-v2',
   field: 'sirErokV2',
   read: sirErokV2Settings,
-  keywords: 'cd disc jewel case 3d tilt perspective spin cover image camera movement motion loop amplitude speed slack shake z shake depth lean angle beat zoom drift riri whole frame handle watermark waveform audio bars roboto type on word by word swing sway rotate roll balanced rows background flip intro outro ring iris light line',
+  keywords: 'stretch text stretch widen snap back cd disc jewel case 3d tilt perspective spin cover image camera movement motion loop amplitude speed slack shake z shake depth lean angle beat zoom drift riri whole frame handle watermark waveform audio bars roboto type on word by word swing sway rotate roll balanced rows background flip intro outro ring iris light line',
   thumbBase: () => ({}),
   groups: [
     {
@@ -30,6 +30,15 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
           hint: 'Off by default: each new word just pops in. On, a new word gets a soft motion blur for a frame or two and the block eases in from a few % larger.',
           preview: () => ({ wordKick: 200 }),
           main: [sl('wordKick', 'Blur', '%')],
+        }),
+        bool('stretch', 'Auto text stretch', 'stretch', {
+          hint: 'Your clip’s stretch: on every word landing the text briefly widens sideways and snaps back (35 % = 1.35× wider at the landing, back to normal in ~0.28 s). Intensity = how far it stretches; Speed = how fast it snaps back.',
+          preview: () => ({ stretchIntensity: 70 }),
+          main: [
+            sl('stretchIntensity', 'Intensity', '%'),
+            sl('stretchSpeed', 'Speed', '%'),
+            { t: 'seg', key: 'stretchScope', label: 'Stretches', options: [['block', 'Whole block'], ['word', 'New word only']] },
+          ],
         }),
         amount('swing', 'Text rotate-swing', 'swing', 100, {
           hint: 'The text block swings around its centre like your clip (±2.7° every 1.3 s at 100 %).',
@@ -110,7 +119,7 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
         },
         bool('handle', 'Handle above the case', 'handleShow', { hint: 'The slab-serif "@sir.erok" handle above the jewel case.', main: [{ t: 'text', key: 'handleText', label: 'Handle text', placeholder: '@sir.erok', maxLength: 64 }, sl('handleSize', 'Size', '%')], more: [{ t: 'toggle', key: 'handleHideAt', label: 'Without the "@"' }] }),
         bool('wave', 'Audio bars under the case', 'waveShow', { hint: 'A dashed baseline whose bar clusters pulse with the audio.', main: [sl('waveAmp', 'Height', '%')] }),
-        bool('wait', 'Black until the first lyric', 'waitFirst', { hint: 'After the intro the frame stays black until the first lyric, then the scene cuts in (as in the reference).', main: [{ t: 'note', text: 'The CD, handle and audio bars cut in with the first word.' }] }),
+        bool('wait', 'Black until the first lyric', 'waitFirst', { hint: 'Off by default: the CD, case, handle and bars are shown from the intro on. On: after the intro the frame stays black until the first lyric, then the scene cuts in.', main: [{ t: 'note', text: 'On, the CD, handle and audio bars cut in with the first word; off, they are there from the start.' }] }),
       ],
     },
     {
