@@ -15,7 +15,6 @@
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
-import { ririGlowAmount, ririGlowEnvelope } from './ririStyle';
 import { clamp01, hash3, measureAdvance, textSprite } from './textSpriteCache';
 import { sampleWaveformEnergy } from './playbackClock';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
@@ -44,7 +43,8 @@ import {
   erok2Layout,
   erok2Pages,
   erok2PageAt,
-  erok2FrameCam,
+  erok2FrameCamFor,
+  erok2MoveGlowAmount,
   EROK2_FRAMECAM_REST,
   erok2TextMove,
   erok2Overlay,
@@ -836,8 +836,8 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   // the reference stays black after the intro until the first lyric
   const waiting = s.waitFirst && plan.length > 0 && t < plan[0].start - 1e-6;
 
-  // stage space -> riri v1's camera on the whole frame (about the disc centre) -> CD movement
-  const fcam = erok2FrameCam(t, s, stage);
+  // stage space -> the whole-frame camera (v2: the clip's own loop, v1: riri v1's curve; about the disc centre) -> CD movement
+  const fcam = erok2FrameCamFor(t, s, stage);
   const cam = s.camOn ? erok2Move(t, s, beat.pulse) : EROK2_MOVE_REST;
   // CD offsets are in case heights; size and roll pivot on the case centre
   const caseH = (EROK2_CASE.bottom - EROK2_CASE.top) * geo.R;
@@ -972,10 +972,9 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
     }
   }
 
-  // ---- riri v1's camera glow: a burst on every camera move, back to nothing on each hold ----
-  if (!waiting && s.moveGlow && s.frameCam && s.frameCamStrength > 0 && s.moveGlowStrength > 0) {
-    const env = ririGlowEnvelope(t, { intensity: Math.min(2, s.frameCamStrength / 100), speed: s.frameCamSpeed / 100 });
-    const amt = ririGlowAmount(s.moveGlowStrength, env);
+  // ---- camera glow ("Glow on camera moves"): v1 = riri v1's bursts on its moves, v2 = bursts on the clip's fast swings ----
+  if (!waiting) {
+    const amt = erok2MoveGlowAmount(t, s, stage);
     if (amt > 0.003) frameGlow(c, W, H, amt, light);
   }
   if (lateText) lateText();

@@ -37,6 +37,13 @@ import {
   erok2ChooseRows,
   erok2TextMove,
   erok2FrameCam,
+  erok2FrameCamV2,
+  erok2FrameCamFor,
+  erok2FrameCamV2Velocity,
+  erok2CamV2GlowEnvelope,
+  erok2CamV2Phase,
+  erok2MoveGlowAmount,
+  sampleErok2CamV2,
   EROK2_SWING,
   EROK2_PERSP_Q,
   EROK2_V5_DROPPED,
@@ -52,6 +59,7 @@ import {
   type Erok2Measure,
   type SirErokV2Settings,
 } from './sirErokV2Style';
+import { EROK2_CAM_V2_DX, EROK2_CAM_V2_DY, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_ROT_DEG, EROK2_CAM_V2_SCALE, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 import { ANIMATION_STYLES } from '../data/presets';
 import { familyCreator, familyOf } from '../data/styleLibrary';
 import { presetDefaults } from './styleSettings';
@@ -125,7 +133,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(old.maxEm1, SIR_EROK_V2_DEFAULTS.maxEm1);
   assert.equal(old.handleText, '@me');
   assert.equal(old.camAmount, 100); // v4: every old save takes the measured movement
-  assert.equal(old.v, 8);
+  assert.equal(old.v, 9);
   // v5: the extra lyric effects are gone from every old save (it lands on the one type-on animation)
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in old), k);
   const v2 = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 } as never });
@@ -134,7 +142,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.deepEqual([v2own.camAmount, v2own.spin], [100, 200]);
   // v3 (the old 2.99 s camera at 180 % / 1.3x, sway 2.5): the movement becomes the measured one, the rest stays
   const v3 = sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 180, camSpeed: 1.3, tiltSway: 2.5, spin: 222, camOn: false, dust: 12 } as never });
-  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 8]);
+  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 9]);
   assert.ok(erok2IsReferenceMove(sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 140, camSpeed: 2 } as never })));
   // a v4 save keeps every movement setting, drops the red line / syllables / extras and takes the v5
   // text block (the old greedy wrap's box could give five tall rows)
@@ -142,25 +150,33 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
     sirErokV2: { v: 4, camAmount: 140, camSpeed: 2, moveSlack: 30, shakeZ: 20, moveSeed: 7, accentMode: 'line', syllables: 'long', glitch: 50, morphSec: 0.1, boxWidth: 30, maxEm: 30, handleText: '@k', bgFlip: 'line' } as never,
   });
   assert.deepEqual([v4.camAmount, v4.camSpeed, v4.moveSlack, v4.shakeZ, v4.moveSeed], [140, 2, 30, 20, 7]);
-  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 8]);
+  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 9]);
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in v4), k);
   // a v5 save keeps its motion settings but takes the v6 text block (rows from the line, size from the
   // words on screen, up to 5 short rows); the camera glow comes on, the word kick stays off (v7)
   const v5 = sirErokV2Settings({ sirErokV2: { v: 5, boxWidth: 30, swing: 40, frameCam: false, frameCamStrength: 150, maxRows: 2, maxEm: 27, handleText: '@z' } as never });
-  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 8]);
+  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 9]);
   for (const k of EROK2_V5_RETUNED) assert.equal(v5[k], SIR_EROK_V2_DEFAULTS[k], k);
   assert.deepEqual([v5.maxRows, v5.maxWords, v5.wordKick, v5.moveGlow, v5.moveGlowStrength], [3, 5, 0, true, 50]);
   // a v6 save keeps everything except its word kick (the v6 default 100 drew the white word glitch): words pop in clean
   const v6 = sirErokV2Settings({ sirErokV2: { v: 6, boxWidth: 30, maxRows: 2, rowLen: 6, wordKick: 100, moveGlow: false, moveGlowStrength: 80 } as never });
-  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength, v6.v], [30, 3, 6, 0, false, 80, 8]);
+  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength, v6.v], [30, 3, 6, 0, false, 80, 9]);
   // a v7 save keeps a word blur the user turned on; its "Most rows per line" (which squeezed a long line
   // into that many long rows) takes the v8 default 3, its row length stays (v8)
   const v7 = sirErokV2Settings({ sirErokV2: { v: 7, wordKick: 60, maxRows: 5, rowLen: 5 } as never });
-  assert.deepEqual([v7.wordKick, v7.maxRows, v7.maxWords, v7.rowLen, v7.v], [60, 3, 5, 5, 8]);
+  assert.deepEqual([v7.wordKick, v7.maxRows, v7.maxWords, v7.rowLen, v7.v], [60, 3, 5, 5, 9]);
   // a v8 save keeps its rows and words
   const v8 = sirErokV2Settings({ sirErokV2: { v: 8, maxRows: 2, maxWords: 3.6 } as never });
   assert.deepEqual([v8.maxRows, v8.maxWords], [2, 4]);
   assert.equal(sirErokV2Settings({ sirErokV2: { v: 8, maxWords: 99 } as never }).maxWords, 10);
+  // a v8 save (only riri v1's camera existed) takes the measured camera v2, keeping its camera on / off,
+  // strength and speed; a v9 save keeps a chosen v1
+  const v8cam = sirErokV2Settings({ sirErokV2: { v: 8, frameCam: true, frameCamStrength: 150, frameCamSpeed: 75 } as never });
+  assert.deepEqual([v8cam.frameCamVersion, v8cam.frameCamStrength, v8cam.frameCamSpeed], ['v2', 150, 75]);
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 8, frameCamVersion: 'v1' } as never }).frameCamVersion, 'v2');
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 9, frameCamVersion: 'v1' } as never }).frameCamVersion, 'v1');
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 9, frameCamVersion: 'nope' } as never }).frameCamVersion, 'v2');
+  assert.equal(SIR_EROK_V2_DEFAULTS.frameCamVersion, 'v2');
   assert.equal(SIR_EROK_V2_DEFAULTS.wordKick, 0);
   // the CD image id survives a round trip (the panel saves the whole settings object)
   assert.equal(sirErokV2Settings({ sirErokV2: { cdImageId: 'photo_9' } as never }).cdImageId, 'photo_9');
@@ -580,6 +596,97 @@ test('whole-frame camera: riri v1 measured curve about rest, strength / speed / 
   assert.ok(Math.abs(h.rot - a.rot / 2) < 1e-9 && Math.abs(h.dx - a.dx / 2) < 1e-9 && Math.abs(h.s - 1 - (a.s - 1) / 2) < 1e-9);
   assert.deepEqual(erok2FrameCam(4.2, D, EROK2_LAND), a);
   assert.ok(D.frameCam && D.frameCamStrength === 100);
+});
+
+test('whole-frame camera v2: the clip\'s measured 3 s loop, strength / speed / off, before-loop rest', () => {
+  const D = SIR_EROK_V2_DEFAULTS;
+  assert.equal(D.frameCamVersion, 'v2');
+  assert.equal(EROK2_CAM_V2_PERIOD_SEC, 3);
+  assert.equal(EROK2_CAM_V2_SCALE.length, 180);
+  assert.deepEqual([EROK2_CAM_V2_SCALE.length, EROK2_CAM_V2_ROT_DEG.length, EROK2_CAM_V2_DX.length, EROK2_CAM_V2_DY.length], [180, 180, 180, 180]);
+  // table starts at rest (phase 0 = identity)
+  assert.deepEqual([EROK2_CAM_V2_SCALE[0], EROK2_CAM_V2_ROT_DEG[0], EROK2_CAM_V2_DX[0], EROK2_CAM_V2_DY[0]], [1, 0, 0, 0]);
+  // off / strength 0 / before the loop's first frame (t <= 91/60 s): rest
+  assert.deepEqual(erok2FrameCamV2(3, { ...D, frameCam: false }, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
+  assert.deepEqual(erok2FrameCamV2(3, { ...D, frameCamStrength: 0 }, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
+  assert.deepEqual(erok2FrameCamV2(0, D, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
+  assert.deepEqual(erok2FrameCamV2(EROK2_CAM_V2_T0, D, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
+  assert.deepEqual(erok2FrameCamV2(EROK2_CAM_V2_T0 - 0.5, D, EROK2_LAND), { s: 1, rot: 0, dx: 0, dy: 0 });
+  // it moves at the loop's first frame after the start, and exactly repeats every 3 s
+  const first = erok2FrameCamV2(EROK2_CAM_V2_T0 + 1 / 60, D, EROK2_LAND);
+  assert.ok(Math.abs(first.rot) > 0.01 && Math.abs(first.dx) + Math.abs(first.dy) > 0.1);
+  for (const t of [2.2, 3.7, 7.9, 15.4]) {
+    const a = erok2FrameCamV2(t, D, EROK2_LAND);
+    const b = erok2FrameCamV2(t + 3, D, EROK2_LAND);
+    const c = erok2FrameCamV2(t + 9, D, EROK2_LAND);
+    assert.ok(Math.abs(a.s - b.s) < 1e-12 && Math.abs(a.rot - b.rot) < 1e-12 && Math.abs(a.dx - b.dx) < 1e-12 && Math.abs(a.dy - b.dy) < 1e-12, `loop at ${t}`);
+    assert.deepEqual(b, c);
+  }
+  // measured ranges over one loop at strength 100 on the 1440x1080 landscape stage (px factor 1)
+  let sMin = Infinity, sMax = -Infinity, rMin = 0, rMax = 0, dxMin = Infinity, dxMax = -Infinity, dyMin = Infinity, dyMax = -Infinity;
+  for (let j = 0; j < 180; j++) {
+    const c = erok2FrameCamV2(EROK2_CAM_V2_T0 + (j + 0.5) / 60 + 0.0001, D, EROK2_LAND);
+    sMin = Math.min(sMin, c.s); sMax = Math.max(sMax, c.s);
+    rMin = Math.min(rMin, c.rot); rMax = Math.max(rMax, c.rot);
+    dxMin = Math.min(dxMin, c.dx); dxMax = Math.max(dxMax, c.dx);
+    dyMin = Math.min(dyMin, c.dy); dyMax = Math.max(dyMax, c.dy);
+  }
+  assert.ok(sMin > 0.86 && sMin < 0.88 && sMax > 1.0 && sMax < 1.02, `scale ${sMin}..${sMax}`);
+  assert.ok(rMin < -4.2 && rMin > -4.5 && rMax <= 0.2 && rMax >= -0.1, `rot ${rMin}..${rMax}`);
+  assert.ok(dxMin > -20 && dxMin < 0 && dxMax > 110 && dxMax < 116, `dx ${dxMin}..${dxMax}`);
+  assert.ok(dyMin < -87 && dyMin > -90 && dyMax > 1 && dyMax < 3, `dy ${dyMin}..${dyMax}`);
+  // strength scales every term toward rest; speed plays the same curve twice as fast; it is pure
+  const t = 3.3;
+  const a = erok2FrameCamV2(t, D, EROK2_LAND);
+  const h = erok2FrameCamV2(t, { ...D, frameCamStrength: 50 }, EROK2_LAND);
+  assert.ok(Math.abs(h.rot - a.rot / 2) < 1e-9 && Math.abs(h.dx - a.dx / 2) < 1e-9 && Math.abs(h.dy - a.dy / 2) < 1e-9 && Math.abs(h.s - 1 - (a.s - 1) / 2) < 1e-9);
+  const fast = erok2FrameCamV2(t, { ...D, frameCamSpeed: 200 }, EROK2_LAND);
+  const direct = erok2FrameCamV2(EROK2_CAM_V2_T0 + (t - EROK2_CAM_V2_T0) * 2, D, EROK2_LAND);
+  assert.ok(Math.abs(fast.rot - direct.rot) < 1e-9 && Math.abs(fast.dx - direct.dx) < 1e-9 && Math.abs(fast.dy - direct.dy) < 1e-9 && Math.abs(fast.s - direct.s) < 1e-12);
+  assert.deepEqual(erok2FrameCamV2(t, D, EROK2_LAND), a);
+  // portrait stage scales px by 1080/1080? -> by min(sw, sh) / 1080
+  const port = erok2FrameCamV2(t, D, EROK2_PORT);
+  const pk = Math.min(EROK2_PORT.sw, EROK2_PORT.sh) / 1080;
+  assert.ok(Math.abs(port.dx - a.dx * pk) < 1e-9 && Math.abs(port.dy - a.dy * pk) < 1e-9 && Math.abs(port.rot - a.rot) < 1e-12 && Math.abs(port.s - a.s) < 1e-12);
+  // sampling: linear between frames, wraps at the seam
+  assert.equal(sampleErok2CamV2([1, 2, 3, 4], 1.25), 2.25);
+  assert.equal(sampleErok2CamV2([1, 2, 3, 4], 3.5), 2.5); // wraps: halfway from the last sample back to the first
+  assert.equal(sampleErok2CamV2([1, 2, 3, 4], -0.5), 2.5);
+  assert.equal(sampleErok2CamV2(EROK2_CAM_V2_SCALE, 0), EROK2_CAM_V2_SCALE[0]);
+  assert.ok(Math.abs(erok2CamV2Phase(EROK2_CAM_V2_T0, 1)) < 1e-9);
+  assert.ok(Math.abs(erok2CamV2Phase(EROK2_CAM_V2_T0 + 0.5, 1) - 30) < 1e-9);
+  assert.ok(Math.abs(erok2CamV2Phase(EROK2_CAM_V2_T0 + 3.5, 1) - 30) < 1e-9);
+  assert.ok(Math.abs(erok2CamV2Phase(EROK2_CAM_V2_T0 + 1.5, 2) - 0) < 1e-9);
+  // the chosen version dispatches: v1 is the old riri camera unchanged, v2 the measured loop
+  assert.deepEqual(erok2FrameCamFor(4.2, { ...D, frameCamVersion: 'v1' }, EROK2_LAND), erok2FrameCam(4.2, D, EROK2_LAND));
+  assert.deepEqual(erok2FrameCamFor(4.2, { ...D, frameCamVersion: 'v2' }, EROK2_LAND), erok2FrameCamV2(4.2, D, EROK2_LAND));
+  assert.deepEqual(erok2FrameCamFor(4.2, D, EROK2_LAND), erok2FrameCamV2(4.2, D, EROK2_LAND));
+  // velocity: slow in the loop's quiet stretch, fast on the whip swing (~phase 105)
+  const slowV = erok2FrameCamV2Velocity(EROK2_CAM_V2_T0 + 5 / 60, D, EROK2_LAND);
+  let maxV = 0, maxAt = 0;
+  for (let j = 0; j < 180; j++) {
+    const v = erok2FrameCamV2Velocity(EROK2_CAM_V2_T0 + (j + 0.5) / 60, D, EROK2_LAND);
+    if (v > maxV) { maxV = v; maxAt = j; }
+  }
+  assert.ok(slowV < 100, `slow ${slowV}`);
+  assert.ok(maxV > 450 && maxV < 800 && maxAt > 95 && maxAt < 120, `max ${maxV} at ${maxAt}`);
+  // glow envelope for v2: 0 while the camera is slow, > 0.5 on the fast swing; off when the glow, camera or strength is off
+  const slowT = EROK2_CAM_V2_T0 + 5 / 60;
+  const fastT = EROK2_CAM_V2_T0 + (maxAt + 0.5) / 60;
+  assert.equal(erok2CamV2GlowEnvelope(slowT, D, EROK2_LAND), 0);
+  assert.ok(erok2CamV2GlowEnvelope(fastT, D, EROK2_LAND) > 0.5);
+  assert.equal(erok2MoveGlowAmount(slowT, D, EROK2_LAND), 0);
+  const amt = erok2MoveGlowAmount(fastT, D, EROK2_LAND);
+  assert.ok(amt > 0.5 && amt <= 2, `amt ${amt}`);
+  assert.equal(erok2MoveGlowAmount(fastT, { ...D, moveGlow: false }, EROK2_LAND), 0);
+  assert.equal(erok2MoveGlowAmount(fastT, { ...D, frameCam: false }, EROK2_LAND), 0);
+  assert.equal(erok2MoveGlowAmount(fastT, { ...D, frameCamStrength: 0 }, EROK2_LAND), 0);
+  assert.equal(erok2MoveGlowAmount(fastT, { ...D, moveGlowStrength: 0 }, EROK2_LAND), 0);
+  // glow slider 50 = reference (1x), 100 = 2x
+  assert.ok(Math.abs(erok2MoveGlowAmount(fastT, { ...D, moveGlowStrength: 100 }, EROK2_LAND) - 2 * amt) < 1e-9);
+  // v1 keeps its own riri envelope (fires at its own times, not v2's quiet stretch)
+  const v1 = { ...D, frameCamVersion: 'v1' as const };
+  assert.ok(erok2MoveGlowAmount(2.0, v1, EROK2_LAND) >= 0);
 });
 
 test('overlay: ring dot, iris with the band, sweep line, then nothing (intro)', () => {

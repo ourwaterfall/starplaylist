@@ -35,13 +35,21 @@
  *    dust / star / stretch extras and the landing morph are gone (v5 saves drop them).
  *  - Whole-frame camera (v5): riri v1's measured camera (data/ririCamera.ts: zoom, roll, drift, 5.65 s
  *    loop) moves the whole frame (text, CD, handle, bars) about the disc centre, strength + speed sliders.
+ *  - Camera movement v2 (v9, default): the NEW reference clip's own camera (data/erok2CameraV2.ts: the
+ *    "Telephone" clip 1440x1080 60 fps, work/sir-erok-cam2), measured per frame on the jewel case, handle
+ *    and bars: one rigid move of the whole frame (scale, roll, offset about the disc centre) on an exact
+ *    3.000 s loop (180 frames, two bars at 120 BPM), starting at frame 92 (t = 91/60 s). It reads as a
+ *    handheld swing: zoom 0.87..1.01, roll -4.4..0 deg, disc centre -18..+114 px across and -89..+2 px
+ *    down. The camera's own speed drives the optional "Glow on camera moves" (no glow on the clip itself:
+ *    its brightness follows the zoom, not the camera speed).
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
-import { computeRiriCamera } from './ririStyle';
+import { RIRI_GLOW_RELEASE_SEC, RIRI_GLOW_STEP_SEC, RIRI_GLOW_TAPS, RIRI_MOTION_RADIUS, computeRiriCamera, ririGlowAmount, ririGlowEnvelope } from './ririStyle';
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
+import { EROK2_CAM_V2_DX, EROK2_CAM_V2_DY, EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_ROT_DEG, EROK2_CAM_V2_SCALE, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 
-export const SIR_EROK_V2_VERSION = 8;
+export const SIR_EROK_V2_VERSION = 9;
 
 // ---- fonts -------------------------------------------------------------------------------------------------
 
@@ -89,6 +97,8 @@ export type Erok2BgFlip = 'off' | 'line' | 'beat';
 export type Erok2Syllables = 'off' | 'long' | 'all';
 export type Erok2Align = 'left' | 'center';
 export type Erok2Case = 'asis' | 'upper';
+/** Whole-frame camera: 'v2' = this clip's own measured 3 s loop (default), 'v1' = riri v1's curve. */
+export type Erok2FrameCamVersion = 'v1' | 'v2';
 
 export interface SirErokV2Settings {
   v: number;
@@ -147,10 +157,11 @@ export interface SirErokV2Settings {
   swingSpeed: number;
   /** Sideways sway of the text, % (100 = the reference +-1.9 % of the width every 1.42 s). */
   sway: number;
-  /** riri v1's measured camera on the whole frame: on / off, strength % and speed %. */
+  /** Whole-frame camera on / off, strength % and speed %, and which camera: v2 (this clip, default) or riri v1. */
   frameCam: boolean;
   frameCamStrength: number;
   frameCamSpeed: number;
+  frameCamVersion: Erok2FrameCamVersion;
   /** Text box width, % of the stage width (reference 38). */
   boxWidth: number;
   /** Text box centre across, % of the stage width (reference 35.7). */
@@ -244,6 +255,7 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   frameCam: true,
   frameCamStrength: 100,
   frameCamSpeed: 100,
+  frameCamVersion: 'v2',
   boxWidth: 54,
   boxCenterX: 37,
   boxCenterY: 51,
@@ -420,6 +432,17 @@ function migrateV7(r: Record<string, unknown>): Record<string, unknown> {
   delete out.maxRows;
   return out;
 }
+/**
+ * v9 (2026-12-29): the whole-frame camera has a second, measured version: v2 is the new reference
+ * clip's own camera (a 3.000 s loop of zoom, roll and pan of the whole frame), v1 was riri v1's curve.
+ * v1-v8 saves only knew riri v1's curve, so they drop any stored version and take the default (v2);
+ * their on / off, strength and speed are kept.
+ */
+function migrateV8(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  delete out.frameCamVersion;
+  return out;
+}
 
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
@@ -430,7 +453,8 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   const r4 = typeof raw.v === 'number' && raw.v < 5 ? migrateV4(r3) : r3;
   const r5 = typeof raw.v === 'number' && raw.v < 6 ? migrateV5(r4) : r4;
   const r6 = typeof raw.v === 'number' && raw.v < 7 ? migrateV6(r5) : r5;
-  const r = typeof raw.v === 'number' && raw.v < 8 ? migrateV7(r6) : r6;
+  const r7 = typeof raw.v === 'number' && raw.v < 8 ? migrateV7(r6) : r6;
+  const r = typeof raw.v === 'number' && raw.v < 9 ? migrateV8(r7) : r7;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
@@ -444,6 +468,7 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   out.textCase = oneOf(r.textCase, ['asis', 'upper'] as const, D.textCase);
   out.bgFlip = oneOf(r.bgFlip, ['off', 'line', 'beat'] as const, D.bgFlip);
   out.align = oneOf(r.align, ['left', 'center'] as const, D.align);
+  out.frameCamVersion = oneOf(r.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
   out.discSource = oneOf(r.discSource, ['cover', 'print'] as const, D.discSource);
   out.handleText = typeof r.handleText === 'string' ? r.handleText.slice(0, 64) : D.handleText;
   out.cdImageId = typeof r.cdImageId === 'string' ? r.cdImageId.slice(0, 120) : D.cdImageId;
@@ -1440,6 +1465,98 @@ export function erok2FrameCam(tSec: number, s: Pick<SirErokV2Settings, 'frameCam
     dx: (c.dx - RIRI_DX_MEAN) * px * k,
     dy: (c.dy - RIRI_DY_MEAN) * px * k,
   };
+}
+// ---- whole-frame camera v2: the clip's own measured 3 s loop ------------------------------------------------
+/** First frame of the measured loop (reference frame 92, t = 91/60 s); before it the frame rests at the layout. */
+export const EROK2_CAM_V2_START_SEC = EROK2_CAM_V2_T0;
+/** Camera speed (stage px/s at the disc edge, 300 px radius) where v2's camera glow starts and is full. */
+export const EROK2_CAM_V2_GLOW_START_VEL = 150;
+export const EROK2_CAM_V2_GLOW_FULL_VEL = 500;
+/** Reference time of the loop at video time t: it plays from EROK2_CAM_V2_T0 at `speed` and repeats every 3 s. */
+export function erok2CamV2CurveTime(tSec: number, speed = 1): number {
+  const sp = Math.max(0.25, Math.min(2, speed));
+  return EROK2_CAM_V2_T0 + Math.max(0, tSec - EROK2_CAM_V2_T0) * sp;
+}
+/** Position inside the loop, in frames 0..179 (wraps; 0 at the loop's first frame). */
+export function erok2CamV2Phase(tSec: number, speed = 1): number {
+  const n = EROK2_CAM_V2_PERIOD_SEC * EROK2_CAM_V2_FPS;
+  const f = ((erok2CamV2CurveTime(tSec, speed) - EROK2_CAM_V2_T0) * EROK2_CAM_V2_FPS) % n;
+  return (f + n) % n;
+}
+/** The measured per-frame loop table at `phase` (frames): the frame itself, linear between frames, wrapping at the seam. */
+export function sampleErok2CamV2(table: readonly number[], phase: number): number {
+  const n = table.length;
+  const f = ((phase % n) + n) % n;
+  const i0 = Math.floor(f);
+  const i1 = (i0 + 1) % n;
+  return table[i0] + (table[i1] - table[i0]) * (f - i0);
+}
+/**
+ * Camera movement v2: the new reference clip's own whole-frame camera at video time t (pure): one rigid
+ * move of the whole picture (text, jewel case, disc, handle, bars) about the disc centre, the measured
+ * 3.000 s loop (data/erok2CameraV2.ts: zoom 0.87..1.01, roll -4.4..0 deg, disc centre -18..+114 px across
+ * and -89..+2 px down). Strength scales every term toward rest (1, 0 deg, 0 px), speed plays the loop
+ * faster or slower. Before the loop's first frame (t <= 91/60 s) the frame rests at the layout.
+ */
+export function erok2FrameCamV2(tSec: number, s: Pick<SirErokV2Settings, 'frameCam' | 'frameCamStrength' | 'frameCamSpeed'>, stage: Erok2Stage): Erok2FrameCam {
+  if (!s.frameCam || s.frameCamStrength <= 0 || tSec <= EROK2_CAM_V2_T0) return EROK2_FRAMECAM_REST;
+  const k = s.frameCamStrength / 100;
+  const phase = erok2CamV2Phase(tSec, s.frameCamSpeed / 100);
+  const px = Math.min(stage.sw, stage.sh) / 1080;
+  return {
+    s: 1 + (sampleErok2CamV2(EROK2_CAM_V2_SCALE, phase) - 1) * k,
+    rot: sampleErok2CamV2(EROK2_CAM_V2_ROT_DEG, phase) * k + 0,
+    dx: sampleErok2CamV2(EROK2_CAM_V2_DX, phase) * px * k + 0,
+    dy: sampleErok2CamV2(EROK2_CAM_V2_DY, phase) * px * k + 0,
+  };
+}
+/** Speed of v2's camera at the disc edge (stage px/s: drift + zoom + roll), from a central difference. */
+export function erok2FrameCamV2Velocity(tSec: number, s: Pick<SirErokV2Settings, 'frameCam' | 'frameCamStrength' | 'frameCamSpeed'>, stage: Erok2Stage, h = 0.01): number {
+  const a = erok2FrameCamV2(Math.max(0, tSec - h), s, stage);
+  const b = erok2FrameCamV2(tSec + h, s, stage);
+  const dt = tSec - h < 0 ? tSec + h : 2 * h;
+  const R = RIRI_MOTION_RADIUS * (Math.min(stage.sw, stage.sh) / 1080);
+  const drift = Math.hypot(b.dx - a.dx, b.dy - a.dy);
+  const zoom = Math.abs(b.s - a.s) * R;
+  const tilt = (Math.abs(b.rot - a.rot) * Math.PI * R) / 180;
+  return (drift + zoom + tilt) / Math.max(1e-6, dt);
+}
+/**
+ * v2's camera-move glow envelope (0..1) at t: the clip itself has no glow (its brightness follows the
+ * zoom, not the camera speed), so v2's glow only fires on the fast swings: sqrt response from
+ * EROK2_CAM_V2_GLOW_START_VEL to EROK2_CAM_V2_GLOW_FULL_VEL, peak-held over the last 12 x 0.02 s and
+ * released over 0.08 s (riri v1's hold and release), so it stays 0 while the camera is slow.
+ */
+export function erok2CamV2GlowEnvelope(tSec: number, s: Pick<SirErokV2Settings, 'frameCam' | 'frameCamStrength' | 'frameCamSpeed'>, stage: Erok2Stage): number {
+  let e = 0;
+  for (let j = 0; j < RIRI_GLOW_TAPS; j++) {
+    const tj = tSec - j * RIRI_GLOW_STEP_SEC;
+    if (tj < 0) break;
+    const decay = Math.exp(-(j * RIRI_GLOW_STEP_SEC) / RIRI_GLOW_RELEASE_SEC);
+    if (decay <= e) break;
+    const v = erok2FrameCamV2Velocity(tj, s, stage);
+    const u = Math.sqrt(Math.max(0, Math.min(1, (v - EROK2_CAM_V2_GLOW_START_VEL) / (EROK2_CAM_V2_GLOW_FULL_VEL - EROK2_CAM_V2_GLOW_START_VEL))));
+    e = Math.max(e, u * decay);
+  }
+  return e;
+}
+export type Erok2FrameCamPick = Pick<SirErokV2Settings, 'frameCam' | 'frameCamStrength' | 'frameCamSpeed' | 'frameCamVersion'>;
+/** The whole-frame camera of the chosen version (v2 by default) at video time t. */
+export function erok2FrameCamFor(tSec: number, s: Erok2FrameCamPick, stage: Erok2Stage): Erok2FrameCam {
+  return s.frameCamVersion === 'v1' ? erok2FrameCam(tSec, s, stage) : erok2FrameCamV2(tSec, s, stage);
+}
+export type Erok2MoveGlowPick = Erok2FrameCamPick & Pick<SirErokV2Settings, 'moveGlow' | 'moveGlowStrength'>;
+/**
+ * Glow strength for the frame (0..2) from "Glow on camera moves": 0 when off, the camera or the glow is
+ * off; otherwise the glow slider (0-100, 50 = reference) times the chosen camera's move envelope.
+ */
+export function erok2MoveGlowAmount(tSec: number, s: Erok2MoveGlowPick, stage: Erok2Stage): number {
+  if (!s.moveGlow || !s.frameCam || s.frameCamStrength <= 0 || s.moveGlowStrength <= 0) return 0;
+  const env =
+    s.frameCamVersion === 'v1'
+      ? ririGlowEnvelope(tSec, { intensity: Math.min(2, s.frameCamStrength / 100), speed: s.frameCamSpeed / 100 })
+      : erok2CamV2GlowEnvelope(tSec, s, stage);
+  return ririGlowAmount(s.moveGlowStrength, env);
 }
 
 // ---- intro / outro -----------------------------------------------------------------------------------------
