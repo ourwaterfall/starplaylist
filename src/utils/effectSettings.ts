@@ -947,6 +947,14 @@ const EVX2: Record<string, EffectSetting[]> = {
 
 const SIREROK2: Record<string, EffectSetting[]> = {
   wordKick: [pct('sirErokV2.wordKick', 'Blur', 0, 200), sl('sirErokV2.rowLen', 'Longest row', 2, 10, ' em', 0.1, 1), sl('sirErokV2.maxWords', 'Max words on screen', 1, 10, '', 1, 0), sl('sirErokV2.maxRows', 'Max rows', 1, 5, '', 1, 0)],
+  stretch: [
+    pct('sirErokV2.stretchIntensity', 'Intensity', 0, 100),
+    pct('sirErokV2.stretchSpeed', 'Speed', 25, 300),
+    seg('sirErokV2.stretchScope', 'Stretches', [
+      ['block', 'Whole block'],
+      ['word', 'New word only'],
+    ]),
+  ],
   moveGlow: [sl('sirErokV2.moveGlowStrength', 'Strength', 0, 100, '%', 1, 0)],
   swing: [pct('sirErokV2.swing', 'Swing', 0, 300), sl('sirErokV2.swingSpeed', 'Speed', 0.25, 3, 'x', 0.05, 2)],
   sway: [pct('sirErokV2.sway', 'Sway', 0, 300)],

@@ -8,6 +8,8 @@ interface WaveformTimelineProps {
   currentTimeRef: React.MutableRefObject<number>;
   subscribeTime: (cb: (timeSec: number) => void) => () => void;
   lyrics: LyricLine[];
+  /** Detected beat times (seconds) of the song: drawn as tick marks on the timeline. */
+  beats?: number[] | null;
   selectedLineId: string | null;
   activeLineId: string | null;
   onSeek: (timeSec: number, commitAudio?: boolean) => void;
@@ -152,6 +154,7 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
   currentTimeRef,
   subscribeTime,
   lyrics,
+  beats,
   selectedLineId,
   activeLineId,
   onSeek,
@@ -377,6 +380,26 @@ export const WaveformTimeline: React.FC<WaveformTimelineProps> = React.memo(({
             />
           );
         })}
+
+        {/* Detected beat marks (from the song's audio): every beat a tick, every 4th taller */}
+        {beats && beats.length > 0 && (
+          <div data-testid="timeline-beat-marks" className="absolute inset-0 pointer-events-none" aria-hidden="true">
+            {beats.map((b, i) => {
+              const left = clamp((b / safeDuration) * 100, 0, 100);
+              const major = i % 4 === 0;
+              return (
+                <span
+                  key={i}
+                  data-testid="timeline-beat-mark"
+                  data-beat-index={i}
+                  data-beat-time={b.toFixed(3)}
+                  style={{ left: `${left}%` }}
+                  className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-px ${major ? 'h-7 lg:h-6 bg-[var(--accent)]/90' : 'h-4 lg:h-3.5 bg-[var(--text-muted)]/60'}`}
+                />
+              );
+            })}
+          </div>
+        )}
 
         {/* Sleek scrubber thumb updated directly via ref */}
         <div

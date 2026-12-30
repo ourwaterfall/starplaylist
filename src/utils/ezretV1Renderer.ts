@@ -16,7 +16,7 @@ import { canvasFontReady } from './fonts';
 import { scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import { withResolvedWatermark } from './watermarkCreator';
 import { noteTikTokAnchor } from './tiktokWatermark';
-import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan } from './beatInvert';
+import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan, styleLyricFlipAt } from './beatInvert';
 import {
   EZRET_GEOM,
   EZRET_WM_FAMILY,
@@ -471,9 +471,9 @@ export function renderEzretV1Frame(o: EzretV1FrameInput) {
   // lyric, between sung lines, after the last) the screen flips light / dark on the song's beats
   // and shows the picked symbol, in the same two colours the lyrics use
   const bi = beatInvertSettings(style);
-  if (bi.enabled && s.flip) {
+  if ((bi.beatOn || bi.symOn) && s.flip) {
     const lines = Array.isArray(o.lyrics) ? o.lyrics : [];
-    const gp = instrGapPlan(lines, o.durationSec, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap });
+    const gp = instrGapPlan(lines, o.durationSec, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn });
     const gs = instrGapAt(gp, t);
     if (gs) {
       const col = ezretColors(s);
@@ -497,7 +497,12 @@ export function renderEzretV1Frame(o: EzretV1FrameInput) {
   const lead = ezretCutLead(s);
   let j = k;
   while (j + 1 < plan.states.length && plan.states[j + 1].t <= t + lead + 1e-9) j++;
-  const st = plan.states[j];
+  let st = plan.states[j];
+  // Flip on lyrics (beatInvert lyricMode): every line or every word swaps the light / dark screen
+  if (bi.lyricMode !== 'off') {
+    const lf = styleLyricFlipAt(style, Array.isArray(o.lyrics) ? o.lyrics : [], t);
+    if (lf) st = { ...st, bg: lf.parity ? 'light' : 'dark' };
+  }
   if (j === 0) {
     const p = ezretIntroProgress(t, plan.first);
     if (p < 1) {
@@ -509,7 +514,11 @@ export function renderEzretV1Frame(o: EzretV1FrameInput) {
       main.restore();
     } else drawContent(main, W, H, st, t, s, style, plan, m, wmText);
   } else {
-    const prev = plan.states[j - 1];
+    let prev = plan.states[j - 1];
+    if (bi.lyricMode !== 'off') {
+      const lf = styleLyricFlipAt(style, Array.isArray(o.lyrics) ? o.lyrics : [], t);
+      if (lf) prev = { ...prev, bg: lf.parity ? 'light' : 'dark' };
+    }
     const p = ezretCutAt(t, st.t, s);
     if (p >= 1) drawContent(main, W, H, st, t, s, style, plan, m, wmText);
     else if (s.cutMode === 'instant') drawContent(main, W, H, prev, t, s, style, plan, m, wmText);

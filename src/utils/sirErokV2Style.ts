@@ -48,13 +48,11 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
 import { RIRI_GLOW_RELEASE_SEC, RIRI_GLOW_STEP_SEC, RIRI_GLOW_TAPS, RIRI_MOTION_RADIUS, computeRiriCamera, ririGlowAmount, ririGlowEnvelope } from './ririStyle';
-import { beatInvertSettings, instrGapAt, instrGapPlan } from './beatInvert';
+import { beatInvertSettings, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes } from './beatInvert';
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 import { EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
-
-export const SIR_EROK_V2_VERSION = 9;
-
+export const SIR_EROK_V2_VERSION = 10;
 // ---- fonts -------------------------------------------------------------------------------------------------
 
 export const EROK2_FONTS = [
@@ -96,14 +94,15 @@ export const EROK2_COLORS = {
 
 // ---- settings ----------------------------------------------------------------------------------------------
 
-export type Erok2BgFlip = 'off' | 'line' | 'beat';
+export type Erok2BgFlip = 'off' | 'line' | 'word' | 'beat';
 /** Words revealed whole ('off', the only animation since v5) or syllable by syllable (kept for the pure helpers). */
 export type Erok2Syllables = 'off' | 'long' | 'all';
 export type Erok2Align = 'left' | 'center';
 export type Erok2Case = 'asis' | 'upper';
 /** Whole-frame camera: 'v2' = this clip's own measured 3 s loop (default), 'v1' = riri v1's curve. */
 export type Erok2FrameCamVersion = 'v1' | 'v2';
-
+/** Auto text stretch: the whole text block (reference) or only the newest word. */
+export type Erok2StretchScope = 'block' | 'word';
 export interface SirErokV2Settings {
   v: number;
   /** Background (reference black) and its flipped light colour. */
@@ -208,8 +207,19 @@ export interface SirErokV2Settings {
   tiltSway: number;
   /** Case size, % (100 = the reference). */
   cdSize: number;
-  /** Scene (CD, handle, bars) stays black after the intro until the first lyric (reference). */
+  /** Scene (CD, handle, bars) stays black after the intro until the first lyric (off by default: it left the preview black). */
   waitFirst: boolean;
+  /**
+   * Auto text stretch (reference clip 1000042461): on every word landing the text briefly stretches
+   * sideways and snaps back. On by default.
+   */
+  stretch: boolean;
+  /** How far it stretches at the landing, % (35 = 1.35x width; the reference peak). */
+  stretchIntensity: number;
+  /** Snap-back speed, % of the reference timing (100 = ~0.28 s back to rest; 200 = twice as fast). */
+  stretchSpeed: number;
+  /** What stretches: the whole text block (reference) or only the word that just landed. */
+  stretchScope: Erok2StretchScope;
 
   /** Handle above the case. */
   handleShow: boolean;
@@ -283,7 +293,11 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   casePitch: 0,
   tiltSway: 0,
   cdSize: 100,
-  waitFirst: true,
+  waitFirst: false,
+  stretch: true,
+  stretchIntensity: 35,
+  stretchSpeed: 100,
+  stretchScope: 'block',
   handleShow: true,
   handleText: '',
   handleSize: 100,
@@ -308,6 +322,8 @@ export const SIR_EROK_V2_SPEC = {
   maxWords: { min: 1, max: 10, step: 1 },
   rowLen: { min: 2, max: 10, step: 0.1 },
   wordKick: { min: 0, max: 200, step: 5 },
+  stretchIntensity: { min: 0, max: 100, step: 5 },
+  stretchSpeed: { min: 25, max: 300, step: 5 },
   moveGlowStrength: { min: 0, max: 100, step: 1 },
   persp: { min: 0, max: 250, step: 5 },
   textRoll: { min: -15, max: 15, step: 0.5 },
@@ -449,6 +465,19 @@ function migrateV8(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * v10 (2026-12-30): "Black until the first lyric" was on by default and left the preview all black
+ * after the intro whenever the first lyric came later (the user: "after Sir erok v2 intro it's just all
+ * black"). It is now off by default (the scene is shown from the intro on) and stays an option. Every
+ * v1-v9 save stored it (true unless turned off), so the stored value is dropped and they take the new
+ * default. Auto text stretch is new: missing keys take its defaults (on, 35 %, 100 %, whole block).
+ */
+function migrateV9(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  delete out.waitFirst;
+  return out;
+}
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
   const raw = (style?.sirErokV2 && typeof style.sirErokV2 === 'object' ? style.sirErokV2 : {}) as Record<string, unknown>;
@@ -460,24 +489,26 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   const r6 = typeof raw.v === 'number' && raw.v < 7 ? migrateV6(r5) : r5;
   const r7 = typeof raw.v === 'number' && raw.v < 8 ? migrateV7(r6) : r6;
   const r = typeof raw.v === 'number' && raw.v < 9 ? migrateV8(r7) : r7;
+  const r9 = typeof raw.v === 'number' && raw.v < 10 ? migrateV9(r) : r;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
-  for (const k of Object.keys(SIR_EROK_V2_SPEC) as Erok2NumKey[]) o[k] = num(r[k], k, D[k] as number);
-  for (const k of ['bg', 'bgAlt', 'ink', 'inkAlt'] as const) out[k] = hex(r[k], D[k]);
-  for (const k of ['camOn', 'frameCam', 'moveGlow', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'waitFirst', 'curly'] as const) out[k] = bool(r[k], D[k]);
+  for (const k of Object.keys(SIR_EROK_V2_SPEC) as Erok2NumKey[]) o[k] = num(r9[k], k, D[k] as number);
+  for (const k of ['bg', 'bgAlt', 'ink', 'inkAlt'] as const) out[k] = hex(r9[k], D[k]);
+  for (const k of ['camOn', 'frameCam', 'moveGlow', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'waitFirst', 'stretch', 'curly'] as const) out[k] = bool(r9[k], D[k]);
   out.fontWeight = Math.round(out.fontWeight / 100) * 100;
   out.maxRows = Math.round(out.maxRows);
   out.maxWords = Math.round(out.maxWords);
-  out.font = typeof r.font === 'string' && (EROK2_FONT_IDS.includes(r.font) || /^custom:.{1,80}$/.test(r.font)) ? r.font : D.font;
-  out.textCase = oneOf(r.textCase, ['asis', 'upper'] as const, D.textCase);
-  out.bgFlip = oneOf(r.bgFlip, ['off', 'line', 'beat'] as const, D.bgFlip);
-  out.align = oneOf(r.align, ['left', 'center'] as const, D.align);
-  out.frameCamVersion = oneOf(r.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
-  out.discSource = oneOf(r.discSource, ['cover', 'print'] as const, D.discSource);
-  out.handleText = typeof r.handleText === 'string' ? r.handleText.slice(0, 64) : D.handleText;
-  out.cdImageId = typeof r.cdImageId === 'string' ? r.cdImageId.slice(0, 120) : D.cdImageId;
-  out.seed = typeof r.seed === 'number' && Number.isFinite(r.seed) ? Math.round(Math.min(99999, Math.max(0, r.seed))) : D.seed;
+  out.font = typeof r9.font === 'string' && (EROK2_FONT_IDS.includes(r9.font) || /^custom:.{1,80}$/.test(r9.font)) ? r9.font : D.font;
+  out.textCase = oneOf(r9.textCase, ['asis', 'upper'] as const, D.textCase);
+  out.bgFlip = oneOf(r9.bgFlip, ['off', 'line', 'word', 'beat'] as const, D.bgFlip);
+  out.align = oneOf(r9.align, ['left', 'center'] as const, D.align);
+  out.frameCamVersion = oneOf(r9.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
+  out.discSource = oneOf(r9.discSource, ['cover', 'print'] as const, D.discSource);
+  out.stretchScope = oneOf(r9.stretchScope, ['block', 'word'] as const, D.stretchScope);
+  out.handleText = typeof r9.handleText === 'string' ? r9.handleText.slice(0, 64) : D.handleText;
+  out.cdImageId = typeof r9.cdImageId === 'string' ? r9.cdImageId.slice(0, 120) : D.cdImageId;
+  out.seed = typeof r9.seed === 'number' && Number.isFinite(r9.seed) ? Math.round(Math.min(99999, Math.max(0, r9.seed))) : D.seed;
   out.moveSeed = Math.round(out.moveSeed);
   out.v = SIR_EROK_V2_VERSION;
   return out;
@@ -1074,6 +1105,8 @@ export interface Erok2Layout {
   /** Block width and height (stage px, after the 3D turn). */
   w: number;
   h: number;
+  /** Right edge of the text, stage px from the block centre (the stretch widens leftward from it). */
+  right: number;
   /** Visible text (for debugging and tests). */
   text: string;
 }
@@ -1375,7 +1408,7 @@ export function erok2Layout(words: string[], s: SirErokV2Settings, stage: Erok2S
       });
       return { letters, w: flat[ri], y, wordFrom: r[0], wordTo: r[r.length - 1] };
     });
-    return { rows, w: Number.isFinite(maxX) ? maxX - minX : 0, h: Number.isFinite(maxY) ? maxY - minY : 0 };
+    return { rows, w: Number.isFinite(maxX) ? maxX - minX : 0, h: Number.isFinite(maxY) ? maxY - minY : 0, right: Number.isFinite(maxX) ? maxX : 0 };
   };
   let em = em0;
   let lay = build(em);
@@ -1384,7 +1417,7 @@ export function erok2Layout(words: string[], s: SirErokV2Settings, stage: Erok2S
     em = em / over;
     lay = build(em);
   }
-  return { em, rows: lay.rows, w: lay.w, h: lay.h, text: rowIdx.flat().map((k) => words[k]).join(' ') };
+  return { em, rows: lay.rows, w: lay.w, h: lay.h, right: lay.right, text: rowIdx.flat().map((k) => words[k]).join(' ') };
 }
 
 /**
@@ -1408,6 +1441,24 @@ export function erok2KickStartScale(prevOverNew: number, amount: number): number
   const a = Math.max(0, Math.min(2, amount));
   if (!(prevOverNew > 1) || a <= 0.001) return 1;
   return 1 + Math.min(prevOverNew - 1, EROK2_KICK_MAX_OVER * a);
+}
+
+// ---- auto text stretch (reference clip 1000042461) --------------------------------------------------------
+
+/**
+ * Auto text stretch (pure). Measured on the clip: when a word lands the text suddenly widens 1.35x in
+ * place (height unchanged) and eases back to its normal width in ~0.28 s:
+ *   sx = 1 + k (1 - u)^2,  u = dt / (0.28 s / speed)
+ * `intensity` is k (0.35 = the clip's 1.35x), `speed` 1 = the clip's timing (2 = twice as fast).
+ * Returns the horizontal scale: 1 at rest, the peak right at the landing, never below 1.
+ */
+export const EROK2_STRETCH_SEC = 0.28;
+export function erok2Stretch(dt: number, intensity: number, speed = 1): number {
+  const k = Math.max(0, intensity);
+  if (!(dt >= 0) || k <= 0.0005) return 1;
+  const u = dt / (EROK2_STRETCH_SEC / Math.max(0.05, speed));
+  if (u >= 1) return 1;
+  return 1 + k * (1 - u) * (1 - u);
 }
 
 // ---- text motion: the reference's rotate-swing and sideways sway ------------------------------------------
@@ -1765,11 +1816,19 @@ export function erok2BarHeights(t: number, energy: number, beat: number): number
   });
 }
 
-/** Background lightness over time: flips per line or on the beat (off = always dark). */
-export function erok2IsLight(segIndex: number, beatIndex: number, mode: Erok2BgFlip, startLight = false): boolean {
+/** Background lightness over time: flips every line, every word or on the beat (off = always dark). */
+export function erok2IsLight(segIndex: number, beatIndex: number, mode: Erok2BgFlip, startLight = false, wordIndex = 0): boolean {
   if (mode === 'line') return (segIndex + (startLight ? 1 : 0)) % 2 === 1;
+  if (mode === 'word') return (Math.max(0, wordIndex) + (startLight ? 1 : 0)) % 2 === 1;
   if (mode === 'beat') return (Math.max(0, beatIndex) + (startLight ? 1 : 0)) % 2 === 1;
   return false;
+}
+
+/** How many words of the whole song have landed at or before t (every word flips the page). */
+export function erok2WordIndexAt(segs: Erok2Seg[], t: number): number {
+  let n = 0;
+  for (const seg of segs) for (const w of seg.words) if (w.start <= t + 1e-6) n++;
+  return n;
 }
 
 /**
@@ -1786,15 +1845,19 @@ export function erok2LightAt(
   beats?: number[] | null
 ): boolean {
   const s = sirErokV2Settings(style);
-  if (s.bgFlip === 'off') return false;
+  const bi = beatInvertSettings(style as Pick<LyricStyleConfig, 'beatInvert'>);
+  if (s.bgFlip === 'off' && bi.lyricMode === 'off' && !bi.beatOn && !bi.symOn) return false;
   const plan = planErok2(Array.isArray(lyrics) ? lyrics : [], Math.max(0.2, durationSec || 0), 0.4, 'off');
   const tt = Math.max(0, t);
   const seg = erok2SegAt(plan, tt);
   // 2026-12-30 Instrumental beat invert: in a gap the page follows the gap's beat flips
-  const bi = beatInvertSettings(style as Pick<LyricStyleConfig, 'beatInvert'>);
-  if (bi.enabled && !seg) {
-    const gs = instrGapAt(instrGapPlan(Array.isArray(lyrics) ? lyrics : [], durationSec, bi, beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }), tt);
+  if (!seg && (bi.beatOn || bi.symOn)) {
+    const gs = instrGapAt(instrGapPlan(Array.isArray(lyrics) ? lyrics : [], durationSec, bi, beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn }), tt);
     if (gs) return gs.parity;
+  }
+  // Flip on lyrics (beatInvert lyricMode): every line or every word
+  if (seg && bi.lyricMode !== 'off') {
+    return lyricFlipAt(lyricFlipTimes(Array.isArray(lyrics) ? lyrics : [], bi.lyricMode), tt).parity;
   }
   let beatIndex = 0;
   if (Array.isArray(beats) && beats.length) {
@@ -1805,7 +1868,7 @@ export function erok2LightAt(
     }
     beatIndex = Math.max(0, idx);
   } else beatIndex = Math.floor(tt * 2);
-  return erok2IsLight(seg ? seg.index : 0, beatIndex, s.bgFlip, false);
+  return s.bgFlip !== 'off' && erok2IsLight(seg ? seg.index : 0, beatIndex, s.bgFlip, false, erok2WordIndexAt(plan, tt));
 }
 
 /** Font faces the style needs (the lyric face and the slab-serif handle), for styleFontLoads.ts. */

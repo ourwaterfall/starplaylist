@@ -40,6 +40,7 @@ import {
   erok2Landed,
   erok2Kick,
   erok2KickStartScale,
+  erok2Stretch,
   erok2Layout,
   erok2Pages,
   erok2PageAt,
@@ -51,6 +52,7 @@ import {
   erok2SegAt,
   erok2Spin,
   erok2View,
+  erok2WordIndexAt,
   planErok2,
   sirErokV2Settings,
   type Erok2Layout,
@@ -58,7 +60,7 @@ import {
   type Erok2Seg,
   type SirErokV2Settings,
 } from './sirErokV2Style';
-import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan } from './beatInvert';
+import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes } from './beatInvert';
 
 export interface SirErokV2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -514,17 +516,26 @@ function drawWaveform(c: Ctx, s: SirErokV2Settings, geo: Erok2Geo, ink: string, 
  * Draws a layout at the block centre: every letter from its cached sprite at its 3D-turned place and size
  * (plus the turn's horizontal squeeze), at opacity `a` (the layout holds only the words on screen).
  */
-function drawLayout(c: Ctx, lay: Erok2Layout, face: Face, color: string, a = 1) {
+function drawLayout(c: Ctx, lay: Erok2Layout, face: Face, color: string, a = 1, wordStretch: { word: number; sx: number } | null = null) {
   if (a <= 0.004) return;
+  // per-word stretch: only the word that just landed widens, about its own centre
+  let wc = 0;
+  if (wordStretch && wordStretch.sx !== 1) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const row of lay.rows) for (const L of row.letters) if (L.word === wordStretch.word) { lo = Math.min(lo, L.x - L.em * 0.3); hi = Math.max(hi, L.x + L.em * 0.3); }
+    wc = Number.isFinite(lo) ? (lo + hi) / 2 : 0;
+  }
   for (const row of lay.rows) {
     for (const L of row.letters) {
       const sp = textSprite({ text: L.ch, family: face.fam, weight: face.wt, px: L.em, color, tight: true });
       if (!sp) continue;
       const kk = L.em / sp.px;
+      const ws = wordStretch && wordStretch.sx !== 1 && L.word === wordStretch.word ? wordStretch.sx : 1;
       c.save();
       c.globalAlpha = a;
-      c.translate(L.x, L.y);
-      const sx = face.sq * L.sx;
+      c.translate(ws === 1 ? L.x : wc + (L.x - wc) * ws, L.y);
+      const sx = face.sq * L.sx * ws;
       if (sx !== 1) c.scale(sx, 1);
       c.drawImage(sp.canvas as unknown as CanvasImageSource, (-sp.adv * kk) / 2 - sp.ox * kk, (sp.cap * kk) / 2 - sp.oy * kk, sp.w * kk, sp.h * kk);
       c.restore();
@@ -863,8 +874,14 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   // 2026-12-30 Instrumental beat invert (beatInvert.ts): in an instrumental gap the page flips on
   // the song's beats and shows the picked symbol (music notes, "..." or one of 18)
   const bi = beatInvertSettings(style);
-  const gapState = bi.enabled && s.bgFlip !== 'off' && !seg ? instrGapAt(instrGapPlan(lyrics, duration, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap }), t) : null;
-  const light = gapState ? gapState.parity : s.bgFlip !== 'off' && erok2IsLight(seg ? seg.index : 0, beat.index, s.bgFlip, false);
+  const gapState = (bi.beatOn || bi.symOn) && !seg ? instrGapAt(instrGapPlan(lyrics, duration, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn }), t) : null;
+  // light page: gap beat flips, then Flip on lyrics (every line / every word), then the style's own
+  // Background flips (every other line / every word / on the beat)
+  const light = gapState
+    ? gapState.parity
+    : seg && bi.lyricMode !== 'off'
+      ? lyricFlipAt(lyricFlipTimes(lyrics, bi.lyricMode), t).parity
+      : s.bgFlip !== 'off' && erok2IsLight(seg ? seg.index : 0, beat.index, s.bgFlip, false, erok2WordIndexAt(plan, t));
   const bg = light ? s.bgAlt : s.bg;
   const ink = light ? s.inkAlt : s.ink;
   const energy = sampleWaveformEnergy(o.waveformPeaks, t, duration);
@@ -877,7 +894,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
   c.fillStyle = bg;
   c.fillRect(0, 0, W, H);
 
-  // the reference stays black after the intro until the first lyric
+  // optional: stay black after the intro until the first lyric (off by default: it left the preview black)
   const waiting = s.waitFirst && plan.length > 0 && t < plan[0].start - 1e-6;
 
   // stage space -> the whole-frame camera (v2 wobble movement: about the frame centre; v1: riri v1's curve about the disc centre) -> CD movement
@@ -999,11 +1016,34 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         // default (word kick 0): one clean cut, the block already at its new size. A kick above 0 eases
         // from at most a few % larger and blurs for a frame or two, composited as an average (no glitch)
         const kick = erok2Kick(t - wNew.start, s.wordKick / 100);
+        let fitK = 1;
         if (n > 1 && kick.fit < 1) {
           const prev = cachedLayout(words, s, stage, face, n - 1);
           const k0 = erok2KickStartScale(prev.em / Math.max(1e-6, lay.em), s.wordKick / 100);
           const k = k0 + (1 - k0) * kick.fit;
-          if (k !== 1) c.scale(k, k);
+          if (k !== 1) {
+            c.scale(k, k);
+            fitK = k;
+          }
+        }
+        // auto text stretch (reference clip): on every word landing the text briefly widens and snaps back.
+        // Whole block: anchored at its right edge, so it grows leftward as in the clip; or only the new word.
+        let sxS = s.stretch ? erok2Stretch(t - wNew.start, s.stretchIntensity / 100, s.stretchSpeed / 100) : 1;
+        let wStretch: { word: number; sx: number } | null = null;
+        if (sxS > 1.0005) {
+          if (s.stretchScope === 'word') wStretch = { word: n - 1, sx: sxS };
+          else {
+            // the block widens leftward from its right edge; a wide block that already reaches the left
+            // edge of the frame stretches only as far as it fits (2 % margin + room for the swing's tilt)
+            const leftLimit = -(bc.x + tm.dx - (0.02 * stage.sw + 0.03 * lay.h)) / Math.max(1e-6, fitK);
+            const fit = lay.w > 1e-6 ? Math.max(0, (lay.right - leftLimit) / lay.w) : 0;
+            sxS = Math.max(1, Math.min(sxS, fit));
+            if (sxS > 1.0005) {
+              c.translate(lay.right * fitK, 0);
+              c.scale(sxS, 1);
+              c.translate(-lay.right * fitK, 0);
+            }
+          }
         }
         if (kick.smear > 0.01) {
           // seeded direction per word: mostly vertical / horizontal like the reference's whip frames
@@ -1013,13 +1053,13 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
           // drawn after the camera glow: the glow's lift + bloom would push the blur's soft grey edges up
           // to near white (it clips on the solid text but not on the blur), i.e. a fat white smear
           const m = currentMatrix(c);
-          if (m) lateText = () => drawSmeared(c, W, H, m, (cc) => drawLayout(cc, lay, face, ink, 1), Math.cos(ang) * len, Math.sin(ang) * len);
+          if (m) lateText = () => drawSmeared(c, W, H, m, (cc) => drawLayout(cc, lay, face, ink, 1, wStretch), Math.cos(ang) * len, Math.sin(ang) * len);
           if (!m || !scratchCanvas('erok2-kick-0', W, H)) {
             lateText = null;
-            drawLayout(c, lay, face, ink, 1);
+            drawLayout(c, lay, face, ink, 1, wStretch);
           }
         } else {
-          drawLayout(c, lay, face, ink, 1);
+          drawLayout(c, lay, face, ink, 1, wStretch);
         }
       }
     }

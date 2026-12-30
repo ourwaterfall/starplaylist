@@ -434,6 +434,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
   // the main switches of its effect picker (styleFx/sirErokV2.ts), so it also gets the shared ones (Raindrops)
   'sir-erok-v2': [
     amount('wordKick', 'Word blur on arrival (optional)', 'Off: words pop in with one clean cut. On: a soft blur as each word arrives.', 'sirErokV2.wordKick', 60),
+    toggle('stretch', 'Auto text stretch', 'Every word landing briefly widens the text, then it snaps back.', 'sirErokV2.stretch'),
     amount('swing', 'Text rotate-swing', 'The text block swings around its centre like your clip.', 'sirErokV2.swing', 100),
     amount('sway', 'Text sideways sway', 'The text drifts left and right.', 'sirErokV2.sway', 100),
     amount('persp', 'Text tilted in 3D', 'The text plane is turned toward you on the left.', 'sirErokV2.persp', 100),
@@ -444,7 +445,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('handle', 'Handle above the case', 'The slab-serif "@sir.erok" handle above the jewel case.', 'sirErokV2.handleShow'),
     toggle('wave', 'Audio bars under the case', 'A dashed baseline whose bars pulse with the audio.', 'sirErokV2.waveShow'),
     amount('intro', 'Ring / iris intro and outro', 'A glowing ring opens the video and closes it.', 'sirErokV2.introSec', 0.8),
-    toggle('wait', 'Black until the first lyric', 'After the intro the scene cuts in with the first word.', 'sirErokV2.waitFirst'),
+    toggle('wait', 'Black until the first lyric', 'Off by default: scene shown from the intro. On: black until the first word.', 'sirErokV2.waitFirst'),
   ],
   'rain-lyrics-v1': [
     toggle('flipWords', 'Colour swap on every word', 'Cloud grey and black swap on every word.', 'rainLyricsV1.flipWords'),

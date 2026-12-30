@@ -15,6 +15,7 @@ import {
   type Erok2BgFlip,
   type Erok2Case,
   type Erok2FrameCamVersion,
+  type Erok2StretchScope,
   type SirErokV2Settings,
 } from '../utils/sirErokV2Style';
 import type { UserFont } from '../utils/fontStore';
@@ -114,8 +115,24 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       </PSection>
 
       {/* ---------------- text block ---------------- */}
-      <PSection group="layout" title="Text block & motion" testId="sirerokv2-layout" keywords="box size width height centre fit rows balanced short lines phrases pages max words on screen tilt 3d perspective roll swing rotate sway">
+      <PSection group="layout" title="Text block & motion" testId="sirerokv2-layout" keywords="box size width height centre fit rows balanced short lines phrases pages max words on screen tilt 3d perspective roll swing rotate sway stretch stretchy widen snap back intensity speed">
         <p className={panelHint}>One lyric animation: the words appear one by one as they are sung (no fade). A long line is shown a short phrase at a time (at most “Max words on screen”, in at most “Max rows” rows of one or two words); each phrase clears the screen and starts big. The first word shows big and the block re-fits smaller as each word arrives, each with one clean cut (Word blur adds an optional soft blur). The text sits on a plane turned toward you on the left and swings and sways like your clip.</p>
+        <PToggle label="Auto text stretch" checked={s.stretch} onChange={(v) => set({ stretch: v })}>
+          <p className={panelHint} data-testid="sirerokv2-stretch">Your clip’s stretch: on every word landing the text briefly widens sideways and snaps back. <b>Intensity</b> is how far it stretches (35 % = 1.35× wider at the landing, the clip); <b>Speed</b> is how fast it snaps back (100 % = the clip’s ~0.28 s).</p>
+          <Grid>
+            {sl('stretchIntensity', 'Intensity', '%')}
+            {sl('stretchSpeed', 'Speed', '%')}
+          </Grid>
+          <PSeg<Erok2StretchScope>
+            label="Stretches"
+            value={s.stretchScope}
+            options={[
+              ['block', 'Whole block'],
+              ['word', 'New word only'],
+            ]}
+            onChange={(v) => set({ stretchScope: v })}
+          />
+        </PToggle>
         <Grid>
           {sl('wordKick', 'Word blur on arrival', '%')}
           {sl('rowLen', 'Longest row', ' em', 1)}
@@ -193,7 +210,9 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           {sl('casePitch', 'CD lean', '°', 1)}
           {sl('introSec', 'Intro / outro', ' s', 2)}
         </Grid>
-        {tg('waitFirst', 'Black until the first lyric')}
+        <PToggle label="Black until the first lyric" checked={s.waitFirst} onChange={(v) => set({ waitFirst: v })}>
+          <p className={panelHint} data-testid="sirerokv2-wait">Off by default: the CD, case, handle and bars are shown from the intro on. On: the frame stays black after the intro until the first lyric, then the scene cuts in with the first word.</p>
+        </PToggle>
       </PSection>
 
       {/* ---------------- colours ---------------- */}
@@ -210,6 +229,7 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
           options={[
             ['off', 'Never'],
             ['line', 'Every other line'],
+            ['word', 'Every word'],
             ['beat', 'On the beat'],
           ]}
           onChange={(v) => set({ bgFlip: v })}

@@ -29,17 +29,26 @@ export const INSTR_ANIMS: ReadonlyArray<readonly [InstrAnim, string]> = [
 export const INSTR_BEATS_EVERY: readonly number[] = [1, 2, 4];
 export const BEAT_INVERT_MIN_GAP = 0.3;
 export const BEAT_INVERT_MAX_GAP = 5;
-/** Size 100 = the symbol is 12 % of the frame unit tall (about 86 px on a 720p frame). */
-export const INSTR_SYMBOL_SIZE_BASE = 0.12;
+/** Size 100 = the symbol is 26 % of the frame unit tall (about 187 px on a 720p frame). */
+export const INSTR_SYMBOL_SIZE_BASE = 0.26;
+export const INSTR_SYMBOL_SIZE_MIN = 20;
+export const INSTR_SYMBOL_SIZE_MAX = 400;
+
+/** Flip colours with the lyrics: never, on every line, or on every word. */
+export type LyricMode = 'off' | 'line' | 'word';
 
 export interface BeatInvertSettings {
-  /** Flip on the beat (and show the symbol) in instrumental gaps. */
+  /** Legacy v1 flag (true when either the symbol or the beat invert is on). */
   enabled: boolean;
-  /** Show the centred symbol in the gaps. */
+  /** Auto beat invert: flip the colours on the song's beats in the instrumental gaps. */
+  beatOn: boolean;
+  /** Instrumental symbol: show the centred symbol in the gaps (separate from the beat invert). */
   symOn: boolean;
+  /** Flip colours on the lyrics too: every line or every word. */
+  lyricMode: LyricMode;
   /** Symbol id (INSTR_SYMBOLS). */
   symbol: string;
-  /** Symbol size, % (30..300). */
+  /** Symbol size, % (20..400). */
   size: number;
   /** Entrance animation. */
   anim: InstrAnim;
@@ -55,18 +64,20 @@ export interface BeatInvertSettings {
   minGap: number;
   v: number;
 }
-export const BEAT_INVERT_VERSION = 1;
+export const BEAT_INVERT_VERSION = 2;
 export const BEAT_INVERT_DEFAULTS: BeatInvertSettings = {
   enabled: true,
+  beatOn: true,
   symOn: true,
+  lyricMode: 'off',
   symbol: 'notes',
-  size: 100,
+  size: 130,
   anim: 'pop',
   animSec: 0.35,
   pulse: 45,
   every: 1,
   offsetMs: 0,
-  minGap: 1.2,
+  minGap: 0.45,
   v: BEAT_INVERT_VERSION,
 };
 
@@ -108,19 +119,97 @@ export function beatInvertSettings(style: Pick<LyricStyleConfig, 'beatInvert'> |
   const r = (style && typeof style.beatInvert === 'object' && style.beatInvert ? style.beatInvert : {}) as Record<string, unknown>;
   const D = BEAT_INVERT_DEFAULTS;
   const ev = Math.round(Number(r.every));
+  const vRaw = Number(r.v);
+  const legacy = !(vRaw >= 2);
+  // v1 had one switch (`enabled`) that flipped on the beat AND showed the symbol; v2 splits them.
+  const beatOn = legacy ? bool(r.enabled, D.beatOn) : bool(r.beatOn, bool(r.enabled, D.beatOn));
+  const symOn = legacy ? (beatOn ? bool(r.symOn, D.symOn) : false) : bool(r.symOn, D.symOn);
+  const lm = r.lyricMode;
   return {
-    enabled: bool(r.enabled, D.enabled),
-    symOn: bool(r.symOn, D.symOn),
+    enabled: beatOn || symOn,
+    beatOn,
+    symOn,
+    lyricMode: lm === 'line' || lm === 'word' ? lm : 'off',
     symbol: typeof r.symbol === 'string' && SYMBOL_IDS.has(r.symbol) ? r.symbol : D.symbol,
-    size: Math.round(num(r.size, 30, 300, D.size)),
+    size: Math.round(num(r.size, INSTR_SYMBOL_SIZE_MIN, INSTR_SYMBOL_SIZE_MAX, D.size)),
     anim: typeof r.anim === 'string' && ANIM_IDS.has(r.anim as InstrAnim) ? (r.anim as InstrAnim) : D.anim,
     animSec: Math.round(num(r.animSec, 0.05, 2, D.animSec) * 100) / 100,
     pulse: Math.round(num(r.pulse, 0, 100, D.pulse)),
     every: INSTR_BEATS_EVERY.includes(ev) ? ev : D.every,
     offsetMs: Math.round(num(r.offsetMs, -SMART_BEAT_OFFSET_MS, SMART_BEAT_OFFSET_MS, D.offsetMs)),
-    minGap: Math.round(num(r.minGap, BEAT_INVERT_MIN_GAP, BEAT_INVERT_MAX_GAP, D.minGap) * 10) / 10,
+    minGap: Math.round(num(r.minGap, BEAT_INVERT_MIN_GAP, BEAT_INVERT_MAX_GAP, D.minGap) * 100) / 100,
     v: BEAT_INVERT_VERSION,
   };
+}
+
+// ---- lyric flips (every line / every word) --------------------------------------------------------------
+
+const lyricCache: Array<{ key: string; times: number[] }> = [];
+const LYRIC_CACHE_MAX = 8;
+
+/**
+ * The times the colours flip when following the lyrics: the start of every line (`line`) or the start
+ * of every word (`word`), sorted and deduplicated (flips closer than 1/30 s count as one).
+ */
+export function lyricFlipTimes(lines: LyricLine[], mode: LyricMode): number[] {
+  if (mode === 'off') return [];
+  const arr = (Array.isArray(lines) ? lines : []).filter((l) => l && Number.isFinite(l.start));
+  const key = `${mode}/${arr.length}/${arr.length ? arr[0].start : 0}/${arr.length ? arr[arr.length - 1].start : 0}/${arr.reduce((n, l) => n + 1 + (Array.isArray(l.words) ? l.words.length : 0), 0)}`;
+  const hit = lyricCache.find((c) => c.key === key);
+  if (hit) return hit.times;
+  const raw: number[] = [];
+  for (const l of arr) {
+    if (mode === 'line') {
+      raw.push(l.start);
+    } else {
+      const ws = Array.isArray(l.words) ? l.words.filter((w) => w && Number.isFinite(w.start)) : [];
+      if (!ws.length) raw.push(l.start);
+      for (const w of ws) raw.push(w.start);
+    }
+  }
+  raw.sort((a, b) => a - b);
+  const times: number[] = [];
+  for (const t of raw) {
+    if (!Number.isFinite(t)) continue;
+    if (!times.length || t - times[times.length - 1] > 1 / 30) times.push(t);
+  }
+  lyricCache.unshift({ key, times });
+  if (lyricCache.length > LYRIC_CACHE_MAX) lyricCache.pop();
+  return times;
+}
+
+export interface LyricFlipState {
+  /** Colour inverted at t (odd number of lyric flips at or before t). */
+  parity: boolean;
+  /** Number of flips at or before t. */
+  count: number;
+  /** Last flip at or before t (0 before the first one). */
+  last: number;
+  times: number[];
+}
+
+/** The lyric flip state at time t (parity = odd number of flips at or before t). */
+export function lyricFlipAt(times: readonly number[], t: number): LyricFlipState {
+  const arr = times as number[];
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] <= t + 1e-9) lo = mid + 1;
+    else hi = mid;
+  }
+  return { parity: lo % 2 === 1, count: lo, last: lo > 0 ? arr[lo - 1] : 0, times: arr };
+}
+
+/** Convenience: lyric flip state at t for a style's `lyricMode` (null when the mode is 'off'). */
+export function styleLyricFlipAt(
+  style: Pick<LyricStyleConfig, 'beatInvert'> | null | undefined,
+  lines: LyricLine[],
+  t: number
+): LyricFlipState | null {
+  const s = beatInvertSettings(style);
+  if (s.lyricMode === 'off') return null;
+  return lyricFlipAt(lyricFlipTimes(lines, s.lyricMode), t);
 }
 
 /** Styles that have an auto invert (their gaps flip on the beat with the symbol). */
@@ -170,6 +259,8 @@ export interface InstrGapOpts {
   every?: number;
   offsetMs?: number;
   minGap?: number;
+  /** Compute the beat flips (default: the style's `beatOn`). */
+  beatOn?: boolean;
   /** The style's own word-step flips (a beat next to one is dropped), like smartBeatFlips. */
   stepFlips?: number[];
   /** The style's whole flip list: parity and lastFlip are then read from it (ourplaylist v2). */
@@ -205,7 +296,8 @@ export function instrGapPlan(
   const every = opts.every ?? s.every;
   const offsetMs = opts.offsetMs ?? s.offsetMs;
   const minGap = opts.minGap ?? s.minGap;
-  const key = [linesKey(arr), Math.round((Number.isFinite(durationSec) ? durationSec : 0) * 10), every, offsetMs, minGap, beatsKey(beats), (opts.stepFlips ?? []).length, opts.allFlips ? opts.allFlips.length : -1].join('/');
+  const beatOn = opts.beatOn ?? s.beatOn;
+  const key = [linesKey(arr), Math.round((Number.isFinite(durationSec) ? durationSec : 0) * 10), every, offsetMs, minGap, beatOn ? 1 : 0, beatsKey(beats), (opts.stepFlips ?? []).length, opts.allFlips ? opts.allFlips.length : -1].join('/');
   const hit = gapCache.find((c) => c.key === key);
   if (hit) return hit.plan;
   const windows = sungWindows(
@@ -223,6 +315,11 @@ export function instrGapPlan(
   }
   if (dur - prev >= minGap) gaps.push({ start: prev, end: dur, index: gaps.length, flips: [] });
   if (!gaps.length) {
+    pushGap(key, gaps);
+    return gaps;
+  }
+  if (!beatOn) {
+    // Auto beat invert is off: the gaps keep the style's own colour, only the symbol is shown.
     pushGap(key, gaps);
     return gaps;
   }
@@ -310,7 +407,7 @@ export function styleGapStateAt(
   opts: InstrGapOpts = {}
 ): InstrGapState | null {
   const s = beatInvertSettings(style);
-  if (!s.enabled) return null;
+  if (!s.beatOn && !s.symOn) return null;
   const plan = instrGapPlan(lines, durationSec, s, beats, opts);
   return instrGapAt(plan, t, opts.allFlips);
 }

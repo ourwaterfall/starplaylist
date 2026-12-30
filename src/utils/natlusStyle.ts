@@ -372,7 +372,10 @@ export function buildNatPlan(lines: LyricLine[], s: NatPlanSettings, durationSec
     if (!s.dots && !(bi && bi.symOn)) return;
     phrases.push({ kind: 'dots', line: -1, words: [], start: from, end: to });
     if (!invertOn) return;
-    if (bi) gapRanges.push([from, to]);
+    if (bi) {
+      // Auto beat invert off: the gaps keep the style's colours, only the symbol shows
+      if (bi.beatOn) gapRanges.push([from, to]);
+    }
     else if (s.gapFlipSec > 0) for (let f = from + s.gapFlipSec; f < to - 0.3; f += s.gapFlipSec) flips.push(f);
   };
   if (items.length) addDots(0, items[0].start);
