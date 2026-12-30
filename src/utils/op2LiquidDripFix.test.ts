@@ -57,21 +57,6 @@ test('drip fix: a drip is never more slender than the reference I, and the refer
   for (const p of plan) assert.ok(p.len <= OP2_LIQ2_MAX_SLENDER * body(THIN_STEM) * 1.06 + 1e-9, `planned ${p.len}`);
 });
 
-test('drip fix: the body of a drip is a share of its funnel - a foot thins most, a hollow bowl least', () => {
-  // measured on the reference: a stem ~0.62 of itself, a foot's bar ~0.46 of its mouth, a bowl (S, G)
-  // ~0.62, a hollow bowl (D) ~0.67 so its walls stay solid around the bore
-  const foot = op2Liq2BodyCaps(0.25, 0.4, 'foot');
-  const bowl = op2Liq2BodyCaps(0.25, 0.4, 'bowl');
-  const hollow = op2Liq2BodyCaps(0.25, 0.4, 'bowl', true);
-  const stem = op2Liq2BodyCaps(0.25, 0.4, 'stem');
-  assert.ok(Math.abs(foot - 0.46 * 0.4) < 1e-9);
-  assert.ok(Math.abs(bowl - 0.62 * 0.4) < 1e-9);
-  assert.ok(Math.abs(hollow - 0.67 * 0.4) < 1e-9);
-  assert.ok(Math.abs(stem - 0.62 * 0.4) < 1e-9);
-  // the body never exceeds the funnel (a narrow mouth keeps its own width)
-  assert.ok(op2Liq2BodyCaps(0.3, 0.2, 'bowl', true) <= 0.2 + 1e-12);
-});
-
 test('drip fix: a hanging drip never reaches further below its letter than its own length allows', () => {
   // the frame-level check: liq2Drips on a thin-stem site, every frame of 6 s at 30 fps, the hanging
   // drip's tip stays within the slenderness limit (the old code let it hang 4.4 caps)

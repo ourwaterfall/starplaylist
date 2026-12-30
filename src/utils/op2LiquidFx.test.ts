@@ -217,36 +217,8 @@ test('drip sites: from the letters bottom profile (baseline runs, stroke, funnel
   assert.equal(sites[0].counter, false);
   assert.ok(sites[0].stroke >= 9 && sites[0].stroke <= 16.8);
   assert.ok(Math.abs(sites[1].x - 30) < 1);
-  // no walls were read here, so the gap above the bottom is open on both sides: not an enclosed counter
-  assert.equal(sites[1].counter, false);
+  assert.equal(sites[1].counter, true);
   assert.ok(sites[1].funnel > sites[1].stroke, 'a round bottom pulls in a wider funnel');
-  // a hollow bowl (a D): a flat bottom run, an enclosed counter over it (cols 15-38), tall walls on
-  // both sides (the stem, the bowl's side). The drip is centred on the counter, its bore is the
-  // counter's own width and its funnel the counter plus about half a stroke each side.
-  const dn = 60;
-  const db = new Float64Array(dn).fill(NaN);
-  const dc = new Uint8Array(dn);
-  const dw = new Float64Array(dn);
-  const dh = new Float64Array(dn);
-  const di = new Uint8Array(dn);
-  for (let i = 0; i <= 50; i++) {
-    db[i] = 100;
-    di[i] = 1;
-    dw[i] = i <= 14 ? 40 : i <= 38 ? 8 : 30;
-  }
-  for (let i = 15; i <= 38; i++) {
-    dc[i] = 1;
-    dh[i] = 25;
-  }
-  const dSites = op2DripSites(db, dc, 0, 1, 100, 40, di, dw, dh);
-  assert.equal(dSites.length, 1);
-  const D = dSites[0];
-  assert.equal(D.kind, 'bowl');
-  assert.equal(D.counter, true, 'an enclosed counter over the bottom is a hollow bowl');
-  assert.ok(Math.abs(D.x - 27) <= 0.5, `centred on the counter, not on the run: ${D.x}`);
-  assert.ok(Math.abs((D.bore ?? 0) - 24) <= 1e-9, 'the bore is the counter');
-  assert.ok(Math.abs(D.funnel - Math.min(24 + D.stroke * 0.94, 40 * 0.8)) < 1e-9);
-  assert.ok(D.hb! >= 40 * 0.35, 'the counter stretches down with the bottom stroke');
   // with the ink thickness per column: the bar of an L drips, its stem does not
   const lb = new Float64Array(30).fill(100);
   const walls = new Float64Array(30);

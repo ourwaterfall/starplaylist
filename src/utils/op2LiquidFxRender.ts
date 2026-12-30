@@ -201,7 +201,6 @@ function probeRow(src: ScratchCanvas, bx0: number, bx1: number, by0: number, by1
   const counters = new Uint8Array(pw);
   const inked = new Uint8Array(pw);
   const walls = new Float64Array(pw);
-  const counterH = new Float64Array(pw);
   const a = (x: number, y: number) => data[(y * pw + x) * 4 + 3];
   const capP = cap * f;
   // the baseline in probe rows: only ink above it (and a little below) counts for the profile
@@ -227,13 +226,9 @@ function probeRow(src: ScratchCanvas, bx0: number, bx1: number, by0: number, by1
       y--;
       gap++;
     }
-    const closed = y > 0 && a(x, y) > 110;
-    if (closed && wall < capP * 0.5 && gap >= capP * 0.15) {
-      counters[x] = 1;
-      counterH[x] = gap / f;
-    }
+    if (wall < capP * 0.5 && gap >= capP * 0.15) counters[x] = 1;
   }
-  return op2DripSites(bottoms, counters, x0, 1 / f, baseline, cap, inked, walls, counterH);
+  return op2DripSites(bottoms, counters, x0, 1 / f, baseline, cap, inked, walls);
 }
 
 // ---- the letters' drip sites, laid out once per word (the 2026-12-26 fix) --------------------------------
@@ -303,7 +298,6 @@ export function placedSites(runs: FxRun[], canonOf: (r: FxRun) => Op2DripSite[] 
     const same = (o: FxRun | undefined) => (o && Math.abs(o.baseline - r.baseline) < 0.5 ? o : undefined);
     const prev = same(runs[ri - 1]);
     const next = same(runs[ri + 1]);
-    const sy = st ? st.sy : 1;
     for (const c of canonOf(r)) {
       const x = X(r.x + c.x);
       const funnel = c.funnel * sx;
@@ -311,7 +305,7 @@ export function placedSites(runs: FxRun[], canonOf: (r: FxRun) => Op2DripSite[] 
       let gapR = c.gapR * sx;
       if (!Number.isFinite(gapL) && prev) gapL = Math.max(0, x - funnel / 2 - (prev.x + prev.w));
       if (!Number.isFinite(gapR) && next) gapR = Math.max(0, next.x - (x + funnel / 2));
-      sites.push({ ...c, x, bottom: Y(r.baseline + c.bottom), stroke: c.stroke * sx, funnel, gapL, gapR, band: c.band * sy, hb: c.hb !== undefined ? c.hb * sy : undefined, bore: c.bore !== undefined ? c.bore * sx : undefined });
+      sites.push({ ...c, x, bottom: Y(r.baseline + c.bottom), stroke: c.stroke * sx, funnel, gapL, gapR });
       owner.push(ri);
       rel.push(c.x);
       // the plan (how long it hangs) reads the letter as laid out, never as stretched on its way in
@@ -330,7 +324,7 @@ export interface Op2Liq2SiteMetrics {
 function siteMetrics(st: Op2DripSite): Op2Liq2SiteMetrics {
   // the body's width caps the length: a thin stem (a small lower-case line) drips a short drop, not
   // a hairline down the frame
-  return { funnelCaps: st.funnel / st.cap, bodyCaps: op2Liq2BodyCaps(st.stroke / st.cap, st.funnel / st.cap, st.kind, st.counter) };
+  return { funnelCaps: st.funnel / st.cap, bodyCaps: op2Liq2BodyCaps(st.stroke / st.cap, st.funnel / st.cap) };
 }
 
 /**
@@ -370,12 +364,10 @@ export function liq2Drips(
     const d = op2Liq2State(t, p.start, p.len, pace, maxDepth);
     if (!d) continue;
     if (!d.fall && d.depth * cap < 0.05) continue;
-    // the body (reference, side by side): an I's stem thins to ~0.62 of itself, a foot's bar to a
-    // neck ~0.46 of its mouth, a bowl (S, G) to a tube ~0.62 of it, a hollow bowl (D) ~0.67
-    // the hollow look (the band stretches as a tube around its counter) only where there is a
-    // counter to be the bore (D, O); a bowl's open gap (S, G, e) must not stretch into a slot
-    const hol = s.liq2Hollow && site.counter;
-    const body = Math.min(site.funnel, op2Liq2BodyCaps(site.stroke, site.funnel, site.kind, hol) * wk);
+    // the body (reference, side by side): an I's stem thins to ~0.62 of itself, a bowl (D, U, Q)
+    // narrows to a tube ~0.42 of its width
+    // (a foot's drip is cut at 0.8 of its drawn-in funnel, so its body is set 1/0.8 wider)
+    const body = Math.min(site.funnel, (Math.max(0.62 * site.stroke, 0.42 * site.funnel) * wk) / (site.band > 0 ? 0.8 : 1));
     out.push({
       x: site.x,
       y: site.bottom,
@@ -384,12 +376,8 @@ export function liq2Drips(
       gapL: site.gapL,
       gapR: site.gapR,
       cap,
-      hollow: hol,
+      hollow: s.liq2Hollow,
       band: site.band,
-      // hollow off on a counter bowl: only the bottom stroke runs, so the drip is solid ink (the
-      // counter's white stays in the letter, it does not stretch into a slot down the tube)
-      hb: site.counter && !hol ? site.stroke : site.hb,
-      bore: hol ? site.bore : undefined,
       fall: d.fall,
       depth: d.depth * cap,
       pinch: d.pinch,
