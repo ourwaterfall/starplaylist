@@ -31,6 +31,8 @@ export function compareMediaContentKey(serverKey: string | null | undefined, blo
 export interface PublicMediaProbe {
   ok: boolean;
   contentKey: string | null;
+  /** The server answered and holds nothing under this id (HTTP 404): the id is stale, not unknown. */
+  missing?: boolean;
 }
 
 export interface PublicMediaTransport {

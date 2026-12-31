@@ -101,6 +101,37 @@ test('a video whose own style is the pinned style does not duplicate itself in s
   assert.deepEqual(song.styleSettings ?? {}, {});
 });
 
+test('a video already on the current style keeps the photos and CD art the user added to it', () => {
+  const pinned = currentStyleSnapshot({ ...presetDefaults('ourplaylist-v2'), normalTextSize: 64 } as LyricStyleConfig);
+  let song = applyCurrentStyle(fresh('kinetic-flip'), pinned);
+  // the user adds this video's own photos / big backdrop / translation while on the current style
+  song = {
+    ...song,
+    style: {
+      ...song.style,
+      backgroundPhotoIds: ['photo_this_song'],
+      customBackdropDataUrl: 'data:image/png;base64,BBBB',
+      lyricsTranslate: { on: true, to: 'es' },
+    } as unknown as LyricStyleConfig,
+  };
+
+  // opening the video again with the same current style changes nothing at all
+  assert.equal(applyCurrentStyle(song, pinned), song, 'no rewrite, no save when the look is unchanged');
+
+  // the current style is edited elsewhere: the new look arrives, this video's own media stays
+  const edited = { ...pinned, normalTextSize: 71 } as LyricStyleConfig;
+  const refreshed = applyCurrentStyle(song, edited);
+  assert.equal(refreshed.style.normalTextSize, 71);
+  assert.deepEqual(refreshed.style.backgroundPhotoIds, ['photo_this_song']);
+  assert.equal((refreshed.style as unknown as { customBackdropDataUrl?: string }).customBackdropDataUrl, 'data:image/png;base64,BBBB');
+  assert.deepEqual((refreshed.style as unknown as { lyricsTranslate?: unknown }).lyricsTranslate, { on: true, to: 'es' });
+  // ...and applying that again is a no-op too
+  assert.equal(applyCurrentStyle(refreshed, edited), refreshed);
+  // the shared snapshot itself was never polluted with this song's media
+  assert.deepEqual(edited.backgroundPhotoIds, []);
+  assert.equal((edited as unknown as { customBackdropDataUrl?: string }).customBackdropDataUrl, undefined);
+});
+
 test('releaseCurrentStyle restores the video’s own style and clears the flags', () => {
   const pinned = currentStyleSnapshot({ ...presetDefaults('ilham-v1'), normalTextSize: 64 } as LyricStyleConfig);
   const original = { ...fresh('kinetic-flip'), aspectRatio: '1:1' as const };

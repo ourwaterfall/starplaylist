@@ -69,6 +69,45 @@ function sameStyle(a: LyricStyleConfig, b: LyricStyleConfig): boolean {
   }
 }
 
+const PER_SONG_KEYS = new Set<string>([
+  'backgroundPhotoIds',
+  'clips',
+  'customBackdropDataUrl',
+  'lyricsTranslate',
+  ...PER_SONG_MEDIA_KEYS,
+]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Copies every per-song field (photos, CD/cover image, background clips, big backdrop data URL,
+ * lyric translation) that `source` holds onto a copy of `target`, at the same path. Used when a
+ * video that already uses the current style is refreshed: the look comes from the shared snapshot,
+ * but the photos and CD art the user added to THIS video while on the current style stay its own.
+ */
+function graftPerSongFields(target: unknown, source: unknown): unknown {
+  if (!isPlainObject(target) || !isPlainObject(source)) return target;
+  const out: Record<string, unknown> = { ...target };
+  for (const [k, v] of Object.entries(source)) {
+    if (PER_SONG_KEYS.has(k)) {
+      out[k] = cloneValue(v);
+    } else if (isPlainObject(v) && isPlainObject(out[k])) {
+      out[k] = graftPerSongFields(out[k], v);
+    }
+  }
+  return out;
+}
+
+function cloneValue<T>(value: T): T {
+  try {
+    return JSON.parse(JSON.stringify(value)) as T;
+  } catch {
+    return value;
+  }
+}
+
 /** The video where "Set as current style" was pressed: it already wears it, so it keeps it. */
 export function markUsingCurrentStyle<P extends { usingCurrentStyle?: boolean }>(project: P): P {
   return project.usingCurrentStyle ? project : { ...project, usingCurrentStyle: true };
@@ -88,8 +127,15 @@ export function applyCurrentStyle<P extends PinCarrier>(project: P, current: Lyr
   const snap = pinnedCurrentStyle(current);
   const nextAspect = snap.aspectRatio || project.aspectRatio;
   if (project.usingCurrentStyle) {
-    if (sameStyle(project.style, snap) && project.aspectRatio === nextAspect) return project;
-    return { ...project, style: snap, aspectRatio: nextAspect };
+    // The look this video shows today, without its own photos / art / clips / translation.
+    const look = currentStyleSnapshot(project.style);
+    if (sameStyle(look, snap)) {
+      // Already on the latest current style: keep the project exactly as it is (no rewrite, no save).
+      return project.aspectRatio === nextAspect ? project : { ...project, aspectRatio: nextAspect };
+    }
+    // Current style was edited since: take the new look, but keep this video's own per-song media.
+    const nextStyle = graftPerSongFields(snap, project.style) as LyricStyleConfig;
+    return { ...project, style: nextStyle, aspectRatio: nextAspect };
   }
   const backup: StyleBeforeCurrent = {
     style: cloneStyle(project.style),

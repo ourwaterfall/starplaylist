@@ -39,6 +39,11 @@ export function sessionMedia(projectId: string | null | undefined, mediaId?: str
   return (projectId ? byProject.get(projectId) : undefined) ?? (mediaId ? byMedia.get(mediaId) : undefined) ?? null;
 }
 
+/** True when this visit's copy is kept under the project itself (not the shared `media:<id>` cache). */
+export function hasSessionProjectMedia(projectId: string | null | undefined): boolean {
+  return Boolean(projectId && byProject.has(projectId));
+}
+
 export function forgetSessionMedia(projectId: string): void {
   byProject.delete(projectId);
 }

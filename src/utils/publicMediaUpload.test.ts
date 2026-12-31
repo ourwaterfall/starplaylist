@@ -164,5 +164,11 @@ test('replacing a project audio never overwrites the shared cache for the old me
     'song A',
     'another project reading the old media id still gets the old song'
   );
+  // A copy found only under the shared media:<id> cache (even the in-memory one kept for this
+  // visit) is flagged as an alias, so the caller checks it against the server before trusting it;
+  // the project's own copy is not.
+  assert.equal((await loadLocalMediaBlob('proj_1', 'med_old'))?.fromMediaAlias, false, 'project’s own copy is not an alias');
+  assert.equal((await loadLocalMediaBlob('other_proj', 'med_old'))?.fromMediaAlias, true, 'shared cache copy is an alias');
+  assert.equal(await (await loadLocalMediaBlob('other_proj', 'med_old'))?.blob.text(), 'song A');
   clearSessionMedia();
 });

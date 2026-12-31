@@ -323,21 +323,50 @@ export async function checkPublicMediaExists(mediaId: string): Promise<boolean> 
   return checkCloudMediaReady(mediaId);
 }
 
+/**
+ * A media id names one immutable file, so its content key never changes: once a HEAD has told us
+ * the key, every later check (project load, heal, save, upload) is answered from here without
+ * another request. Failed / keyless probes are not remembered, so they can be retried later.
+ */
+const mediaProbeCache = new Map<string, PublicMediaProbe>();
+/** A probe must never hold up playback or a save: after this it counts as 'unknown'. */
+const MEDIA_PROBE_TIMEOUT_MS = 6000;
+/** Forget what we know about a media id (tests, and after a file is replaced). */
+export function forgetCloudMediaProbe(mediaId?: string): void {
+  if (mediaId) mediaProbeCache.delete(mediaId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128));
+  else mediaProbeCache.clear();
+}
 /** HEAD /api/public-media/:id, returning the content key of the stored file (null when unknown). */
 export async function probeCloudMedia(mediaId: string): Promise<PublicMediaProbe> {
   const safeId = mediaId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
   if (!safeId || !auth.currentUser) return { ok: false, contentKey: null };
+  const cached = mediaProbeCache.get(safeId);
+  if (cached) return cached;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const token = await getFirebaseIdToken();
-    const resp = await guardedFetch(`/api/public-media/${encodeURIComponent(safeId)}`, {
+    const init: RequestInit = {
       method: 'HEAD',
       cache: 'no-store',
       headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!resp.ok) return { ok: false, contentKey: null };
-    return { ok: true, contentKey: normalizeMediaContentKey(resp.headers.get(MEDIA_CONTENT_KEY_HEADER)) };
+    };
+    if (typeof AbortController !== 'undefined') {
+      const controller = new AbortController();
+      init.signal = controller.signal;
+      timer = setTimeout(() => controller.abort(), MEDIA_PROBE_TIMEOUT_MS);
+    }
+    const resp = await guardedFetch(`/api/public-media/${encodeURIComponent(safeId)}`, init);
+    if (!resp.ok) return { ok: false, contentKey: null, ...(resp.status === 404 ? { missing: true } : {}) };
+    const probe: PublicMediaProbe = {
+      ok: true,
+      contentKey: normalizeMediaContentKey(resp.headers.get(MEDIA_CONTENT_KEY_HEADER)),
+    };
+    if (probe.contentKey) mediaProbeCache.set(safeId, probe);
+    return probe;
   } catch {
     return { ok: false, contentKey: null };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -348,6 +377,8 @@ export async function probeCloudMedia(mediaId: string): Promise<PublicMediaProbe
 export async function compareCloudMedia(mediaId: string, blob: Blob): Promise<CloudMediaMatch> {
   if (!mediaId || !blob || blob.size === 0) return 'unknown';
   const probed = await probeCloudMedia(mediaId);
+  // The server answered 404: the id names no file, so whatever the project holds is not what it points at.
+  if (probed.missing) return 'mismatch';
   if (!probed.ok || !probed.contentKey) return 'unknown';
   try {
     return compareMediaContentKey(probed.contentKey, await audioKey(blob));
