@@ -9,6 +9,7 @@ import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { RIRI3_PALETTES, RIRI3_SPEC, riri3Colors, riri3Settings, type Riri3NumKey, type Riri3Settings, type Riri3VideoMode } from '../utils/riri3Style';
 import { createAssetId, saveAsset } from '../utils/assetStore';
 import { movingBackdropKind } from '../utils/movingBackdrop';
+import { GALLERY_BACKDROP_ACCEPT } from '../utils/uploadMedia';
 import type { UserFont } from '../utils/fontStore';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PSection, CensorToggle } from './styleControls';
 import { StyleFxSection } from './StyleFxSection';
@@ -69,10 +70,10 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
       <PSection group="background" title="Background video" testId="riri3-video">
         <div className="flex items-center gap-2 min-w-0">
           <label className={`${panelBtn} shrink-0 cursor-pointer`}>
-            <Upload className="w-3 h-3" /> {s.bgMediaId ? 'Replace' : 'Add video / GIF'}
+            <Upload className="w-3 h-3" /> {s.bgMediaId ? 'Replace video / GIF' : 'Choose video / GIF'}
             <input
               type="file"
-              accept="video/*,image/gif"
+              accept={GALLERY_BACKDROP_ACCEPT}
               aria-label="Background video for riri v3"
               className="sr-only"
               onChange={(e) => {

@@ -9,6 +9,7 @@ import type { UserFont } from '../utils/fontStore';
 import { addClips, moveClip, removeClip, type OurClip } from '../utils/ourplaylistStyle';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
+import { GALLERY_PHOTO_VIDEO_ACCEPT } from '../utils/uploadMedia';
 import { THUNDER2_DEFAULTS, thunder2Settings, type T2ColorMode, type T2Font, type T2Sections, type T2WmSpot, type T2WmWhen, type Thunder2Settings } from '../utils/thunder2Style';
 import { PSeg, PSlider, PToggle, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection } from './styleControls';
 import { StyleFxSection } from './StyleFxSection';
@@ -109,11 +110,11 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
           </p>
         )}
         <label className={`${panelBtn} w-full h-9 cursor-pointer ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
-          <Upload className="w-3.5 h-3.5" /> {s.clips.length === 0 ? 'Upload your background' : 'Add videos or photos'}
+          <Upload className="w-3.5 h-3.5" /> {s.clips.length === 0 ? 'Choose videos or photos' : 'Add videos or photos'}
           <input
             type="file"
             multiple
-            accept="video/*,image/jpeg,image/png,image/webp,image/avif"
+            accept={GALLERY_PHOTO_VIDEO_ACCEPT}
             className="sr-only"
             aria-label="Add night videos or photos"
             onChange={(e) => {

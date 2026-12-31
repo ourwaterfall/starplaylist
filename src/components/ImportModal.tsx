@@ -15,7 +15,7 @@ import {
 import { formatFetchErrorMessage } from '../utils/transcriptionPlan';
 import { formatTimecode } from '../utils/lyrics';
 import type { LyricProject, LyricStyleConfig } from '../types/studio';
-import { classifyMediaFile, MEDIA_FILE_ACCEPT } from '../utils/uploadMedia';
+import { classifyMediaFile, GALLERY_AUDIO_VIDEO_ACCEPT, MEDIA_FILE_ACCEPT } from '../utils/uploadMedia';
 import { loadSyncSettings, saveSyncEffort, SYNC_SETTINGS_EVENT, type SyncEffort, type SyncSettings } from '../utils/syncSettings';
 import { SyncEffortPicker } from './SyncEffortPicker';
 import type { ApiKeyProvider, SongProviderPrefs } from '../utils/songProviders';
@@ -98,6 +98,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const providerPrefs = songProviderPrefs || loadLocalProviderPrefs();
   const [showProviders, setShowProviders] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const allFilesInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const thoughtsEndRef = useRef<HTMLDivElement>(null);
   const wordSyncEndRef = useRef<HTMLDivElement>(null);
@@ -723,12 +724,28 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <input
                 ref={inputRef}
                 type="file"
-                accept={MEDIA_FILE_ACCEPT}
+                accept={GALLERY_AUDIO_VIDEO_ACCEPT}
                 multiple={Boolean(onBatchFiles)}
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
                   const picked = e.target.files ? Array.from(e.target.files) : [];
                   // reset so picking the same file again (e.g. after an error) fires onChange
+                  e.target.value = '';
+                  handleFilesPicked(picked);
+                }}
+                className="hidden"
+              />
+              {/* Files fallback: extension list, so odd downloads (AMR, MKA…) can still be picked. */}
+              <input
+                ref={allFilesInputRef}
+                type="file"
+                accept={MEDIA_FILE_ACCEPT}
+                multiple={Boolean(onBatchFiles)}
+                aria-label="Choose audio or video files from Files (all formats)"
+                data-testid="import-all-files-input"
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  const picked = e.target.files ? Array.from(e.target.files) : [];
                   e.target.value = '';
                   handleFilesPicked(picked);
                 }}
@@ -753,7 +770,17 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 <div className="space-y-2">
                   <Upload className="w-6 h-6 mx-auto text-[var(--text-secondary)]" />
                   <div className="text-sm font-medium">Drop your song or music video here</div>
-                  <div className="text-xs text-[var(--text-muted)]">{SUPPORTED_HINT}</div>
+                  <div className="text-xs text-[var(--text-muted)]">Tap to choose from your gallery or files · {SUPPORTED_HINT}</div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      allFilesInputRef.current?.click();
+                    }}
+                    className="text-[11px] font-medium text-[var(--accent)] underline underline-offset-2"
+                  >
+                    File not in the gallery? Browse all file types
+                  </button>
                   {onBatchFiles && <div className="text-[11px] text-[var(--text-muted)]">Pick up to 50 at once: 2 are synced at a time and the rest follow.</div>}
                 </div>
               )}

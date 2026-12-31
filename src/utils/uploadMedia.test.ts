@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyMediaFile, describeDecodeFailure, geminiAudioMime, MAX_MEDIA_FILE_BYTES, MEDIA_FILE_ACCEPT, serverAudioMime } from './uploadMedia';
+import {
+  classifyMediaFile,
+  describeDecodeFailure,
+  GALLERY_AUDIO_VIDEO_ACCEPT,
+  GALLERY_BACKDROP_ACCEPT,
+  GALLERY_IMAGE_ACCEPT,
+  GALLERY_PHOTO_VIDEO_ACCEPT,
+  GALLERY_VIDEO_ACCEPT,
+  geminiAudioMime,
+  isMimeOnlyAccept,
+  MAX_MEDIA_FILE_BYTES,
+  MEDIA_FILE_ACCEPT,
+  serverAudioMime,
+} from './uploadMedia';
 import { shouldUseOriginalFileForUpload } from './transcriptionPlan';
 
 const MB = 1024 * 1024;
@@ -10,6 +23,26 @@ test('file input accepts every song format Android pickers report oddly', () => 
     assert.ok(MEDIA_FILE_ACCEPT.split(',').includes(ext), ext);
   }
   assert.ok(MEDIA_FILE_ACCEPT.startsWith('audio/*,video/*'));
+});
+
+test('gallery pickers use plain MIME families (no extension lists, no capture) so Android shows Gallery / Photos', () => {
+  assert.equal(GALLERY_IMAGE_ACCEPT, 'image/*');
+  assert.equal(GALLERY_VIDEO_ACCEPT, 'video/*');
+  assert.equal(GALLERY_PHOTO_VIDEO_ACCEPT, 'image/*,video/*');
+  assert.equal(GALLERY_BACKDROP_ACCEPT, 'video/*,image/gif,image/webp,image/apng');
+  assert.equal(GALLERY_AUDIO_VIDEO_ACCEPT, 'audio/*,video/*');
+  for (const a of [GALLERY_IMAGE_ACCEPT, GALLERY_VIDEO_ACCEPT, GALLERY_PHOTO_VIDEO_ACCEPT, GALLERY_BACKDROP_ACCEPT, GALLERY_AUDIO_VIDEO_ACCEPT]) {
+    assert.ok(isMimeOnlyAccept(a), a);
+    assert.doesNotMatch(a, /(^|,)\s*\./, `${a} must not list extensions`);
+    assert.doesNotMatch(a, /capture/i, a);
+  }
+  // the extension-heavy list stays only for the explicit "Browse all file types" fallback
+  assert.equal(isMimeOnlyAccept(MEDIA_FILE_ACCEPT), false);
+  assert.equal(isMimeOnlyAccept('image/jpeg,image/png,image/webp'), true, 'single MIME subtypes are MIME-only');
+  assert.equal(isMimeOnlyAccept(''), false);
+  // gallery-returned types still pass the import check
+  assert.deepEqual(classifyMediaFile({ name: '1000000033.mp4', type: 'video/mp4', size: 9 * MB }), { ok: true, kind: 'video' });
+  assert.deepEqual(classifyMediaFile({ name: '1000000034.m4a', type: 'audio/mp4', size: MB }), { ok: true, kind: 'audio' });
 });
 
 test('classify: empty / odd MIME types fall back to the extension (Android)', () => {

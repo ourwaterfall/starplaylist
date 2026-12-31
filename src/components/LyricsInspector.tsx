@@ -34,6 +34,7 @@ import { primoSettings } from '../utils/primoStyle';
 import { evxSettings } from '../utils/evxStyle';
 import { RIDGE_WIDTH_MAX, RIDGE_WIDTH_MIN, type FractalRidgesSettings } from '../utils/fractalRidges';
 import { movingBackdropKind } from '../utils/movingBackdrop';
+import { GALLERY_BACKDROP_ACCEPT, GALLERY_IMAGE_ACCEPT } from '../utils/uploadMedia';
 import { createAssetId, saveAsset } from '../utils/assetStore';
 import { FX_FADE_OUT_MAX, FX_MAX_TEXT_COLORS, ILHAM_FX_ACCENT_SWATCHES, RIRI_V2_BIG_SWATCHES, clampFadeOut, ridgeDefaultsFor, fxColorComboPatch, ilhamFxSettings, isIlhamFxStyle, type IlhamFxSettings } from '../utils/ilhamFx';
 import { ILHAM_V2_PALETTE } from '../utils/ilhamV2';
@@ -2375,10 +2376,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   </p>
                   <div className="flex items-center gap-2">
                     <label className="h-8 px-3 inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] cursor-pointer">
-                      {fx.bgMediaId ? 'Replace' : 'Add video / GIF'}
+                      {fx.bgMediaId ? 'Replace video / GIF' : 'Choose video / GIF'}
                       <input
                         type="file"
-                        accept="video/*,image/gif,.gif,.mp4,.mov,.webm,.m4v"
+                        accept={GALLERY_BACKDROP_ACCEPT}
                         aria-label="Moving background file"
                         className="hidden"
                         onChange={(e) => {
@@ -2496,10 +2497,10 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   className={`w-full h-10 rounded-md border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-2 cursor-pointer ${photoIds.length >= 12 ? 'opacity-50 pointer-events-none' : ''}`}
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  {photoIds.length ? 'Add more photos' : 'Upload photos'}
+                  {photoIds.length ? 'Add more photos' : 'Choose photos'}
                   <input
                     type="file"
-                    accept="image/*"
+                    accept={GALLERY_IMAGE_ACCEPT}
                     multiple
                     aria-label="Upload background photos"
                     className="sr-only"

@@ -19,6 +19,7 @@ import {
   type Ourplaylist3Settings,
 } from '../utils/ourplaylist3Style';
 import { ingestClipFile, isImageFile, isVideoFile } from '../utils/ourplaylistMedia';
+import { GALLERY_IMAGE_ACCEPT, GALLERY_VIDEO_ACCEPT } from '../utils/uploadMedia';
 import { PSection, PSlider, PaletteGrid, panelBtn, panelHint, CensorToggle } from './styleControls';
 import { StyleFxSection } from './StyleFxSection';
 import { OURPLAYLIST3_FX } from '../utils/styleFx/ourplaylist3';
@@ -28,8 +29,10 @@ interface Props {
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
 }
 
-const COVER_IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif';
-const COVER_VIDEO_ACCEPT = 'video/*';
+// Gallery-friendly accepts: `image/*` / `video/*` keep the phone's Gallery / Photos picker available
+// (a list of single image subtypes made Android open the Files browser and grey gallery photos out).
+const COVER_IMAGE_ACCEPT = GALLERY_IMAGE_ACCEPT;
+const COVER_VIDEO_ACCEPT = GALLERY_VIDEO_ACCEPT;
 
 const Grid: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="grid grid-cols-2 gap-3">{children}</div>;
 
@@ -93,7 +96,7 @@ export const Ourplaylist3Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
       <PSection group="background" title="Cover image or video" testId="ourplaylist3-cover" keywords="cover album art image photo video upload square">
         <div className="flex items-center gap-2 min-w-0">
           <label className={`${panelBtn} shrink-0 cursor-pointer`}>
-            <ImageIcon className="w-3 h-3" /> {s.coverImageId ? 'Replace image' : 'Upload image'}
+            <ImageIcon className="w-3 h-3" /> {s.coverImageId ? 'Replace photo' : 'Choose photo'}
             <input
               type="file"
               accept={COVER_IMAGE_ACCEPT}
@@ -107,7 +110,7 @@ export const Ourplaylist3Panel: React.FC<Props> = ({ style, onUpdateStyle }) => 
             />
           </label>
           <label className={`${panelBtn} shrink-0 cursor-pointer`}>
-            <Film className="w-3 h-3" /> {s.coverVideoId ? 'Replace video' : 'Upload video'}
+            <Film className="w-3 h-3" /> {s.coverVideoId ? 'Replace video' : 'Choose video'}
             <input
               type="file"
               accept={COVER_VIDEO_ACCEPT}
