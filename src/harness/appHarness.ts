@@ -4,6 +4,17 @@
  * by the `import.meta.env.MODE === 'harness'` guard in App.tsx.
  */
 import type { User } from 'firebase/auth';
+import { auth } from '../firebase';
+
+/**
+ * `/?harness=app&cloud=1`: also makes the stub user the Firebase `auth.currentUser`, so the app's
+ * /api/public-media calls (upload, HEAD content check, download) run; a Playwright route stands in
+ * for the server (see the audio switching repro). Dev-only like the rest of this file.
+ */
+export function installHarnessCloudUser(user: User): void {
+  if (new URLSearchParams(location.search).get('cloud') !== '1') return;
+  Object.defineProperty(auth, 'currentUser', { get: () => user, configurable: true });
+}
 
 export function harnessUser(): User {
   return {
@@ -23,7 +34,7 @@ export function harnessUser(): User {
     providerData: [],
     refreshToken: '',
     delete: async () => undefined,
-    getIdToken: async () => '',
+    getIdToken: async () => 'harness-token',
     getIdTokenResult: async () => ({
       authTime: '',
       expirationTime: '',

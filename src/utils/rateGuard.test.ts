@@ -5,6 +5,7 @@ import {
   guardFetch,
   guardedFetch,
   installFetchGuardOn,
+  interactiveRequest,
   isProxyRateLimit,
   RATE_GUARD_STORAGE_KEY,
   type RateGuardStorage,
@@ -237,4 +238,47 @@ test('guardedFetch: works directly even when globalThis.fetch is not wrapped, wi
     if (origLoc === undefined) delete (globalThis as { location?: unknown }).location;
     else (globalThis as { location?: unknown }).location = origLoc;
   }
+});
+
+test('guardFetch: an interactive request (the opened video\'s song) skips the queue and the pacing (2026-12-31 Play delay)', async () => {
+  const g = createRateGuard({ capacity: 1, refillPerSec: 0.5 });
+  const started: string[] = [];
+  let releaseFirst: () => void = () => undefined;
+  const base = (async (input: RequestInfo | URL) => {
+    started.push(String(input));
+    if (started.length === 1) await new Promise<void>((resolve) => (releaseFirst = resolve));
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  const f = guardFetch(base, 'https://app.example', g, { maxConcurrent: 1 });
+  const bg1 = f('/api/presets');
+  const ctrl = new AbortController();
+  const bg2 = f('/api/public-songs', { signal: ctrl.signal }).catch((e) => e); // waits for the slot and a token
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(started, ['/api/presets']);
+  const t0 = Date.now();
+  await f('/api/public-media/med_1', interactiveRequest({ method: 'GET' }));
+  assert.ok(Date.now() - t0 < 500, 'the song download did not wait for the queue or a token');
+  assert.deepEqual(started, ['/api/presets', '/api/public-media/med_1']);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(started.length, 2, 'finishing the song does not hand the busy slot to the queued request');
+  releaseFirst();
+  await bg1;
+  ctrl.abort();
+  await bg2;
+});
+
+test('guardFetch: an interactive request waits only briefly for a "Rate exceeded." pause', async () => {
+  const g = createRateGuard({ capacity: 10, refillPerSec: 10 });
+  g.noteRateLimited(30);
+  assert.ok(g.pausedFor() > 20_000);
+  let sent = 0;
+  const f = guardFetch((async () => {
+    sent++;
+    return new Response('ok');
+  }) as typeof fetch, 'https://app.example', g);
+  const t0 = Date.now();
+  await f('/api/public-media/med_1', interactiveRequest({ method: 'HEAD' }));
+  const waited = Date.now() - t0;
+  assert.equal(sent, 1);
+  assert.ok(waited >= 1000 && waited < 3000, `waited ${waited} ms`);
 });
