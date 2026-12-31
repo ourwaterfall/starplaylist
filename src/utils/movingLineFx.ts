@@ -5,7 +5,7 @@
  * (same day: "make it a bit higher quality and curving more and more smooth and amazing quality
  * patterns"). 2026-12-31: the Forcefield and Fluid materials were removed and "Star line" added: the
  * line drawn with the Star border's own star / comet light (sparkle head with a cross of light, a
- * glowing trail fading behind it, radial bloom, drifting sparkle dust), via starBorderFx.ts.
+ * glowing trail fading behind it, radial bloom), via starBorderFx.ts.
  *
  * ONE ribbon is on screen at a time. Each pass it comes on screen (slides in from outside the frame,
  * draws on from its tip, unspools from a point, or fades in), travels along a long flowing path that
@@ -30,7 +30,7 @@
  * outline, round head, layered glow).
  */
 import { renderMovingLineGl } from './movingLineGl';
-import { drawStarBorder, drawStarMotes, starColors, type StarMote, type StarState } from './starBorderFx';
+import { drawStarBorder, starColors, type StarState } from './starBorderFx';
 import type { Outline } from './edgeShape';
 import { edgeFxColor, edgeFxIsLight, edgeFxPx, hash01, parseColor, rng, STAR_BORDER_DEFAULTS, type EdgeFxColors, type EdgeFxPlanLike, type EdgeFxScreen, type StarBorderSettings, EDGE_FX_COLORS } from './op2EdgeFx';
 
@@ -1111,7 +1111,7 @@ interface MlHeadInfo {
   shrink: MlParticle | null;
 }
 
-/** Where the head and tail are at `t` for one pass and shape (pure; shared by mlState and the Star line's dust). */
+/** Where the head and tail are at `t` for one pass and shape (pure; shared by mlState). */
 function mlHeadInfo(s: MovingLineSettings, pass: MlPass, sh: MlShape, t: number, W: number, H: number): MlHeadInfo {
   const u = clamp01((t - pass.start) / pass.dur);
   const m = Math.min(W, H);
@@ -1158,11 +1158,6 @@ function mlHeadInfo(s: MovingLineSettings, pass: MlPass, sh: MlShape, t: number,
     }
   }
   return { u, head, tail, len, alpha, widthK, shrink };
-}
-
-/** The head's arc position along a pass's shape at `t` (the Star line's dust uses it for past positions). */
-export function mlHeadArc(s: MovingLineSettings, pass: MlPass, sh: MlShape, t: number, W: number, H: number): number {
-  return mlHeadInfo(s, pass, sh, t, W, H).head;
 }
 
 /** Where the head and tail are at `t` (pure: the same at the same time in the preview and the export). */
@@ -1456,10 +1451,10 @@ function mlOpenOutline(rb: MlRibbon, from: number, px: number): Outline | null {
  * "Star line" (2026-12-31, the user: "use the same line from star border as a new moving line mode"):
  * the moving line drawn with the Star border's own star / comet light (starBorderFx.ts): a glowing
  * trail fading toward the tail (white-hot near the head), a radial bloom and a white-hot sparkle head
- * with a cross of light at the line's head, and sparkle dust drifting off the path behind it (emitted
- * at the head's past positions, so it stays in the frame like the Star border's dust). Everything is
- * a pure function of the song time (preview == export) and drawn on the frame's 2D context, so it
- * works with and without WebGL2 and for every pattern and entry / exit.
+ * with a cross of light at the line's head. No sparkle dust / trailing particles (2026-12-31, the
+ * user: "remove the particles after the line is fading away ... I don't want those ending
+ * particles"). Everything is a pure function of the song time (preview == export) and drawn on the
+ * frame's 2D context, so it works with and without WebGL2 and for every pattern and entry / exit.
  */
 function drawStarLine(o: MovingLineInput, st: MlState, rb: MlRibbon, alpha: number, t: number, px: number): void {
   const s = o.s;
@@ -1495,36 +1490,6 @@ function drawStarLine(o: MovingLineInput, st: MlState, rb: MlRibbon, alpha: numb
   ctx.save();
   ctx.setTransform(px, 0, 0, px, 0, 0);
   drawStarBorder({ ctx, outlines: [shape], s: sb, state, colors, t, triggers: [], salt: 0, pace: { v: total, t0: t - 1 }, open: true, dust: false });
-  // drifting sparkle dust, emitted on the Star border's fixed time slots at the head's position then
-  const w = 1 / 14;
-  const k0 = Math.floor((t - 0.85) / w);
-  const k1 = Math.floor(t / w);
-  const motes: StarMote[] = [];
-  for (let k = k0; k <= k1; k++) {
-    const h = (n: number) => hash01(k, n, o.seed % 997, 0);
-    const tb = (k + h(1)) * w;
-    if (tb > t || tb < st.pass.start) continue;
-    if (h(2) >= 8 / 14) continue;
-    const life = 0.35 + h(3) * 0.5;
-    const age = t - tb;
-    if (age >= life) continue;
-    const q = mlHeadArc(s, st.pass, st.shape, tb, o.W, o.H);
-    const pt = mlPointAt(st.shape, q);
-    const nx = -pt.ty;
-    const ny = pt.tx;
-    const x0 = pt.x / px + nx * (h(7) * 3 - 1);
-    const y0 = pt.y / px + ny * (h(7) * 3 - 1);
-    const speed = age > 0.02 ? (st.head - q) / px / age : 0;
-    const push = 3 + h(5) * 10;
-    const drift = (h(6) - 0.5) * 8;
-    const vx = nx * push - ny * drift - speed * -ny * 0.04;
-    const vy = ny * push + nx * drift - speed * nx * 0.04;
-    const travel = (1 - Math.exp(-2.2 * age)) / 2.2;
-    motes.push({ x: x0 + vx * travel, y: y0 + vy * travel, left: 1 - age / life, size: 0.45 + h(8) * 0.7, seed: h(9) * TAU });
-  }
-  if (motes.length > 48) motes.splice(0, motes.length - 48);
-  ctx.globalCompositeOperation = colors.light ? 'source-over' : 'lighter';
-  drawStarMotes(ctx, motes, colors, colors.light, alpha, t);
   ctx.restore();
 }
 

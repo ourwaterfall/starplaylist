@@ -653,7 +653,7 @@ function ChipPick<T extends string>(p: { label: string; value: T; options: Array
 const ML_MATERIAL_HINT: Record<MovingLineMaterial, string> = {
   plain: 'A clean solid line, no glow.',
   glow: 'A neon line: white-hot core, inner bloom and a wide soft halo.',
-  star: 'The Star border look along the line: a white-hot sparkle head with a cross of light, a glowing trail fading behind it and drifting sparkle dust.',
+  star: 'The Star border look along the line: a white-hot sparkle head with a cross of light, and a glowing trail fading behind it.',
 };
 
 /**
