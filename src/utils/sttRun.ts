@@ -63,6 +63,12 @@ export async function runSttEnsemble(params: {
   onLabel?: (label: string) => void;
   /** A source hit its limit until (ms) / failed: for the Models list status. */
   onCool?: (id: string, until: number) => void;
+  /**
+   * Windows whose audio (and vocal isolation) is made ahead while the models hear the current one
+   * (2026-12-31, speed): the same audio and the same isolation calls as before, just started early.
+   * 0 = the old one-after-another order. Prompts still wait for the windows before them.
+   */
+  lookahead?: number;
 }): Promise<EnsembleRunResult> {
   const now = params.now || (() => Date.now());
   const parallel = Math.max(1, params.parallel ?? 3);
@@ -86,18 +92,39 @@ export async function runSttEnsemble(params: {
   };
   const available = () => params.adapters.filter((a) => (coolUntil.get(a.id) || 0) <= now());
 
-  for (const w of params.windows) {
-    aborted();
-    const mix = await params.prepareWindow(w);
-    let vocals: { audio: Blob; mime: string } | null = null;
-    if (params.isolate) {
-      params.onLabel?.(`${params.windows.length > 1 ? `Part ${w.index + 1}/${params.windows.length}: ` : ''}separating the voice from the beat…`);
-      const v = await params.isolate(mix.audio, params.signal).catch(() => null);
-      if (v) {
-        vocals = { audio: v, mime: v.type || 'audio/mpeg' };
-        isolated++;
-      }
+  // Window audio + vocal isolation only depend on the audio, never on what earlier windows heard,
+  // so they are made ahead (pipelined) while the models listen to the window before.
+  const lookahead = Math.max(0, Math.floor(params.lookahead ?? 1));
+  type Prepared = { mix: { audio: Blob; mime: string }; vocals: { audio: Blob; mime: string } | null };
+  const prepared = new Map<number, Promise<Prepared>>();
+  const prep = (k: number): Promise<Prepared> => {
+    let job = prepared.get(k);
+    if (!job) {
+      const win = params.windows[k];
+      job = (async () => {
+        const mix = await params.prepareWindow(win);
+        let vocals: Prepared['vocals'] = null;
+        if (params.isolate) {
+          const v = await params.isolate(mix.audio, params.signal).catch(() => null);
+          if (v) vocals = { audio: v, mime: v.type || 'audio/mpeg' };
+        }
+        return { mix, vocals };
+      })();
+      job.catch(() => undefined); // awaited (and thrown) when its window's turn comes
+      prepared.set(k, job);
     }
+    return job;
+  };
+
+  for (let wi = 0; wi < params.windows.length; wi++) {
+    const w = params.windows[wi];
+    aborted();
+    if (params.isolate) params.onLabel?.(`${params.windows.length > 1 ? `Part ${w.index + 1}/${params.windows.length}: ` : ''}separating the voice from the beat…`);
+    const current = prep(wi);
+    for (let k = 1; k <= lookahead && wi + k < params.windows.length; k++) prep(wi + k);
+    const { mix, vocals } = await current;
+    prepared.delete(wi);
+    if (vocals) isolated++;
     const prompt = params.promptFor(w, heard);
     const members: EnsembleMember[] = [];
     const leaveOutOtherLanguage = (win: SttWindow) => {

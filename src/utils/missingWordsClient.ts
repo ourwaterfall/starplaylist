@@ -10,7 +10,7 @@ import { findMissingSpans, heardWordsOf, unfinishedRanges, insertWords, listenWi
 import { tokenMatch } from './lyricReconcile';
 import { appendTranscriptionFlags, providerAuthHeaders } from './providerClient';
 import { runPool, PART_STAGGER_MS } from './runPool';
-import { guardedFetch } from './rateGuard';
+import { guardedLongFetch } from './rateGuard';
 
 export interface AddMissingRun<T extends ExistingLine> {
   lines: T[];
@@ -67,7 +67,7 @@ async function runFullListen<T extends ExistingLine>(run: AddMissingRun<T>): Pro
     listenWindows(Math.max(0, r.end - r.start)).map((w) => ({ start: w.start + r.start, end: w.end + r.start, keepFrom: w.keepFrom + r.start, keepTo: w.keepTo + r.start }))
   );
   if (!windows.length || run.durationSec < 0.5) return { lines: run.lines, spans: 0, wordsAdded: 0, linesAdded: 0, models: [], skipped: [] };
-  const doFetch = run.fetchImpl ?? ((u: RequestInfo | URL, i?: RequestInit) => guardedFetch(u, i));
+  const doFetch = run.fetchImpl ?? ((u: RequestInfo | URL, i?: RequestInit) => guardedLongFetch(u, i));
   const encode = run.encode ?? ((b: AudioBuffer, f: number, t: number) => encodeAudioSliceToWav(b, f, t, 16000));
   const local = run.local === undefined ? (localWhisperSupported() ? transcribeLocally : null) : run.local;
   const used = new Set<string>();
@@ -153,7 +153,7 @@ async function runGaps<T extends ExistingLine>(run: AddMissingRun<T>): Promise<A
   const stage = (l: string, p: number) => run.onStage?.(l, p);
   const spans = findMissingSpans(run.lines, run.vocalPhrases, run.durationSec, run.maxSpans ?? 12);
   if (!spans.length) return { lines: run.lines, spans: 0, wordsAdded: 0, linesAdded: 0, models: [], skipped: [] };
-  const doFetch = run.fetchImpl ?? ((u: RequestInfo | URL, i?: RequestInit) => guardedFetch(u, i));
+  const doFetch = run.fetchImpl ?? ((u: RequestInfo | URL, i?: RequestInit) => guardedLongFetch(u, i));
   const encode = run.encode ?? ((b: AudioBuffer, f: number, t: number) => encodeAudioSliceToWav(b, f, t, 16000));
   const local = run.local === undefined ? (localWhisperSupported() ? transcribeLocally : null) : run.local;
   const used = new Set<string>();

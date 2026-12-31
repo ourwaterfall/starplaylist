@@ -4336,6 +4336,34 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         })()
       );
     }
+    // Speed (2026-12-31): the Gemini word passes do not use the LRCLIB reference below (they time the
+    // current lines), so they start now instead of after its lookup (up to 4 s earlier).
+    if (process.env.GEMINI_API_KEY && !geminiPassesOff(req)) {
+      const sheet = lines.map((l) => ({ text: l.text, start: l.start, end: l.end }));
+      const flat = (r: Awaited<ReturnType<typeof geminiWordSync>>) => (r ? r.lines.flatMap((l) => l.words).filter((_, k) => r.timed[k]) : []);
+      // Powerful / Ultra Max (2026-12-24): more Gemini word passes, each on its own audio windows, so
+      // the vote has independent answers (a 60 s window on a 45 s clip is the very pass the import
+      // already ran - the reason extra effort used to come back with the same times).
+      // 5x effort (2026-12-24): many more passes, a few at a time, none started late in the request
+      const queue = geminiWordPasses(String(req.body.effort || ''), durationSec).slice();
+      const t0 = Date.now();
+      const worker = async () => {
+        for (let next = queue.shift(); next; next = queue.shift()) {
+          const [source, chunkSec, overlapSec] = next;
+          if (Date.now() - t0 > GEMINI_PASS_START_CUTOFF_MS) {
+            skipped.push({ source, reason: 'not available' });
+            continue;
+          }
+          try {
+            const r = await runTimed(geminiWordSync({ audio: file.buffer, mimeType, lines: sheet, durationSec, quality: 'precise', chunkSec, overlapSec, closeUp: false }), 85_000, null);
+            add(source, flat(r), r ? 'no words' : 'timed out');
+          } catch (err) {
+            skipped.push({ source, reason: err instanceof Error ? err.message.slice(0, 160) : 'failed' });
+          }
+        }
+      };
+      for (let w = 0; w < GEMINI_PASS_CONCURRENCY; w++) jobs.push(worker());
+    } else skipped.push({ source: 'gemini-words', reason: 'GEMINI_API_KEY is not configured on the server.' });
     // the official lyrics for the lyric check (LRCLIB by id, else by title / artist). Looked up
     // FIRST (at most 4 s): the Whisper passes are prompted with the official words, never with the
     // project's own lines - a prompted Whisper copies its prompt, so wrong lines (an intro the AI
@@ -4380,32 +4408,6 @@ app.post('/api/improve-sync', upload.fields([{ name: 'audio', maxCount: 1 }, { n
         })()
       );
     }
-    if (process.env.GEMINI_API_KEY && !geminiPassesOff(req)) {
-      const sheet = lines.map((l) => ({ text: l.text, start: l.start, end: l.end }));
-      const flat = (r: Awaited<ReturnType<typeof geminiWordSync>>) => (r ? r.lines.flatMap((l) => l.words).filter((_, k) => r.timed[k]) : []);
-      // Powerful / Ultra Max (2026-12-24): more Gemini word passes, each on its own audio windows, so
-      // the vote has independent answers (a 60 s window on a 45 s clip is the very pass the import
-      // already ran - the reason extra effort used to come back with the same times).
-      // 5x effort (2026-12-24): many more passes, a few at a time, none started late in the request
-      const queue = geminiWordPasses(String(req.body.effort || ''), durationSec).slice();
-      const t0 = Date.now();
-      const worker = async () => {
-        for (let next = queue.shift(); next; next = queue.shift()) {
-          const [source, chunkSec, overlapSec] = next;
-          if (Date.now() - t0 > GEMINI_PASS_START_CUTOFF_MS) {
-            skipped.push({ source, reason: 'not available' });
-            continue;
-          }
-          try {
-            const r = await runTimed(geminiWordSync({ audio: file.buffer, mimeType, lines: sheet, durationSec, quality: 'precise', chunkSec, overlapSec, closeUp: false }), 85_000, null);
-            add(source, flat(r), r ? 'no words' : 'timed out');
-          } catch (err) {
-            skipped.push({ source, reason: err instanceof Error ? err.message.slice(0, 160) : 'failed' });
-          }
-        }
-      };
-      for (let w = 0; w < GEMINI_PASS_CONCURRENCY; w++) jobs.push(worker());
-    } else skipped.push({ source: 'gemini-words', reason: 'GEMINI_API_KEY is not configured on the server.' });
     await Promise.all(jobs);
     res.json({ candidates, skipped, reference });
   } catch (err) {

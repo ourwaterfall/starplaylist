@@ -11,7 +11,7 @@ import { extractSseFrames } from './transcribeStream';
 import type { ShazamSample } from './shazamSignature';
 import type { CrossVerdict, ProviderCandidate, ProviderId, SongProviderPrefs } from './songProviders';
 import { providerAuthHeaders } from './providerClient';
-import { guardedFetch } from './rateGuard';
+import { guardedFetch, guardedLongFetch } from './rateGuard';
 
 /** What the providers found (Shazam / Genius / LRCLIB / Gemini) and where the lyrics came from. */
 export interface ProviderReport {
@@ -281,7 +281,7 @@ export async function identifySong(params: {
     }
     params.signal?.addEventListener('abort', onParentAbort, { once: true });
     try {
-      const resp = await guardedFetch('/api/identify-song?stream=1', {
+      const resp = await guardedLongFetch('/api/identify-song?stream=1', {
         method: 'POST',
         headers: { Accept: 'text/event-stream, application/json', ...auth },
         body: form,

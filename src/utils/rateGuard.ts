@@ -258,8 +258,34 @@ export function interactiveRequest<T extends RequestInit>(init: T): T {
   return init;
 }
 
+/** Long AI requests of lyric generation (see longRequest). */
+const LONG_INITS = new WeakSet<object>();
+/** How many long AI requests may be in flight at once (their own lane, beside the 3 short slots). */
+export const DEFAULT_MAX_CONCURRENT_LONG = 6;
+
+/**
+ * Marks a long AI request of lyric generation (2026-12-31, speed): song search, the models hearing a
+ * window, deep sync, add missing words. Each one holds a connection for 5 s to several minutes, so
+ * with the 3-slot cap they queued behind each other (3 parts x 3 models = 9 calls through 3 slots)
+ * and behind short app requests. They now have their own lane of DEFAULT_MAX_CONCURRENT_LONG; each
+ * still takes a pacing token (the request RATE the proxy limits is unchanged) and still waits out a
+ * "Rate exceeded." pause like any background request.
+ */
+export function longRequest<T extends RequestInit>(init?: T): T {
+  const out = (init ? { ...init } : {}) as T;
+  LONG_INITS.add(out);
+  return out;
+}
+
+/** guardedFetch for long AI requests (fetchFn for the STT adapters, song search, deep sync). */
+export function guardedLongFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  return guardedFetch(input, longRequest(init));
+}
+
 export interface GuardFetchOptions {
   maxConcurrent?: number;
+  /** Long-lane cap (longRequest). */
+  maxConcurrentLong?: number;
 }
 
 /**
@@ -276,37 +302,42 @@ export function guardFetch(
 ): typeof fetch {
   if (GUARDED_FETCHES.has(baseFetch)) return baseFetch;
   const maxConcurrent = Math.max(1, opts.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_API);
-  let inFlight = 0;
-  const waiters: Array<() => void> = [];
+  const maxConcurrentLong = Math.max(1, opts.maxConcurrentLong ?? DEFAULT_MAX_CONCURRENT_LONG);
+  // two lanes: short app requests (cap maxConcurrent) and long AI requests (longRequest)
+  const lanes = {
+    short: { inFlight: 0, max: maxConcurrent, waiters: [] as Array<() => void> },
+    long: { inFlight: 0, max: maxConcurrentLong, waiters: [] as Array<() => void> },
+  };
+  type Lane = (typeof lanes)['short'];
 
-  const acquire = async (signal?: AbortSignal | null): Promise<void> => {
-    if (inFlight < maxConcurrent) {
-      inFlight++;
+  const acquire = async (lane: Lane, signal?: AbortSignal | null): Promise<void> => {
+    if (lane.inFlight < lane.max) {
+      lane.inFlight++;
       return;
     }
     await new Promise<void>((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
       const go = () => {
         signal?.removeEventListener('abort', onAbort);
-        inFlight++;
+        lane.inFlight++;
         resolve();
       };
       const onAbort = () => {
-        const idx = waiters.indexOf(go);
-        if (idx >= 0) waiters.splice(idx, 1);
+        const idx = lane.waiters.indexOf(go);
+        if (idx >= 0) lane.waiters.splice(idx, 1);
         reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
       };
       signal?.addEventListener('abort', onAbort, { once: true });
-      waiters.push(go);
+      lane.waiters.push(go);
     });
   };
 
-  const release = (): void => {
-    inFlight = Math.max(0, inFlight - 1);
+  const release = (lane: Lane): void => {
+    lane.inFlight = Math.max(0, lane.inFlight - 1);
     // interactive requests count as in flight without taking a queued slot, so only wake a waiter
     // when there really is room
-    while (waiters.length > 0 && inFlight < maxConcurrent) {
-      const next = waiters.shift();
+    while (lane.waiters.length > 0 && lane.inFlight < lane.max) {
+      const next = lane.waiters.shift();
       if (next) next();
     }
   };
@@ -315,8 +346,9 @@ export function guardFetch(
     if (!sameOriginApi(input, origin)) return baseFetch(input, init);
     const signal = init?.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : null);
     const interactive = Boolean(init && INTERACTIVE_INITS.has(init));
-    if (interactive) inFlight++;
-    else await acquire(signal);
+    const lane = !interactive && init && LONG_INITS.has(init) ? lanes.long : lanes.short;
+    if (interactive) lane.inFlight++;
+    else await acquire(lane, signal);
     try {
       const pauseBeforeWait = guard.pausedUntil();
       if (interactive) {
@@ -349,7 +381,7 @@ export function guardFetch(
       }
       return res;
     } finally {
-      release();
+      release(lane);
     }
   };
   GUARDED_FETCHES.add(wrapped);
