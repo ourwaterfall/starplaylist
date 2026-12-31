@@ -13,6 +13,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Scissors,
   Shuffle,
@@ -102,8 +103,8 @@ import { TypographyEditV2Panel } from './TypographyEditV2Panel';
 import { TypographyEditV3Panel } from './TypographyEditV3Panel';
 import { TypographyEditV4Panel } from './TypographyEditV4Panel';
 import { TypographyEditV5Panel } from './TypographyEditV5Panel';
-import { resetStyleLookPatch } from '../utils/styleEffects';
-import { withStyleUpdateCapture } from '../utils/settingReset';
+import { readPath, resetStyleLookPatch } from '../utils/styleEffects';
+import { sameSettingValue, withStyleUpdateCapture } from '../utils/settingReset';
 import { StyleResetProvider } from './styleReset';
 import { reloadForFreshCode, resolveDefaultModule } from '../utils/moduleLoad';
 // thunderclouds v1: loaded with the style (its renderer is lazy too)
@@ -469,6 +470,64 @@ const PinStatusLine: React.FC<{ projectId: string }> = ({ projectId }) => {
     </div>
   );
 };
+
+/** Every setting the Fractal warp feature owns (its on / off switch included). */
+const FRACTAL_WARP_KEYS = [
+  'fractalWarpEnabled',
+  'fractalWarpPosXEnabled',
+  'fractalWarpPosYEnabled',
+  'fractalWarpParallaxXEnabled',
+  'fractalWarpParallaxYEnabled',
+  'fractalWarpPosX',
+  'fractalWarpPosY',
+  'fractalWarpPosXSpeed',
+  'fractalWarpPosYSpeed',
+  'fractalWarpParallaxX',
+  'fractalWarpParallaxY',
+  'fractalWarpParallaxXSpeed',
+  'fractalWarpParallaxYSpeed',
+  'fractalWarpMagnitude',
+  'fractalWarpDetail',
+  'fractalWarpLacunarity',
+  'fractalWarpOctaves',
+  'fractalWarpScreenSpace',
+] as const;
+
+/** Fractal warp defaults used when a style's own preset leaves a key unset. */
+const FRACTAL_WARP_FALLBACK: Record<(typeof FRACTAL_WARP_KEYS)[number], unknown> = {
+  fractalWarpEnabled: false,
+  fractalWarpPosXEnabled: false,
+  fractalWarpPosYEnabled: false,
+  fractalWarpParallaxXEnabled: false,
+  fractalWarpParallaxYEnabled: true,
+  fractalWarpPosX: 0,
+  fractalWarpPosY: 0,
+  fractalWarpPosXSpeed: 0,
+  fractalWarpPosYSpeed: 0,
+  fractalWarpParallaxX: 0,
+  fractalWarpParallaxY: 22,
+  fractalWarpParallaxXSpeed: 100,
+  fractalWarpParallaxYSpeed: 100,
+  fractalWarpMagnitude: 24,
+  fractalWarpDetail: 100,
+  fractalWarpLacunarity: 200,
+  fractalWarpOctaves: 3,
+  fractalWarpScreenSpace: false,
+};
+
+/** Whole-feature Reset shown in a section header (only while the feature differs from its default). */
+const FeatureReset: React.FC<{ label: string; testId: string; onClick: () => void }> = ({ label, testId, onClick }) => (
+  <button
+    type="button"
+    aria-label={`Reset ${label} to default`}
+    title={`Reset ${label} to default`}
+    data-testid={testId}
+    onClick={onClick}
+    className="shrink-0 h-7 px-2 inline-flex items-center gap-1 text-[11px] rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+  >
+    <RotateCcw className="w-3 h-3" aria-hidden="true" /> Reset
+  </button>
+);
 
 export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   activeTab: rawActiveTab,
@@ -1118,10 +1177,22 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
     clamp(style.fractalWarpOctaves ?? 3, FRACTAL_WARP_MIN_OCTAVES, FRACTAL_WARP_MAX_OCTAVES)
   );
   const warpScreenSpace = Boolean(style.fractalWarpScreenSpace);
+  // whole-feature reset: every Fractal warp setting AND its on / off switch, back to the style's default
+  const warpDefaults = presetDefaults(style.animationStyle);
+  const warpDefault = (k: (typeof FRACTAL_WARP_KEYS)[number]): unknown =>
+    (warpDefaults as unknown as Record<string, unknown>)[k] ?? FRACTAL_WARP_FALLBACK[k];
+  const warpDirty = FRACTAL_WARP_KEYS.some((k) => !sameSettingValue(readPath(style, k) ?? FRACTAL_WARP_FALLBACK[k], warpDefault(k)));
+  const resetWarpToDefault = () => {
+    const patch: Record<string, unknown> = {};
+    for (const k of FRACTAL_WARP_KEYS) patch[k] = warpDefault(k);
+    onUpdateStyle(patch as Partial<LyricStyleConfig>);
+  };
   const deepGlow = getDeepGlowFromStyle(style);
   const updateDeepGlow = (patch: Partial<typeof deepGlow>) => {
     onUpdateStyle({ deepGlow: normalizeDeepGlow({ ...deepGlow, ...patch }) });
   };
+  const deepGlowDefault = normalizeDeepGlow(DEEP_GLOW_DEFAULTS);
+  const deepGlowDirty = !sameSettingValue(deepGlow, deepGlowDefault);
 
   // Word finisher picker (shared: typography section, and the own-panel styles that hide that section:
   // ourplaylist v1, kenn v1, evxlyrics v1, primo v1 CD, riri v3)
@@ -3147,7 +3218,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             {((!isRiri && !isFx && !isOwnPanel) || isKenn || isOurplaylist2 || isIlhamV5 || isVibeyV1 || isRainLyricsV1) && (
             <>
 {/* 6. Fractal Warp (Alight Motion–style distortion; also on kenn v1 for its watery look, ourplaylist v2 and vibey v1) */}
-            <PSection group="effects" title="Fractal warp" order={80} testId="fractal-warp-section" keywords="distortion water">
+            <PSection
+              group="effects"
+              title="Fractal warp"
+              order={80}
+              testId="fractal-warp-section"
+              keywords="distortion water"
+              action={warpDirty ? <FeatureReset label="Fractal warp" testId="fractal-warp-reset" onClick={resetWarpToDefault} /> : undefined}
+            >
               <ToggleSection
                 label="Fractal warp"
                 hint="Wavy, watery distortion over the whole video."
@@ -3195,34 +3273,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                           );
                         })}
                       </div>
-                      <button
-                        type="button"
-                        title="Reset Fractal Warp settings"
-                        onClick={() =>
-                          onUpdateStyle({
-                            fractalWarpPosXEnabled: false,
-                            fractalWarpPosYEnabled: false,
-                            fractalWarpParallaxXEnabled: false,
-                            fractalWarpParallaxYEnabled: true,
-                            fractalWarpPosX: 0,
-                            fractalWarpPosY: 0,
-                            fractalWarpPosXSpeed: 0,
-                            fractalWarpPosYSpeed: 0,
-                            fractalWarpParallaxX: 0,
-                            fractalWarpParallaxY: 22,
-                            fractalWarpParallaxXSpeed: 100,
-                            fractalWarpParallaxYSpeed: 100,
-                            fractalWarpMagnitude: 24,
-                            fractalWarpDetail: 100,
-                            fractalWarpLacunarity: 200,
-                            fractalWarpOctaves: 3,
-                            fractalWarpScreenSpace: false,
-                          })
-                        }
-                        className="h-8 px-2 text-xs rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                      >
-                        Reset
-                      </button>
                     </div>
                   );
                 })()}
@@ -3473,7 +3523,14 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
 
             {/* Deep Glow (After Effects–style GPU bloom for ALL styles) */}
-            <PSection group="effects" title="Deep glow" order={90} testId="deep-glow-section" keywords="bloom">
+            <PSection
+              group="effects"
+              title="Deep glow"
+              order={90}
+              testId="deep-glow-section"
+              keywords="bloom"
+              action={deepGlowDirty ? <FeatureReset label="Deep glow" testId="deep-glow-reset" onClick={() => updateDeepGlow({ ...DEEP_GLOW_DEFAULTS })} /> : undefined}
+            >
               <ToggleSection label="Deep glow" hint="Soft bloom around the bright parts of the frame." ariaLabel="Enable deep glow" checked={deepGlow.enabled} onChange={(v) => updateDeepGlow({ enabled: v })}>
 
 
@@ -3639,13 +3696,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             }}
                             className="w-24 h-7 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-subtle)] font-mono-time text-[11px] text-[var(--text-primary)]"
                           />
-                          <button
-                            type="button"
-                            onClick={() => updateDeepGlow({ ...DEEP_GLOW_DEFAULTS, enabled: true })}
-                            className="ml-auto h-7 px-2 text-xs rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                          >
-                            Reset
-                          </button>
                         </div>
                         <div className="grid grid-cols-8 gap-1">
                           {DEEP_GLOW_SWATCHES.map((swatch) => {
@@ -3668,17 +3718,6 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                             );
                           })}
                         </div>
-                      </div>
-                    )}
-                    {deepGlow.colorMode === 'original' && (
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => updateDeepGlow({ ...DEEP_GLOW_DEFAULTS, enabled: true })}
-                          className="h-6 px-2 text-xs rounded border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                        >
-                          Reset glow
-                        </button>
                       </div>
                     )}
                   </div>

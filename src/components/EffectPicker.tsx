@@ -18,7 +18,7 @@
  * the page is hidden. Each frame is a pure function of the clock. With reduced motion a still frame.
  */
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Play, Settings2, Square } from 'lucide-react';
+import { Play, RotateCcw, Settings2, Square } from 'lucide-react';
 import { drawRound, gearNext, toggleLocked } from '../utils/effectPicker';
 import { panelHint } from './styleControls';
 
@@ -38,6 +38,12 @@ export interface PickerRow {
   /** Plays this option in the live player; `previewing` = it is playing now (the thumbnail shows Stop). */
   onPreview?: () => void;
   previewing?: boolean;
+  /** Whole-effect reset: the row (its on/off state and all its settings) differs from the style's default. */
+  canReset?: boolean;
+  /** Resets this whole effect only (nothing else changes). */
+  onReset?: () => void;
+  /** Test id of the reset button (default: `${testId}-reset-${id}`). */
+  resetTestId?: string;
 }
 
 // ---- shared thumbnail loop ------------------------------------------------------------------------------
@@ -257,6 +263,22 @@ export function EffectPicker(p: {
                 </button>
               ) : (
                 <span className="shrink-0 w-10" aria-hidden="true" />
+              )}
+              {r.onReset && r.canReset && (
+                <button
+                  type="button"
+                  aria-label={`Reset ${r.label} effect to default`}
+                  title={`Reset ${r.label} to default`}
+                  data-testid={r.resetTestId ?? `${p.testId}-reset-${r.id}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    r.onReset?.();
+                  }}
+                  className="shrink-0 w-9 h-10 rounded-md border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
               )}
             </div>
             {mounted && (

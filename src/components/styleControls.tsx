@@ -3,7 +3,7 @@
  * a 360 px phone: two sliders per row at most, no fixed widths.
  */
 import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, Search, Upload, X } from 'lucide-react';
+import { ChevronDown, RotateCcw, Search, Upload, X } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
 import { SettingReset, useAutoSettingReset, useSettingResetPath } from './styleReset';
@@ -63,10 +63,20 @@ export function PSlider(p: { label: string; value: number; min: number; max: num
   );
 }
 
-export function PToggle(p: { label: string; checked: boolean; onChange: (v: boolean) => void; children?: React.ReactNode; hint?: string; noReset?: boolean }) {
+/** Whole-feature reset shown beside a feature switch (resets the feature's settings AND its switch). */
+export interface FeatureReset {
+  /** Show the button only while the feature differs from its default. */
+  show: boolean;
+  onReset: () => void;
+  /** Accessible name; defaults to the switch's label. */
+  label?: string;
+  testId?: string;
+}
+
+export function PToggle(p: { label: string; checked: boolean; onChange: (v: boolean) => void; children?: React.ReactNode; hint?: string; noReset?: boolean; featureReset?: FeatureReset }) {
   const pick = usePick(p.label, p.children !== undefined);
   const reset = useAutoSettingReset(p.label, !p.checked, p.onChange, { skip: p.noReset || p.children !== undefined });
-  if (p.children !== undefined) return <ToggleSection label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange}>{p.children}</ToggleSection>;
+  if (p.children !== undefined) return <ToggleSection label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange} featureReset={p.featureReset}>{p.children}</ToggleSection>;
   if (pick.hidden) return null;
   return (
     <div className="flex items-center justify-between gap-1 min-w-0" {...pick.attrs}>
@@ -94,6 +104,8 @@ export function SwitchRow(p: {
   resetAllowed?: boolean;
   pickAttrs?: PickAttrs;
   noReset?: boolean;
+  /** Whole-feature Reset (its switch and all its settings) beside the switch. */
+  featureReset?: FeatureReset;
 }) {
   const pick = usePick(p.label, p.pickSkip);
   const reset = useAutoSettingReset(p.label, !p.checked, p.onChange, { skip: p.noReset || (p.pickSkip && !p.resetAllowed) });
@@ -120,6 +132,22 @@ export function SwitchRow(p: {
         </span>
       </button>
       {reset.show && <SettingReset label={p.ariaLabel ?? p.label} onReset={reset.reset} testId={reset.testId} />}
+      {p.featureReset?.show && (
+        <button
+          type="button"
+          aria-label={`Reset ${p.featureReset.label ?? p.ariaLabel ?? p.label} to default`}
+          title={`Reset ${p.featureReset.label ?? p.ariaLabel ?? p.label} to default`}
+          data-testid={p.featureReset.testId}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            p.featureReset?.onReset();
+          }}
+          className="shrink-0 h-7 px-2 inline-flex items-center gap-1 text-[11px] rounded-md border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+        >
+          <RotateCcw className="w-3 h-3" aria-hidden="true" /> Reset
+        </button>
+      )}
     </div>
   );
 }
@@ -171,6 +199,8 @@ export function ToggleSection(p: {
   testId?: string;
   small?: boolean;
   className?: string;
+  /** Whole-feature Reset (its switch and all its settings) beside the switch. */
+  featureReset?: FeatureReset;
 }) {
   const id = useId();
   const pick = usePick(p.label);
@@ -178,7 +208,7 @@ export function ToggleSection(p: {
   return (
     <div className={p.className} data-testid={p.testId}>
       {!pick.hidden && (
-        <SwitchRow label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange} ariaLabel={p.ariaLabel} small={p.small} controls={hasBody ? id : undefined} pickSkip resetAllowed pickAttrs={pick.attrs} />
+        <SwitchRow label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange} ariaLabel={p.ariaLabel} small={p.small} controls={hasBody ? id : undefined} pickSkip resetAllowed pickAttrs={pick.attrs} featureReset={p.featureReset} />
       )}
       {hasBody && (
         <PickParentContext.Provider value={pick.key}>

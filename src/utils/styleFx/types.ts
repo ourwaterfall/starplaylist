@@ -87,6 +87,11 @@ export interface StyleFxAdapter<S = FxSettings> {
   field: keyof LyricStyleConfig | null;
   /** The style's settings, normalised (defaults filled in). */
   read: (style: LyricStyleConfig) => S;
+  /**
+   * The style's settings at their defaults (e.g. a typography edit panel's own DEFAULTS table).
+   * When absent, `read(defaultStyle)` is used.
+   */
+  defaultsOf?: (defaultStyle: LyricStyleConfig) => S;
   /** Extra words the settings search finds the Effects section by. */
   keywords: string;
   groups: FxGroup<S>[];
