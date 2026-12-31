@@ -30,7 +30,7 @@ import { Op2FontPicker } from './Op2FontPicker';
 import { WordFxControls } from './WordFxControls';
 import { SizeAltControls } from './SizeAltControls';
 import { SIZE_ALT_HINT } from '../utils/sizeAlternator';
-import { wordFxToggle } from '../utils/wordFx';
+import { wordFxHiddenBy, wordFxToggle } from '../utils/wordFx';
 import { ElectricBorderControls, ElectricControls, FireControls, FluidGlassControls, LightningControls, MetallicControls, MovingLineControls, StarBorderControls } from './Op2EdgeFxControls';
 
 const FX_TARGETS: Array<[Op2FxTarget, string]> = [
@@ -146,6 +146,22 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [op2Src, style.customFontFamily, style.textCase, style.blurProfanity]);
   const set = (patch: Partial<Ourplaylist2Settings>) => onUpdateStyle({ ourplaylist2: { ...s, ...patch } });
+  // 2026-12-30 ('the side corner and bottoms symbols don't work at all'): 'Hide symbols while these
+  // effects are on' (Word explode / Closing bars) hid the star and the corner symbols even with their
+  // own switches on, with nothing on the rows to say so. It is off by default now; if it is on, the
+  // symbol rows say which effect hides them and bring them back in one tap (or when their switch is
+  // turned on).
+  const symbolsHiddenBy = wordFxHiddenBy(s.wordFx);
+  const showSymbols = () => set({ wordFx: { ...s.wordFx, hideSymbols: false } });
+  const hiddenNote = (on: boolean, id: string) =>
+    on && symbolsHiddenBy ? (
+      <>
+        Hidden while {symbolsHiddenBy} is on.{' '}
+        <button type="button" data-testid={`op2-fx-show-symbols-${id}`} className="underline font-semibold" onClick={showSymbols}>
+          Show symbols
+        </button>
+      </>
+    ) : undefined;
   // v11: the colours as drawn (after Saturation / Brightness / Hue shift) and the combo's own ones
   const info = op2ColorInfo(s);
   const cur = info.colors;
@@ -158,7 +174,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
 
   // ---- effect rows (2026-12-26): the shared EffectPicker - each effect a row with a live thumbnail
   // (tap = 5 s in the player, not saved), an on / off switch and a gear that opens its settings
-  const fx: Record<Op2EffectId, { label: string; hint: string; on: boolean; toggle: () => void; settings: () => React.ReactNode }> = {
+  const fx: Record<Op2EffectId, { label: string; hint: string; note?: React.ReactNode; on: boolean; toggle: () => void; settings: () => React.ReactNode }> = {
     sweep: {
       label: 'Line sweep',
       hint: 'A deep, glowing light passes through the inside of the letters once the text is complete (a big word once it is fully shown), and always finishes before the text leaves.',
@@ -644,15 +660,17 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     deco: {
       label: 'Side & corner symbols',
       hint: 'Spinning symbols in the corners / at the sides, in the text colour.',
+      note: hiddenNote(s.decoOn, 'deco'),
       on: s.decoOn,
-      toggle: () => set({ decoOn: !s.decoOn }),
+      toggle: () => set(s.decoOn ? { decoOn: false } : { decoOn: true, ...(symbolsHiddenBy ? { wordFx: { ...s.wordFx, hideSymbols: false } } : {}) }),
       settings: () => <DecoControls s={s} set={set} inkLabel="Text colour" bare />,
     },
     symbol: {
       label: 'Bottom symbol',
       hint: 'The small spinning star under the text.',
+      note: hiddenNote(s.symbol, 'symbol'),
       on: s.symbol,
-      toggle: () => set({ symbol: !s.symbol }),
+      toggle: () => set(s.symbol ? { symbol: false } : { symbol: true, ...(symbolsHiddenBy ? { wordFx: { ...s.wordFx, hideSymbols: false } } : {}) }),
       settings: () => (
         <>
           <SymbolPicker label="Bottom symbol" value={s.symbolShape} points={s.symbolPoints} weight={s.symbolWeight / 100} mode={s.symbolFill} onChange={(v) => set({ symbolShape: v })} />
@@ -690,6 +708,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     id,
     label: fx[id].label,
     hint: fx[id].hint,
+    note: fx[id].note,
     on: fx[id].on,
     render: thumbs[id],
     settings: fx[id].settings,

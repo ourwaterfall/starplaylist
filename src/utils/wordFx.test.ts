@@ -43,6 +43,7 @@ import {
   isNormalWord,
   letterPose,
   ringPose,
+  wordFxHiddenBy,
   wordFxHidesSymbols,
   wordFxPreview,
   wordFxSettings,
@@ -57,7 +58,7 @@ import { presetDefaults } from './styleSettings';
 import { setScratchCanvasFactory } from './scratchCanvas';
 import { KINETIC_FLIP_FX, EDITORIAL_FX } from './styleFx/legacy';
 import { fxPreviewStylePatch } from './styleFx/types';
-import { op2EffectPreview } from './op2Preview';
+import { op2EffectPreview, op2PreviewSettings } from './op2Preview';
 
 const w = (text: string, start: number, end: number) => ({ text, start, end });
 const ln = (id: string, text: string, start: number, per: number, tail = 0.3): LyricLine => {
@@ -68,13 +69,13 @@ const SONG: LyricLine[] = [ln('a', 'late night drive with you', 0.2, 0.22), ln('
 
 // ---- settings --------------------------------------------------------------------------------------
 
-test('settings v3: off by default, burst + 1.4 s by default, hide symbols on by default, clamped, junk ignored, idempotent', () => {
+test('settings v4: off by default, burst + 1.4 s by default, hide symbols off by default, clamped, junk ignored, idempotent', () => {
   const d = wordFxSettings(undefined);
   assert.equal(d.v, WORD_FX_VERSION);
-  assert.equal(WORD_FX_VERSION, 3);
+  assert.equal(WORD_FX_VERSION, 4);
   assert.equal(d.explode.on, false);
   assert.equal(d.bars.on, false);
-  assert.equal(d.hideSymbols, true);
+  assert.equal(d.hideSymbols, false, 'v4: the symbols are not hidden behind Word explode / Closing bars unless asked');
   assert.equal(d.explode.freq, 'other');
   assert.equal(d.explode.pattern, 'burst');
   assert.equal(d.explode.duration, 1.4);
@@ -90,14 +91,25 @@ test('settings v3: off by default, burst + 1.4 s by default, hide symbols on by 
   assert.equal(r.bars.dir, 'vertical');
   assert.equal(r.bars.invert, false);
   assert.equal(r.bars.space, 45);
-  assert.equal(r.hideSymbols, true);
-  assert.equal(wordFxHidesSymbols(r), true);
-  assert.equal(wordFxHidesSymbols({ ...r, hideSymbols: false }), false);
+  // 2026-12-30 v4: a save from before v4 reads 'Hide symbols' as OFF (it was the old default and it
+  // silently hid the star and the corner symbols while Word explode / Closing bars were on)
+  assert.equal(r.hideSymbols, false, 'a pre-v4 save never hides the symbols');
+  assert.equal(wordFxHiddenBy(r), '', 'nothing hidden');
+  // a v4 save keeps the user's choice, and a junk value falls back to the (off) default
+  const h = wordFxSettings({ v: 4, bars: { on: true }, hideSymbols: true });
+  assert.equal(h.hideSymbols, true);
+  assert.equal(wordFxHidesSymbols(h), true);
+  assert.equal(wordFxHiddenBy(h), 'Closing bars');
+  assert.equal(wordFxHiddenBy({ ...h, explode: { ...h.explode, on: true } }), 'Word explode and Closing bars');
+  assert.equal(wordFxHiddenBy({ ...h, bars: { ...h.bars, on: false }, explode: { ...h.explode, on: true } }), 'Word explode');
+  assert.equal(wordFxHidesSymbols({ ...h, hideSymbols: false }), false);
+  assert.equal(wordFxSettings({ v: 4, hideSymbols: 'yes' }).hideSymbols, false, 'junk falls back to off');
+  assert.equal(wordFxSettings({ v: 4, bars: { on: true } }).hideSymbols, false);
   assert.equal(wordFxSettings({ v: 99, explode: { words: 'one' } }).v, WORD_FX_VERSION, 'a newer save is read as this version');
   assert.deepEqual(wordFxSettings(wordFxSettings({ v: 2, explode: { on: true, pattern: 'ring' } })), wordFxSettings({ v: 2, explode: { on: true, pattern: 'ring' } }), 'idempotent');
 });
 
-test('migration v1 -> v3: shards become the burst, the many vertical bars become one top + one bottom bar', () => {
+test('migration v1 -> v4: shards become the burst, the many vertical bars become one top + one bottom bar', () => {
   const v1 = {
     v: 1,
     explode: { on: true, freq: 'everyN', everyN: 4, words: 'one', strength: 150, shards: 80, spread: 200, spin: 40, gravity: 0, duration: 2.2, glow: 90, blur: 10, sparks: 0, colors: 'custom', color: '#ff0000', seed: 123 },
@@ -105,7 +117,7 @@ test('migration v1 -> v3: shards become the burst, the many vertical bars become
     hideSymbols: false,
   };
   const m = wordFxSettings(v1);
-  assert.equal(m.v, 3);
+  assert.equal(m.v, 4);
   assert.deepEqual(m.explode, { on: true, freq: 'everyN', everyN: 4, words: 'one', pattern: 'burst', distance: 150, spin: 40, duration: WORD_EXPLODE_DEFAULTS.duration, room: WORD_EXPLODE_DEFAULTS.room, colors: 'custom', color: '#ff0000', seed: 123 });
   assert.deepEqual(m.bars, { on: true, dir: 'horizontal', invert: true, space: BARS_DEFAULTS.space, speed: 150, kick: 180, colors: 'custom', color: '#00ff00', opacity: 100, every: BARS_DEFAULTS.every, seed: 9 });
   assert.equal(m.hideSymbols, false);
@@ -156,6 +168,17 @@ test('effect rows: Primo v2 picker has Word explode + Closing bars (not Primo v1
   const opS = ourplaylist2Settings(presetDefaults('ourplaylist-v2'));
   assert.equal(op2EffectPreview('vbars', opS).patch.wordFx!.bars.on, true);
   assert.equal(op2EffectPreview('explode', opS).patch.wordFx!.explode.on, true);
+  // 2026-12-30: the symbol rows' thumbnails and "Preview in the player" always show the symbols,
+  // even while 'Hide symbols while these effects are on' is on (otherwise they previewed nothing)
+  const hidden = { ...opS, wordFx: { ...opS.wordFx, v: 4, bars: { ...opS.wordFx.bars, on: true }, hideSymbols: true } };
+  assert.equal(wordFxHidesSymbols(hidden.wordFx), true);
+  for (const id of ['deco', 'symbol'] as const) {
+    const p = op2EffectPreview(id, hidden).patch;
+    assert.equal(p.wordFx!.hideSymbols, false, `${id} preview shows the symbols`);
+    assert.equal(wordFxHidesSymbols(op2PreviewSettings(hidden, op2EffectPreview(id, hidden)).wordFx), false);
+  }
+  assert.equal(op2EffectPreview('deco', hidden).patch.decoOn, true);
+  assert.equal(op2EffectPreview('symbol', hidden).patch.symbol, true);
   assert.equal(wordFxToggle(wordFxPreview(opS.wordFx, 'explode'), 'explode', false).explode.on, false);
 });
 
@@ -607,7 +630,7 @@ for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
     const napi = loadNapi(t);
     if (!napi) return;
     const none = withFx(undefined);
-    const off = withFx({ v: 2, explode: { on: false }, bars: { on: false }, hideSymbols: true });
+    const off = withFx({ v: 4, explode: { on: false }, bars: { on: false }, hideSymbols: true });
     for (const tt of TIMES) assert.equal(diff(await frame(napi, none, tt), await frame(napi, off, tt)), 0, `t=${tt}`);
     const ex = withFx({ v: 2, explode: { on: true, freq: 'every' }, bars: { on: true } });
     for (const tt of [1.95, 2.3, 4.25]) {
@@ -650,26 +673,34 @@ for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
     for (const tt of [next, next + 0.01, next + 0.05]) assert.equal(diff(await frame(napi, on, tt), await frame(napi, off, tt)), 0, `no overlap t=${tt}`);
   });
 
-  test(`${anim}: symbols hidden while an effect is on ('Hide symbols' default on), back when it is off`, async (t) => {
+  test(`${anim}: symbols shown with an effect on (v4: 'Hide symbols' is off by default, a pre-v4 save never hides them); hidden only when asked (v4 + hideSymbols on)`, async (t) => {
     const napi = loadNapi(t);
     if (!napi) return;
-    const symOn = anim === 'kinetic-flip' ? { bottomSymbol: 'star' } : { op2: { symbol: true } };
+    const symOn = anim === 'kinetic-flip' ? { bottomSymbol: 'star' } : { op2: { symbol: true, decoOn: true } };
     const symOff = anim === 'kinetic-flip' ? { bottomSymbol: 'none' } : { op2: { symbol: false, decoOn: false } };
-    const fxOn = { v: 2, bars: { on: true } };
     const band = [Math.round(H * 0.8), H] as const;
     const tt = 0.9;
-    // bars on + hide: the symbol band equals a frame with no symbol at all
-    const a = await frame(napi, withFx(fxOn, symOn), tt);
-    const b = await frame(napi, withFx(fxOn, symOff), tt);
-    assert.equal(diff(a, b, band[0], band[1]), 0, 'hidden');
-    // hide switched off: the symbol draws again
-    const c = await frame(napi, withFx({ ...fxOn, hideSymbols: false }, symOn), tt);
-    const d2 = await frame(napi, withFx({ ...fxOn, hideSymbols: false }, symOff), tt);
-    assert.ok(diff(c, d2, band[0], band[1]) > 20, 'shown with Hide symbols off');
+    // 2026-12-30 (the user: "the side corner and bottoms symbols don't work at all"): a project saved
+    // before v4 with Closing bars on and the old default hideSymbols: true draws the star and the
+    // corner symbols again - same as with hideSymbols off
+    const oldSave = { v: 3, bars: { on: true }, hideSymbols: true };
+    const a = await frame(napi, withFx(oldSave, symOn), tt);
+    const b = await frame(napi, withFx(oldSave, symOff), tt);
+    assert.ok(diff(a, b, band[0], band[1]) > 20, 'pre-v4 save: the bottom symbol draws with bars on');
+    assert.ok(diff(a, b) > 20, 'pre-v4 save: the corner symbols draw with bars on');
+    // a v4 save with the default (off): shown too
+    const c = await frame(napi, withFx({ v: 4, bars: { on: true } }, symOn), tt);
+    const d2 = await frame(napi, withFx({ v: 4, bars: { on: true } }, symOff), tt);
+    assert.ok(diff(c, d2, band[0], band[1]) > 20, 'v4 default: shown with bars on');
+    // hidden only when the user turns 'Hide symbols while these effects are on' on (v4)
+    const h = { v: 4, bars: { on: true }, hideSymbols: true };
+    const e = await frame(napi, withFx(h, symOn), tt);
+    const f = await frame(napi, withFx(h, symOff), tt);
+    assert.equal(diff(e, f, band[0], band[1]), 0, 'hidden when asked (v4 + Hide symbols on)');
     // both effects off: the symbol is back (hide symbols still on)
-    const e = await frame(napi, withFx({ v: 2, hideSymbols: true }, symOn), tt);
-    const f = await frame(napi, withFx({ v: 2, hideSymbols: true }, symOff), tt);
-    assert.ok(diff(e, f, band[0], band[1]) > 20, 'shown with the effects off');
+    const g = await frame(napi, withFx({ v: 4, hideSymbols: true }, symOn), tt);
+    const h2 = await frame(napi, withFx({ v: 4, hideSymbols: true }, symOff), tt);
+    assert.ok(diff(g, h2, band[0], band[1]) > 20, 'shown with the effects off');
   });
 }
 
@@ -759,7 +790,7 @@ for (const anim of ['kinetic-flip', 'ourplaylist-v2'] as const) {
       const { renderLyricFrame } = await import('./canvasRenderer');
       const mk = (warp: boolean, bars: Record<string, unknown> = {}): LyricStyleConfig => {
         const base = { ...presetDefaults(anim), tiktokWm: { enabled: false }, lyricIntro: { enabled: false }, fractalWarpEnabled: warp, fractalWarpMagnitude: 40 } as LyricStyleConfig & { ourplaylist2?: Record<string, unknown> };
-        const fx = { v: 3, hideSymbols: true, bars: { on: true, ...bars } };
+        const fx = { v: 4, hideSymbols: true, bars: { on: true, ...bars } };
         if (anim === 'kinetic-flip') return { ...base, wordFx: fx } as LyricStyleConfig;
         return { ...base, ourplaylist2: { ...(base.ourplaylist2 ?? {}), v: 21, palette: 'custom', bgLight: '#8AA6BE', bgDark: '#1D1D1D', wordFx: fx } } as unknown as LyricStyleConfig;
       };

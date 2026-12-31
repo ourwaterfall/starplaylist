@@ -94,10 +94,13 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
       return { patch: { wordFx: wordFxPreview(s.wordFx, 'explode') } };
     case 'vbars':
       return { patch: { wordFx: wordFxPreview(s.wordFx, 'bars') } };
+    // 2026-12-30: a symbol preview always shows the symbols - with 'Hide symbols while these effects
+    // are on' the row's own thumbnail and "Preview in the player" drew nothing (the user: "the side
+    // corner and bottoms symbols don't work at all")
     case 'deco':
-      return { patch: { decoOn: true } };
+      return { patch: { decoOn: true, wordFx: { ...s.wordFx, hideSymbols: false } } };
     case 'symbol':
-      return { patch: { symbol: true } };
+      return { patch: { symbol: true, wordFx: { ...s.wordFx, hideSymbols: false } } };
   }
 }
 

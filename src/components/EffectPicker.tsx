@@ -29,6 +29,8 @@ export interface PickerRow {
   id: string;
   label: string;
   hint?: string;
+  /** A short line under the name (e.g. 'Hidden while Closing bars is on — Show symbols'); not the hint in the sheet. */
+  note?: React.ReactNode;
   /** In the mix / the picked one. */
   on: boolean;
   /** The thumbnail (none = no thumbnail). */
@@ -211,6 +213,7 @@ export function EffectPicker(p: {
                 ))}
               <div className="min-w-0 flex-1">
                 <span className={`block text-[12.5px] leading-tight line-clamp-2 break-words ${r.on ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-secondary)]'}`}>{r.label}</span>
+                {r.note && <div className="mt-0.5 text-[10.5px] leading-snug text-amber-500">{r.note}</div>}
               </div>
               {p.mode === 'multi' ? (
                 <button
