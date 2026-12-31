@@ -75,11 +75,11 @@ export async function saveLocalMediaBlob(
 export async function loadLocalMediaBlob(
   projectId: string,
   mediaId?: string
-): Promise<{ blob: Blob; mimeType: string } | null> {
+): Promise<{ blob: Blob; mimeType: string; fromMediaAlias: boolean } | null> {
   const kept = sessionMedia(projectId, mediaId);
   if (kept) {
     const normalized = ensurePlayableBlob(kept, normalizePlaybackMime(kept.type));
-    return { blob: normalized.blob, mimeType: normalized.mimeType };
+    return { blob: normalized.blob, mimeType: normalized.mimeType, fromMediaAlias: false };
   }
   let db: IDBDatabase | null = null;
   try {
@@ -93,8 +93,12 @@ export async function loadLocalMediaBlob(
       });
 
     let record = await readKey(projectId);
+    let fromMediaAlias = false;
     if ((!record || !record.blob || record.blob.size === 0) && mediaId) {
+      // Shared copy of the file for that media id. It is only a cache of what was uploaded under
+      // that id, so the caller may need to check it still matches the server before trusting it.
       record = await readKey(mediaCacheKey(mediaId));
+      fromMediaAlias = Boolean(record);
     }
     if (!record || !record.blob || record.blob.size === 0) {
       return null;
@@ -102,7 +106,7 @@ export async function loadLocalMediaBlob(
 
     const mimeType = normalizePlaybackMime(record.mimeType || record.blob.type);
     const normalized = ensurePlayableBlob(record.blob, mimeType);
-    return { blob: normalized.blob, mimeType: normalized.mimeType };
+    return { blob: normalized.blob, mimeType: normalized.mimeType, fromMediaAlias };
   } catch (err) {
     console.warn('[audioStore] Failed to read local audio blob:', err);
     return null;
