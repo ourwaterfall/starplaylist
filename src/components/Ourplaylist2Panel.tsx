@@ -257,23 +257,29 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     font: {
       label: 'Font changer',
-      hint: 'Big words in elegant faces: choose from 53 script, serif italic and display fonts (now with Mickten, Berkshire Swash and Coolvetica Rg), or Alternate two faces (Mickten → Coolvetica Rg → repeat, each face with its own letter case). Picked per word (the same every time you play or export), never the same face twice in a row.',
+      hint: 'Big words in elegant faces: choose from 53 script, serif italic and display fonts (now with Mickten, Berkshire Swash and Coolvetica Rg), or Two faces — every big word alternates Mickten → Coolvetica Rg → repeat, each face with its own letter case. Picked per word (the same every time you play or export), never the same face twice in a row.',
       on: s.fontRandOn,
       toggle: () => set({ fontRandOn: !s.fontRandOn }),
       settings: () => (
         <>
-          <span className={capCls}>Use on</span>
-          <PSeg<Op2FontApply>
-            label="Use on"
-            value={s.fontRandApply}
-            options={[
-              ['first', 'First big word'],
-              ['last', 'Last big word'],
-              ['every', 'Every N'],
-            ]}
-            onChange={(v) => set({ fontRandApply: v })}
-          />
-          {s.fontRandApply === 'every' && <PSlider label="Every Nth big word" value={s.fontRandEvery} min={TR.fontRandEvery[0]} max={TR.fontRandEvery[1]} onChange={(v) => set({ fontRandEvery: v })} />}
+          {s.fontRandPick === 'alternate' ? (
+            <p className={panelHint}>Every big word alternates — Face A, Face B, Face A… (the “Use on” / “Every N” choices apply to Random and In turn; for only some big words alternating, pick In turn with just those two faces selected).</p>
+          ) : (
+            <>
+              <span className={capCls}>Use on</span>
+              <PSeg<Op2FontApply>
+                label="Use on"
+                value={s.fontRandApply}
+                options={[
+                  ['first', 'First big word'],
+                  ['last', 'Last big word'],
+                  ['every', 'Every N'],
+                ]}
+                onChange={(v) => set({ fontRandApply: v })}
+              />
+              {s.fontRandApply === 'every' && <PSlider label="Every Nth big word" value={s.fontRandEvery} min={TR.fontRandEvery[0]} max={TR.fontRandEvery[1]} onChange={(v) => set({ fontRandEvery: v })} />}
+            </>
+          )}
           <Op2FontPicker
             value={s.fontRandList}
             pick={s.fontRandPick}

@@ -193,7 +193,7 @@ export function Op2FontPicker(p: {
               ]}
               onChange={p.onAltStart}
             />
-            <p className={panelHint}>Two faces: the changed big words take the two faces in turn, Face A then Face B then Face A… (Face B first when Starts with is Face B). Default: Mickten (First letter capital), then Coolvetica Rg (all lowercase). Each face has its own letter case: First letter capital, ALL UPPERCASE, all lowercase, As typed, or Same as “Letter case (these faces)”. Works with First big word, Last big word and Every N (Every 2nd = every other big word changes face, so those words alternate too).</p>
+            <p className={panelHint}>Two faces: every big word alternates — Face A, Face B, Face A… (Face B first when Starts with is Face B). Default: Mickten (First letter capital), then Coolvetica Rg (all lowercase). Each face has its own letter case: First letter capital, ALL UPPERCASE, all lowercase, As typed, or Same as “Letter case (these faces)”. For only some big words alternating, pick In turn with these two faces selected and set Use on / Every N.</p>
           </div>
         ) : (
           <>
