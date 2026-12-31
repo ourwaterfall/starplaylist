@@ -19,7 +19,6 @@
     "firebase-admin": "^14.7.0",
     "multer": "^2.5.0",
     "pg": "^8.23.1",
-    "pixi.js": "^8.24.0",
     "tsx": "^4.21.0"
   },
   "devDependencies": {
