@@ -1,5 +1,5 @@
 import { ensurePlayableBlob, normalizePlaybackMime } from './audioMime';
-import { forgetSessionMedia, rememberSessionMedia, sessionMedia } from './sessionMedia';
+import { forgetSessionMedia, hasSessionProjectMedia, rememberSessionMedia, sessionMedia } from './sessionMedia';
 
 const DB_NAME = 'cadence_media_store_v1';
 const STORE_NAME = 'media_blobs';
@@ -79,7 +79,9 @@ export async function loadLocalMediaBlob(
   const kept = sessionMedia(projectId, mediaId);
   if (kept) {
     const normalized = ensurePlayableBlob(kept, normalizePlaybackMime(kept.type));
-    return { blob: normalized.blob, mimeType: normalized.mimeType, fromMediaAlias: false };
+    // A copy found only under `media:<id>` (not under the project) is the shared cache of what was
+    // uploaded under that id, so the caller may need to check it still matches the server.
+    return { blob: normalized.blob, mimeType: normalized.mimeType, fromMediaAlias: !hasSessionProjectMedia(projectId) };
   }
   let db: IDBDatabase | null = null;
   try {

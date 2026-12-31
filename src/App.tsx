@@ -105,7 +105,6 @@ import { advanceClockTime, backdropResyncAction, smoothAudioTime, type SmoothClo
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
 import {
   auth,
-  checkCloudMediaMatches,
   compareCloudMedia,
   deleteCloudProject,
   deleteCloudStylePreset,
@@ -535,6 +534,9 @@ export default function App() {
   const loadedMediaProjectRef = useRef<string | null>(null);
   const mediaAttemptedProjectRef = useRef<string | null>(null);
   const mediaLoadSeqRef = useRef(0);
+  // The load currently running for a project, so a second Play press / effect joins it instead of
+  // starting another download that races the first one for the <audio> element.
+  const mediaLoadInFlightRef = useRef<{ projectId: string; promise: Promise<boolean> } | null>(null);
   const audioTranscodeAttemptedRef = useRef<Set<string>>(new Set());
   const audioHealedIdsRef = useRef<Set<string>>(new Set());
   const pendingAttachRef = useRef<{
@@ -788,6 +790,15 @@ export default function App() {
           ...p.style,
           customBackdropDataUrl: undefined,
         },
+        // the pre-current-style backup can hold one song's big backdrop image too
+        ...(p.styleBeforeCurrent
+          ? {
+              styleBeforeCurrent: {
+                ...p.styleBeforeCurrent,
+                style: { ...p.styleBeforeCurrent.style, customBackdropDataUrl: undefined },
+              },
+            }
+          : {}),
         styleSettings: Object.fromEntries(
           Object.entries(p.styleSettings || {}).map(([k, v]) => [k, { ...v, customBackdropDataUrl: undefined }])
         ),
@@ -1314,9 +1325,11 @@ export default function App() {
             ? fetchedPublicSongs.find((s) => s.id === proj.publicSongId)
             : undefined;
           const ownedOrUnpublished = !existingPub || existingPub.createdBy === nextUser.uid;
-          // "In cloud" only counts when the server copy really holds this project's audio: a media
-          // id left over from an older song must be replaced, not trusted.
-          const inCloud = proj.mediaId ? await checkCloudMediaMatches(proj.mediaId, stored.blob) : false;
+          // "In cloud" counts when the server copy really holds this project's audio, and also when
+          // that cannot be checked ('unknown': offline, rate guard, older server). Only a definite
+          // mismatch (the id holds different bytes, or 404) means the audio must be uploaded again;
+          // re-uploading on every sign-in was a burst of uploads and publishes at login.
+          const inCloud = proj.mediaId ? (await compareCloudMedia(proj.mediaId, stored.blob)) !== 'mismatch' : false;
           if (inCloud && proj.publicSongId) continue;
 
           try {
@@ -1723,10 +1736,14 @@ export default function App() {
       if (!user || proj.sourceType === 'demo' || audioHealedIdsRef.current.has(proj.id)) return;
       audioHealedIdsRef.current.add(proj.id);
       try {
-        // Only skip when the server copy is this exact audio; a media id holding an older song
-        // (from a re-attach before uploads were content-checked) is uploaded again and replaced.
-        const matchesCloud = proj.mediaId ? await checkCloudMediaMatches(proj.mediaId, blob) : false;
-        if (matchesCloud) return;
+        // A media id holding an older song (from a re-attach before uploads were content-checked) is
+        // uploaded again and replaced. Only a definite mismatch counts: 'match' is fine, and
+        // 'unknown' (offline, signed out, a server that does not report content keys, a timed-out
+        // check) keeps the project's existing media id instead of re-uploading the whole song.
+        if (proj.mediaId) {
+          const match = await compareCloudMedia(proj.mediaId, blob);
+          if (match !== 'mismatch') return;
+        }
 
         const existingPub = proj.publicSongId
           ? publicSongsRef.current.find((s) => s.id === proj.publicSongId)
@@ -1780,106 +1797,158 @@ export default function App() {
     [shareProjectAsPublicSong, user]
   );
 
+  /**
+   * Checks a blob found only under the shared `media:<id>` cache against the server AFTER it is
+   * already attached and playing. If the id really holds different bytes (a leftover from an older
+   * re-attach), the correct song is downloaded and swapped in; if the check cannot tell ('unknown'),
+   * the local copy keeps playing and the next open checks again.
+   */
+  const verifyAliasMediaInBackground = useCallback(
+    async (proj: LyricProject, blob: Blob, seq: number, isVideoBackdrop: boolean, mimeType?: string) => {
+      const mediaId = proj.mediaId;
+      if (!mediaId) return;
+      try {
+        const match = await compareCloudMedia(mediaId, blob);
+        if (match === 'match') {
+          void healServerMediaIfMissing(proj, blob, mimeType);
+          return;
+        }
+        if (match !== 'mismatch' || seq !== mediaLoadSeqRef.current || activeProjectIdRef.current !== proj.id) return;
+        const fetched = await fetchPublicMediaBlob(mediaId);
+        if (seq !== mediaLoadSeqRef.current || activeProjectIdRef.current !== proj.id) return;
+        await saveLocalMediaBlob(proj.id, fetched.blob, fetched.mimeType, mediaId);
+        setStoredMediaIds((prev) => new Set(prev).add(proj.id));
+        const wasPlaying = isPlayingRef.current;
+        const at = currentTimeRef.current;
+        const attached = await attachMediaBlob(proj.id, fetched.blob, isVideoBackdrop, fetched.mimeType, proj.sourceFileName);
+        if (!attached) return;
+        const audio = audioElRef.current;
+        if (audio) {
+          try {
+            audio.currentTime = clamp(at, 0, Math.max(0, (audio.duration || durationSecRef.current || at) - 0.05));
+          } catch {
+            // metadata not ready yet: it starts from the top
+          }
+          if (wasPlaying) void audio.play().catch(() => undefined);
+        }
+      } catch {
+        // keep the local copy playing; the next open checks again
+      }
+    },
+    [attachMediaBlob, healServerMediaIfMissing]
+  );
+
   const loadProjectMedia = useCallback(
     async (proj: LyricProject, forceReload = false): Promise<boolean> => {
       if (!user) return false;
       if (!forceReload && loadedMediaProjectRef.current === proj.id && audioElRef.current?.src && !audioElRef.current.error) {
         return true;
       }
+      // One load per project at a time: a second Play press or effect while the first is still
+      // downloading joins it instead of starting another fetch that races it for the <audio> element.
+      const inFlight = mediaLoadInFlightRef.current;
+      if (inFlight && inFlight.projectId === proj.id) return inFlight.promise;
+      const run = (async (): Promise<boolean> => {
+        const seq = ++mediaLoadSeqRef.current;
+        mediaAttemptedProjectRef.current = proj.id;
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        // silence the previously open song at once: while this project's audio loads, the old
+        // project's audio must never keep playing
+        audioElRef.current?.pause();
+        backdropVideoRef.current?.pause();
+        setMediaStatus('loading');
+        setMediaErrorMsg(null);
+        if (forceReload) notifyTime(currentTimeRef.current);
+        else notifyTime(0);
 
-      const seq = ++mediaLoadSeqRef.current;
-      mediaAttemptedProjectRef.current = proj.id;
-      isPlayingRef.current = false;
-      setIsPlaying(false);
-      setMediaStatus('loading');
-      setMediaErrorMsg(null);
-      if (forceReload) notifyTime(currentTimeRef.current);
-      else notifyTime(0);
-
-      if (proj.sourceType === 'demo') {
-        const demoWav = await generateDemoAmbientWav(proj.durationSec || 42);
-        if (seq !== mediaLoadSeqRef.current) return false;
-        return attachMediaBlob(proj.id, demoWav, false, 'audio/wav', 'demo.wav');
-      }
-
-      const stored = await loadLocalMediaBlob(proj.id, proj.mediaId);
-      if (seq !== mediaLoadSeqRef.current) return false;
-      // A file found only under the shared `media:<id>` cache belongs to whichever song was last
-      // saved under that id. If the server says the id holds different bytes (a leftover from an
-      // older re-attach), it is ignored and the correct audio is downloaded below.
-      let usableStored = stored?.blob ? stored : null;
-      if (usableStored && usableStored.fromMediaAlias && proj.mediaId) {
-        const match = await compareCloudMedia(proj.mediaId, usableStored.blob);
-        if (seq !== mediaLoadSeqRef.current) return false;
-        if (match === 'mismatch') usableStored = null;
-      }
-      if (usableStored) {
-        const attached = await attachMediaBlob(
-          proj.id,
-          usableStored.blob,
-          proj.sourceType === 'video' && styleUsesVideoBackdrop(proj.style),
-          usableStored.mimeType || proj.mediaMimeType,
-          proj.sourceFileName
-        );
-        void healServerMediaIfMissing(proj, usableStored.blob, usableStored.mimeType);
-        return attached;
-      }
-
-      // Cross-device / public song fallback: fetch shared media file and cache into IndexedDB
-      if (proj.mediaId) {
-        try {
-          const fetched = await fetchPublicMediaBlob(proj.mediaId);
+        if (proj.sourceType === 'demo') {
+          const demoWav = await generateDemoAmbientWav(proj.durationSec || 42);
           if (seq !== mediaLoadSeqRef.current) return false;
-          await saveLocalMediaBlob(proj.id, fetched.blob, fetched.mimeType, proj.mediaId);
-          setStoredMediaIds((prev) => new Set(prev).add(proj.id));
-          return attachMediaBlob(
+          return attachMediaBlob(proj.id, demoWav, false, 'audio/wav', 'demo.wav');
+        }
+
+        const isVideoBackdrop = proj.sourceType === 'video' && styleUsesVideoBackdrop(proj.style);
+        const stored = await loadLocalMediaBlob(proj.id, proj.mediaId);
+        if (seq !== mediaLoadSeqRef.current) return false;
+        // A file found only under the shared `media:<id>` cache belongs to whichever song was last
+        // saved under that id. It is attached straight away (nothing on the network is waited for
+        // before Play) and checked against the server in the background: if the id holds different
+        // bytes, the correct audio is downloaded and swapped in.
+        const usableStored = stored?.blob ? stored : null;
+        if (usableStored) {
+          const attached = await attachMediaBlob(
             proj.id,
-            fetched.blob,
-            proj.sourceType === 'video' && styleUsesVideoBackdrop(proj.style),
-            fetched.mimeType,
+            usableStored.blob,
+            isVideoBackdrop,
+            usableStored.mimeType || proj.mediaMimeType,
             proj.sourceFileName
           );
-        } catch (err) {
           if (seq !== mediaLoadSeqRef.current) return false;
-          const isMissing =
-            (err && typeof err === 'object' && 'status' in err && Number((err as { status?: number }).status) === 404) ||
-            /not found|404/i.test(err instanceof Error ? err.message : '');
-          setHasLocalMedia(false);
-          setMediaStatus(isMissing ? 'missing' : 'error');
-          setMediaErrorMsg(
-            isMissing
-              ? 'This older audio file is no longer on the server. Re-attach the file once to play and save it safely.'
-              : err instanceof Error
-                ? err.message
-                : 'Unable to load audio for this song.'
-          );
-          playbackModeRef.current = 'clock';
-          loadedMediaProjectRef.current = null;
-          activeMediaBlobRef.current = null;
-          if (audioElRef.current) {
-            audioElRef.current.pause();
-            audioElRef.current.removeAttribute('src');
-            audioElRef.current.load();
+          if (usableStored.fromMediaAlias && proj.mediaId) {
+            void verifyAliasMediaInBackground(proj, usableStored.blob, seq, isVideoBackdrop, usableStored.mimeType);
+          } else {
+            void healServerMediaIfMissing(proj, usableStored.blob, usableStored.mimeType);
           }
-          return false;
+          return attached;
         }
-      }
 
-      if (seq !== mediaLoadSeqRef.current) return false;
-      setHasLocalMedia(false);
-      setMediaStatus('missing');
-      setMediaErrorMsg('No audio file is attached to this project yet. Re-attach the audio to hear playback.');
-      playbackModeRef.current = 'clock';
-      loadedMediaProjectRef.current = null;
-      activeMediaBlobRef.current = null;
-      if (audioElRef.current) {
-        audioElRef.current.pause();
-        audioElRef.current.removeAttribute('src');
-        audioElRef.current.load();
+        // Cross-device / public song fallback: fetch shared media file and cache into IndexedDB
+        if (proj.mediaId) {
+          try {
+            const fetched = await fetchPublicMediaBlob(proj.mediaId);
+            if (seq !== mediaLoadSeqRef.current) return false;
+            await saveLocalMediaBlob(proj.id, fetched.blob, fetched.mimeType, proj.mediaId);
+            setStoredMediaIds((prev) => new Set(prev).add(proj.id));
+            return attachMediaBlob(proj.id, fetched.blob, isVideoBackdrop, fetched.mimeType, proj.sourceFileName);
+          } catch (err) {
+            if (seq !== mediaLoadSeqRef.current) return false;
+            const isMissing =
+              (err && typeof err === 'object' && 'status' in err && Number((err as { status?: number }).status) === 404) ||
+              /not found|404/i.test(err instanceof Error ? err.message : '');
+            setHasLocalMedia(false);
+            setMediaStatus(isMissing ? 'missing' : 'error');
+            setMediaErrorMsg(
+              isMissing
+                ? 'This older audio file is no longer on the server. Re-attach the file once to play and save it safely.'
+                : err instanceof Error
+                  ? err.message
+                  : 'Unable to load audio for this song.'
+            );
+            playbackModeRef.current = 'clock';
+            loadedMediaProjectRef.current = null;
+            activeMediaBlobRef.current = null;
+            if (audioElRef.current) {
+              audioElRef.current.pause();
+              audioElRef.current.removeAttribute('src');
+              audioElRef.current.load();
+            }
+            return false;
+          }
+        }
+
+        if (seq !== mediaLoadSeqRef.current) return false;
+        setHasLocalMedia(false);
+        setMediaStatus('missing');
+        setMediaErrorMsg('No audio file is attached to this project yet. Re-attach the audio to hear playback.');
+        playbackModeRef.current = 'clock';
+        loadedMediaProjectRef.current = null;
+        activeMediaBlobRef.current = null;
+        if (audioElRef.current) {
+          audioElRef.current.pause();
+          audioElRef.current.removeAttribute('src');
+          audioElRef.current.load();
+        }
+        return false;
+      })();
+      mediaLoadInFlightRef.current = { projectId: proj.id, promise: run };
+      try {
+        return await run;
+      } finally {
+        if (mediaLoadInFlightRef.current?.promise === run) mediaLoadInFlightRef.current = null;
       }
-      return false;
     },
-    [attachMediaBlob, healServerMediaIfMissing, notifyTime, user]
+    [attachMediaBlob, healServerMediaIfMissing, notifyTime, user, verifyAliasMediaInBackground]
   );
 
   useEffect(() => {
@@ -2076,51 +2145,79 @@ export default function App() {
           finalMime = 'audio/wav';
         }
 
+        const targetId = activeProject.id;
+        const targetTitle = activeProject.title;
         // This project only: the old media id belongs to the previous song and its shared cache
         // entry must keep pointing at that song.
-        const savedLocal = await saveLocalMediaBlob(activeProject.id, finalBlob, finalMime);
+        const savedLocal = await saveLocalMediaBlob(targetId, finalBlob, finalMime);
         if (!savedLocal) {
           showToast('Warning: browser storage is full; audio may not persist offline.', 'error');
         }
-        setStoredMediaIds((prev) => new Set(prev).add(activeProject.id));
+        setStoredMediaIds((prev) => new Set(prev).add(targetId));
 
+        const baseProject = projectsRef.current.find((p) => p.id === targetId) || activeProject;
         let nextProject: LyricProject = {
-          ...activeProject,
+          ...baseProject,
           sourceFileName: file.name,
           hasLocalAudio: true,
           mediaMimeType: finalMime,
           updatedAt: Date.now(),
         };
         // The project's old media id points at the previous song, so it is dropped here; the
-        // upload below stores these bytes as a fresh media file and sets the new id. If the upload
-        // fails the project stays local-only (no stale id) and the heal pass retries it later.
+        // background upload stores these bytes as a fresh media file and sets the new id. If the
+        // upload fails the project stays local-only (no stale id) and the heal pass retries later.
         delete nextProject.mediaId;
 
-        try {
-          const linked = await shareProjectAsPublicSong(
-            nextProject,
-            finalBlob,
-            user.uid,
-            user.displayName || 'Creator'
-          );
-          nextProject = { ...nextProject, ...linked };
-          await saveLocalMediaBlob(nextProject.id, finalBlob, linked.mediaMimeType, linked.mediaId);
-        } catch (uploadErr) {
-          console.warn('Re-attach server upload failed:', uploadErr);
-          showToast('Audio restored on this device (server upload will retry automatically).', 'error');
-        }
+        audioTranscodeAttemptedRef.current.delete(targetId);
+        setProjects((curr) => curr.map((p) => (p.id === targetId ? nextProject : p)));
 
-        setProjects((curr) => curr.map((p) => (p.id === nextProject.id ? nextProject : p)));
-        await saveCloudProject(user.uid, nextProject).catch((err) => queueProjectSave(user.uid, nextProject.id, err));
-        audioTranscodeAttemptedRef.current.delete(nextProject.id);
-        await attachMediaBlob(
-          nextProject.id,
-          finalBlob,
-          nextProject.sourceType === 'video' && styleUsesVideoBackdrop(nextProject.style),
-          nextProject.mediaMimeType,
-          file.name
-        );
-        showToast(`Audio re-attached and saved for "${nextProject.title}"`);
+        // The newly picked song is attached straight away — the user hears it now, not after the
+        // upload. A load still running for the old song must not overwrite it afterwards.
+        if (activeProjectIdRef.current === targetId) {
+          mediaLoadSeqRef.current += 1;
+          mediaLoadInFlightRef.current = null;
+          mediaAttemptedProjectRef.current = targetId;
+          const wasPlaying = isPlayingRef.current;
+          await attachMediaBlob(
+            targetId,
+            finalBlob,
+            nextProject.sourceType === 'video' && styleUsesVideoBackdrop(nextProject.style),
+            finalMime,
+            file.name
+          );
+          if (wasPlaying && audioElRef.current?.src) {
+            // the user was listening when they picked the new file: start it right away
+            void audioElRef.current.play().catch(() => undefined);
+          }
+        } else {
+          // the user moved to another video while the file was being read: opening this one again reloads it
+          if (mediaAttemptedProjectRef.current === targetId) mediaAttemptedProjectRef.current = null;
+          if (loadedMediaProjectRef.current === targetId) loadedMediaProjectRef.current = null;
+        }
+        setReattachingAudio(false);
+        showToast(`Audio re-attached and saved for "${targetTitle}"`);
+
+        // Server side, in the background: save the local-only project first (so other devices never
+        // keep pointing at the old song), then upload these bytes and link the new media id.
+        void (async () => {
+          try {
+            await saveCloudProject(user.uid, nextProject).catch((err) => queueProjectSave(user.uid, targetId, err));
+            const linked = await shareProjectAsPublicSong(
+              nextProject,
+              finalBlob,
+              user.uid,
+              user.displayName || 'Creator'
+            );
+            await saveLocalMediaBlob(targetId, finalBlob, linked.mediaMimeType, linked.mediaId);
+            const live = projectsRef.current.find((p) => p.id === targetId) || nextProject;
+            const merged: LyricProject = { ...live, ...linked, hasLocalAudio: true, sourceFileName: file.name };
+            setProjects((curr) => curr.map((p) => (p.id === targetId ? { ...p, ...linked, hasLocalAudio: true } : p)));
+            await saveCloudProject(user.uid, merged).catch((err) => queueProjectSave(user.uid, targetId, err));
+          } catch (uploadErr) {
+            console.warn('Re-attach server upload failed:', uploadErr);
+            showToast('Audio restored on this device (server upload will retry automatically).', 'error');
+          }
+        })();
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not read that audio file.', 'error');
       } finally {
@@ -2149,16 +2246,53 @@ export default function App() {
     // that plays must always be the open project's own.
     const audioBelongsToOtherProject = Boolean(activeProject && loadedMediaProjectRef.current !== activeProject.id);
     const hasUsableSrc = Boolean(audioElRef.current?.src && !audioElRef.current.error);
-    if (
-      activeProject &&
-      (audioBelongsToOtherProject ||
-        (!hasUsableSrc && (activeProject.sourceType === 'demo' || hasLocalMedia || activeProject.mediaId)))
-    ) {
-      await loadProjectMedia(activeProject, true);
+    const hasPossibleAudio = Boolean(
+      activeProject && (activeProject.sourceType === 'demo' || hasLocalMedia || activeProject.mediaId)
+    );
+    if (activeProject && hasPossibleAudio && (audioBelongsToOtherProject || !hasUsableSrc)) {
+      // Local audio attaches almost instantly; if a download is slow or stuck, Play must not hang on
+      // it: after a short wait the timeline starts on the clock and the song joins when it lands.
+      const load = loadProjectMedia(activeProject, true).catch(() => false);
+      let finished = false;
+      await Promise.race([
+        load.then((ok) => {
+          finished = true;
+          return ok;
+        }),
+        new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 4000)),
+      ]);
+      if (!finished) {
+        const targetId = activeProject.id;
+        void load.then((ok) => {
+          if (!ok || !isPlayingRef.current || playbackModeRef.current !== 'clock') return;
+          if (activeProjectIdRef.current !== targetId || loadedMediaProjectRef.current !== targetId) return;
+          const el = audioElRef.current;
+          if (!el || !el.src || el.error) return;
+          try {
+            el.currentTime = clamp(currentTimeRef.current, 0, Math.max(0, (el.duration || durationSecRef.current || 0) - 0.05));
+          } catch {
+            // metadata not ready yet: it starts from the top
+          }
+          playbackModeRef.current = 'audio';
+          el.muted = isMutedRef.current;
+          el.volume = isMutedRef.current ? 0 : Math.max(0.01, volumeRef.current || 0.85);
+          el.playbackRate = playbackRateRef.current;
+          lastAudioSampleRef.current = el.currentTime;
+          smoothClockRef.current = null;
+          lastClockMsRef.current = performance.now();
+          void el.play().catch(() => {
+            playbackModeRef.current = 'clock';
+            lastClockMsRef.current = performance.now();
+          });
+        });
+      }
     }
 
     const audio = audioElRef.current;
-    const canTryAudio = Boolean(audio && audio.src && !audio.error);
+    // Only the open project's own song may play: if the element still holds the previous project's
+    // audio (its load has not finished), fall back to the silent clock rather than replay it.
+    const audioBelongsToActiveProject = !activeProject || loadedMediaProjectRef.current === activeProject.id;
+    const canTryAudio = Boolean(audio && audio.src && !audio.error && audioBelongsToActiveProject);
 
     if (canTryAudio && audio) {
       audio.muted = isMutedRef.current;
@@ -2439,6 +2573,9 @@ export default function App() {
   );
 
   const prefSyncTimerRef = useRef<number | null>(null);
+  // Separate timer for the aspect-ratio / timing-offset preferences: sharing prefSyncTimerRef meant
+  // changing the ratio cancelled a pending "current style" default sync (and vice versa).
+  const metaPrefTimerRef = useRef<number | null>(null);
   const pendingStylePatchRef = useRef<Partial<LyricStyleConfig>>({});
 
   /** Remembers the current style's own settings as the default for new projects (no photos / big images). */
@@ -2657,8 +2794,8 @@ export default function App() {
       });
       if (patch.aspectRatio !== undefined) queueDefaultStyleSync();
       if (preferences.autoSaveEnabled && (patch.aspectRatio !== undefined || patch.timingOffsetMs !== undefined)) {
-        if (prefSyncTimerRef.current) window.clearTimeout(prefSyncTimerRef.current);
-        prefSyncTimerRef.current = window.setTimeout(() => {
+        if (metaPrefTimerRef.current) window.clearTimeout(metaPrefTimerRef.current);
+        metaPrefTimerRef.current = window.setTimeout(() => {
           setPreferences((prev) => ({
             ...prev,
             ...(patch.aspectRatio !== undefined ? { defaultAspectRatio: patch.aspectRatio } : {}),
@@ -2830,11 +2967,13 @@ export default function App() {
       // Ensure non-demo project audio is permanently backed up in Firestore Cloud Media when saving
       if (projectToSave.sourceType !== 'demo') {
         const localStored = await loadLocalMediaBlob(projectToSave.id, projectToSave.mediaId);
-        // The cloud copy counts only if it holds this exact audio; otherwise these bytes are
-        // uploaded as a new media file (a media id from an older song is never kept).
+        // The cloud copy counts when it holds this exact audio, and also when that cannot be told
+        // ('unknown': offline, older server, timed-out check). Only a definite mismatch (the id
+        // holds other bytes, or 404) uploads again — a media id from an older song is never kept,
+        // but a Save never re-uploads the whole song just because the check failed.
         const alreadyInCloud =
           localStored?.blob && projectToSave.mediaId
-            ? await checkCloudMediaMatches(projectToSave.mediaId, localStored.blob)
+            ? (await compareCloudMedia(projectToSave.mediaId, localStored.blob)) !== 'mismatch'
             : false;
         if (localStored?.blob && !alreadyInCloud) {
           const backed = await uploadCloudMediaBlob(
@@ -5747,7 +5886,11 @@ export default function App() {
               setIsPlaying(false);
               backdropVideoRef.current?.pause();
             }}
-            onError={() => {
+            onError={(e) => {
+              // Clearing src on purpose (no audio yet / missing file) fires 'error' too; only a
+              // real source that fails to decode is a decode error.
+              const el = e.currentTarget;
+              if (!el.getAttribute('src')) return;
               void handleAudioDecodeError();
             }}
             className="hidden"
