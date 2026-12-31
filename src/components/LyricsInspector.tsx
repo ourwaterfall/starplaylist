@@ -103,6 +103,8 @@ import { TypographyEditV3Panel } from './TypographyEditV3Panel';
 import { TypographyEditV4Panel } from './TypographyEditV4Panel';
 import { TypographyEditV5Panel } from './TypographyEditV5Panel';
 import { resetStyleLookPatch } from '../utils/styleEffects';
+import { withStyleUpdateCapture } from '../utils/settingReset';
+import { StyleResetProvider } from './styleReset';
 import { reloadForFreshCode, resolveDefaultModule } from '../utils/moduleLoad';
 // thunderclouds v1: loaded with the style (its renderer is lazy too)
 const Thunder1ReloadFallback: React.ComponentType<React.ComponentProps<typeof import('./Thunder1Panel').default>> = () => (
@@ -487,7 +489,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onMergeWithNext,
   onShiftAll,
   onStretchAll,
-  onUpdateStyle,
+  onUpdateStyle: onUpdateStyleRaw,
   onTranslateLyrics,
   onSwitchStyle,
   onResetStyle,
@@ -581,6 +583,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   }, []);
   const [paletteQuery, setPaletteQuery] = useState('');
   const { style } = project;
+  // Every style edit goes through this wrapper so a control's one-time probe (see styleReset.tsx)
+  // is captured instead of changing the style.
+  const onUpdateStyle = useMemo(() => withStyleUpdateCapture(onUpdateStyleRaw), [onUpdateStyleRaw]);
   const activePreset = activePresetId ? stylePresets.find((p) => p.id === activePresetId) : undefined;
   const canUpdateActivePreset = canEditStylePreset(activePreset, currentUid);
   const activePresetDirty = useMemo(
@@ -1701,6 +1706,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
         {activeTab === 'style' && (
           <div className="p-4">
           <SettingsHost scope={style.animationStyle || 'kinetic-flip'}>
+            <StyleResetProvider style={style} onUpdateStyle={onUpdateStyle}>
             {/* 0. Video Style Presets (each switches all style settings) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -3725,6 +3731,7 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             )}
             <p className="text-xs leading-snug text-[var(--text-muted)]">Keeps your lyrics, typed text, photos, CD image, videos and uploaded font. &quot;Reset this style&quot; at the top resets everything.</p>
           </PSection>
+            </StyleResetProvider>
           </SettingsHost>
           </div>
         )}

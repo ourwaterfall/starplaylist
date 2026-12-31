@@ -94,6 +94,12 @@ export interface EffectPart {
   on?: unknown;
 }
 
+/** The filled-in nested settings object for a nested field (e.g. `sirErokV2`, `deepGlow`), or undefined. */
+export function nestedSettings(style: Style, field: string): Obj | undefined {
+  const getter = NESTED[field];
+  return getter ? getter(style) : undefined;
+}
+
 export interface StyleEffect {
   id: string;
   label: string;

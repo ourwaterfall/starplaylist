@@ -38,6 +38,7 @@ const SymbolGrid: React.FC<{ value: string[]; onChange: (ids: string[]) => void 
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] text-[var(--text-muted)]">Intro symbol{several ? `s (${value.length})` : ''}</span>
         <PSeg<'one' | 'several'>
+          noReset
           label="Pick one or several intro symbols"
           value={several ? 'several' : 'one'}
           options={[

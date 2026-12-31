@@ -6,6 +6,7 @@ import React, { createContext, useContext, useEffect, useId, useLayoutEffect, us
 import { ChevronDown, Search, Upload, X } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
+import { SettingReset, useAutoSettingReset, useSettingResetPath } from './styleReset';
 import {
   checklistGroups,
   clearPicked,
@@ -31,16 +32,21 @@ export const panelInput =
 export const panelBtn =
   'h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1';
 
-export function PSlider(p: { label: string; value: number; min: number; max: number; step?: number; unit?: string; digits?: number; onChange: (v: number) => void }) {
+export function PSlider(p: { label: string; value: number; min: number; max: number; step?: number; unit?: string; digits?: number; onChange: (v: number) => void; noReset?: boolean }) {
   const pick = usePick(p.label);
+  const probe = p.min !== p.max ? (p.value === p.min ? p.max : p.min) : p.value + 1;
+  const reset = useAutoSettingReset(p.label, probe, p.onChange, { skip: p.noReset });
   if (pick.hidden) return null;
   return (
     <div className="space-y-1 min-w-0" {...pick.attrs}>
-      <div className="flex justify-between gap-1 text-[11px]">
+      <div className="flex justify-between items-center gap-1 text-[11px]">
         <span className="text-[var(--text-muted)] truncate">{p.label}</span>
-        <span className="font-mono-time text-[var(--text-secondary)] shrink-0">
-          {p.digits ? p.value.toFixed(p.digits) : Math.round(p.value)}
-          {p.unit ?? ''}
+        <span className="flex items-center gap-0.5 shrink-0">
+          {reset.show && <SettingReset label={p.label} onReset={reset.reset} testId={reset.testId} />}
+          <span className="font-mono-time text-[var(--text-secondary)]">
+            {p.digits ? p.value.toFixed(p.digits) : Math.round(p.value)}
+            {p.unit ?? ''}
+          </span>
         </span>
       </div>
       <input
@@ -57,15 +63,19 @@ export function PSlider(p: { label: string; value: number; min: number; max: num
   );
 }
 
-export function PToggle(p: { label: string; checked: boolean; onChange: (v: boolean) => void; children?: React.ReactNode; hint?: string }) {
+export function PToggle(p: { label: string; checked: boolean; onChange: (v: boolean) => void; children?: React.ReactNode; hint?: string; noReset?: boolean }) {
   const pick = usePick(p.label, p.children !== undefined);
+  const reset = useAutoSettingReset(p.label, !p.checked, p.onChange, { skip: p.noReset || p.children !== undefined });
   if (p.children !== undefined) return <ToggleSection label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange}>{p.children}</ToggleSection>;
   if (pick.hidden) return null;
   return (
-    <label className="flex items-center justify-between gap-2 min-h-9 text-xs font-medium text-[var(--text-secondary)] cursor-pointer" {...pick.attrs}>
-      <span>{p.label}</span>
-      <input type="checkbox" checked={p.checked} onChange={(e) => p.onChange(e.target.checked)} className="accent-[var(--accent)] w-5 h-5 rounded shrink-0" />
-    </label>
+    <div className="flex items-center justify-between gap-1 min-w-0" {...pick.attrs}>
+      <label className="flex flex-1 items-center justify-between gap-2 min-h-9 text-xs font-medium text-[var(--text-secondary)] cursor-pointer min-w-0">
+        <span>{p.label}</span>
+        <input type="checkbox" checked={p.checked} onChange={(e) => p.onChange(e.target.checked)} className="accent-[var(--accent)] w-5 h-5 rounded shrink-0" />
+      </label>
+      {reset.show && <SettingReset label={p.label} onReset={reset.reset} testId={reset.testId} />}
+    </div>
   );
 }
 
@@ -80,31 +90,37 @@ export function SwitchRow(p: {
   small?: boolean;
   /** Not a pickable setting on its own (ToggleSection picks it; the picker's own switch). */
   pickSkip?: boolean;
+  /** ToggleSection's own switch: still gets the per-setting reset (the picker's switch does not). */
+  resetAllowed?: boolean;
   pickAttrs?: PickAttrs;
+  noReset?: boolean;
 }) {
   const pick = usePick(p.label, p.pickSkip);
+  const reset = useAutoSettingReset(p.label, !p.checked, p.onChange, { skip: p.noReset || (p.pickSkip && !p.resetAllowed) });
   if (!p.pickSkip && pick.hidden) return null;
   return (
-    <button
-      {...(p.pickAttrs ?? pick.attrs)}
-      type="button"
-      role="switch"
-      aria-checked={p.checked}
-      aria-label={p.ariaLabel ?? p.label}
-      aria-controls={p.controls}
-      onClick={() => p.onChange(!p.checked)}
-      className={`ui-switch-row w-full ${p.small ? 'min-h-10' : 'min-h-11'} py-1.5 flex items-center justify-between gap-3 text-left rounded-md`}
-    >
-      <span className="min-w-0">
-        <span className={`block ${p.small ? 'text-[11.5px]' : 'text-xs'} font-medium text-[var(--text-secondary)]`}>{p.label}</span>
-        {p.hint && <span className="block text-[10.5px] leading-snug text-[var(--text-muted)]">{p.hint}</span>}
-      </span>
-      {/* the glass switch (flagship.css): a recessed track, a lit ice fill, a domed knob that stretches as it travels */}
-      <span aria-hidden="true" className="ui-switch" data-on={p.checked ? 'true' : 'false'} data-size={p.small ? 'sm' : undefined}>
-        <span className="ui-switch-fill" />
-        <span className="ui-switch-knob" />
-      </span>
-    </button>
+    <div className={`w-full flex items-center gap-1 min-w-0 ${p.small ? 'min-h-10' : 'min-h-11'}`} {...(p.pickAttrs ?? pick.attrs)}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={p.checked}
+        aria-label={p.ariaLabel ?? p.label}
+        aria-controls={p.controls}
+        onClick={() => p.onChange(!p.checked)}
+        className={`ui-switch-row flex-1 min-w-0 ${p.small ? 'min-h-10' : 'min-h-11'} py-1.5 flex items-center justify-between gap-3 text-left rounded-md`}
+      >
+        <span className="min-w-0">
+          <span className={`block ${p.small ? 'text-[11.5px]' : 'text-xs'} font-medium text-[var(--text-secondary)]`}>{p.label}</span>
+          {p.hint && <span className="block text-[10.5px] leading-snug text-[var(--text-muted)]">{p.hint}</span>}
+        </span>
+        {/* the glass switch (flagship.css): a recessed track, a lit ice fill, a domed knob that stretches as it travels */}
+        <span aria-hidden="true" className="ui-switch" data-on={p.checked ? 'true' : 'false'} data-size={p.small ? 'sm' : undefined}>
+          <span className="ui-switch-fill" />
+          <span className="ui-switch-knob" />
+        </span>
+      </button>
+      {reset.show && <SettingReset label={p.ariaLabel ?? p.label} onReset={reset.reset} testId={reset.testId} />}
+    </div>
   );
 }
 
@@ -162,7 +178,7 @@ export function ToggleSection(p: {
   return (
     <div className={p.className} data-testid={p.testId}>
       {!pick.hidden && (
-        <SwitchRow label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange} ariaLabel={p.ariaLabel} small={p.small} controls={hasBody ? id : undefined} pickSkip pickAttrs={pick.attrs} />
+        <SwitchRow label={p.label} hint={p.hint} checked={p.checked} onChange={p.onChange} ariaLabel={p.ariaLabel} small={p.small} controls={hasBody ? id : undefined} pickSkip resetAllowed pickAttrs={pick.attrs} />
       )}
       {hasBody && (
         <PickParentContext.Provider value={pick.key}>
@@ -190,25 +206,32 @@ export function PAdvanced(p: { children: React.ReactNode; label?: string }) {
   );
 }
 
-export function PColor(p: { label: string; value: string; onChange: (v: string) => void }) {
+export function PColor(p: { label: string; value: string; onChange: (v: string) => void; noReset?: boolean }) {
   const pick = usePick(p.label);
+  const probe = p.value.toUpperCase() === '#123456' ? '#654321' : '#123456';
+  const reset = useAutoSettingReset(p.label, probe, p.onChange, { skip: p.noReset });
   if (pick.hidden) return null;
   return (
-    <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] min-w-0" {...pick.attrs}>
-      <span className="truncate">{p.label}</span>
-      <input
-        type="color"
-        value={p.value}
-        onChange={(e) => p.onChange(e.target.value.toUpperCase())}
-        className="w-8 h-7 shrink-0 rounded border border-[var(--border-subtle)] bg-transparent"
-        aria-label={p.label}
-      />
-    </label>
+    <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--text-muted)] min-w-0" {...pick.attrs}>
+      <label className="flex flex-1 items-center justify-between gap-2 min-w-0 cursor-pointer">
+        <span className="truncate">{p.label}</span>
+        <input
+          type="color"
+          value={p.value}
+          onChange={(e) => p.onChange(e.target.value.toUpperCase())}
+          className="w-8 h-7 shrink-0 rounded border border-[var(--border-subtle)] bg-transparent"
+          aria-label={p.label}
+        />
+      </label>
+      {reset.show && <SettingReset label={p.label} onReset={reset.reset} testId={reset.testId} />}
+    </div>
   );
 }
 
-export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
+export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string; noReset?: boolean }) {
   const pick = usePick(p.label);
+  const probe = p.options.find(([v]) => v !== p.value)?.[0];
+  const reset = useAutoSettingReset(p.label, probe, p.onChange, { skip: p.noReset });
   if (pick.hidden) return null;
   const seg = (
     <div
@@ -234,10 +257,19 @@ export function PSeg<T extends string>(p: { value: T; options: Array<[T, string]
   );
   // only the picked settings show: the loose caption above a row of options is hidden with the
   // other hints, so the row brings its own name
-  if (!pick.captions) return seg;
+  if (!pick.captions)
+    return (
+      <div className="flex items-center gap-1 min-w-0" {...pick.attrs}>
+        <div className="flex-1 min-w-0">{seg}</div>
+        {reset.show && <SettingReset label={p.label} onReset={reset.reset} testId={reset.testId} />}
+      </div>
+    );
   return (
     <div className="space-y-1 min-w-0" {...pick.attrs}>
-      <span className="block text-[11px] text-[var(--text-muted)]">{p.label}</span>
+      <span className="flex items-center gap-1 min-w-0 text-[11px] text-[var(--text-muted)]">
+        <span className="truncate">{p.label}</span>
+        {reset.show && <SettingReset label={p.label} onReset={reset.reset} testId={reset.testId} />}
+      </span>
       {seg}
     </div>
   );
@@ -254,31 +286,36 @@ export interface PaletteChoice {
 }
 
 /** A scrollable grid of named two-colour palettes (radio group). */
-export const PaletteGrid: React.FC<{ label: string; items: PaletteChoice[]; value: string; onPick: (id: string) => void }> = ({ label, items, value, onPick }) => {
+export const PaletteGrid: React.FC<{ label: string; items: PaletteChoice[]; value: string; onPick: (id: string) => void; noReset?: boolean }> = ({ label, items, value, onPick, noReset }) => {
   const pick = usePick(label);
+  const probe = items.find((i) => i.id !== value)?.id;
+  const reset = useAutoSettingReset(label, probe, onPick, { skip: noReset });
   if (pick.hidden) return null;
   return (
-  <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1" role="radiogroup" aria-label={label} {...pick.attrs}>
-    {items.map((p) => (
-      <button
-        key={p.id}
-        type="button"
-        role="radio"
-        aria-checked={value === p.id}
-        title={p.label}
-        onClick={() => onPick(p.id)}
-        className={`h-9 px-2 rounded-md border text-[11px] flex items-center gap-2 min-w-0 ${
-          value === p.id ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
-        }`}
-      >
-        <span className="flex shrink-0 rounded overflow-hidden border border-white/10" aria-hidden="true">
-          <span className="w-3.5 h-5" style={{ background: p.a }} />
-          <span className="w-3.5 h-5" style={{ background: p.b }} />
-          {p.c ? <span className="w-3.5 h-5" style={{ background: p.c }} /> : null}
-        </span>
-        <span className="truncate">{p.label}</span>
-      </button>
-    ))}
+  <div className="flex items-start gap-1 min-w-0" {...pick.attrs}>
+    <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1 flex-1 min-w-0" role="radiogroup" aria-label={label}>
+      {items.map((p) => (
+        <button
+          key={p.id}
+          type="button"
+          role="radio"
+          aria-checked={value === p.id}
+          title={p.label}
+          onClick={() => onPick(p.id)}
+          className={`h-9 px-2 rounded-md border text-[11px] flex items-center gap-2 min-w-0 ${
+            value === p.id ? 'border-[var(--accent)] text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)]'
+          }`}
+        >
+          <span className="flex shrink-0 rounded overflow-hidden border border-white/10" aria-hidden="true">
+            <span className="w-3.5 h-5" style={{ background: p.a }} />
+            <span className="w-3.5 h-5" style={{ background: p.b }} />
+            {p.c ? <span className="w-3.5 h-5" style={{ background: p.c }} /> : null}
+          </span>
+          <span className="truncate">{p.label}</span>
+        </button>
+      ))}
+    </div>
+    {reset.show && <SettingReset label={label} onReset={reset.reset} testId={reset.testId} />}
   </div>
   );
 };
@@ -295,21 +332,27 @@ export function WatermarkTextField(p: {
   id?: string;
   className?: string;
   onChange: (v: string) => void;
+  noReset?: boolean;
 }) {
   const pick = usePick('Watermark text');
+  const probe = p.value.length >= (p.maxLength ?? 64) ? p.value.slice(0, -1) : `${p.value}x`;
+  const reset = useAutoSettingReset('Watermark text', probe, p.onChange, { skip: p.noReset });
   if (pick.hidden) return null;
   return (
     <div className="space-y-1 min-w-0" {...pick.attrs}>
-      <input
-        id={p.id}
-        type="text"
-        aria-label={p.ariaLabel}
-        maxLength={p.maxLength ?? 64}
-        value={p.value}
-        onChange={(e) => p.onChange(e.target.value)}
-        placeholder={p.creator || '@yourhandle'}
-        className={p.className ?? panelInput}
-      />
+      <div className="flex items-center gap-1 min-w-0">
+        <input
+          id={p.id}
+          type="text"
+          aria-label={p.ariaLabel}
+          maxLength={p.maxLength ?? 64}
+          value={p.value}
+          onChange={(e) => p.onChange(e.target.value)}
+          placeholder={p.creator || '@yourhandle'}
+          className={`flex-1 min-w-0 ${p.className ?? panelInput}`}
+        />
+        {reset.show && <SettingReset label={p.ariaLabel} onReset={reset.reset} testId={reset.testId} />}
+      </div>
       {p.creator && <p className={panelHint}>Leave blank to use {p.creator}.</p>}
     </div>
   );
@@ -833,6 +876,7 @@ export function StyleFontPicker(p: {
   const fonts = p.userFonts ?? [];
   const cur = p.style.customFontFamily || '';
   const pick = usePick('Font');
+  const reset = useSettingResetPath('Font', 'customFontFamily');
   if (pick.hidden) return null;
   return (
     <div className="space-y-1 min-w-0" {...pick.attrs}>
@@ -871,6 +915,7 @@ export function StyleFontPicker(p: {
             />
           </label>
         )}
+        {reset.show && <SettingReset label="Font" onReset={reset.reset} testId={reset.testId} />}
       </div>
     </div>
   );
