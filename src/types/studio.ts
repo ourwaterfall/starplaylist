@@ -882,6 +882,10 @@ export interface LyricProject {
    * style's settings; switching styles stores `style` here and loads the target's own entry.
    */
   styleSettings?: Partial<Record<LyricAnimationStyle, LyricStyleConfig>>;
+  /** True while this video is wearing the pinned current style (see utils/currentStyle.ts). */
+  usingCurrentStyle?: boolean;
+  /** This video's own style before the current style was applied to it, restored when it is turned off. */
+  styleBeforeCurrent?: { style: LyricStyleConfig; aspectRatio?: AspectRatio };
   /**
    * Set when the AI could not fully transcribe the song and a fallback made the lyrics (partial
    * transcription, LRCLIB lyrics, estimated timing, or an empty timeline to fill in). See
@@ -964,6 +968,11 @@ export interface UserPreferences {
   defaultExportResolution: '720p' | '1080p';
   defaultExportFps: 24 | 30 | 60;
   defaultStyle: LyricStyleConfig;
+  /**
+   * "Set as current style": every video opens in `defaultStyle` when switching between songs.
+   * Off = each video keeps its own per-song style.
+   */
+  currentStylePinned?: boolean;
   /** Song / lyrics providers and transcription model picked in the app (older saves: none = Auto + Gemini). */
   songProviders?: import('../utils/songProviders').SongProviderPrefs;
   updatedAt: number;

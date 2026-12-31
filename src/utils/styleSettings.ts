@@ -191,16 +191,24 @@ export function resetActiveStyle<P extends Pick<LyricProject, 'style' | 'styleSe
 
 /** Every photo id referenced by any style of the project (to know when a photo is unused). */
 export function referencedPhotoIds(project: Pick<LyricProject, 'style' | 'styleSettings'>): Set<string> {
-  const ids = new Set<string>(project.style?.backgroundPhotoIds ?? []);
-  // the CD styles' own CD image (nested in their settings)
-  for (const id of cdImageIdsIn(project.style)) ids.add(id);
-  // ourplaylist v3's uploaded cover photo / video
-  for (const id of op3MediaIdsIn(project.style)) ids.add(id);
-  for (const s of Object.values(project.styleSettings ?? {})) {
-    for (const id of s?.backgroundPhotoIds ?? []) ids.add(id);
+  const ids = new Set<string>();
+  const collect = (s: Partial<LyricStyleConfig> | null | undefined) => {
+    if (!s) return;
+    for (const id of s.backgroundPhotoIds ?? []) ids.add(id);
+    // the CD styles' own CD image (nested in their settings)
     for (const id of cdImageIdsIn(s)) ids.add(id);
+    // ourplaylist v3's uploaded cover photo / video
     for (const id of op3MediaIdsIn(s)) ids.add(id);
-  }
+    // background clips (ourplaylist v1, thunderclouds v1 / v2)
+    for (const field of ['ourplaylist', 'thunder1', 'thunder2'] as const) {
+      const nested = (s as Record<string, unknown>)[field] as { clips?: Array<{ id?: unknown }> } | undefined;
+      for (const clip of nested?.clips ?? []) if (typeof clip?.id === 'string' && clip.id) ids.add(clip.id);
+    }
+  };
+  collect(project.style);
+  for (const s of Object.values(project.styleSettings ?? {})) collect(s);
+  // a video wearing the current style keeps its own style (with its photos) to restore later
+  collect((project as { styleBeforeCurrent?: { style?: LyricStyleConfig } }).styleBeforeCurrent?.style);
   return ids;
 }
 

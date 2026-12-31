@@ -2017,6 +2017,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   defaultExportResolution: '1080p',
   defaultExportFps: 60,
   defaultStyle: { ...DEFAULT_STYLE_CONFIG, ...ANIMATION_STYLES[0].patch },
+  currentStylePinned: false,
   updatedAt: Date.now(),
 };
 

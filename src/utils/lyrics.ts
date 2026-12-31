@@ -1585,6 +1585,15 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     lyrics: boundedLyrics,
     waveformPeaks: boundedPeaks,
     style: safeStyle,
+    ...(project.usingCurrentStyle ? { usingCurrentStyle: true } : {}),
+    ...(project.styleBeforeCurrent?.style
+      ? {
+          styleBeforeCurrent: {
+            style: cleanStyle(project.styleBeforeCurrent.style as unknown as Record<string, unknown>, 79),
+            ...(project.styleBeforeCurrent.aspectRatio ? { aspectRatio: project.styleBeforeCurrent.aspectRatio } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -1856,6 +1865,7 @@ export function sanitizePreferencesForCloud(prefs: UserPreferences, ownerId: str
     defaultExportResolution: (prefs.defaultExportResolution === '720p' ? '720p' : '1080p') as '720p' | '1080p',
     defaultExportFps: ([24, 30, 60].includes(prefs.defaultExportFps) ? prefs.defaultExportFps : 60) as 24 | 30 | 60,
     defaultStyle: safeStyle,
+    currentStylePinned: Boolean(prefs.currentStylePinned),
   };
 }
 
