@@ -39,6 +39,16 @@ export function sessionMedia(projectId: string | null | undefined, mediaId?: str
   return (projectId ? byProject.get(projectId) : undefined) ?? (mediaId ? byMedia.get(mediaId) : undefined) ?? null;
 }
 
+/** This visit's copy kept under the project itself (never the shared media id cache). */
+export function sessionProjectMedia(projectId: string | null | undefined): Blob | null {
+  return (projectId ? byProject.get(projectId) : undefined) ?? null;
+}
+
+/** This visit's copy kept under a server media id: whatever was last saved under that id. */
+export function sessionAliasMedia(mediaId: string | null | undefined): Blob | null {
+  return (mediaId ? byMedia.get(mediaId) : undefined) ?? null;
+}
+
 /** True when this visit's copy is kept under the project itself (not the shared `media:<id>` cache). */
 export function hasSessionProjectMedia(projectId: string | null | undefined): boolean {
   return Boolean(projectId && byProject.has(projectId));

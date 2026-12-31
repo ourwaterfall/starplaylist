@@ -34,7 +34,7 @@ import {
 import { ensurePlayableBlob } from './utils/audioMime';
 import { audioKey } from './utils/audioKey';
 import { createPresetApi } from './stardb/presetApi';
-import { guardedFetch, rateGuard } from './utils/rateGuard';
+import { guardedFetch, interactiveRequest, rateGuard } from './utils/rateGuard';
 import {
   MEDIA_CONTENT_KEY_HEADER,
   compareMediaContentKey,
@@ -337,7 +337,7 @@ export function forgetCloudMediaProbe(mediaId?: string): void {
   else mediaProbeCache.clear();
 }
 /** HEAD /api/public-media/:id, returning the content key of the stored file (null when unknown). */
-export async function probeCloudMedia(mediaId: string): Promise<PublicMediaProbe> {
+export async function probeCloudMedia(mediaId: string, opts: { interactive?: boolean } = {}): Promise<PublicMediaProbe> {
   const safeId = mediaId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
   if (!safeId || !auth.currentUser) return { ok: false, contentKey: null };
   const cached = mediaProbeCache.get(safeId);
@@ -350,6 +350,8 @@ export async function probeCloudMedia(mediaId: string): Promise<PublicMediaProbe
       cache: 'no-store',
       headers: { Authorization: `Bearer ${token}` },
     };
+    // a check the open video's Play waits on goes ahead of background requests
+    if (opts.interactive) interactiveRequest(init);
     if (typeof AbortController !== 'undefined') {
       const controller = new AbortController();
       init.signal = controller.signal;
@@ -379,6 +381,22 @@ export async function compareCloudMedia(mediaId: string, blob: Blob): Promise<Cl
   const probed = await probeCloudMedia(mediaId);
   // The server answered 404: the id names no file, so whatever the project holds is not what it points at.
   if (probed.missing) return 'mismatch';
+  if (!probed.ok || !probed.contentKey) return 'unknown';
+  try {
+    return compareMediaContentKey(probed.contentKey, await audioKey(blob));
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * For playing a copy found only under the shared media id cache: 'mismatch' only when the server
+ * holds a DIFFERENT file under that id (a 404 leaves the local copy as the best there is). The HEAD
+ * goes ahead of background requests because Play waits on it.
+ */
+export async function checkAliasCopyAgainstCloud(mediaId: string, blob: Blob): Promise<CloudMediaMatch> {
+  if (!mediaId || !blob || blob.size === 0) return 'unknown';
+  const probed = await probeCloudMedia(mediaId, { interactive: true });
   if (!probed.ok || !probed.contentKey) return 'unknown';
   try {
     return compareMediaContentKey(probed.contentKey, await audioKey(blob));
@@ -469,13 +487,18 @@ export async function fetchPublicMediaBlob(
   let lastErr: Error | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const resp = await guardedFetch(`/api/public-media/${encodeURIComponent(safeId)}`, {
-        method: 'GET',
-        // A media id's bytes never change, but an old browser cache entry could still hold a
-        // different file from before media ids were content-checked.
-        cache: 'no-store',
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const resp = await guardedFetch(
+        `/api/public-media/${encodeURIComponent(safeId)}`,
+        // the user is waiting on this song (opening a video, Play, an export): it is not queued
+        // behind background API requests
+        interactiveRequest({
+          method: 'GET',
+          // A media id's bytes never change, but an old browser cache entry could still hold a
+          // different file from before media ids were content-checked.
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      );
       if (!resp.ok) {
         const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
         const err = new Error(

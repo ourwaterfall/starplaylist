@@ -18,7 +18,7 @@ import { switchProjectStyle } from '../styleSettings';
 import { loadLocalMediaBlob, saveLocalMediaBlob } from '../audioStore';
 import { audioKey } from '../audioKey';
 import { decideAudioBlob } from '../audioIdentity';
-import { sessionMedia } from '../sessionMedia';
+import { sessionProjectMedia } from '../sessionMedia';
 import { blobFingerprint } from './queueStore';
 import { fetchPublicMediaBlob } from '../../firebase';
 import type { ExportJob } from './queueModel';
@@ -195,7 +195,9 @@ export async function recoverSongBlob(
     fingerprint?: (blob: Blob) => Promise<string>;
   } = {}
 ): Promise<Blob | null> {
-  const session = sources.session ?? sessionMedia;
+  // this visit's copy under the project only: `local` below reads the shared media id cache after the
+  // project's own stored copy (a shared copy may be another project's song)
+  const session = sources.session ?? ((projectId: string) => sessionProjectMedia(projectId));
   const local = sources.local ?? (async (id: string, mediaId?: string) => (await loadLocalMediaBlob(id, mediaId).catch(() => null))?.blob ?? null);
   const cloud = sources.cloud ?? (async (mediaId: string) => (await fetchPublicMediaBlob(mediaId).catch(() => null))?.blob ?? null);
   const fingerprint = sources.fingerprint ?? ((b: Blob) => blobFingerprint(b));
