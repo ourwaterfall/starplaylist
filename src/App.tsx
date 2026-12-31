@@ -15,6 +15,7 @@ import {
   Music2,
   Palette,
   Pause,
+  Pin,
   Play,
   Redo2,
   Save,
@@ -86,6 +87,12 @@ import {
   switchProjectStyle,
   knownStyleId,
 } from './utils/styleSettings';
+import {
+  applyCurrentStyle,
+  currentStyleSnapshot,
+  markUsingCurrentStyle,
+  releaseCurrentStyle,
+} from './utils/currentStyle';
 import { installShellScrollGuard } from './utils/shellScrollGuard';
 import { cdImageIdOf, cdImagePatch, discPhotoIds, isCdImageStyle } from './utils/cdImage';
 import { op3PhotoIds } from './utils/ourplaylist3Style';
@@ -750,6 +757,27 @@ export default function App() {
   stylePresetsRef.current = stylePresets;
   publicSongsRef.current = publicSongs;
 
+  /**
+   * Opens a saved video. When a current style is set ("Set as current style"), the video comes up
+   * in it straight away — in the same render as the switch, so its old style never flashes.
+   */
+  const openProject = useCallback((nextId: string, source?: LyricProject[]) => {
+    const list = source ?? projectsRef.current;
+    const target = list.find((p) => p.id === nextId);
+    if (!target) return;
+    let next = target;
+    if (prefsRef.current.currentStylePinned) {
+      next = applyCurrentStyle(target, prefsRef.current.defaultStyle);
+      if (next !== target) {
+        const updated = { ...next, updatedAt: Date.now() };
+        dirtyProjectIdsRef.current.add(nextId);
+        setProjects((curr) => curr.map((p) => (p.id === nextId ? updated : p)));
+      }
+    }
+    setActiveProjectId(nextId);
+    setSelectedLineId(next.lyrics[0]?.id || null);
+  }, []);
+
   const writeLocalProjectsSnapshot = useCallback((list: LyricProject[], targetActiveId: string, uid?: string) => {
     const resolvedUid = uid || userRef.current?.uid;
     if (!resolvedUid) return;
@@ -1245,6 +1273,15 @@ export default function App() {
         }
         const resolvedActiveId =
           nextList.find((p) => p.id === (activeProjectIdRef.current || savedActive))?.id || nextList[0].id;
+        // a current style is set: the video that opens starts in it (no flash of its old style)
+        const activeIndex = nextList.findIndex((p) => p.id === resolvedActiveId);
+        if (activeIndex >= 0 && activePrefs.currentStylePinned) {
+          const applied = applyCurrentStyle(nextList[activeIndex], activePrefs.defaultStyle);
+          if (applied !== nextList[activeIndex]) {
+            nextList[activeIndex] = { ...applied, updatedAt: Date.now() };
+            dirtyProjectIdsRef.current.add(nextList[activeIndex].id);
+          }
+        }
         nextList.forEach((p) => {
           if (p.id === resolvedActiveId) {
             lastSavedStampRef.current = `${p.id}:${p.updatedAt}`;
@@ -2385,10 +2422,8 @@ export default function App() {
     prefSyncTimerRef.current = window.setTimeout(() => {
       const current = projectsRef.current.find((p) => p.id === activeProjectIdRef.current);
       if (!current) return;
-      const snapshot: LyricStyleConfig = { ...current.style, backgroundPhotoIds: [] };
-      delete snapshot.customBackdropDataUrl;
-      // "Translate lyrics" is one song's setting, never every new upload's (2026-12-28)
-      delete snapshot.lyricsTranslate;
+      // the look only: no photos, CD image, cover, clips or big images from this one song
+      const snapshot: LyricStyleConfig = currentStyleSnapshot(current.style);
       setPreferences((prev) => ({ ...prev, defaultStyle: snapshot, updatedAt: Date.now() }));
     }, 420);
   }, []);
@@ -2430,6 +2465,30 @@ export default function App() {
     queueDefaultStyleSync();
     showToast('Style reset to its defaults');
   }, [updateActiveProject, queueDefaultStyleSync, showToast]);
+
+  /** "Set as current style": pins this video's look as the current style every video opens in. */
+  const handleSetCurrentStyle = useCallback(() => {
+    const current = projectsRef.current.find((p) => p.id === activeProjectIdRef.current);
+    if (!current) return;
+    const snapshot = currentStyleSnapshot(current.style);
+    setPreferences((prev) => ({ ...prev, currentStylePinned: true, defaultStyle: snapshot, updatedAt: Date.now() }));
+    updateActiveProject((p) => markUsingCurrentStyle(p));
+    showToast('Current style set — every video will use it');
+  }, [showToast, updateActiveProject]);
+
+  /** "Stop using current style": every video gets its own per-song style back. */
+  const handleStopCurrentStyle = useCallback(() => {
+    const affected = projectsRef.current.filter((p) => p.usingCurrentStyle || p.styleBeforeCurrent);
+    if (affected.length) {
+      const now = Date.now();
+      for (const p of affected) dirtyProjectIdsRef.current.add(p.id);
+      setProjects((list) =>
+        list.map((p) => (p.usingCurrentStyle || p.styleBeforeCurrent ? { ...releaseCurrentStyle(p), updatedAt: now } : p))
+      );
+    }
+    setPreferences((prev) => ({ ...prev, currentStylePinned: false, updatedAt: Date.now() }));
+    showToast('Each video keeps its own style again');
+  }, [showToast]);
 
   // ---- Background photos (stored locally like the media store) -------------------------
   const handleAddPhotos = useCallback(
@@ -2571,6 +2630,7 @@ export default function App() {
         if (patch.aspectRatio) next.style = { ...p.style, aspectRatio: patch.aspectRatio };
         return next;
       });
+      if (patch.aspectRatio !== undefined) queueDefaultStyleSync();
       if (preferences.autoSaveEnabled && (patch.aspectRatio !== undefined || patch.timingOffsetMs !== undefined)) {
         if (prefSyncTimerRef.current) window.clearTimeout(prefSyncTimerRef.current);
         prefSyncTimerRef.current = window.setTimeout(() => {
@@ -2583,7 +2643,7 @@ export default function App() {
         }, 420);
       }
     },
-    [preferences.autoSaveEnabled, updateActiveProject]
+    [preferences.autoSaveEnabled, queueDefaultStyleSync, updateActiveProject]
   );
 
   const handleUpdatePreferences = useCallback((patch: Partial<UserPreferences>) => {
@@ -2637,6 +2697,8 @@ export default function App() {
         ...normalizedProject,
         hasLocalAudio: savedLocally,
         mediaMimeType: normalizedMedia.mimeType,
+        // the import already starts from the current style: mark it so it keeps it
+        ...(prefsRef.current.currentStylePinned ? { usingCurrentStyle: true } : {}),
       };
 
       // Open the Studio IMMEDIATELY so the user sees the video & synced lyrics right away
@@ -3183,6 +3245,15 @@ export default function App() {
             restoredLyrics = true;
           }
         }
+        // a current style is set: this video opens in it too
+        let appliedCurrentStyle = false;
+        if (prefsRef.current.currentStylePinned) {
+          const withCurrent = applyCurrentStyle(targetProject, prefsRef.current.defaultStyle);
+          if (withCurrent !== targetProject) {
+            targetProject = withCurrent;
+            appliedCurrentStyle = true;
+          }
+        }
 
         // Ensure song audio is downloaded & cached locally on this device
         const existingMedia = await loadLocalMediaBlob(targetProject.id, song.mediaId);
@@ -3202,7 +3273,7 @@ export default function App() {
           const nextList = [targetProject, ...projectsRef.current];
           setProjects(nextList);
           writeLocalProjectsSnapshot(nextList, targetProject.id, user.uid);
-        } else if (restoredLyrics) {
+        } else if (restoredLyrics || appliedCurrentStyle) {
           targetProject = { ...targetProject, hasLocalAudio: Boolean(mediaBlob) || targetProject.hasLocalAudio };
           const nextList = projectsRef.current.map((p) => (p.id === targetProject.id ? targetProject : p));
           setProjects(nextList);
@@ -4005,18 +4076,27 @@ export default function App() {
         setActiveProjectId(fresh.id);
         writeLocalProjectsSnapshot([fresh], fresh.id, user.uid);
       } else {
-        setProjects(remaining);
+        let nextList = remaining;
+        if (activeProjectId === id && prefsRef.current.currentStylePinned) {
+          const fallback = remaining[0];
+          const applied = applyCurrentStyle(fallback, prefsRef.current.defaultStyle);
+          if (applied !== fallback) {
+            nextList = remaining.map((p) => (p.id === fallback.id ? { ...applied, updatedAt: Date.now() } : p));
+            dirtyProjectIdsRef.current.add(fallback.id);
+          }
+        }
+        setProjects(nextList);
         const nextActive = activeProjectId === id ? remaining[0].id : activeProjectId;
         if (activeProjectId === id) {
-          setActiveProjectId(remaining[0].id);
+          openProject(remaining[0].id, nextList);
         }
-        writeLocalProjectsSnapshot(remaining, nextActive, user.uid);
+        writeLocalProjectsSnapshot(nextList, nextActive, user.uid);
       }
       await deleteLocalMediaBlob(id);
       await deleteCloudProject(user.uid, id).catch(() => undefined);
       showToast('Project deleted');
     },
-    [activeProjectId, projects, showToast, user, writeLocalProjectsSnapshot]
+    [activeProjectId, openProject, projects, showToast, user, writeLocalProjectsSnapshot]
   );
 
   // ---- Batch uploads, settings for many videos, audio + timing files (Dec 2026) -------------
@@ -5282,6 +5362,9 @@ export default function App() {
         onTranslateLyrics={handleTranslateLyrics}
         onSwitchStyle={handleSwitchStyle}
         onResetStyle={handleResetStyle}
+        currentStylePinned={Boolean(preferences.currentStylePinned)}
+        onSetCurrentStyle={handleSetCurrentStyle}
+        onStopCurrentStyle={handleStopCurrentStyle}
         backgroundPhotos={backdropPhotosRef.current}
         backgroundPhotosVersion={backdropPhotosVersion}
         photosPreparing={photosPreparing}
@@ -5722,29 +5805,38 @@ export default function App() {
                 <Music2 className="w-4 h-4" />
               </span>
               <div className="min-w-0 flex flex-col justify-center">
-                {projects.length > 1 ? (
-                  <select
-                    aria-label="Switch saved project"
-                    value={activeProject.id}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setActiveProjectId(nextId);
-                      const nextProj = projects.find((p) => p.id === nextId);
-                      setSelectedLineId(nextProj?.lyrics[0]?.id || null);
-                    }}
-                    className="ui-field !w-auto min-w-0 max-w-[170px] sm:max-w-[260px] !bg-transparent !border-transparent hover:!border-[var(--border-subtle)] !shadow-none !pl-1.5 text-sm font-semibold truncate"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="text-sm font-semibold text-[var(--text-primary)] truncate max-w-[165px] sm:max-w-[280px]">
-                    {activeProject.title}
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {projects.length > 1 ? (
+                    <select
+                      aria-label="Switch saved project"
+                      value={activeProject.id}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        openProject(nextId);
+                      }}
+                      className="ui-field !w-auto min-w-0 max-w-[170px] sm:max-w-[260px] !bg-transparent !border-transparent hover:!border-[var(--border-subtle)] !shadow-none !pl-1.5 text-sm font-semibold truncate"
+                    >
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-sm font-semibold text-[var(--text-primary)] truncate max-w-[165px] sm:max-w-[280px]">
+                      {activeProject.title}
+                    </span>
+                  )}
+                  {preferences.currentStylePinned && (
+                    <span
+                      data-testid="current-style-badge"
+                      title="Every video uses your current style when you switch between songs"
+                      className="inline-flex items-center gap-1 shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)] bg-[var(--accent-soft)] border border-[color-mix(in_srgb,var(--accent)_35%,transparent)]"
+                    >
+                      <Pin className="w-2.5 h-2.5" aria-hidden="true" /> Current style
+                    </span>
+                  )}
+                </div>
                 <span className="hidden sm:flex items-center gap-1.5 min-w-0 text-[11px] leading-tight text-[var(--text-muted)] pl-0.5">
                   {activeProject.artist && <span className="truncate max-w-[160px]">{activeProject.artist}</span>}
                   {activeProject.artist && <span aria-hidden="true" className="opacity-60">·</span>}
@@ -5930,9 +6022,7 @@ export default function App() {
           loadingPublicSongId={loadingPublicSongId}
           publishingProjectId={publishingProjectId}
           onOpenProject={(id) => {
-            setActiveProjectId(id);
-            const proj = projects.find((p) => p.id === id);
-            setSelectedLineId(proj?.lyrics[0]?.id || null);
+            openProject(id);
             setSection('studio');
           }}
           onDuplicateProject={handleDuplicateProject}
@@ -5954,9 +6044,7 @@ export default function App() {
           defaultSyncEffort={loadSyncSettings().syncEffort}
           onSyncEffortChange={(v) => saveSyncEffort(v)}
           onOpenProject={(id) => {
-            setActiveProjectId(id);
-            const proj = projectsRef.current.find((p) => p.id === id);
-            setSelectedLineId(proj?.lyrics[0]?.id || null);
+            openProject(id);
             setSection('studio');
           }}
           onApplyStyles={handleApplyStylesToProjects}
@@ -5979,9 +6067,7 @@ export default function App() {
           onUpdatePreferences={handleUpdatePreferences}
           onApiKeysChanged={setApiKeyStatus}
           onSaveCurrentStyleAsDefault={() => {
-            const cleanStyle = { ...activeProject.style };
-            delete cleanStyle.customBackdropDataUrl;
-            delete cleanStyle.lyricsTranslate;
+            const cleanStyle = currentStyleSnapshot(activeProject.style);
             handleUpdatePreferences({
               defaultStyle: cleanStyle,
               defaultAspectRatio: activeProject.aspectRatio,

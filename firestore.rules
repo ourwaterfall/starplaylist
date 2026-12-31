@@ -67,7 +67,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'theme', 'defaultAspectRatio', 'defaultTimingOffsetMs',
           'autoSaveEnabled', 'defaultExportResolution', 'defaultExportFps',
-          'defaultStyle', 'updatedAt'
+          'defaultStyle', 'currentStylePinned', 'updatedAt'
         ])
         && data.ownerId is string
         && data.ownerId == userId
@@ -81,6 +81,7 @@ service cloud.firestore {
         && data.defaultExportResolution is string && data.defaultExportResolution in ['720p', '1080p']
         && data.defaultExportFps is number && data.defaultExportFps in [24, 30, 60]
         && isValidStyleMap(data.defaultStyle)
+        && (!('currentStylePinned' in data) || data.currentStylePinned is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -95,7 +96,7 @@ service cloud.firestore {
           'mood', 'bpm', 'durationSec', 'sourceFileName', 'sourceType',
           'hasLocalAudio', 'publicSongId', 'mediaId', 'mediaMimeType',
           'aspectRatio', 'timingOffsetMs', 'lyrics',
-          'waveformPeaks', 'style', 'createdAt', 'updatedAt'
+          'waveformPeaks', 'style', 'usingCurrentStyle', 'styleBeforeCurrent', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == projectId && isValidId(data.id)
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
@@ -120,6 +121,8 @@ service cloud.firestore {
         && data.waveformPeaks is list && data.waveformPeaks.size() <= 260
         && (data.waveformPeaks.size() == 0 || data.waveformPeaks[0] is number)
         && isValidStyleMap(data.style)
+        && (!('usingCurrentStyle' in data) || data.usingCurrentStyle is bool)
+        && (!('styleBeforeCurrent' in data) || (data.styleBeforeCurrent is map && data.styleBeforeCurrent.keys().hasOnly(['style', 'aspectRatio']) && isValidStyleMap(data.styleBeforeCurrent.style)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -278,7 +281,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'theme', 'defaultAspectRatio', 'defaultTimingOffsetMs',
           'autoSaveEnabled', 'defaultExportResolution', 'defaultExportFps',
-          'defaultStyle', 'updatedAt'
+          'defaultStyle', 'currentStylePinned', 'updatedAt'
         ]);
       allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && prefId == 'default';
     }
@@ -302,7 +305,7 @@ service cloud.firestore {
           'durationSec', 'sourceFileName', 'sourceType', 'hasLocalAudio',
           'publicSongId', 'mediaId', 'mediaMimeType',
           'aspectRatio', 'timingOffsetMs', 'lyrics', 'waveformPeaks',
-          'style', 'updatedAt'
+          'style', 'usingCurrentStyle', 'styleBeforeCurrent', 'updatedAt'
         ]);
       allow delete: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(projectId);
     }

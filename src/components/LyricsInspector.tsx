@@ -11,6 +11,7 @@ import {
   Merge,
   Minus,
   Pencil,
+  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -331,6 +332,10 @@ interface LyricsInspectorProps {
   onSwitchStyle: (id: LyricAnimationStyle) => void;
   /** Reset the active style to its own defaults (other styles untouched). */
   onResetStyle: () => void;
+  /** "Set as current style": every video opens in this style when switching between songs. */
+  currentStylePinned?: boolean;
+  onSetCurrentStyle?: () => void;
+  onStopCurrentStyle?: () => void;
   backgroundPhotos: PreparedPhoto[];
   backgroundPhotosVersion: number;
   /** Photos still being decoded / scaled (shows a small loading line). */
@@ -553,6 +558,9 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   onTranslateLyrics,
   onSwitchStyle,
   onResetStyle,
+  currentStylePinned = false,
+  onSetCurrentStyle,
+  onStopCurrentStyle,
   backgroundPhotos,
   backgroundPhotosVersion,
   photosPreparing = 0,
@@ -1783,7 +1791,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="ui-eyebrow">Video style</h3>
-                <span className="text-[11px] text-[var(--text-muted)]">Each style keeps its own settings</span>
+                {currentStylePinned ? (
+                  <span data-testid="current-style-status" className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)]">
+                    <Pin className="w-3 h-3" aria-hidden="true" /> Current style is on
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-[var(--text-muted)]">Each style keeps its own settings</span>
+                )}
               </div>
               <GroupedStylePicker activeId={style.animationStyle || 'kinetic-flip'} onSwitchStyle={onSwitchStyle} />
               {confirmResetStyle ? (
@@ -1814,6 +1828,44 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                 >
                   <RefreshCw className="w-3 h-3" /> Reset this style
                 </button>
+              )}
+              {currentStylePinned ? (
+                <div
+                  data-testid="current-style-on"
+                  className="rounded-lg border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent-soft)] px-3 py-2.5 space-y-2"
+                >
+                  <div className="flex items-start gap-2">
+                    <Pin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="text-[12px] font-semibold text-[var(--text-primary)]">Every video uses your current style</p>
+                      <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                        Switching to another song opens it in this style. Changes you make here update your current style.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="stop-current-style"
+                    onClick={onStopCurrentStyle}
+                    className="w-full h-8 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+                  >
+                    Stop using current style
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] px-3 py-2.5 space-y-1.5">
+                  <button
+                    type="button"
+                    data-testid="set-current-style"
+                    onClick={onSetCurrentStyle}
+                    className="w-full h-9 rounded-full bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-90 transition-opacity"
+                  >
+                    <Pin className="w-3.5 h-3.5" aria-hidden="true" /> Set as current style
+                  </button>
+                  <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                    Every video will open in this style when you switch between songs.
+                  </p>
+                </div>
               )}
             </div>
 

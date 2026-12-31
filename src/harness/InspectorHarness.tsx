@@ -10,6 +10,7 @@ import { getLivePreview, previewAnchor, previewClock } from '../utils/livePrevie
 import type { LyricAnimationStyle, LyricProject, LyricStyleConfig } from '../types/studio';
 import { createDemoProject } from '../data/presets';
 import { switchProjectStyle } from '../utils/styleSettings';
+import { markUsingCurrentStyle } from '../utils/currentStyle';
 import { LyricsInspector } from '../components/LyricsInspector';
 import { lyricSet } from '../../scripts/style-frames/lyrics';
 
@@ -24,6 +25,8 @@ export const InspectorHarness: React.FC = () => {
     const p = switchProjectStyle(createDemoProject(), style);
     return lyricName ? { ...p, lyrics: lyricSet(lyricName), durationSec: 34 } : p;
   });
+  // &currentStyle=1: show the "current style is on" state (the real app pins it via preferences)
+  const [currentStylePinned, setCurrentStylePinned] = useState(() => q.get('currentStyle') === '1');
   // tests read the saved style; &player=1 adds a small live player (it shows a running effect preview)
   (window as unknown as { getStyle: () => LyricStyleConfig }).getStyle = () => project.style;
   const onUpdateStyle = (patch: Partial<LyricStyleConfig>) => setProject((p) => ({ ...p, style: { ...p.style, ...patch } }));
@@ -52,6 +55,12 @@ export const InspectorHarness: React.FC = () => {
           onUpdateStyle={onUpdateStyle}
           onSwitchStyle={(id) => setProject((p) => switchProjectStyle(p, id))}
           onResetStyle={noop}
+          currentStylePinned={currentStylePinned}
+          onSetCurrentStyle={() => {
+            setCurrentStylePinned(true);
+            setProject((p) => markUsingCurrentStyle(p));
+          }}
+          onStopCurrentStyle={() => setCurrentStylePinned(false)}
           backgroundPhotos={[]}
           backgroundPhotosVersion={0}
           onAddPhotos={noop}
