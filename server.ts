@@ -197,6 +197,47 @@ const PUBLIC_MEDIA_DIR = path.resolve(__dirname, '.cadence-media');
 fs.mkdirSync(PUBLIC_MEDIA_DIR, { recursive: true });
 const MEDIA_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
+// Content key of a stored media file: its size + SHA-256 of its first and last 512 KB — the same
+// key the app builds with `audioKey`. HEAD /api/public-media/:id returns it as X-Media-Key so the
+// app only reuses a project's existing media id when the stored file really is the audio being
+// saved; a replaced song is uploaded fresh and gets its own media id.
+const MEDIA_CONTENT_KEY_CUT = 512 * 1024;
+const MEDIA_CONTENT_KEY_RE = /^[a-z0-9._-]{4,160}$/i;
+
+function publicMediaContentKeyOfBuffer(buf: Buffer): string {
+  const hash = crypto.createHash('sha256');
+  if (buf.length <= MEDIA_CONTENT_KEY_CUT * 2) {
+    hash.update(buf);
+  } else {
+    hash.update(buf.subarray(0, MEDIA_CONTENT_KEY_CUT));
+    hash.update(buf.subarray(buf.length - MEDIA_CONTENT_KEY_CUT));
+  }
+  return `${buf.length}-${hash.digest('hex')}`;
+}
+
+async function publicMediaContentKeyFromFile(binPath: string, size: number): Promise<string | null> {
+  try {
+    const handle = await fs.promises.open(binPath, 'r');
+    try {
+      const whole = size <= MEDIA_CONTENT_KEY_CUT * 2;
+      const headLen = whole ? size : MEDIA_CONTENT_KEY_CUT;
+      const tailLen = whole ? 0 : MEDIA_CONTENT_KEY_CUT;
+      const head = Buffer.alloc(headLen);
+      if (headLen > 0) await handle.read(head, 0, headLen, 0);
+      const tail = Buffer.alloc(tailLen);
+      if (tailLen > 0) await handle.read(tail, 0, tailLen, size - tailLen);
+      const hash = crypto.createHash('sha256');
+      hash.update(head);
+      if (tailLen > 0) hash.update(tail);
+      return `${size}-${hash.digest('hex')}`;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 // Shared Gemini client for structured alignment & song identification.
 // Disable SDK internal 5x/60s retry backoff so our own fallback chain switches immediately
 // to gemini-3.5-flash-lite on 429/503/timeout instead of stalling past proxy timeouts.
@@ -4698,6 +4739,7 @@ app.post('/api/public-media', async (req, res, next) => {
             mediaId,
             mimeType,
             sizeBytes: writtenStat.size,
+            contentKey: publicMediaContentKeyOfBuffer(file.buffer),
             uploadedBy: decoded.uid,
             createdAt: Date.now(),
           })
@@ -4753,11 +4795,26 @@ app.head('/api/public-media/:mediaId', async (req, res) => {
       res.status(404).end();
       return;
     }
-    const meta = JSON.parse(metaRaw) as { mimeType?: string };
+    const meta = JSON.parse(metaRaw) as { mimeType?: string; contentKey?: string };
     const normalized = normalizePublicMediaMime(meta.mimeType, undefined) || 'audio/mpeg';
+    let contentKey =
+      typeof meta.contentKey === 'string' && MEDIA_CONTENT_KEY_RE.test(meta.contentKey) ? meta.contentKey : null;
+    if (!contentKey) {
+      // Files stored before content keys existed: work it out from the bytes once and remember it.
+      contentKey = await publicMediaContentKeyFromFile(binPath, stat.size);
+      if (contentKey) {
+        const tmpMetaPath = path.resolve(PUBLIC_MEDIA_DIR, `${rawId}.json.tmp`);
+        fs.promises
+          .writeFile(tmpMetaPath, JSON.stringify({ ...meta, contentKey }))
+          .then(() => fs.promises.rename(tmpMetaPath, metaPath))
+          .catch(() => undefined);
+      }
+    }
     res.setHeader('Content-Type', normalized);
     res.setHeader('Content-Length', String(stat.size));
     res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'no-store');
+    if (contentKey) res.setHeader('X-Media-Key', contentKey);
     res.status(200).end();
   } catch {
     res.status(404).end();

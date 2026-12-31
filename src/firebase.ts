@@ -32,8 +32,17 @@ import {
   sanitizePublicSongForCloud,
 } from './utils/lyrics';
 import { ensurePlayableBlob } from './utils/audioMime';
+import { audioKey } from './utils/audioKey';
 import { createPresetApi } from './stardb/presetApi';
 import { guardedFetch, rateGuard } from './utils/rateGuard';
+import {
+  MEDIA_CONTENT_KEY_HEADER,
+  compareMediaContentKey,
+  normalizeMediaContentKey,
+  uploadPublicMediaWithContentCheck,
+  type CloudMediaMatch,
+  type PublicMediaProbe,
+} from './utils/publicMediaUpload';
 
 /**
  * On the custom domain (ourstarplaylist.us, which mirrors the AI Studio app through a Cloudflare
@@ -314,62 +323,92 @@ export async function checkPublicMediaExists(mediaId: string): Promise<boolean> 
   return checkCloudMediaReady(mediaId);
 }
 
+/** HEAD /api/public-media/:id, returning the content key of the stored file (null when unknown). */
+export async function probeCloudMedia(mediaId: string): Promise<PublicMediaProbe> {
+  const safeId = mediaId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeId || !auth.currentUser) return { ok: false, contentKey: null };
+  try {
+    const token = await getFirebaseIdToken();
+    const resp = await guardedFetch(`/api/public-media/${encodeURIComponent(safeId)}`, {
+      method: 'HEAD',
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!resp.ok) return { ok: false, contentKey: null };
+    return { ok: true, contentKey: normalizeMediaContentKey(resp.headers.get(MEDIA_CONTENT_KEY_HEADER)) };
+  } catch {
+    return { ok: false, contentKey: null };
+  }
+}
+
+/**
+ * Does the server copy stored under `mediaId` hold exactly this blob?
+ * 'unknown' when it cannot be told (offline, signed out, older file without a content key).
+ */
+export async function compareCloudMedia(mediaId: string, blob: Blob): Promise<CloudMediaMatch> {
+  if (!mediaId || !blob || blob.size === 0) return 'unknown';
+  const probed = await probeCloudMedia(mediaId);
+  if (!probed.ok || !probed.contentKey) return 'unknown';
+  try {
+    return compareMediaContentKey(probed.contentKey, await audioKey(blob));
+  } catch {
+    return 'unknown';
+  }
+}
+
+export async function checkCloudMediaMatches(mediaId: string, blob: Blob): Promise<boolean> {
+  return (await compareCloudMedia(mediaId, blob)) === 'match';
+}
+
 export async function uploadPublicMediaFile(
   blob: Blob,
   fileName: string,
   mimeType?: string,
   preferredMediaId?: string
 ): Promise<{ mediaId: string; mimeType: string; sizeBytes: number }> {
-  if (!blob || blob.size === 0) {
-    throw new Error('Audio file is empty and cannot be saved.');
-  }
-  const resolvedName = (fileName || 'track.mp3').trim().slice(0, 240) || 'track.mp3';
-  const normalized = ensurePlayableBlob(blob, mimeType || blob.type || undefined, resolvedName);
+  return uploadPublicMediaWithContentCheck(
+    {
+      probe: probeCloudMedia,
+      upload: async ({ blob: uploadBlob, fileName: uploadName, mimeType: uploadMime }) => {
+        const token = await getFirebaseIdToken();
+        const form = new FormData();
+        form.append('media', uploadBlob, uploadName);
+        form.append('mimeType', uploadMime);
 
-  // Reuse existing media if the server already holds it
-  if (preferredMediaId) {
-    const ready = await checkCloudMediaReady(preferredMediaId);
-    if (ready) {
-      return {
-        mediaId: preferredMediaId,
-        mimeType: normalized.mimeType,
-        sizeBytes: normalized.blob.size,
-      };
-    }
-  }
+        const resp = await guardedFetch('/api/public-media', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: form,
+        });
 
-  const token = await getFirebaseIdToken();
-  const form = new FormData();
-  form.append('media', normalized.blob, resolvedName);
-  form.append('mimeType', normalized.mimeType);
+        const payload = (await resp.json().catch(() => ({}))) as {
+          mediaId?: string;
+          mimeType?: string;
+          sizeBytes?: number;
+          error?: string;
+        };
+        if (!resp.ok || !payload.mediaId) {
+          const err = new Error(payload.error || `Could not upload media (HTTP ${resp.status}).`) as Error & {
+            status?: number;
+            code?: string;
+          };
+          err.status = resp.status;
+          if (resp.status >= 500) err.code = 'unavailable';
+          throw err;
+        }
 
-  const resp = await guardedFetch('/api/public-media', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: form,
-  });
-
-  const payload = (await resp.json().catch(() => ({}))) as {
-    mediaId?: string;
-    mimeType?: string;
-    sizeBytes?: number;
-    error?: string;
-  };
-  if (!resp.ok || !payload.mediaId) {
-    const err = new Error(payload.error || `Could not upload media (HTTP ${resp.status}).`) as Error & {
-      status?: number;
-      code?: string;
-    };
-    err.status = resp.status;
-    if (resp.status >= 500) err.code = 'unavailable';
-    throw err;
-  }
-
-  return {
-    mediaId: payload.mediaId,
-    mimeType: payload.mimeType || normalized.mimeType,
-    sizeBytes: Number(payload.sizeBytes) || normalized.blob.size,
-  };
+        return {
+          mediaId: payload.mediaId,
+          mimeType: payload.mimeType || uploadMime,
+          sizeBytes: Number(payload.sizeBytes) || uploadBlob.size,
+        };
+      },
+    },
+    blob,
+    fileName,
+    mimeType,
+    preferredMediaId
+  );
 }
 
 export async function uploadCloudMediaBlob(
@@ -401,6 +440,9 @@ export async function fetchPublicMediaBlob(
     try {
       const resp = await guardedFetch(`/api/public-media/${encodeURIComponent(safeId)}`, {
         method: 'GET',
+        // A media id's bytes never change, but an old browser cache entry could still hold a
+        // different file from before media ids were content-checked.
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!resp.ok) {
