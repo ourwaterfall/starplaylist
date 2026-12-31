@@ -10,6 +10,11 @@ import {
   OP2_ELEGANT_IDS,
   OP2_FONT_ALT_DEFAULT,
   OP2_FONT_CASES,
+  OP2_FACE_CASES,
+  OP2_FACE_CASE_LABELS,
+  OP2_FONT_CASE_LABELS,
+  op2FaceCaseOf,
+  op2FaceWordText,
   OP2_FONT_PICKS,
   OP2_TEXTFX_DEFAULTS,
   OP2_WORD_CASES,
@@ -125,6 +130,18 @@ test('sanitize: ranges clamp, unknown enums fall back, the face list keeps known
   assert.equal(x.fontRandAltStart, 'a');
   assert.equal(x.fontRandCase, 'lower');
   assert.equal(x.fontRandAltB, 'coolvetica');
+  // v22b: each alternating face has its own letter case (Face A First letter capital, Face B all lowercase)
+  assert.equal(d.fontRandAltACase, 'title');
+  assert.equal(d.fontRandAltBCase, 'lower');
+  const c = sanitizeOp2TextFx({ fontRandPick: 'alternate', fontRandAltACase: 'upper', fontRandAltBCase: 'nope' });
+  assert.equal(c.fontRandAltACase, 'upper');
+  assert.equal(c.fontRandAltBCase, 'lower');
+  const c2 = sanitizeOp2TextFx({ fontRandAltACase: 'title', fontRandAltBCase: 'title' });
+  assert.deepEqual([c2.fontRandAltACase, c2.fontRandAltBCase], ['title', 'title']);
+  assert.deepEqual([...OP2_FACE_CASES], ['title', 'upper', 'lower', 'typed', 'same']);
+  assert.equal(OP2_FACE_CASE_LABELS.title, 'First letter capital');
+  assert.equal(OP2_FONT_CASE_LABELS.title, 'First letter capital');
+  assert.ok(OP2_FACE_CASE_LABELS.upper === 'ALL UPPERCASE' && OP2_FACE_CASE_LABELS.lower === 'all lowercase');
   assert.deepEqual(op2FontAltFaces({}), [...OP2_FONT_ALT_DEFAULT]);
   assert.deepEqual(op2FontAltFaces({ fontRandAltA: 'allura', fontRandAltB: 'bad' }), ['allura', 'coolvetica']);
   assert.deepEqual([...OP2_FONT_PICKS], ['random', 'cycle', 'alternate']);
@@ -409,6 +426,53 @@ test('v22 Font changer: Two faces alternates the two chosen faces (Mickten then 
   assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'every' as const, fontRandEvery: 1 }, 7).values()], Array(7).fill('mickten'));
   // off: nothing
   assert.equal(op2FontChoices(plan, { ...s, fontRandOn: false }, 7).size, 0);
+});
+test('v22b Two faces: each face has its own letter case (Mickten First letter capital, Coolvetica Rg all lowercase by default)', () => {
+  const s = settings({ fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'alternate' });
+  const plan = planOf(s);
+  const choices = op2FontChoices(plan, s, 7);
+  // the default alternation: Mickten in First letter capital, Coolvetica Rg in all lowercase
+  assert.equal(op2FaceCaseOf('mickten', s), 'title');
+  assert.equal(op2FaceCaseOf('coolvetica', s), 'lower');
+  assert.equal(op2FaceWordText('ToNiGhT', 'mickten', s, 'TONIGHT'), 'Tonight');
+  assert.equal(op2FaceWordText('WE', 'coolvetica', s, 'WE'), 'we');
+  // the faces alternate, each drawing its own case: the big words "too much" / "for ever" / "so good now"
+  // come out as Mickten "Too", Coolvetica Rg "much", Mickten "For", Coolvetica Rg "ever", ...
+  const shownWords = [...choices.entries()].map(([k, fid]) => {
+    const [li, wi] = k.split(':').map(Number);
+    return op2FaceWordText(plan.lines.find((l) => l.index === li)!.words[wi], fid, s, '');
+  });
+  assert.deepEqual(shownWords, ['Too', 'much', 'For', 'ever', 'So', 'good', 'Now']);
+  assert.deepEqual([...choices.values()].slice(0, 4), ['mickten', 'coolvetica', 'mickten', 'coolvetica']);
+  // independent choices: Face A ALL UPPERCASE, Face B First letter capital
+  const swapped = { ...s, fontRandAltACase: 'upper' as const, fontRandAltBCase: 'title' as const };
+  assert.equal(op2FaceWordText('ToNiGhT', 'mickten', swapped, ''), 'TONIGHT');
+  assert.equal(op2FaceWordText('we', 'coolvetica', swapped, ''), 'We');
+  // all lowercase on both, or ALL UPPERCASE on both
+  const bothLower = { ...s, fontRandAltACase: 'lower' as const, fontRandAltBCase: 'lower' as const };
+  assert.equal(op2FaceWordText('ToNiGhT', 'mickten', bothLower, ''), 'tonight');
+  assert.equal(op2FaceWordText('WE', 'coolvetica', bothLower, ''), 'we');
+  const bothUpper = { ...s, fontRandAltACase: 'upper' as const, fontRandAltBCase: 'upper' as const };
+  assert.equal(op2FaceWordText('ToNiGhT', 'mickten', bothUpper, ''), 'TONIGHT');
+  assert.equal(op2FaceWordText('we', 'coolvetica', bothUpper, ''), 'WE');
+  // 'same' falls back to the shared Letter case (these faces) setting, 'typed' keeps the lyric's own casing
+  const same = { ...s, fontRandCase: 'sentence' as const, fontRandAltACase: 'same' as const, fontRandAltBCase: 'typed' as const };
+  assert.equal(op2FaceCaseOf('mickten', same), 'sentence', 'same: follows the shared Letter case (these faces)');
+  assert.equal(op2FaceWordText('ToNiGhT', 'mickten', same, 'AsBig'), 'Tonight');
+  const bothSame = { ...same, fontRandCase: 'same' as const, fontRandAltBCase: 'same' as const };
+  assert.equal(op2FaceWordText('ToNiGhT', 'coolvetica', bothSame, 'AsBig'), 'AsBig', 'shared case same as big words');
+  assert.equal(op2FaceWordText('ToNiGhT', 'coolvetica', same, 'AsBig'), 'ToNiGhT', 'typed keeps the lyric casing');
+  // custom faces: the case follows which face the word got, not the slot
+  const custom = { ...s, fontRandAltA: 'allura', fontRandAltB: 'cinzel', fontRandAltACase: 'upper' as const, fontRandAltBCase: 'lower' as const };
+  assert.equal(op2FaceWordText('we', 'allura', custom, ''), 'WE');
+  assert.equal(op2FaceWordText('WE', 'cinzel', custom, ''), 'we');
+  assert.equal(op2FaceWordText('we', 'mickten', custom, ''), 'we', 'a face outside the pair uses the shared case');
+  // Random / In turn: the shared Letter case (these faces) setting still applies
+  const rnd = { ...s, fontRandPick: 'random' as const, fontRandCase: 'upper' as const };
+  assert.equal(op2FaceCaseOf('mickten', rnd), 'upper');
+  assert.equal(op2FaceWordText('tonight', 'mickten', rnd, ''), 'TONIGHT');
+  // no changed face: the big word's own case
+  assert.equal(op2FaceCaseOf(undefined, s), s.fontRandCase);
 });
 
 test('v22 letter case: ALL UPPERCASE, all lowercase, Title Case, Sentence case, As typed (apostrophes kept)', () => {

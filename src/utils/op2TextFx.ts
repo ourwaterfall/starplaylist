@@ -79,7 +79,23 @@ export type Op2FontCase = Op2WordCase | 'same';
 export const OP2_FONT_CASES: readonly Op2FontCase[] = ['lower', 'upper', 'title', 'sentence', 'typed', 'same'];
 export const OP2_FONT_CASE_LABELS: Record<Op2FontCase, string> = {
   ...OP2_WORD_CASE_LABELS,
+  // a changed face writes one word: Title Case is just its first letter capital
+  title: 'First letter capital',
   same: 'Same as big words',
+};
+/**
+ * Letter case of one face in the Two faces pick (v22b): each face has its own — 'title' = First
+ * letter capital only, 'upper' = ALL UPPERCASE, 'lower' = all lowercase, 'typed' = As typed, or
+ * 'same' = the shared Letter case (these faces) setting.
+ */
+export type Op2FaceCase = 'title' | 'upper' | 'lower' | 'typed' | 'same';
+export const OP2_FACE_CASES: readonly Op2FaceCase[] = ['title', 'upper', 'lower', 'typed', 'same'];
+export const OP2_FACE_CASE_LABELS: Record<Op2FaceCase, string> = {
+  title: 'First letter capital',
+  upper: 'ALL UPPERCASE',
+  lower: 'all lowercase',
+  typed: 'As typed',
+  same: 'Same as “Letter case (these faces)”',
 };
 
 export interface Op2TextFxSettings {
@@ -126,6 +142,10 @@ export interface Op2TextFxSettings {
   fontRandAltB: string;
   /** Which of the two alternating faces goes first. */
   fontRandAltStart: Op2FontAltStart;
+  /** Two faces: letter case of Face A (the 1st, 3rd, ... changed word). Default: First letter capital. */
+  fontRandAltACase: Op2FaceCase;
+  /** Two faces: letter case of Face B (the 2nd, 4th, ... changed word). Default: all lowercase. */
+  fontRandAltBCase: Op2FaceCase;
   /** 4. Fade in text (normal lines). */
   fadeOn: boolean;
   /** On every Nth normal line (1 = every line). */
@@ -186,6 +206,8 @@ export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   fontRandAltA: OP2_FONT_ALT_DEFAULT[0],
   fontRandAltB: OP2_FONT_ALT_DEFAULT[1],
   fontRandAltStart: 'a',
+  fontRandAltACase: 'title',
+  fontRandAltBCase: 'lower',
   fadeOn: false,
   fadeEvery: 1,
   fadeMs: 450,
@@ -256,6 +278,8 @@ export function sanitizeOp2TextFx(r: Record<string, unknown>, D: Op2TextFxSettin
     fontRandAltA: sanitizeFontId(r.fontRandAltA, D.fontRandAltA),
     fontRandAltB: sanitizeFontId(r.fontRandAltB, D.fontRandAltB),
     fontRandAltStart: pick(r.fontRandAltStart, OP2_FONT_ALT_STARTS, D.fontRandAltStart),
+    fontRandAltACase: pick(r.fontRandAltACase, OP2_FACE_CASES, D.fontRandAltACase),
+    fontRandAltBCase: pick(r.fontRandAltBCase, OP2_FACE_CASES, D.fontRandAltBCase),
     fadeOn: bool(r.fadeOn, D.fadeOn),
     fadeEvery: int(r.fadeEvery, R.fadeEvery, D.fadeEvery),
     fadeMs: int(r.fadeMs, R.fadeMs, D.fadeMs),
@@ -602,6 +626,30 @@ export function op2CaseText(text: string, mode: Op2WordCase | 'none'): string {
 export function op2FontCaseText(word: string, mode: Op2FontCase, asBig: string): string {
   if (mode === 'same') return asBig;
   return op2CaseText(word, mode);
+}
+/**
+ * The letter case a font-changed word draws in. Two faces: Face A's words take fontRandAltACase
+ * (default First letter capital) and Face B's take fontRandAltBCase (default all lowercase), so the
+ * two faces can be cased independently; any other pick uses the shared fontRandCase.
+ */
+export function op2FaceCaseOf(
+  faceId: string | undefined,
+  s: Pick<Op2TextFxSettings, 'fontRandPick' | 'fontRandCase' | 'fontRandAltA' | 'fontRandAltB' | 'fontRandAltACase' | 'fontRandAltBCase'>
+): Op2FontCase {
+  if (!faceId || s.fontRandPick !== 'alternate') return s.fontRandCase;
+  const [a, b] = op2FontAltFaces(s);
+  const own = faceId === a ? s.fontRandAltACase : faceId === b ? s.fontRandAltBCase : s.fontRandCase;
+  // a face set to 'same' follows the shared Letter case (these faces) setting (which may itself be 'same' = as the big words)
+  return own === 'same' ? s.fontRandCase : own;
+}
+/** A font-changed word's text on screen: its face's own letter case, or `asBig` for 'same'. */
+export function op2FaceWordText(
+  word: string,
+  faceId: string | undefined,
+  s: Pick<Op2TextFxSettings, 'fontRandPick' | 'fontRandCase' | 'fontRandAltA' | 'fontRandAltB' | 'fontRandAltACase' | 'fontRandAltBCase'>,
+  asBig: string
+): string {
+  return op2FontCaseText(word, op2FaceCaseOf(faceId, s), asBig);
 }
 
 // ---- 4. Fade in text (normal lines) ---------------------------------------------------------------------
