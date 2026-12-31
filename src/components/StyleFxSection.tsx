@@ -19,6 +19,7 @@ import { PColor, PSection, PSeg, PSlider, PToggle, panelHint, panelInput, useSet
 import { fxCtlPatch, fxCtlValue, fxPreviewStylePatch, type FxCtl, type FxGroup, type FxRow, type FxSettings, type StyleFxAdapter } from '../utils/styleFx/types';
 import { STYLE_FX_SCOPE, toggleStyleFxPreview } from '../utils/styleFx/preview';
 import { fxThumbRenderer } from '../utils/styleFx/thumb';
+import { fxRowIsDefault, resetFxRowPatch } from '../utils/styleFx/reset';
 
 const capCls = 'text-[11px] text-[var(--text-muted)]';
 const selectCls = 'w-full h-9 px-2.5 rounded-[10px] bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-primary)]';
@@ -195,6 +196,12 @@ export function StyleFxSection<S extends FxSettings>(p: {
             settings: rowSettings(g, r),
             previewing: previewKey === key,
             onPreview: () => toggleStyleFxPreview(previewKey, key, { styleId: a.styleId, patch: fxPreviewStylePatch(a, g, r, style) }),
+            canReset: !fxRowIsDefault(a, g, r, style),
+            onReset: () => {
+              const patch = resetFxRowPatch(a, g, r, style);
+              if (Object.keys(patch).length) onUpdateStyle(patch);
+            },
+            resetTestId: `fx-reset-${r.id}`,
           };
         });
         const forced = new Set(g.rows.filter((r) => ctlMatches(query, [r.label, ...ctlWords(r.main as FxCtl[]), ...ctlWords(r.more as FxCtl[])])).map((r) => r.id));
