@@ -16,6 +16,8 @@ import { riri3Settings } from '../riri3Style';
 import { op3PhotoIds, ourplaylist3Settings } from '../ourplaylist3Style';
 import { switchProjectStyle } from '../styleSettings';
 import { loadLocalMediaBlob, saveLocalMediaBlob } from '../audioStore';
+import { audioKey } from '../audioKey';
+import { decideAudioBlob } from '../audioIdentity';
 import { sessionProjectMedia } from '../sessionMedia';
 import { blobFingerprint } from './queueStore';
 import { fetchPublicMediaBlob } from '../../firebase';
@@ -66,19 +68,40 @@ async function blobFromUrl(url: string | null | undefined): Promise<Blob | null>
   }
 }
 
-/** The song exactly as the one-off export found it: the player's file, else the local copy, else the cloud. */
+/**
+ * The song exactly as the one-off export found it: the player's file, else the local copy, else the
+ * cloud. Whatever the source, the bytes must be the project's own song (its audio key): a stale
+ * player file, local record or cloud media id holding another song is never exported.
+ */
 export async function resolveSongBlob(project: LyricProject, audioEl: HTMLAudioElement | null): Promise<{ blob: Blob | null; url: string | null }> {
   const url = audioEl?.getAttribute('src') || audioEl?.src || null;
   let blob = await blobFromUrl(url);
+  if (blob) {
+    const key = await audioKey(blob).catch(() => '');
+    const decision = decideAudioBlob({ projectKey: project.audioKey, blobKey: key, source: 'project' });
+    if (!decision.accept) blob = null;
+  }
   if (!blob) {
     const cached = await loadLocalMediaBlob(project.id, project.mediaId).catch(() => null);
-    if (cached?.blob) blob = cached.blob;
+    if (cached?.blob) {
+      const key = await audioKey(cached.blob).catch(() => '');
+      const decision = decideAudioBlob({
+        projectKey: project.audioKey,
+        blobKey: key,
+        source: cached.fromMediaAlias ? 'alias' : 'project',
+      });
+      if (decision.accept) blob = cached.blob;
+    }
   }
   if (!blob && project.mediaId) {
     const fetched = await fetchPublicMediaBlob(project.mediaId).catch(() => null);
     if (fetched?.blob) {
-      blob = fetched.blob;
-      void saveLocalMediaBlob(project.id, fetched.blob, fetched.mimeType, project.mediaId);
+      const key = await audioKey(fetched.blob).catch(() => '');
+      const decision = decideAudioBlob({ projectKey: project.audioKey, blobKey: key, source: 'server' });
+      if (decision.accept) {
+        blob = fetched.blob;
+        void saveLocalMediaBlob(project.id, fetched.blob, fetched.mimeType, project.mediaId);
+      }
     }
   }
   return { blob, url };

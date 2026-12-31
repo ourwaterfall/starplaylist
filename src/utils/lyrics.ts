@@ -3,6 +3,7 @@ import { lineLayoutText } from './wordFinisher';
 import { cleanLyricLinesBrackets } from './lyricClean';
 import { dropTranslationLines } from './lyricLanguage';
 import { knownStyleId, packStyleSettingsForCloud, presetDefaults, resolveStyleId } from './styleSettings';
+import { normalizeAudioKey } from './audioIdentity';
 import type {
   AspectRatio,
   LyricAnimationStyle,
@@ -1562,6 +1563,7 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     typeof project.mediaMimeType === 'string'
       ? project.mediaMimeType.trim().slice(0, 100)
       : '';
+  const safeAudioKey = normalizeAudioKey(project.audioKey);
 
   return {
     id: safeId,
@@ -1580,6 +1582,7 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     ...(safePublicSongId ? { publicSongId: safePublicSongId } : {}),
     ...(safeMediaId ? { mediaId: safeMediaId } : {}),
     ...(safeMediaMimeType ? { mediaMimeType: safeMediaMimeType } : {}),
+    ...(safeAudioKey ? { audioKey: safeAudioKey } : {}),
     aspectRatio: project.aspectRatio,
     timingOffsetMs: Math.round(clamp(project.timingOffsetMs || 0, -10000, 10000)),
     lyrics: boundedLyrics,
@@ -1781,6 +1784,7 @@ export function sanitizePublicSongForCloud(
     ...(typeof song.mediaSizeBytes === 'number' && Number.isFinite(song.mediaSizeBytes)
       ? { mediaSizeBytes: Math.round(clamp(song.mediaSizeBytes, 0, 104857600)) }
       : {}),
+    ...(normalizeAudioKey(song.audioKey) ? { audioKey: normalizeAudioKey(song.audioKey) as string } : {}),
     lyrics: boundedLyrics,
     waveformPeaks: boundedPeaks,
   };
@@ -1813,6 +1817,7 @@ export function createProjectFromPublicSong(
     publicSongId: song.id,
     mediaId: song.mediaId,
     mediaMimeType: song.mediaMimeType,
+    ...(normalizeAudioKey(song.audioKey) ? { audioKey: normalizeAudioKey(song.audioKey) as string } : {}),
     title: song.title,
     artist: song.artist,
     ...(song.album ? { album: song.album } : {}),

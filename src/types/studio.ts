@@ -872,6 +872,11 @@ export interface LyricProject {
   publicSongId?: string;
   mediaId?: string;
   mediaMimeType?: string;
+  /**
+   * Content key of this project's song file (see utils/audioKey.ts and utils/audioIdentity.ts).
+   * A local, cached or server blob may be played for this project only when its key equals this.
+   */
+  audioKey?: string;
   aspectRatio: AspectRatio;
   timingOffsetMs: number;
   lyrics: LyricLine[];
@@ -953,6 +958,8 @@ export interface PublicSong {
   mediaId: string;
   mediaMimeType: string;
   mediaSizeBytes?: number;
+  /** Content key of the uploaded song file; lets a project verify a local copy against it. */
+  audioKey?: string;
   lyrics: LyricLine[];
   waveformPeaks: number[];
   createdAt: number;
