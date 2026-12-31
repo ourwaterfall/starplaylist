@@ -123,7 +123,7 @@ function toFx(c: Ctl, spec: Record<string, NumSpec>, when?: (s: FxS) => boolean)
  * Camera sections (and an "Off"-able choice such as the underline bar) becomes a picker row with a live
  * thumbnail, its switch and its settings under the gear; what is left stays in its section.
  */
-export function typoFxAdapter(p: Pick<KitProps, 'field' | 's' | 'spec' | 'sections' | 'style'>): { adapter: StyleFxAdapter<FxS>; rest: PanelSection[] } {
+export function typoFxAdapter(p: Pick<KitProps, 'field' | 's' | 'spec' | 'sections' | 'style' | 'defaults'>): { adapter: StyleFxAdapter<FxS>; rest: PanelSection[] } {
   const groups: FxGroup<FxS>[] = [];
   const rest: PanelSection[] = [];
   for (const sec of p.sections) {
@@ -187,6 +187,7 @@ export function typoFxAdapter(p: Pick<KitProps, 'field' | 's' | 'spec' | 'sectio
     styleId: p.style.animationStyle,
     field: p.field,
     read: () => s,
+    defaultsOf: () => p.defaults as FxS,
     keywords: groups.flatMap((g) => g.rows.map((r) => r.label)).join(' '),
     thumbBase: () => ('wmShow' in s ? { wmShow: false } : {}),
     groups,

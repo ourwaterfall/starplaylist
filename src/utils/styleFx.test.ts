@@ -24,11 +24,11 @@ import { SECTIONS as TYPO2 } from '../components/TypographyEditV2Panel';
 import { SECTIONS as TYPO3 } from '../components/TypographyEditV3Panel';
 import { SECTIONS as TYPO4 } from '../components/TypographyEditV4Panel';
 import { SECTIONS as TYPO5 } from '../components/TypographyEditV5Panel';
-import { TYPO_V1_SPEC, typographyEditV1Settings } from './typographyEditV1Style';
-import { TYPO_V2_SPEC, typographyEditV2Settings } from './typographyEditV2Style';
-import { TYPO_V3_SPEC, typographyEditV3Settings } from './typographyEditV3Style';
-import { TYPO_V4_SPEC, typographyEditV4Settings } from './typographyEditV4Style';
-import { TYPO_V5_SPEC, typographyEditV5Settings } from './typographyEditV5Style';
+import { TYPO_V1_DEFAULTS, TYPO_V1_SPEC, typographyEditV1Settings } from './typographyEditV1Style';
+import { TYPO_V2_DEFAULTS, TYPO_V2_SPEC, typographyEditV2Settings } from './typographyEditV2Style';
+import { TYPO_V3_DEFAULTS, TYPO_V3_SPEC, typographyEditV3Settings } from './typographyEditV3Style';
+import { TYPO_V4_DEFAULTS, TYPO_V4_SPEC, typographyEditV4Settings } from './typographyEditV4Style';
+import { TYPO_V5_DEFAULTS, TYPO_V5_SPEC, typographyEditV5Settings } from './typographyEditV5Style';
 import { KennPanel } from '../components/KennPanel';
 import { NatlusPanel } from '../components/NatlusPanel';
 import { EvxPanel } from '../components/EvxPanel';
@@ -55,20 +55,20 @@ import { TypographyEditV5Panel } from '../components/TypographyEditV5Panel';
 import { LegacyStyleFxPanel } from '../components/LegacyStyleFxPanel';
 
 type AnyAdapter = StyleFxAdapter<FxSettings>;
-const TYPO: Array<[LyricAnimationStyle, keyof LyricStyleConfig, typeof TYPO1, Record<string, { min: number; max: number; step: number }>, (s: LyricStyleConfig) => unknown]> = [
-  ['typography-edit-v1', 'typographyEditV1', TYPO1, TYPO_V1_SPEC, typographyEditV1Settings],
-  ['typography-edit-v2', 'typographyEditV2', TYPO2, TYPO_V2_SPEC, typographyEditV2Settings],
-  ['typography-edit-v3', 'typographyEditV3', TYPO3, TYPO_V3_SPEC, typographyEditV3Settings],
-  ['typography-edit-v4', 'typographyEditV4', TYPO4, TYPO_V4_SPEC, typographyEditV4Settings],
-  ['typography-edit-v5', 'typographyEditV5', TYPO5, TYPO_V5_SPEC, typographyEditV5Settings],
+const TYPO: Array<[LyricAnimationStyle, keyof LyricStyleConfig, typeof TYPO1, Record<string, { min: number; max: number; step: number }>, (s: LyricStyleConfig) => unknown, Record<string, unknown>]> = [
+  ['typography-edit-v1', 'typographyEditV1', TYPO1, TYPO_V1_SPEC, typographyEditV1Settings, TYPO_V1_DEFAULTS as unknown as Record<string, unknown>],
+  ['typography-edit-v2', 'typographyEditV2', TYPO2, TYPO_V2_SPEC, typographyEditV2Settings, TYPO_V2_DEFAULTS as unknown as Record<string, unknown>],
+  ['typography-edit-v3', 'typographyEditV3', TYPO3, TYPO_V3_SPEC, typographyEditV3Settings, TYPO_V3_DEFAULTS as unknown as Record<string, unknown>],
+  ['typography-edit-v4', 'typographyEditV4', TYPO4, TYPO_V4_SPEC, typographyEditV4Settings, TYPO_V4_DEFAULTS as unknown as Record<string, unknown>],
+  ['typography-edit-v5', 'typographyEditV5', TYPO5, TYPO_V5_SPEC, typographyEditV5Settings, TYPO_V5_DEFAULTS as unknown as Record<string, unknown>],
 ];
 
 /** Every converted style's adapter, with its default style. */
 function allAdapters(): Array<{ a: AnyAdapter; style: LyricStyleConfig }> {
   const out: Array<{ a: AnyAdapter; style: LyricStyleConfig }> = STYLE_FX_ADAPTERS.map((a) => ({ a: a as AnyAdapter, style: presetDefaults(a.styleId) }));
-  for (const [id, field, sections, spec, read] of TYPO) {
+  for (const [id, field, sections, spec, read, defaults] of TYPO) {
     const style = presetDefaults(id);
-    out.push({ a: typoFxAdapter({ field, s: read(style) as Record<string, unknown>, spec, sections, style }).adapter as AnyAdapter, style });
+    out.push({ a: typoFxAdapter({ field, s: read(style) as Record<string, unknown>, spec, sections, style, defaults }).adapter as AnyAdapter, style });
   }
   return out;
 }
