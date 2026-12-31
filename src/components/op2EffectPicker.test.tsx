@@ -127,3 +127,15 @@ test('v22 Two faces: Face A / Face B dropdowns (Mickten, Coolvetica Rg by defaul
   assert.match(custom, /data-testid="op2-font-alt-b"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="berkshireswash" selected=""/);
   assert.match(custom, /aria-label="Starts with"[\s\S]*?<button[^>]*aria-checked="true"[^>]*>Face B<\/button>/);
 });
+
+test('v22c Two faces: every big word alternates, so Use on / Every Nth big word are hidden (kept for Random and In turn)', () => {
+  const alt = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate' });
+  assert.ok(!alt.includes('aria-label="Use on"'), 'no Use on picker in Two faces');
+  assert.ok(!alt.includes('Every Nth big word'), 'no Every N slider in Two faces');
+  assert.ok(alt.includes('the “Use on” / “Every N” choices apply to Random and In turn'), 'note explains every big word alternates');
+  for (const pick of ['random', 'cycle'] as const) {
+    const other = render({ v: 22, fontRandOn: true, fontRandPick: pick });
+    assert.ok(other.includes('aria-label="Use on"'), `Use on shown for ${pick}`);
+    assert.ok(!other.includes('data-testid="op2-font-alt"'), `alt block hidden for ${pick}`);
+  }
+});

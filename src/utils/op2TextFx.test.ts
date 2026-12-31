@@ -396,36 +396,46 @@ test('random font: letter case of the elegant words; the export loads the select
   assert.ok(!rand.includes('400 96px "Mickten"'));
 });
 
-test('v22 Font changer: Two faces alternates the two chosen faces (Mickten then Coolvetica Rg by default), with First big word / Last big word / Every N', () => {
-  const s = settings({ fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'alternate' });
+test('v22c Font changer: Two faces alternates EVERY big word itself (Mickten, Coolvetica Rg, Mickten, ...), whatever Use on / Every N say', () => {
+  const s = settings({ fontRandOn: true, fontRandPick: 'alternate' });
   const plan = planOf(s);
-  const changed = plan.lines.filter((l) => l.big).reduce((n, l) => n + l.words.filter((_, w) => op2FontRandApplies(l, w, s)).length, 0);
-  assert.equal(changed, 7, 'every big word');
-  const seq = [...op2FontChoices(plan, s, 7).values()];
-  assert.equal(seq.length, changed);
-  assert.deepEqual(seq, ['mickten', 'coolvetica', 'mickten', 'coolvetica', 'mickten', 'coolvetica', 'mickten']);
+  const bigs = plan.lines.filter((l) => l.big);
+  const bigKeys = bigs.flatMap((l) => l.words.map((_, w) => `${l.index}:${w}`));
+  const applied = (patch: Partial<Ourplaylist2Settings>) => bigs.flatMap((l) => l.words.map((_, w) => op2FontRandApplies(l, w, { ...s, ...patch })));
+  assert.equal(bigKeys.length, 7, 'the plan has 7 big words');
+  // default (Use on = First big word, Every 3): every big word still takes a face
+  assert.deepEqual(applied({}), Array(7).fill(true), 'every big word by default');
+  assert.deepEqual(applied({ fontRandApply: 'first' }), Array(7).fill(true), 'First big word does not skip big words in Two faces');
+  assert.deepEqual(applied({ fontRandApply: 'last' }), Array(7).fill(true));
+  assert.deepEqual(applied({ fontRandApply: 'every', fontRandEvery: 3 }), Array(7).fill(true));
+  assert.ok(!op2FontRandApplies(plan.lines[0], 0, s), 'normal lines never');
+  assert.equal(op2FontChoices(plan, { ...s, fontRandOn: false }, 7).size, 0);
+  // the big words themselves alternate: 1st Mickten, 2nd Coolvetica Rg, 3rd Mickten, ...
+  const map = op2FontChoices(plan, s, 7);
+  assert.deepEqual([...map.keys()], bigKeys, 'every big word in plan order, no gaps');
+  assert.deepEqual([...map.values()], ['mickten', 'coolvetica', 'mickten', 'coolvetica', 'mickten', 'coolvetica', 'mickten']);
+  // the same for every Use on / Every N setting (Two faces ignores them)
+  for (const patch of [{ fontRandApply: 'first' as const }, { fontRandApply: 'last' as const }, { fontRandApply: 'every' as const, fontRandEvery: 2 }, { fontRandApply: 'every' as const, fontRandEvery: 1 }]) {
+    assert.deepEqual([...op2FontChoices(plan, { ...s, ...patch }, 7).values()], ['mickten', 'coolvetica', 'mickten', 'coolvetica', 'mickten', 'coolvetica', 'mickten'], JSON.stringify(patch));
+  }
+  // the seed never changes the alternation
+  assert.deepEqual([...op2FontChoices(plan, s, 12345).values()].slice(0, 4), ['mickten', 'coolvetica', 'mickten', 'coolvetica']);
   // Face B first
   assert.deepEqual([...op2FontChoices(plan, { ...s, fontRandAltStart: 'b' }, 7).values()].slice(0, 4), ['coolvetica', 'mickten', 'coolvetica', 'mickten']);
   // the faces are customizable (any of the 53)
   assert.deepEqual([...op2FontChoices(plan, { ...s, fontRandAltA: 'allura', fontRandAltB: 'cinzel' }, 7).values()].slice(0, 4), ['allura', 'cinzel', 'allura', 'cinzel']);
-  // First big word: the first big word of every big line takes a face, alternating down the song
-  const first = { ...s, fontRandApply: 'first' as const };
-  assert.deepEqual([...op2FontChoices(plan, first, 7).values()], ['mickten', 'coolvetica', 'mickten']);
-  // Last big word: likewise, starting from the 1st changed word (the last word of the first big line)
-  const last = { ...s, fontRandApply: 'last' as const };
-  assert.deepEqual([...op2FontChoices(plan, last, 7).values()], ['mickten', 'coolvetica', 'mickten']);
-  // Every 2nd big word: the changed words are the 1st, 3rd, 5th, 7th big word, so they alternate too
-  const every2 = { ...s, fontRandApply: 'every' as const, fontRandEvery: 2 };
-  const changed2 = plan.lines.filter((l) => l.big).flatMap((l) => l.words.map((_, w) => op2FontRandApplies(l, w, every2))).filter(Boolean).length;
-  assert.equal(changed2, 4);
-  assert.deepEqual([...op2FontChoices(plan, every2, 7).values()], ['mickten', 'coolvetica', 'mickten', 'coolvetica']);
-  // Mickten on its own (one face picked, Random): the first big word of every big line, or every other big word
+  // Random and In turn still honor First big word / Last big word / Every N
   const mickten = { ...s, fontRandPick: 'random' as const, fontRandList: ['mickten'] };
   assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'first' as const }, 7).values()], ['mickten', 'mickten', 'mickten']);
+  assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'last' as const }, 7).values()], ['mickten', 'mickten', 'mickten']);
   assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'every' as const, fontRandEvery: 2 }, 7).values()], ['mickten', 'mickten', 'mickten', 'mickten']);
+  assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'every' as const, fontRandEvery: 3 }, 7).values()], ['mickten', 'mickten', 'mickten']);
   assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'every' as const, fontRandEvery: 1 }, 7).values()], Array(7).fill('mickten'));
-  // off: nothing
-  assert.equal(op2FontChoices(plan, { ...s, fontRandOn: false }, 7).size, 0);
+  // In turn with the two faces and Every 2nd: only every other big word changes, those alternate
+  const cycle = { ...s, fontRandPick: 'cycle' as const, fontRandList: ['mickten', 'coolvetica'], fontRandApply: 'every' as const, fontRandEvery: 2 };
+  const changedCycle = bigs.flatMap((l) => l.words.map((_, w) => op2FontRandApplies(l, w, cycle))).filter(Boolean).length;
+  assert.equal(changedCycle, 4);
+  assert.deepEqual([...op2FontChoices(plan, cycle, 7).values()], ['mickten', 'coolvetica', 'mickten', 'coolvetica']);
 });
 test('v22b Two faces: each face has its own letter case (Mickten First letter capital, Coolvetica Rg all lowercase by default)', () => {
   const s = settings({ fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'alternate' });

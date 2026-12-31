@@ -536,9 +536,14 @@ export function fxHash(a: number, b: number, c: number): number {
   return h / 4294967296;
 }
 
-/** Does big word `w` of big screen `line` get a changed face? */
-export function op2FontRandApplies(line: FxLine, w: number, s: Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery'>): boolean {
+/**
+ * Does big word `w` of big screen `line` get a changed face?
+ * v22c 'alternate' (Two faces): every big word takes its turn in the two faces (Face A, Face B,
+ * Face A, ...) — the big words themselves alternate, so Use on / Every N only steer Random and In turn.
+ */
+export function op2FontRandApplies(line: FxLine, w: number, s: Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery' | 'fontRandPick'>): boolean {
   if (!s.fontRandOn || !line.big || w < 0 || w >= line.words.length) return false;
+  if (s.fontRandPick === 'alternate') return true;
   if (s.fontRandApply === 'first') return w === 0;
   if (s.fontRandApply === 'last') return w === line.words.length - 1;
   return op2EveryNth(line.bigWordBase + w, s.fontRandEvery);
@@ -550,8 +555,9 @@ const fontCache = new WeakMap<object, { key: string; map: Map<string, string> }>
  * The face of every big word that takes one, in plan order, as `${line.index}:${w}` -> face id: a
  * hash of the seed and the word's count picks among the selected faces ('random') or they take turns
  * ('cycle'), and a face is never used for two picked words in a row (with two or more selected).
- * v22 'alternate': the two chosen faces take turns (fontRandAltA first, or fontRandAltB when
- * fontRandAltStart is 'b'), so the 1st, 3rd, ... changed word is one and the 2nd, 4th, ... the other.
+ * v22 'alternate': the two chosen faces take turns on EVERY big word (fontRandAltA first, or
+ * fontRandAltB when fontRandAltStart is 'b'), so the 1st, 3rd, ... big word is one face and the 2nd,
+ * 4th, ... the other — the big words themselves alternate (v22c).
  * Cached per plan and settings, so every frame (preview or export, any seek) gets the same faces.
  */
 export function op2FontChoices(
