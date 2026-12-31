@@ -24,6 +24,7 @@ import { pinVocalOnsetsForExport } from './vocalOnsetStore';
 import { getSyllableTimingSettings } from './syllableTiming';
 import { preloadThunder1 } from './thunder1Lazy';
 import { preloadSirErokV2Art } from './sirErokV2Renderer';
+import { sirErokV2Settings } from './sirErokV2Style';
 import { preloadRiriPlayer } from './ririPlayer';
 import { ririSettings } from './ririStyle';
 import { styleUsesVideoBackdrop } from './ilhamStyle';
@@ -190,7 +191,7 @@ async function loadExportFontsInner(project: LyricProject, exportFonts: readonly
     loadFontsPaced(exportFonts),
     ...(project.style.animationStyle === 'thunderclouds-v1' ? [preloadThunder1()] : []),
     ...(project.style.animationStyle === 'riri-v1' ? [preloadRiriPlayer(ririSettings(project.style).player)] : []),
-    ...(project.style.animationStyle === 'sir-erok-v2' ? [preloadSirErokV2Art()] : []),
+    ...(project.style.animationStyle === 'sir-erok-v2' ? [preloadSirErokV2Art(sirErokV2Settings(project.style).cdStyle)] : []),
   ]);
 }
 

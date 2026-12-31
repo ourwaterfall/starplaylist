@@ -1,9 +1,8 @@
 /**
- * "CD style" picker for sir.erok v2: 16 disc and media types — the classic printed disc in the
- * line-art case, the X-ray glass reference, and 14 different physical objects (cassette tape,
- * MiniDisc, mini CD sleeve, vinyl LP, 7" single, picture disc, digipak, slim case, tyvek envelope,
- * spindle stack, wallet sleeve, floppy disk, tape reel, 8-track cartridge). Each tile is a small
- * live-rendered preview (utils/sirErokV2CdArt.ts cdStyleThumb, cached).
+ * "CD style" picker for sir.erok v2: 20 disc and case styles — the classic printed disc in the
+ * line-art case, the X-ray glass reference, and 18 painted jewel cases (the six thunderclouds looks
+ * and twelve new ornate cases, see utils/sirErokV2Style.ts EROK2_CD_STYLES). Each tile is a small
+ * live-rendered preview (utils/sirErokV2CdArt.ts cdStyleThumb, cached; redrawn as the artwork loads).
  */
 import React from 'react';
 import { EROK2_CD_STYLES, type Erok2CdStyle } from '../utils/sirErokV2Style';
