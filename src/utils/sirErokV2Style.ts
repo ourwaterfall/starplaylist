@@ -52,7 +52,7 @@ import { beatInvertSettings, gapSymbolEmUnit, instrGapAt, instrGapPlan, lyricFli
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 import { EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
-export const SIR_EROK_V2_VERSION = 13;
+export const SIR_EROK_V2_VERSION = 14;
 // ---- fonts -------------------------------------------------------------------------------------------------
 
 export const EROK2_FONTS = [
@@ -105,13 +105,14 @@ export type Erok2FrameCamVersion = 'v1' | 'v2';
 export type Erok2StretchScope = 'block' | 'word';
 /**
  * The disc / case artwork. 'classic' is the original look (the disc picture printed on the disc in
- * the white line-art case) and 'xray' the X-ray glass reference. The other 18 are detailed painted
+ * the white line-art case) and 'xray' the X-ray glass reference. The other 14 are detailed painted
  * jewel-case fronts (see sirErokV2CdArt.ts, bitmaps in src/assets/thunder and src/assets/erok2cd):
  * the six thunderclouds looks sampled from the reference clips (gold, amethyst, frost, outline,
- * chrome, smoke) and twelve new cases in the same style (rose gold filigree, obsidian silver, crimson
- * lacquer, holo chrome, glacier ice, emerald baroque, gothic noir, pink kawaii, matte black serpent,
- * cyber neon, Carrara marble, magma lava). The case front is drawn over the spinning disc, which
- * shows through its transparent tray opening and is printed with the user's CD picture.
+ * chrome, smoke) and eight painted cases in the same style (rose gold filigree, obsidian silver,
+ * glacier ice, pink kawaii, matte black serpent, cyber neon, Carrara marble, magma lava). The case
+ * front is drawn over the spinning disc, which shows through its transparent tray opening and is
+ * printed with the user's CD picture. "Black and white CD" (`cdMono`) renders the whole case, disc
+ * and print in monochrome.
  */
 export const EROK2_CD_STYLES = [
   { id: 'classic', label: 'Classic', hint: 'Your CD image printed on the disc in the white line-art case (the original look)' },
@@ -122,18 +123,14 @@ export const EROK2_CD_STYLES = [
   { id: 'outline', label: 'Clear Outline', hint: 'Clear outline case with white label sheets, a barcode strip and a clear tray' },
   { id: 'chrome', label: 'Chrome X-Frame', hint: 'Black chrome X-frame case with glowing bevels, a barcode strip and label window' },
   { id: 'smoke', label: 'Smoke Tray', hint: 'Smoked charcoal tray with a label window, moulded cut-outs and a dark hub' },
-  { id: 'rosegold', label: 'Rose Gold Filigree', hint: 'Blush rose-gold case with engraved baroque filigree, pink roses, a ROSE GOLD card and barcode' },
-  { id: 'obsidian', label: 'Obsidian Silver', hint: 'Polished black obsidian with a silver tribal crest, thorns and a silver rose' },
-  { id: 'crimson', label: 'Crimson Lacquer', hint: 'Deep red lacquer with gold corner scrollwork, a crimson hub and CRIMSON card' },
-  { id: 'holo', label: 'Holo Chrome', hint: 'Iridescent holographic chrome X-frame with prismatic bevels, star glints and a label strip' },
-  { id: 'glacier', label: 'Glacier Ice', hint: 'Icy blue frosted glass tray with frost crystals, snowflake corners and a white hub' },
-  { id: 'emerald', label: 'Emerald Baroque', hint: 'Emerald green baroque case with a dark thorn crest, gold scrollwork and an ornate hub' },
-  { id: 'gothic', label: 'Gothic Noir', hint: 'Black and silver gothic case with crosses, an advisory badge and a spine label strip' },
-  { id: 'kawaii', label: 'Pink Kawaii', hint: 'Pastel pink kawaii case with hearts, sparkles, a heart hub and a pink advisory badge' },
-  { id: 'serpent', label: 'Matte Black Serpent', hint: 'Matte black case with a green scaled serpent coiled around the tray and a glowing eye' },
-  { id: 'cyber', label: 'Cyber Neon', hint: 'Neon blue cyber case with glowing circuit lines, a playlist sticker and an advisory badge' },
-  { id: 'marble', label: 'Carrara Marble', hint: 'White Carrara marble with gold veins, gold corner scrollwork and a marble hub' },
-  { id: 'magma', label: 'Magma Lava', hint: 'Black volcanic rock with glowing orange lava cracks and a molten hub' },
+  { id: 'rosegold', label: 'Rose Gold Filigree', hint: 'Blush rose-gold case with engine-turned metal, engraved baroque filigree, sculpted pink roses, a ROSE GOLD card and barcode' },
+  { id: 'obsidian', label: 'Obsidian Silver', hint: 'Polished black obsidian with a silver tribal crest, a black glass plaque, an oval medallion with a silver rose and silver filigree' },
+  { id: 'glacier', label: 'Glacier Ice', hint: 'Icy blue frosted glass tray with carved snowflakes, ice crystal corners, icicles and a white snowflake hub' },
+  { id: 'kawaii', label: 'Pink Kawaii', hint: 'Pastel pink kawaii case with glossy hearts, a ribbon bow, sparkles, a heart hub and a pink advisory badge' },
+  { id: 'serpent', label: 'Matte Black Serpent', hint: 'Matte black leather case with a scaled emerald serpent, a coiled serpent emblem in the hub and emerald filigree' },
+  { id: 'cyber', label: 'Cyber Neon', hint: 'Neon blue cyber case with glowing circuit lines, a cassette playlist sticker and an advisory badge' },
+  { id: 'marble', label: 'Carrara Marble', hint: 'White Carrara marble with grey veining, fine gold kintsugi seams and gold corner scrollwork' },
+  { id: 'magma', label: 'Magma Lava', hint: 'Black volcanic basalt with glowing orange lava cracks, charred iron scrollwork and a molten hub' },
 ] as const;
 export type Erok2CdStyle = (typeof EROK2_CD_STYLES)[number]['id'];
 export const EROK2_CD_STYLE_IDS = EROK2_CD_STYLES.map((s) => s.id) as readonly Erok2CdStyle[];
@@ -234,6 +231,8 @@ export interface SirErokV2Settings {
   discSource: 'cover' | 'print';
   /** Black and white disc picture. */
   discMono: boolean;
+  /** Black and white CD: the whole case artwork, tray, hub, stickers and disc picture in monochrome. */
+  cdMono: boolean;
   /** CD + case artwork style (classic = the original printed disc in the line-art case). */
   cdStyle: Erok2CdStyle;
   /** Case turned in 3D: yaw (right side toward you, reference 15 deg) and pitch (bottom toward you). */
@@ -325,6 +324,7 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   spin: 170,
   discSource: 'cover',
   discMono: false,
+  cdMono: false,
   cdStyle: 'classic',
   caseYaw: 15,
   casePitch: 0,
@@ -551,6 +551,19 @@ function migrateV12(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * v14 (2026-12-30): the four duplicate-looking painted cases (crimson, holo, emerald, gothic) were
+ * removed and the other eight repainted; "Black and white CD" (`cdMono`, off by default) is new.
+ * A v13 save keeps its style when it is still in the list; a removed id falls back to 'classic' so
+ * old projects keep the original look instead of a missing artwork.
+ */
+const EROK2_CD_V13_KEPT: ReadonlySet<string> = new Set<string>(EROK2_CD_STYLE_IDS);
+function migrateV13(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  out.cdStyle = typeof out.cdStyle === 'string' && EROK2_CD_V13_KEPT.has(out.cdStyle) ? out.cdStyle : 'classic';
+  return out;
+}
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
   const raw = (style?.sirErokV2 && typeof style.sirErokV2 === 'object' ? style.sirErokV2 : {}) as Record<string, unknown>;
@@ -566,12 +579,13 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   const r10 = typeof raw.v === 'number' && raw.v < 11 ? migrateV10(r9) : r9;
   const r11 = typeof raw.v === 'number' && raw.v < 12 ? migrateV11(r10) : r10;
   const r12 = typeof raw.v === 'number' && raw.v < 13 ? migrateV12(r11) : r11;
+  const r13 = typeof raw.v === 'number' && raw.v < 14 ? migrateV13(r12) : r12;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
   for (const k of Object.keys(SIR_EROK_V2_SPEC) as Erok2NumKey[]) o[k] = num(r10[k], k, D[k] as number);
   for (const k of ['bg', 'bgAlt', 'ink', 'inkAlt'] as const) out[k] = hex(r10[k], D[k]);
-  for (const k of ['camOn', 'frameCam', 'moveGlow', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'waitFirst', 'stretch', 'curly'] as const) out[k] = bool(r10[k], D[k]);
+  for (const k of ['camOn', 'frameCam', 'moveGlow', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'cdMono', 'waitFirst', 'stretch', 'curly'] as const) out[k] = bool(r10[k], D[k]);
   out.fontWeight = Math.round(out.fontWeight / 100) * 100;
   out.maxRows = Math.round(out.maxRows);
   out.maxWords = Math.round(out.maxWords);
@@ -581,7 +595,7 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   out.align = oneOf(r10.align, ['left', 'center'] as const, D.align);
   out.frameCamVersion = oneOf(r10.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
   out.discSource = oneOf(r10.discSource, ['cover', 'print'] as const, D.discSource);
-  out.cdStyle = oneOf(r12.cdStyle, EROK2_CD_STYLE_IDS, D.cdStyle);
+  out.cdStyle = oneOf(r13.cdStyle, EROK2_CD_STYLE_IDS, D.cdStyle);
   out.stretchScope = oneOf(r10.stretchScope, ['block', 'word'] as const, D.stretchScope);
   out.handleText = typeof r10.handleText === 'string' ? r10.handleText.slice(0, 64) : D.handleText;
   out.cdImageId = typeof r10.cdImageId === 'string' ? r10.cdImageId.slice(0, 120) : D.cdImageId;

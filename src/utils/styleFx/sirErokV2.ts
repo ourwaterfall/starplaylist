@@ -110,11 +110,12 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
         {
           id: 'cdStyle',
           label: 'CD style (disc & case artwork)',
-          hint: '20 disc and case styles: Classic (your CD image printed on the disc in the white line-art case, the original look), X-ray Glass (clear disc, glowing wireframe case, the reference image) and 18 painted jewel cases — the six thunderclouds looks (Gold Tray, Amethyst Crest, Frost Tray, Clear Outline, Chrome X-Frame, Smoke Tray) and twelve new ornate cases (Rose Gold Filigree, Obsidian Silver, Crimson Lacquer, Holo Chrome, Glacier Ice, Emerald Baroque, Gothic Noir, Pink Kawaii, Matte Black Serpent, Cyber Neon, Carrara Marble, Magma Lava). Switch off for Classic.',
+          hint: '16 disc and case styles: Classic (your CD image printed on the disc in the white line-art case, the original look), X-ray Glass (clear disc, glowing wireframe case, the reference image) and 14 painted jewel cases — the six thunderclouds looks (Gold Tray, Amethyst Crest, Frost Tray, Clear Outline, Chrome X-Frame, Smoke Tray) and eight ornate cases (Rose Gold Filigree, Obsidian Silver, Glacier Ice, Pink Kawaii, Matte Black Serpent, Cyber Neon, Carrara Marble, Magma Lava). Black and white CD turns the whole case and disc monochrome. Switch off for Classic.',
           on: (s) => s.cdStyle !== 'classic',
           set: (s, on) => ({ cdStyle: (on ? (s.cdStyle !== 'classic' ? s.cdStyle : 'xray') : 'classic') as Erok2CdStyle }),
           preview: () => ({ cdStyle: 'xray' }),
           main: [{ t: 'select', key: 'cdStyle', label: 'CD style', options: EROK2_CD_STYLES.map((st) => [st.id, st.label] as [string, string]) }],
+          more: [{ t: 'toggle', key: 'cdMono', label: 'Black and white CD' }],
         },
         {
           id: 'tilt',

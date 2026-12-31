@@ -140,7 +140,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(old.maxEm1, SIR_EROK_V2_DEFAULTS.maxEm1);
   assert.equal(old.handleText, '@me');
   assert.equal(old.camAmount, 100); // v4: every old save takes the measured movement
-  assert.equal(old.v, 13);
+  assert.equal(old.v, 14);
   // v5: the extra lyric effects are gone from every old save (it lands on the one type-on animation)
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in old), k);
   const v2 = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 } as never });
@@ -149,7 +149,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.deepEqual([v2own.camAmount, v2own.spin], [100, 200]);
   // v3 (the old 2.99 s camera at 180 % / 1.3x, sway 2.5): the movement becomes the measured one, the rest stays
   const v3 = sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 180, camSpeed: 1.3, tiltSway: 2.5, spin: 222, camOn: false, dust: 12 } as never });
-  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 13]);
+  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 14]);
   assert.ok(erok2IsReferenceMove(sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 140, camSpeed: 2 } as never })));
   // a v4 save keeps every movement setting, drops the red line / syllables / extras and takes the v5
   // text block (the old greedy wrap's box could give five tall rows)
@@ -157,21 +157,21 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
     sirErokV2: { v: 4, camAmount: 140, camSpeed: 2, moveSlack: 30, shakeZ: 20, moveSeed: 7, accentMode: 'line', syllables: 'long', glitch: 50, morphSec: 0.1, boxWidth: 30, maxEm: 30, handleText: '@k', bgFlip: 'line' } as never,
   });
   assert.deepEqual([v4.camAmount, v4.camSpeed, v4.moveSlack, v4.shakeZ, v4.moveSeed], [140, 2, 30, 20, 7]);
-  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 13]);
+  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 14]);
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in v4), k);
   // a v5 save keeps its motion settings but takes the v6 text block (rows from the line, size from the
   // words on screen, up to 5 short rows); the camera glow comes on, the word kick stays off (v7)
   const v5 = sirErokV2Settings({ sirErokV2: { v: 5, boxWidth: 30, swing: 40, frameCam: false, frameCamStrength: 150, maxRows: 2, maxEm: 27, handleText: '@z' } as never });
-  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 13]);
+  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 14]);
   for (const k of EROK2_V5_RETUNED) assert.equal(v5[k], SIR_EROK_V2_DEFAULTS[k], k);
   assert.deepEqual([v5.maxRows, v5.maxWords, v5.wordKick, v5.moveGlow, v5.moveGlowStrength], [3, 5, 0, true, 50]);
   // a v6 save keeps everything except its word kick (the v6 default 100 drew the white word glitch): words pop in clean
   const v6 = sirErokV2Settings({ sirErokV2: { v: 6, boxWidth: 30, maxRows: 2, rowLen: 6, wordKick: 100, moveGlow: false, moveGlowStrength: 80 } as never });
-  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength, v6.v], [30, 3, 6, 0, false, 80, 13]);
+  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength, v6.v], [30, 3, 6, 0, false, 80, 14]);
   // a v7 save keeps a word blur the user turned on; its "Most rows per line" (which squeezed a long line
   // into that many long rows) takes the v8 default 3, its row length stays (v8)
   const v7 = sirErokV2Settings({ sirErokV2: { v: 7, wordKick: 60, maxRows: 5, rowLen: 5 } as never });
-  assert.deepEqual([v7.wordKick, v7.maxRows, v7.maxWords, v7.rowLen, v7.v], [60, 3, 5, 5, 13]);
+  assert.deepEqual([v7.wordKick, v7.maxRows, v7.maxWords, v7.rowLen, v7.v], [60, 3, 5, 5, 14]);
   // a v8 save keeps its rows and words
   const v8 = sirErokV2Settings({ sirErokV2: { v: 8, maxRows: 2, maxWords: 3.6 } as never });
   assert.deepEqual([v8.maxRows, v8.maxWords], [2, 4]);
@@ -219,12 +219,26 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(sirErokV2Settings({ sirErokV2: { v: 12, cdStyle: 'xray' } as never }).cdStyle, 'xray');
   assert.equal(sirErokV2Settings({ sirErokV2: { v: 12, cdStyle: 'classic' } as never }).cdStyle, 'classic');
   assert.equal(sirErokV2Settings({ sirErokV2: { v: 12, cdStyle: 'nope' } as never }).cdStyle, 'classic');
-  for (const kept of ['gold', 'amethyst', 'frost', 'outline', 'chrome', 'smoke', 'rosegold', 'obsidian', 'crimson', 'holo', 'glacier', 'emerald', 'gothic', 'kawaii', 'serpent', 'cyber', 'marble', 'magma']) {
+  // v14: the four duplicate-looking new cases (crimson lacquer, holo chrome, emerald baroque,
+  // gothic noir) were removed; the 16 remaining styles keep their id and the removed ones fall back
+  // to classic, while a v14 save keeps any of the 16
+  for (const kept of ['gold', 'amethyst', 'frost', 'outline', 'chrome', 'smoke', 'rosegold', 'obsidian', 'glacier', 'kawaii', 'serpent', 'cyber', 'marble', 'magma']) {
     assert.equal(sirErokV2Settings({ sirErokV2: { v: 13, cdStyle: kept } as never }).cdStyle, kept, kept);
+    assert.equal(sirErokV2Settings({ sirErokV2: { v: 14, cdStyle: kept } as never }).cdStyle, kept, `v14 ${kept}`);
   }
-  assert.equal(sirErokV2Settings({ sirErokV2: { v: 13 } as never }).v, 13);
-  assert.equal(SIR_EROK_V2_VERSION, 13);
-  assert.equal(new Set(EROK2_CD_STYLES.map((c) => c.id)).size, 20);
+  for (const gone of ['crimson', 'holo', 'emerald', 'gothic']) {
+    assert.equal(sirErokV2Settings({ sirErokV2: { v: 13, cdStyle: gone } as never }).cdStyle, 'classic', `v13 ${gone}`);
+    assert.equal(sirErokV2Settings({ sirErokV2: { v: 14, cdStyle: gone } as never }).cdStyle, 'classic', `v14 ${gone}`);
+  }
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 13 } as never }).v, 14);
+  assert.equal(SIR_EROK_V2_VERSION, 14);
+  assert.equal(new Set(EROK2_CD_STYLES.map((c) => c.id)).size, 16);
+  // black and white CD: off by default, survives a round trip, junk falls back to false
+  assert.equal(SIR_EROK_V2_DEFAULTS.cdMono, false);
+  assert.equal(SIR_EROK_V2_DEFAULTS.discMono, false);
+  assert.equal(sirErokV2Settings({ sirErokV2: { cdMono: true } as never }).cdMono, true);
+  assert.equal(sirErokV2Settings({ sirErokV2: { cdMono: 'yes' } as never }).cdMono, false);
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 13, cdMono: true, cdStyle: 'gold' } as never }).cdMono, true);
   assert.deepEqual(EROK2_CD_STYLES.map((c) => c.id), [...EROK2_CD_STYLE_IDS]);
   assert.equal(EROK2_CD_STYLES[0].id, 'classic');
   assert.equal(EROK2_CD_STYLES[1].id, 'xray');

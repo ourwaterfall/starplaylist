@@ -63,7 +63,7 @@ import {
   type SirErokV2Settings,
 } from './sirErokV2Style';
 import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes } from './beatInvert';
-import { drawErok2CdArt, preloadErok2CaseArt, setErok2PrintPicture } from './sirErokV2CdArt';
+import { cdMonoInk, drawErok2CdArt, preloadErok2CaseArt, setErok2PrintPicture } from './sirErokV2CdArt';
 
 export interface SirErokV2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -956,7 +956,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
     const spin = erok2Spin(t, s.spin);
     if (cdStyle === 'classic') {
       // the original look: the disc picture on a disc in the white line-art jewel case
-      const disc = ds.src ? discBitmap(ds.src, discPx, s.discMono, ds.print) : null;
+      const disc = ds.src ? discBitmap(ds.src, discPx, s.discMono || s.cdMono, ds.print) : null;
       const pR = erok2Project(1, 0, tilt.yaw, tilt.pitch);
       const pL = erok2Project(-1, 0, tilt.yaw, tilt.pitch);
       const pD = erok2Project(0, 1, tilt.yaw, tilt.pitch);
@@ -975,14 +975,14 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         c.drawImage(disc as unknown as CanvasImageSource, -1, -1, 2, 2);
         c.restore();
       }
-      // case line art (perspective), cached at the frame resolution
-      const cb = caseBitmap(pxR, tilt.yaw, tilt.pitch, ink);
+      // case line art (perspective), cached at the frame resolution; neutral grey in black-and-white CD
+      const cb = caseBitmap(pxR, tilt.yaw, tilt.pitch, s.cdMono ? cdMonoInk(ink) : ink);
       if (cb) {
         const sc = R / cb.px;
         c.drawImage(cb.cv as unknown as CanvasImageSource, geo.discX - cb.ox * sc, geo.discY - cb.oy * sc, cb.cv.width * sc, cb.cv.height * sc);
       }
     } else {
-      // every other style: the X-ray glass case or one of the 18 painted jewel cases (disc + case bitmap)
+      // every other style: the X-ray glass case or one of the 14 painted jewel cases (disc + case bitmap)
       drawErok2CdArt(c, {
         style: cdStyle,
         discX: geo.discX,
@@ -998,6 +998,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         src: ds.src,
         print: ds.print,
         mono: s.discMono,
+        cdMono: s.cdMono,
       });
     }
     // handle (flat, above the case's top-left corner); sized so the default "@sir.erok" is 1.0 R wide

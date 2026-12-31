@@ -3,18 +3,22 @@
  *  - 'classic' stays in the renderer (the project's CD picture in the original white line-art case);
  *  - 'xray' is the reference look: a clear see-through disc with glowing rings in a glowing white
  *    wireframe jewel case on black;
- *  - the other 18 are detailed painted jewel-case fronts (750 x 720 design px bitmaps): the six
+ *  - the other 14 are detailed painted jewel-case fronts (750 x 720 design px bitmaps): the six
  *    thunderclouds looks sampled from the reference clips (src/assets/thunder/front_<look>.webp:
- *    gold tray, amethyst crest, frost tray, clear outline, chrome X-frame, smoke tray) and twelve new
- *    cases in the same style (src/assets/erok2cd/<id>.webp): rose gold filigree, obsidian silver,
- *    crimson lacquer, holo chrome, glacier ice, emerald baroque, gothic noir, pink kawaii, matte
- *    black serpent, cyber neon, Carrara marble and magma lava.
+ *    gold tray, amethyst crest, frost tray, clear outline, chrome X-frame, smoke tray) and eight
+ *    ornate cases in the same style (src/assets/erok2cd/<id>.webp, 1500 x 1440): rose gold
+ *    filigree, obsidian silver, glacier ice, pink kawaii, matte black serpent, cyber neon, Carrara
+ *    marble and magma lava.
  *
  * Every case front is a complete artwork: tray texture, moulded cut-outs, bevels, wear, stickers,
  * advisory badges, barcodes, crests, glowing trims and hub. Its disc print annulus is transparent, so
  * the user's CD picture (or the built-in print), spun about the disc centre, shows through the tray
  * opening while the hub and every decoration over the disc stay in front. The disc print is a cached
  * sprite and the case front is a bitmap drawn in the same tilted case plane, so 60 fps holds.
+ *
+ * `cdMono` (Black and white CD) turns the whole CD monochrome: the case bitmap is used through a
+ * cached pre-rendered greyscale copy (desaturated with a slight contrast lift), the disc print and
+ * the X-ray ink go through the same tone curve, so every frame just draws bitmaps.
  */
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
 import { EROK2_CASE, erok2Project, type Erok2CdStyle } from './sirErokV2Style';
@@ -112,18 +116,36 @@ function grainDevice(c: C2, w: number, h: number, alpha: number) {
   c.restore();
 }
 
-function toMono(c: C2, w: number, h: number) {
+/**
+ * Turns a bitmap greyscale. `lift` > 0 adds a gentle S-curve (contrast around mid-grey, shadows a
+ * touch deeper, highlights a touch brighter) so a black-and-white case keeps its texture and depth
+ * instead of going flat grey.
+ */
+function toMono(c: C2, w: number, h: number, lift = 0) {
   try {
     const im = c.getImageData(0, 0, w, h);
     const d = im.data;
+    const k = 1 + lift * 0.22;
     for (let i = 0; i < d.length; i += 4) {
       const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      d[i] = d[i + 1] = d[i + 2] = y;
+      let v = y;
+      if (lift > 0) {
+        const t = y / 255 - 0.5;
+        v = 255 * (0.5 + t * k + lift * 0.1 * t * (1 - 4 * t * t));
+        v = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+      d[i] = d[i + 1] = d[i + 2] = v;
     }
     c.putImageData(im, 0, 0);
   } catch {
     /* tainted or unsupported: keep colour */
   }
+}
+/** The neutral grey of an ink colour, for black-and-white mode. */
+export function cdMonoInk(ink: string): string {
+  const [r, g, b] = hexRgb(ink);
+  const y = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+  return `#${[y, y, y].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function drawCover(c: C2, img: Drawable, x: number, y: number, w: number, h: number, mode: 'cover' | 'fill') {
@@ -188,7 +210,10 @@ export interface Erok2ArtInput {
   light: boolean;
   src: CdPicture | null;
   print: boolean;
+  /** Black and white picture: the disc print alone is greyscale. */
   mono: boolean;
+  /** Black and white CD: the whole CD (case artwork, tray, hub, disc print, X-ray ink) is monochrome. */
+  cdMono: boolean;
 }
 interface PlaneBasis {
   exx: number;
@@ -254,7 +279,7 @@ function resTag(sc: Scene): number {
   return sc.pxR >= 96 ? Math.round(sc.pxR) : Math.max(16, Math.round(sc.pxR * 2) / 2);
 }
 function artKey(sc: Scene, key: string): string {
-  return `${sc.style}|${key}|${resTag(sc)}|${sc.ink}|${sc.light ? 1 : 0}|${sc.src ? sc.src.id : '-'}|${sc.print ? 1 : 0}|${sc.mono ? 1 : 0}`;
+  return `${sc.style}|${key}|${resTag(sc)}|${sc.ink}|${sc.light ? 1 : 0}|${sc.src ? sc.src.id : '-'}|${sc.print ? 1 : 0}|${sc.mono ? 1 : 0}|${sc.cdMono ? 1 : 0}`;
 }
 
 /** A cached square sprite centred on the origin with half-size `half` plane units. */
@@ -548,7 +573,9 @@ function xrayCaseBitmap(sc: Scene): XCase | null {
   return cachePut(map, k, val, BIG_CAP) as XCase;
 }
 
-function drawXray(c: C2, sc: Scene) {
+function drawXray(c: C2, sc0: Scene) {
+  // Black and white CD: the wireframe and disc rings use the neutral grey of the ink
+  const sc = sc0.cdMono ? { ...sc0, ink: cdMonoInk(sc0.ink) } : sc0;
   // the clear disc in the tilted plane
   const disc = sprite(sc, 'xray-disc', 1, (cc) => paintXrayDisc(cc, 1, sc.ink));
   c.save();
@@ -601,15 +628,11 @@ const CASE_ART: Partial<Record<Erok2CdStyle, CaseArt>> = {
   outline: { cx: 400, cy: 362, r: 207, hub: 60, k: 0.0034603, url: new URL('../assets/thunder/front_outline.webp', import.meta.url).href },
   chrome: { cx: 400, cy: 358, r: 225, hub: 90, k: 0.0034936, url: new URL('../assets/thunder/front_chrome.webp', import.meta.url).href },
   smoke: { cx: 403, cy: 355, r: 271, hub: 138, k: 0.0034713, url: new URL('../assets/thunder/front_smoke.webp', import.meta.url).href },
-  // ---- the twelve new ornate cases (1500 x 1440; same tray geometry as the look each is built on) ----
+  // ---- the eight ornate cases (1500 x 1440; same tray geometry as the look each is built on) ----
   rosegold: { cx: 403, cy: 355, r: 271, hub: 96, k: 0.0034713, url: new URL('../assets/erok2cd/rosegold.webp', import.meta.url).href },
   obsidian: { cx: 405, cy: 355, r: 271.5, hub: 97, k: 0.003298, url: new URL('../assets/erok2cd/obsidian.webp', import.meta.url).href },
-  crimson: { cx: 403, cy: 355, r: 271, hub: 96, k: 0.0034713, url: new URL('../assets/erok2cd/crimson.webp', import.meta.url).href },
-  holo: { cx: 400, cy: 358, r: 225, hub: 90, k: 0.0034936, url: new URL('../assets/erok2cd/holo.webp', import.meta.url).href },
   glacier: { cx: 403, cy: 354, r: 271, hub: 91, k: 0.0034769, url: new URL('../assets/erok2cd/glacier.webp', import.meta.url).href },
-  emerald: { cx: 405, cy: 355, r: 271.5, hub: 97, k: 0.003298, url: new URL('../assets/erok2cd/emerald.webp', import.meta.url).href },
-  gothic: { cx: 400, cy: 362, r: 207, hub: 60, k: 0.0034603, url: new URL('../assets/erok2cd/gothic.webp', import.meta.url).href },
-  kawaii: { cx: 400, cy: 362, r: 207, hub: 60, k: 0.0034603, url: new URL('../assets/erok2cd/kawaii.webp', import.meta.url).href },
+  kawaii: { cx: 403, cy: 354, r: 271, hub: 91, k: 0.0034769, url: new URL('../assets/erok2cd/kawaii.webp', import.meta.url).href },
   serpent: { cx: 403, cy: 355, r: 271, hub: 138, k: 0.0034713, url: new URL('../assets/erok2cd/serpent.webp', import.meta.url).href },
   cyber: { cx: 400, cy: 358, r: 225, hub: 90, k: 0.0034936, url: new URL('../assets/erok2cd/cyber.webp', import.meta.url).href },
   marble: { cx: 403, cy: 355, r: 271, hub: 96, k: 0.0034713, url: new URL('../assets/erok2cd/marble.webp', import.meta.url).href },
@@ -658,7 +681,7 @@ function loadCaseImage(url: string): CaseImage {
 }
 
 /**
- * Starts loading the case artworks: the given style's front only, or all 18 when no style is given
+ * Starts loading the case artworks: the given style's front only, or all 14 when no style is given
  * (resolves once they are usable or failed).
  */
 export function preloadErok2CaseArt(style?: Erok2CdStyle): Promise<void> {
@@ -677,7 +700,7 @@ function caseDiscSprite(sc: Scene, art: CaseArt): ScratchCanvas | null {
     cc.clip();
     cc.fillStyle = '#16171c';
     cc.fillRect(-half, -half, half * 2, half * 2);
-    if (sc.src) drawPic(cc, sc.src, sc.print, sc.mono, -half, -half, half * 2, half * 2, 'cover');
+    if (sc.src) drawPic(cc, sc.src, sc.print, sc.mono || sc.cdMono, -half, -half, half * 2, half * 2, 'cover');
     else {
       // no picture: a plain dark disc with faint data rings
       for (let i = 0; i < 9; i++) {
@@ -688,12 +711,35 @@ function caseDiscSprite(sc: Scene, art: CaseArt): ScratchCanvas | null {
   });
 }
 
+/** Pre-rendered greyscale copies of the case fronts (Black and white CD), keyed by artwork url. */
+const monoCases = new Map<string, ScratchCanvas | null>();
+const MONO_CAP = 6;
+function caseMonoBitmap(url: string, img: HTMLImageElement): CanvasImageSource | null {
+  const hit = monoCases.get(url);
+  if (hit !== undefined) return hit as CanvasImageSource | null;
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  if (!w || !h) return null;
+  const cv = newCanvas(w, h);
+  const c = cv ? ctxOf(cv) : null;
+  if (!cv || !c) return null;
+  c.drawImage(img as unknown as CanvasImageSource, 0, 0, w, h);
+  toMono(c, w, h, 0.55);
+  if (monoCases.size >= MONO_CAP) {
+    const first = monoCases.keys().next();
+    if (!first.done) monoCases.delete(first.value);
+  }
+  monoCases.set(url, cv);
+  return cv as unknown as CanvasImageSource;
+}
 /** Draws the painted case: the spinning disc print, then the case front bitmap over it. */
 function drawCaseArt(c: C2, sc: Scene) {
   const art = CASE_ART[sc.style];
   if (!art) return;
   const st = loadCaseImage(art.url);
   if (!st.ready || !st.img) return; // the redraw comes with 'cadence-art-ready' when the bitmap arrives
+  const front = sc.cdMono ? caseMonoBitmap(art.url, st.img) : (st.img as unknown as CanvasImageSource);
+  if (!front) return;
   const half = (art.r + CASE_DISC_PAD) * art.k;
   const disc = caseDiscSprite(sc, art);
   c.save();
@@ -707,7 +753,7 @@ function drawCaseArt(c: C2, sc: Scene) {
   // design (0, 0) lands at plane (-cx * k, -cy * k), so the artwork's disc centre sits on the plane origin
   c.imageSmoothingEnabled = true;
   c.imageSmoothingQuality = 'high';
-  c.drawImage(st.img as unknown as CanvasImageSource, -art.cx * art.k, -art.cy * art.k, ART_W * art.k, ART_H * art.k);
+  c.drawImage(front, -art.cx * art.k, -art.cy * art.k, ART_W * art.k, ART_H * art.k);
   c.restore();
 }
 
@@ -909,7 +955,7 @@ export function cdStyleThumb(style: Erok2CdStyle, size: number, ink = '#FFFFFF')
     const discX = S * 0.56;
     const discY = S * 0.5;
     const basis = basisOf(yaw, pitch);
-    const sc: Scene = { style, discX, discY, R, pxR: R * 1.25, yaw, pitch, spin: 0.5, t: 0.4, ink, light: false, src: printPicture(), print: true, mono: false, basis };
+    const sc: Scene = { style, discX, discY, R, pxR: R * 1.25, yaw, pitch, spin: 0.5, t: 0.4, ink, light: false, src: printPicture(), print: true, mono: false, cdMono: false, basis };
     const disc = sprite(sc, 'classic-disc', 1, (cc) => paintClassicDisc(cc, 0.995, sc.src, true));
     if (disc) {
       c.save();
@@ -925,10 +971,10 @@ export function cdStyleThumb(style: Erok2CdStyle, size: number, ink = '#FFFFFF')
     }
   } else if (CASE_ART[style]) {
     const R = (S * 0.86) / CASE_SPAN;
-    drawErok2CdArt(c, { style, discX: S * 0.52, discY: S * 0.5, R, pxR: R * 1.25, yaw, pitch, spin: 0.5, t: 0.4, ink, light: false, src: printPicture(), print: true, mono: false });
+    drawErok2CdArt(c, { style, discX: S * 0.52, discY: S * 0.5, R, pxR: R * 1.25, yaw, pitch, spin: 0.5, t: 0.4, ink, light: false, src: printPicture(), print: true, mono: false, cdMono: false });
   } else {
     const R = S * 0.29;
-    drawErok2CdArt(c, { style, discX: S * 0.56, discY: S * 0.5, R, pxR: R * 1.25, yaw, pitch, spin: 0.5, t: 0.4, ink, light: false, src: printPicture(), print: true, mono: false });
+    drawErok2CdArt(c, { style, discX: S * 0.56, discY: S * 0.5, R, pxR: R * 1.25, yaw, pitch, spin: 0.5, t: 0.4, ink, light: false, src: printPicture(), print: true, mono: false, cdMono: false });
   }
   c.restore();
   return cachePut(thumbCaches, key, cv, 48) as ScratchCanvas;
