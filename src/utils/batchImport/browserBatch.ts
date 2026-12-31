@@ -22,6 +22,7 @@ import { BatchQueue, type BatchPersist, type BatchRunner, type FileStore } from 
 import { withTimeout } from '../stepTimeout';
 import { MAX_FILES_PER_UPLOAD, PermanentBatchError, statusForStep, type BatchItem, type PersistedBatch } from './queueModel';
 import { isPermanentAiError } from '../aiErrors';
+import { describeDuplicateAudio, screenAudioUpload, type AudioDuplicate } from '../audioHistory';
 
 export interface BatchAppHandlers {
   ownerId: string;
@@ -356,6 +357,8 @@ export interface AddFilesResult {
   overLimit: number;
   /** Files that are not audio or video (left out). */
   unsupported: string[];
+  /** Files skipped because their audio is already in the audio history or earlier in this pick. */
+  duplicates: AudioDuplicate[];
 }
 
 /** What a pick of `files` will add: supported files first-come, at most 50. Pure. */
@@ -370,10 +373,12 @@ export function planBatchAdd<F extends { name: string; type: string; size: numbe
 }
 
 /** One short note about files a pick left out (or null when it took them all). */
-export function describeSkippedFiles(r: Pick<AddFilesResult, 'overLimit' | 'unsupported'>): string | null {
+export function describeSkippedFiles(r: Pick<AddFilesResult, 'overLimit' | 'unsupported'> & { duplicates?: readonly AudioDuplicate[] }): string | null {
   const parts: string[] = [];
   if (r.overLimit) parts.push(`Up to ${MAX_FILES_PER_UPLOAD} files can be added at once, so the first ${MAX_FILES_PER_UPLOAD} were added. Add the other ${r.overLimit} next.`);
   if (r.unsupported.length) parts.push(`${r.unsupported.length === 1 ? `"${r.unsupported[0]}" is` : `${r.unsupported.length} files are`} not audio or video and ${r.unsupported.length === 1 ? 'was' : 'were'} left out.`);
+  const duplicateNote = describeDuplicateAudio(r.duplicates || []);
+  if (duplicateNote) parts.push(duplicateNote);
   return parts.length ? parts.join(' ') : null;
 }
 
@@ -392,14 +397,25 @@ function pumpThumbs(): void {
   });
 }
 
-/** Adds files to the queue (at most 50 per pick), with video thumbnails filled in one by one. */
-export async function addFilesToBatch(files: File[], options: Parameters<BatchQueue['add']>[1]): Promise<AddFilesResult> {
+/**
+ * Adds files to the queue (at most 50 per pick), skipping audio that is already in the account's
+ * audio history or repeated in the same pick. Video thumbnails are filled in one by one.
+ */
+export async function addFilesToBatch(
+  files: File[],
+  options: Parameters<BatchQueue['add']>[1],
+  ownerId: string = handlers?.ownerId || 'local'
+): Promise<AddFilesResult> {
   const q = batchQueue();
   const plan = planBatchAdd(files);
-  const added = plan.take.length ? await q.add(plan.take, options) : [];
+  const screened = plan.take.length
+    ? await screenAudioUpload(ownerId, plan.take)
+    : { accepted: [] as Array<{ file: File; key: string }>, duplicates: [] as AudioDuplicate[] };
+  const toAdd = screened.accepted.map((a) => a.file);
+  const added = toAdd.length ? await q.add(toAdd, options) : [];
   added.forEach((it, k) => {
     if (it.kind !== 'video') return;
-    const f = plan.take[k];
+    const f = toAdd[k];
     thumbJobs.push(async () => {
       if (!q.get(it.id)) return; // removed meanwhile
       const thumb = await videoThumbnail(f, 96);
@@ -407,5 +423,5 @@ export async function addFilesToBatch(files: File[], options: Parameters<BatchQu
     });
   });
   pumpThumbs();
-  return { added, overLimit: plan.overLimit, unsupported: plan.unsupported };
+  return { added, overLimit: plan.overLimit, unsupported: plan.unsupported, duplicates: screened.duplicates };
 }

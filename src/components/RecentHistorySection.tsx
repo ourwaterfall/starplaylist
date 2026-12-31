@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Clock, Copy, FileUp, History, Layers, Loader2, PackageOpen, Search, Share2, Trash2, Upload } from 'lucide-react';
+import { Clock, Copy, Eraser, FileUp, History, Layers, Loader2, PackageOpen, Search, Share2, Trash2, Upload } from 'lucide-react';
 import type { LyricProject } from '../types/studio';
 import { formatTimecode } from '../utils/lyrics';
 import { ANIMATION_STYLES } from '../data/presets';
@@ -32,6 +32,8 @@ export interface RecentHistorySectionProps {
   onImportBundle: (file: File) => void;
   onNewImport: () => void;
   onOpenBatch: () => void;
+  /** Forgets uploaded audio so the same files can be uploaded again. */
+  onClearAudioHistory?: () => void;
 }
 
 const styleName = (id: string) => ANIMATION_STYLES.find((s) => s.id === id)?.label ?? id;
@@ -70,6 +72,7 @@ export const RecentHistorySection: React.FC<RecentHistorySectionProps> = ({
   onImportBundle,
   onNewImport,
   onOpenBatch,
+  onClearAudioHistory,
 }) => {
   const [tab, setTab] = useState<'recent' | 'history'>('recent');
   const [query, setQuery] = useState('');
@@ -142,6 +145,18 @@ export const RecentHistorySection: React.FC<RecentHistorySectionProps> = ({
           <button type="button" onClick={() => bundleInput.current?.click()} className="h-9 px-3 rounded-md border border-[var(--border-subtle)] text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)]" title="Import an audio + timing file">
             <FileUp className="w-3.5 h-3.5" /> Import audio + timing
           </button>
+          {onClearAudioHistory && (
+            <button
+              type="button"
+              data-testid="clear-audio-history"
+              onClick={onClearAudioHistory}
+              className="h-9 px-3 rounded-md border border-[var(--border-subtle)] text-xs font-medium inline-flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+              title="Forget uploaded audio so you can upload the same files again"
+              aria-label="Clear audio history"
+            >
+              <Eraser className="w-3.5 h-3.5" /> Clear audio history
+            </button>
+          )}
           <input
             ref={bundleInput}
             type="file"
