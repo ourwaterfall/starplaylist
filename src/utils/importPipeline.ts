@@ -17,9 +17,10 @@ import { transcribeResilient } from './transcribeRequest';
 import { PART_STAGGER_MS, runPool, transcribeConcurrency, withAiSlot } from './runPool';
 import { STEP_LIMITS } from './importLimits';
 import { localWhisperSupported, transcribeLocally } from './localWhisper';
-import { browserWorkerUrl, buildBrowserProviders, buildEnsembleAdapters, buildIsolator, transcribeStretchWithWhisper, type OfficialCandidate } from './sttClient';
+import { browserWorkerUrl, buildBrowserProviders, buildEnsembleAdapters, buildIsolator, stretchWindowSpans, transcribeStretchWithWhisper, type OfficialCandidate } from './sttClient';
 import { loadSttStatus, noteSourceLimit, type SttStatusSnapshot } from './sttStatus';
-import { guardedFetch } from './rateGuard';
+import { guardedFetch, guardedLongFetch, longRequest } from './rateGuard';
+import { memoIsolator, memoWindowAudio, once, warmStretchWindows } from './lyricsSpeed';
 import { STT_PROVIDER_LABEL, type SttProvider } from './sttLadder';
 import { sttWindowWav } from './sttAudio';
 import { diagnosticsFromError, mergeDiagnostics } from './sttDiagnostics';
@@ -44,7 +45,7 @@ import { identifySong, providerMatchFields, saveSongMatch, type IdentifiedSong, 
 import { type LrclibPayload } from './syncPipeline';
 import { finalizeWithOfficialLyrics } from './syncEngineV3';
 import { placeLrcOnClip } from './excerptAlign';
-import { gatherFreeAcousticCandidates, runDeepSync, runDeepSyncUltra } from './deepSyncClient';
+import { gatherFreeAcousticCandidates, makeFocusAudio, runDeepSync, runDeepSyncUltra } from './deepSyncClient';
 import type { SyncCandidate } from './improveSync';
 import { finishLyricsToEnd, runAddMissingWords } from './missingWordsClient';
 import { countWords, grewPastHeard, sungPartOfLyrics } from './sungSection';
@@ -287,7 +288,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
           const onAbort = () => ocrCtrl.abort();
           controller.signal.addEventListener('abort', onAbort, { once: true });
           try {
-            const resp = await guardedFetch('/api/detect-video-lyrics', {
+            const resp = await guardedLongFetch('/api/detect-video-lyrics', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
               body: JSON.stringify({
@@ -332,6 +333,72 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   );
   setProgress(24);
 
+  const useOriginalCompressed = shouldUseOriginalFileForUpload({
+    fileName: selectedFile.name,
+    fileType: selectedFile.type,
+    fileSizeBytes: selectedFile.size,
+    extractedWavBytes: extracted.extractedWavBlob.size,
+    durationSec: extracted.durationSec,
+  });
+
+  const chunks: AudioChunkSpec[] = useOriginalCompressed
+    ? [
+        {
+          index: 0,
+          startSec: 0,
+          endSec: extracted.durationSec,
+          coreStartSec: 0,
+          coreEndSec: extracted.durationSec,
+          durationSec: extracted.durationSec,
+        },
+      ]
+    : buildAudioChunks({
+        durationSec: extracted.durationSec,
+        estimatedWavBytes: extracted.extractedWavBlob.size,
+        maxChunkBytes: MAX_TRANSCRIBE_CHUNK_BYTES,
+      });
+
+  // Speed (2026-12-31): work that only needs the decoded audio starts now, while the video scan and
+  // the song search run, instead of after them. Same inputs and calls as before, so the same result.
+  // - the song search's clip and Shazam fingerprints (they used to wait for the video scan)
+  const ultraIdentify = syncEffort === 'max';
+  const idClipEndEarly = Math.min(extracted.durationSec, ultraIdentify ? 150 : 90);
+  const idBlobEarly = encodeAudioSliceToWav(extracted.audioBuffer, 0, idClipEndEarly, 12000);
+  idBlobEarly.catch(() => undefined);
+  const wantShazam = identifyOrder(providerPrefs).includes('shazam') || lyricsOrder(providerPrefs).includes('shazam');
+  const shazamEarly: Promise<Awaited<ReturnType<typeof shazamSamplesFromAudioBuffer>>> = wantShazam
+    ? withTimeout(shazamSamplesFromAudioBuffer(extracted.audioBuffer), STEP_LIMITS.shazamMs, 'Fingerprinting').catch(() => [])
+    : Promise.resolve([]);
+  // - the onset analysis of the mix (was computed up to three times, identically)
+  const mixAnalysis = once((): ReturnType<typeof analyzeVocalOnsets> | null => {
+    try {
+      return analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate);
+    } catch {
+      return null;
+    }
+  });
+  // - each transcription window's audio and vocal isolation, made once and ahead of time (the free
+  //   models' step used to start them only after the song search, and the short-clip "listen again"
+  //   pass made them a second time)
+  const windowWav = memoWindowAudio((a, b) => sttWindowWav(extracted.audioBuffer, a, b));
+  const baseIsolator = buildIsolator(providerPrefs.freeSources, guardedLongFetch);
+  const sharedIsolator = baseIsolator ? memoIsolator(baseIsolator, controller.signal) : null;
+  let stopWarm = false;
+  // - the Models list status the free models' step reads (one GET), asked for now
+  const sttStatusEarly = providerPrefs.transcription === 'free-auto' ? loadSttStatus() : null;
+  sttStatusEarly?.catch(() => undefined);
+  const ladderLikely = providerPrefs.transcription === 'free-auto';
+  if (ladderLikely) {
+    const spans = chunks.flatMap((c) => stretchWindowSpans(c.startSec, c.endSec));
+    void warmStretchWindows({ spans, windowAudio: windowWav, isolate: sharedIsolator, stop: () => stopWarm || controller.signal.aborted });
+  }
+  // - the vocal-focus copy deep sync builds (pure, ~0.5 s of CPU per minute of audio), made while
+  //   the network steps wait; deep sync reads the same copy from its cache
+  const focusWarm = window.setTimeout(() => {
+    if (!controller.signal.aborted) makeFocusAudio(extracted.audioBuffer);
+  }, 0);
+  controller.signal.addEventListener('abort', () => window.clearTimeout(focusWarm), { once: true });
+
   let videoDetection: VideoLyricsDetectionResult | null = null;
   if (shouldScanVideoLyrics) {
     setStageLabel('Checking video frames for on-screen lyrics…');
@@ -372,14 +439,12 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     setStageLabel('Listening to the song, searching the web and verifying its lyrics…');
     // up to 90 s: more sung lines to search and verify with (12 kHz mono WAV ≈ 2 MB)
     // Ultra Max listens to up to 150 s (more sung lines to identify and verify with)
-    const ultra = syncEffort === 'max';
-    const idClipEnd = Math.min(extracted.durationSec, ultra ? 150 : 90);
-    const idBlob = await encodeAudioSliceToWav(extracted.audioBuffer, 0, idClipEnd, 12000);
+    const ultra = ultraIdentify;
+    const idClipEnd = idClipEndEarly;
+    const idBlob = await idBlobEarly;
     // Stage 1 starts with Shazam: fingerprints of the whole decoded song (the audio is not sent to Shazam)
-    const shazamSamples =
-      identifyOrder(providerPrefs).includes('shazam') || lyricsOrder(providerPrefs).includes('shazam')
-        ? await withTimeout(shazamSamplesFromAudioBuffer(extracted.audioBuffer), STEP_LIMITS.shazamMs, 'Fingerprinting').catch(() => [])
-        : [];
+    // (started right after the audio was read, see above)
+    const shazamSamples = await shazamEarly;
     pinShazamSamples = shazamSamples;
     // capped: a slow song search is skipped and the lyrics come from the audio instead
     const idRun = childController(controller.signal);
@@ -527,7 +592,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   let sttStatusSnap: SttStatusSnapshot | null = null;
   const sttStatusOnce = async (): Promise<SttStatusSnapshot | null> => {
     if (sttStatusSnap) return sttStatusSnap;
-    sttStatusSnap = await Promise.race([loadSttStatus(), new Promise<null>((r) => window.setTimeout(() => r(null), 5000))]).catch(() => null);
+    sttStatusSnap = await Promise.race([sttStatusEarly || loadSttStatus(), new Promise<null>((r) => window.setTimeout(() => r(null), 5000))]).catch(() => null);
     return sttStatusSnap;
   };
   /** Which Whisper service made the words (label -> words), for the project's badge. */
@@ -539,31 +604,6 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   let whisperDiscoveredOfficial = null as OfficialCandidate | null;
   /** Timed acoustic per-model word transcripts collected during STT for downstream Deep Sync consensus. */
   const sttEnsembleWordsBySource = new Map<string, Array<{ text: string; start: number; end: number }>>();
-
-  const useOriginalCompressed = shouldUseOriginalFileForUpload({
-    fileName: selectedFile.name,
-    fileType: selectedFile.type,
-    fileSizeBytes: selectedFile.size,
-    extractedWavBytes: extracted.extractedWavBlob.size,
-    durationSec: extracted.durationSec,
-  });
-
-  const chunks: AudioChunkSpec[] = useOriginalCompressed
-    ? [
-        {
-          index: 0,
-          startSec: 0,
-          endSec: extracted.durationSec,
-          coreStartSec: 0,
-          coreEndSec: extracted.durationSec,
-          durationSec: extracted.durationSec,
-        },
-      ]
-    : buildAudioChunks({
-        durationSec: extracted.durationSec,
-        estimatedWavBytes: extracted.extractedWavBlob.size,
-        maxChunkBytes: MAX_TRANSCRIBE_CHUNK_BYTES,
-      });
 
   const buildChunkFormPayload = (
     blob: Blob,
@@ -763,14 +803,14 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
               },
             }
           : null;
-        const providers = buildBrowserProviders({ fetchFn: (u, i) => guardedFetch(u, i), workerUrl: browserWorkerUrl(), groqAvailable: Boolean(apiKeyStatus?.groq), authHeaders: () => providerAuthHeaders(), local });
+        const providers = buildBrowserProviders({ fetchFn: guardedLongFetch, workerUrl: browserWorkerUrl(), groqAvailable: Boolean(apiKeyStatus?.groq), authHeaders: () => providerAuthHeaders(), local });
         // Ensemble (2026-12-26): Gemini's free models + Whisper turbo (+ the next free model) hear
         // each window side by side and vote; the Models list decides who and in which order
         const snap = await sttStatusOnce();
         const adapters = buildEnsembleAdapters({
           prefs: providerPrefs.freeSources,
           ctx: snap?.ctx || { workerModels: ['whisper-large-v3-turbo', 'whisper'] },
-          fetchFn: (u, i) => guardedFetch(u, i),
+          fetchFn: guardedLongFetch,
           workerUrl: browserWorkerUrl(),
           geminiAllowed,
           authHeaders: () => providerAuthHeaders(),
@@ -778,11 +818,12 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         });
         if (!adapters.length && !providers.length) sttDiag.push(['Free models: none is on or usable here (Settings → Transcription → Models)']);
         const out = await transcribeStretchWithWhisper({
-          ensemble: adapters.length ? { adapters, parallel: providerPrefs.freeSources.parallel, isolate: buildIsolator(providerPrefs.freeSources, (u, i) => guardedFetch(u, i)), onCool: noteSourceLimit } : null,
+          // (the shared isolator: one isolation per window audio, often already made during the song search)
+          ensemble: adapters.length ? { adapters, parallel: providerPrefs.freeSources.parallel, isolate: sharedIsolator, onCool: noteSourceLimit } : null,
           startSec: chunk.startSec,
           endSec: chunk.endSec,
           providers,
-          prepareAudio: (a, b) => sttWindowWav(extracted.audioBuffer, a, b),
+          prepareAudio: windowWav,
           language: languageHint,
           title: effectiveTitleHint || agentTitle,
           artist: effectiveArtistHint || agentArtist,
@@ -826,7 +867,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
 
     try {
     return await withAiSlot(() => transcribeResilient({
-      fetch: (url, init) => guardedFetch(url, init),
+      fetch: (url, init) => guardedFetch(url, longRequest(init)),
       body: () => buildChunkFormPayload(blob, mimeType, chunk, includeExistingLyrics),
       authHeaders: () => providerAuthHeaders(),
       consumeStream: (resp) => consumeTranscriptionStreamResponse(resp, makeSseHandler(chunk.index)),
@@ -921,7 +962,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
         const onAbort = () => watchdog.abort();
         controller.signal.addEventListener('abort', onAbort, { once: true });
         try {
-          const resp = await guardedFetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: watchdog.signal });
+          const resp = await guardedLongFetch('/api/refine-timing', { method: 'POST', headers: { Accept: 'application/json', ...(await providerAuthHeaders().catch(() => ({}))) }, body: form, signal: watchdog.signal });
           const data = (await resp.json().catch(() => null)) as { code?: string; result?: { lines?: RawAlignedLine[] }; lrclib?: LrclibPayload | null } | null;
           if (resp.status === 402 || data?.code === 'billing') {
             geminiAllowed = false;
@@ -933,6 +974,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
             const got = (enforcedGot ? enforcedGot.lines : gotRaw) as RawAlignedLine[];
             if (resp.ok && instantResultOk(got, sectionLines.length, extracted.durationSec) && assessTimedLyrics(got as Parameters<typeof assessTimedLyrics>[0], { durationSec: extracted.durationSec }).ok) {
               instantLines = got;
+              stopWarm = true; // the free models will not listen: no more windows made ahead
               bestMeta = { title: agentTitle || undefined, artist: agentArtist || undefined, isIdentified: true, lines: got } as StreamResultEnvelope['result'];
               if (data?.lrclib) streamLrclib = data.lrclib;
               updateStep('transcribe', 'done', `Real lyrics: ${sectionLines.length} lines`);
@@ -1126,12 +1168,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
     } else if (outcome.kind === 'lrc') {
       // (Dec 2026) placed where the clip IS in the song (Shazam's position, or the words heard while
       // finding the song), not from the song's start: a mid-song clip used to get the intro's lines
-      let fbAnalysis: ReturnType<typeof analyzeVocalOnsets> | null = null;
-      try {
-        fbAnalysis = analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate);
-      } catch {
-        fbAnalysis = null;
-      }
+      const fbAnalysis = mixAnalysis();
       const placed = placeLrcOnClip({
         entries: parseSyncedLrc((agentLrclib || streamLrclib)?.syncedLyrics || ''),
         durationSec: extracted.durationSec,
@@ -1176,13 +1213,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
               artistHint: effectiveArtistHint || undefined,
               shazamSamples: pinShazamSamples,
               pipelineSong: agentTitle ? { title: agentTitle, artist: agentArtist, confidence: agentConfidence === 'verified' ? 0.9 : 0.65 } : null,
-              analysis: (() => {
-                try {
-                  return analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate);
-                } catch {
-                  return null;
-                }
-              })(),
+              analysis: mixAnalysis(),
               parseFileName: parseSongHintFromFileName,
               newId: () => createSafeId('line'),
               signal: controller.signal,
@@ -1318,12 +1349,7 @@ export async function runImportPipeline(input: ImportPipelineInput, hooks: Impor
   const syncPrefs = { ...loadSyncSettings(), syncEffort, deepSyncOnImport: true };
   // v3 engine on every import: audio-checked timing candidates, real-lyrics reconcile, polish.
   // The old onset snap below is only the fallback when v3 has nothing usable.
-  let importAnalysis: ReturnType<typeof analyzeVocalOnsets> | null = null;
-  try {
-    importAnalysis = analyzeVocalOnsets(mixToMono(extracted.audioBuffer), extracted.audioBuffer.sampleRate);
-  } catch {
-    importAnalysis = null;
-  }
+  const importAnalysis = mixAnalysis();
   const withOfficial = finalizeWithOfficialLyrics(
     {
       rawLines: alignedLines,

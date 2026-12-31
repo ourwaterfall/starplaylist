@@ -154,6 +154,16 @@ export function browserWorkerUrl(): string {
   return typeof location !== 'undefined' && location.origin && location.origin !== 'null' ? STT_PROXY_ROUTE : directWorkerUrl();
 }
 
+/**
+ * The absolute [start, end] of every ~30 s window transcribeStretchWithWhisper hears for a stretch
+ * (the same numbers its prepareAudio is called with), so a caller can make that audio ahead of time
+ * (2026-12-31, speed: window audio + vocal isolation start while the song search runs).
+ */
+export function stretchWindowSpans(startSec: number, endSec: number): Array<{ start: number; end: number }> {
+  const dur = Math.max(0.5, endSec - startSec);
+  return planSttWindows(dur, 30, 2.5).map((w) => ({ start: startSec + w.start, end: startSec + w.end }));
+}
+
 export async function transcribeStretchWithWhisper(p: {
   /** The stretch [startSec, endSec] of the song (seconds). */
   startSec: number;
