@@ -4,6 +4,7 @@ import { cleanLyricLinesBrackets } from './lyricClean';
 import { dropTranslationLines } from './lyricLanguage';
 import { knownStyleId, packStyleSettingsForCloud, presetDefaults, resolveStyleId } from './styleSettings';
 import { normalizeAudioKey } from './audioIdentity';
+import { FRACTAL_WARP_V2_DEFAULTS } from './fractalWarpV2';
 import type {
   AspectRatio,
   LyricAnimationStyle,
@@ -1404,6 +1405,40 @@ export function exportToJSON(project: LyricProject): string {
   );
 }
 
+/** Fractal warp v2 nested settings: clamp to the ranges the panel and renderer use, keep only saved fields. */
+export function cleanFractalWarpV2ForCloud(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  const d = FRACTAL_WARP_V2_DEFAULTS;
+  const num = (v: unknown, fallback: number, min: number, max: number, round = false): number | undefined => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
+    const c = Math.max(min, Math.min(max, v));
+    return round ? Math.round(c) : c;
+  };
+  const out: Record<string, unknown> = {};
+  for (const k of ['enabled', 'posXEnabled', 'posYEnabled', 'parallaxXEnabled', 'parallaxYEnabled', 'screenSpace'] as const) {
+    if (typeof src[k] === 'boolean') out[k] = src[k];
+  }
+  const ranges: Array<[keyof typeof d, number, number, boolean?]> = [
+    ['posX', -200, 200],
+    ['posY', -200, 200],
+    ['posXSpeed', -300, 300],
+    ['posYSpeed', -300, 300],
+    ['parallaxX', -200, 200],
+    ['parallaxY', -200, 200],
+    ['parallaxXSpeed', 0, 300],
+    ['parallaxYSpeed', 0, 300],
+    ['magnitude', -100, 100],
+    ['detail', 10, 400],
+    ['lacunarity', 100, 400],
+    ['octaves', 1, 6, true],
+  ];
+  for (const [k, min, max, round] of ranges) {
+    const v = num(src[k], d[k] as number, min, max, round);
+    if (v !== undefined) out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 // Sanitize payloads to match firebase-blueprint.json & firestore.rules verbatim
 export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) {
   const safeId = project.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ID_LENGTH) || createSafeId('proj');
@@ -1454,6 +1489,7 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     'fractalWarpMagnitude',
     'fractalWarpDetail',
     'fractalWarpLacunarity',
+    'fractalWarpV2',
     'blackFlashEnabled',
     'blackFlashIntensity',
     'blackFlashSpeed',
@@ -1487,6 +1523,11 @@ export function sanitizeProjectForCloud(project: LyricProject, ownerId: string) 
     }
     if (typeof safe.fractalWarpOctaves === 'number' && Number.isFinite(safe.fractalWarpOctaves)) {
       safe.fractalWarpOctaves = Math.max(1, Math.min(9, Math.round(safe.fractalWarpOctaves)));
+    }
+    if (safe.fractalWarpV2 !== undefined) {
+      const v2 = cleanFractalWarpV2ForCloud(safe.fractalWarpV2);
+      if (v2) safe.fractalWarpV2 = v2;
+      else delete safe.fractalWarpV2;
     }
     // Never store large base64 images inside Firestore documents; keep short non-data URLs if space permits
     if (
@@ -1657,7 +1698,7 @@ export function capStyleKeysForCloud(safe: Record<string, unknown>, max = CLOUD_
   }
   if (Object.keys(safe).length > max) {
     const keys = Object.keys(safe);
-    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'evx2', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'vibeyV1', 'rincvzV1', 'ezretV1', 'sirErokV1', 'sirErokV2', 'rainLyricsV1', 'ilhamV5', 'typographyEditV1', 'typographyEditV2', 'typographyEditV3', 'typographyEditV4', 'typographyEditV5', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'blackFlashEnabled', 'blurProfanity', 'tiktokWm', 'beatInvert', 'watermarkText', 'watermarkCreator']);
+    const keep = new Set(['animationStyle', 'riri', 'ourplaylist', 'kenn', 'natlus', 'evx', 'evx2', 'primo', 'ourplaylist2', 'thunder2', 'riri3', 'thunder1', 'vibeyV1', 'rincvzV1', 'ezretV1', 'sirErokV1', 'sirErokV2', 'rainLyricsV1', 'ilhamV5', 'typographyEditV1', 'typographyEditV2', 'typographyEditV3', 'typographyEditV4', 'typographyEditV5', 'deepGlow', 'finisher', 'ilhamFx', 'textWidthPct', 'activeColor', 'solidColor', 'fontFamily', 'normalTextSize', 'bigWordSize', 'fractalWarpEnabled', 'fractalWarpOctaves', 'fractalWarpV2', 'blackFlashEnabled', 'blurProfanity', 'tiktokWm', 'beatInvert', 'watermarkText', 'watermarkCreator']);
     const droppable = keys.filter((k) => !keep.has(k));
     let excess = keys.length - max;
     for (let i = droppable.length - 1; i >= 0 && excess > 0; i--) {
@@ -1682,6 +1723,11 @@ export function cleanStyleForCloudMap(rawStyle: LyricStyleConfig | Record<string
   }
   if (typeof safe.fractalWarpOctaves === 'number' && Number.isFinite(safe.fractalWarpOctaves)) {
     safe.fractalWarpOctaves = Math.max(1, Math.min(9, Math.round(safe.fractalWarpOctaves)));
+  }
+  if (safe.fractalWarpV2 !== undefined) {
+    const v2 = cleanFractalWarpV2ForCloud(safe.fractalWarpV2);
+    if (v2) safe.fractalWarpV2 = v2;
+    else delete safe.fractalWarpV2;
   }
   if (typeof safe.customBackdropDataUrl === 'string' && safe.customBackdropDataUrl.length > 500) {
     delete safe.customBackdropDataUrl;

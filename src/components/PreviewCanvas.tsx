@@ -6,6 +6,7 @@ import { loadFontsPaced } from '../utils/fontLoadQueue';
 import { fontsForAnimationStyle } from '../utils/styleFontLoads';
 import type { LyricProject } from '../types/studio';
 import { renderLyricFrame } from '../utils/canvasRenderer';
+import { isFractalWarpV2Active } from '../utils/fractalWarpV2';
 import { getLivePreview, previewAnchor, previewClock } from '../utils/livePreview';
 import { computeAdaptivePreviewBudget } from '../utils/playbackClock';
 import { computeEffectiveDurationSec } from '../utils/lyrics';
@@ -201,7 +202,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         }
         const mediaTime = lp && !playing && previewRef.current ? previewClock(previewRef.current.anchor, lp, now) : currentTimeRef.current;
         const timeChanged = Math.abs(mediaTime - lastRenderedMediaTime) > 0.002;
-        const warpActive = Boolean(p.style.fractalWarpEnabled && (p.style.fractalWarpMagnitude ?? 0) > 0);
+        const warpActive = Boolean((p.style.fractalWarpEnabled && (p.style.fractalWarpMagnitude ?? 0) > 0) || isFractalWarpV2Active(p.style));
         const deepGlowActive = Boolean(p.style.deepGlow?.enabled && (p.style.deepGlow.exposure ?? 1) > 0 && (p.style.deepGlow.radius ?? 0) > 0);
         const rainActive = p.style.raindrops?.enabled === true || p.style.galaxy?.enabled === true;
         const budget = computeAdaptivePreviewBudget(

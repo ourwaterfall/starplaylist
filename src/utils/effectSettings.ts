@@ -108,6 +108,26 @@ const WARP: EffectSetting[] = [
   when(sl('fractalWarpParallaxYSpeed', 'Parallax Y speed', 0, 300, '', 10), truthy('fractalWarpParallaxYEnabled')),
   tg('fractalWarpScreenSpace', 'Screen space'),
 ];
+/** Fractal warp v2 (nested `fractalWarpV2` settings object). */
+const WARP_V2: EffectSetting[] = [
+  sl('fractalWarpV2.magnitude', 'Magnitude', -100, 100),
+  sl('fractalWarpV2.detail', 'Detail', 10, 400),
+  sl('fractalWarpV2.lacunarity', 'Lacunarity', 100, 400),
+  seg('fractalWarpV2.octaves', 'Octaves', [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)] as [number, string])),
+  tg('fractalWarpV2.posXEnabled', 'Position X'),
+  when(sl('fractalWarpV2.posX', 'Position X', -200, 200), truthy('fractalWarpV2.posXEnabled')),
+  when(sl('fractalWarpV2.posXSpeed', 'Position X speed', -300, 300, '', 10), truthy('fractalWarpV2.posXEnabled')),
+  tg('fractalWarpV2.posYEnabled', 'Position Y'),
+  when(sl('fractalWarpV2.posY', 'Position Y', -200, 200), truthy('fractalWarpV2.posYEnabled')),
+  when(sl('fractalWarpV2.posYSpeed', 'Position Y speed', -300, 300, '', 10), truthy('fractalWarpV2.posYEnabled')),
+  tg('fractalWarpV2.parallaxXEnabled', 'Parallax X'),
+  when(sl('fractalWarpV2.parallaxX', 'Parallax X', -200, 200), truthy('fractalWarpV2.parallaxXEnabled')),
+  when(sl('fractalWarpV2.parallaxXSpeed', 'Parallax X speed', 0, 300, '', 10), truthy('fractalWarpV2.parallaxXEnabled')),
+  tg('fractalWarpV2.parallaxYEnabled', 'Parallax Y'),
+  when(sl('fractalWarpV2.parallaxY', 'Parallax Y', -200, 200), truthy('fractalWarpV2.parallaxYEnabled')),
+  when(sl('fractalWarpV2.parallaxYSpeed', 'Parallax Y speed', 0, 300, '', 10), truthy('fractalWarpV2.parallaxYEnabled')),
+  tg('fractalWarpV2.screenSpace', 'Screen space'),
+];
 
 /** The classic styles' watermark (top-level fields). */
 const WATERMARK: EffectSetting[] = [
@@ -272,6 +292,7 @@ const SHARED: Record<string, EffectSetting[]> = {
   finisher: FINISHER,
   deepGlow: DEEP_GLOW,
   warp: WARP,
+  warpV2: WARP_V2,
   watermark: WATERMARK,
   ridges: RIDGES,
   fadeOut: FX_FADE,

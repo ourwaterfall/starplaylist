@@ -45,6 +45,8 @@ const WARP_KEYS = [
   'fractalWarpLacunarity',
   'fractalWarpOctaves',
   'fractalWarpScreenSpace',
+  // Fractal warp v2 (nested settings object, see fractalWarpV2.ts)
+  'fractalWarpV2',
 ];
 /** Shared by every style (Deep glow section, Word finisher where the style has it). */
 const SHARED = ['deepGlow', 'raindrops', 'galaxy', 'blurProfanity', 'customFontFamily', 'beatInvert'];
@@ -201,4 +203,5 @@ export const NESTED_SETTINGS: NestedSettings[] = [
   { field: 'ilhamFx.fractal', ui: [INSPECTOR], internal: {} },
   { field: 'deepGlow', ui: [INSPECTOR], internal: {} },
   { field: 'finisher', ui: [INSPECTOR], internal: {} },
+  { field: 'fractalWarpV2', ui: [INSPECTOR], internal: {} },
 ];

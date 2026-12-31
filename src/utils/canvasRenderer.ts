@@ -27,11 +27,38 @@ import { PRIMO_V2_ALT_ROW_MAX_W, primoV2MlPlan, primoV2AltSongTimes, primoV2AltT
 import { sizeAltBigCap, sizeAltFitted, sizeAltMax, sizeAltScaleCapped, sizeAltOnLayer, sizeAltScale, sizeAltSettings } from './sizeAlternator';
 import {
   isWebGLWarpAvailable,
-  renderWarpedFullFrame,
+  renderWarpedFullFrame as renderWarpedFullFrameV1,
   type FractalWarpFieldContext,
   type FractalWarpParams,
   type RenderQuality,
 } from './fractalWarp';
+import {
+  fractalWarpV2Settings,
+  isWebGLWarpV2Available,
+  renderWarpedFullFrameV2,
+  type FractalWarpV2FieldContext,
+  type FractalWarpV2Params,
+} from './fractalWarpV2';
+
+/** The active fractal warp: v1 (classic) or v2 (Alight Motion–grade). */
+type ActiveWarpParams = { v: 1; params: FractalWarpParams } | { v: 2; params: FractalWarpV2Params };
+
+/** One warp entry point for both versions (v2 is used whenever it is switched on). */
+function renderWarpedFullFrame(
+  targetCtx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  sourceCanvas: HTMLCanvasElement,
+  field: FractalWarpFieldContext | FractalWarpV2FieldContext,
+  warp: ActiveWarpParams,
+  options?: { fastSample?: boolean; blackFlashAlpha?: number; quality?: RenderQuality }
+): void {
+  if (warp.v === 2) {
+    renderWarpedFullFrameV2(targetCtx, width, height, sourceCanvas, field as FractalWarpV2FieldContext, warp.params, options);
+  } else {
+    renderWarpedFullFrameV1(targetCtx, width, height, sourceCanvas, field as FractalWarpFieldContext, warp.params, options);
+  }
+}
 import { sampleWaveformEnergy } from './playbackClock';
 import { renderIlhamFrame } from './ilhamRenderer';
 import { renderRiriFrame } from './ririRenderer';
@@ -689,7 +716,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
         )
       : 0;
 
-  const warpParams: FractalWarpParams = {
+  const warpV1Params: FractalWarpParams = {
     enabled: Boolean(style.fractalWarpEnabled),
     posXEnabled: Boolean(style.fractalWarpPosXEnabled),
     posYEnabled: Boolean(style.fractalWarpPosYEnabled),
@@ -709,7 +736,10 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     octaves: style.fractalWarpOctaves ?? 3,
     screenSpace: Boolean(style.fractalWarpScreenSpace),
   };
-  const shouldWarp = warpParams.enabled && warpParams.magnitude > 0;
+  const warpV2 = fractalWarpV2Settings(style);
+  const warpV2Active = warpV2.enabled && Math.abs(warpV2.magnitude) > 0.001;
+  const warpParams: ActiveWarpParams = warpV2Active ? { v: 2, params: warpV2 } : { v: 1, params: warpV1Params };
+  const shouldWarp = warpV2Active || (warpV1Params.enabled && warpV1Params.magnitude > 0);
 
   if (style.animationStyle !== 'ourplaylist-v1' && style.animationStyle !== 'thunderclouds-v2') ourClipRegistry.pauseAll();
 
@@ -1636,7 +1666,7 @@ function renderStyleFrame(opts: RenderFrameOptions) {
     altS && sizeAltOnLayer(altS, big) ? sizeAltFitted(altS, sizeAltScale(altS, primoV2AltTimes(screenLine, altS.every), altSong, adjustedTime), natW, maxW, natH, maxH) : 1;
 
   const previewScale =
-    shouldWarp && !deepGlowActive && !isWebGLWarpAvailable()
+    shouldWarp && !deepGlowActive && !(warpParams.v === 2 ? isWebGLWarpV2Available() : isWebGLWarpAvailable())
       ? clamp(opts.previewScale ?? 1, 0.82, 1)
       : 1;
   const sceneW = previewScale < 0.99 ? Math.max(160, Math.round(width * previewScale)) : width;

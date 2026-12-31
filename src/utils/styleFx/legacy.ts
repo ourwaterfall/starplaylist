@@ -34,6 +34,7 @@ import {
 import { EDFX_RANGES, editorialFxSettings, type EditorialFxSettings } from '../editorialFx';
 import { FONT_OPTIONS } from '../../data/presets';
 import { VBARS_CTLS, WORD_EXPLODE_CTLS, wordFxCtlValue, wordFxPreview, wordFxSettings, wordFxToggle, wordFxWith, type WordFxCtl, type WordFxSettings } from '../wordFx';
+import { FRACTAL_WARP_V2_DEFAULTS, fractalWarpV2Settings, type FractalWarpV2Settings } from '../fractalWarpV2';
 
 // ---- shared: top-level flash ---------------------------------------------------------------------------
 
@@ -64,6 +65,7 @@ const flashKeys = (style: LyricStyleConfig) => ({
 export type ClassicFx = ReturnType<typeof classicFxSettings>;
 
 export function classicFxSettings(style: LyricStyleConfig) {
+  const fw2 = fractalWarpV2Settings(style);
   return {
     autoInvertEnabled: style.autoInvertEnabled !== false,
     invertMode: style.invertMode ?? 'word',
@@ -90,6 +92,15 @@ export function classicFxSettings(style: LyricStyleConfig) {
     fractalWarpParallaxY: style.fractalWarpParallaxY ?? 22,
     fractalWarpParallaxYSpeed: style.fractalWarpParallaxYSpeed ?? 100,
     fractalWarpOctaves: style.fractalWarpOctaves ?? 3,
+    // riri v4: fractal warp v2 (nested style.fractalWarpV2 object, drawn by fractalWarpV2.ts) + flat copies for its controls
+    fractalWarpV2: fw2,
+    fw2_magnitude: fw2.magnitude,
+    fw2_detail: fw2.detail,
+    fw2_parallaxX: fw2.parallaxX,
+    fw2_parallaxY: fw2.parallaxY,
+    fw2_parallaxYSpeed: fw2.parallaxYSpeed,
+    fw2_lacunarity: fw2.lacunarity,
+    fw2_octaves: fw2.octaves,
   };
 }
 
@@ -415,6 +426,47 @@ function fractalWarpRow<S extends ClassicFx>(): FxRow<S> {
   };
 }
 
+/** riri v4 fractal warp v2 strength when switched on with Magnitude at 0. */
+const RIRI4_WARP_V2_STRENGTH = 20;
+/**
+ * Fractal warp v2 for riri v4 (the smoother Alight Motion–style Simplex fBm warp): settings live in the
+ * nested style.fractalWarpV2 object; every control writes that whole object back.
+ */
+function fractalWarpV2Row<S extends ClassicFx>(): FxRow<S> {
+  const w = (field: keyof FractalWarpV2Settings) =>
+    (v: never, s: S) =>
+      ({ fractalWarpV2: { ...s.fractalWarpV2, [field]: typeof v === 'number' ? Math.round(v * 100) / 100 : v } }) as unknown as Partial<S>;
+  const enabledPatch = (s: S, on: boolean) => {
+    const cur = s.fractalWarpV2 ?? FRACTAL_WARP_V2_DEFAULTS;
+    return {
+      fractalWarpV2: {
+        ...cur,
+        enabled: on,
+        ...(on && Math.abs(cur.magnitude ?? 0) < 0.5 ? { magnitude: RIRI4_WARP_V2_STRENGTH } : {}),
+      },
+    } as unknown as Partial<S>;
+  };
+  return {
+    id: 'fractalWarpV2',
+    label: 'Fractal warp v2',
+    hint: 'The smoother, more organic fractal ripple: real Simplex noise stacked in octaves, flowing like water.',
+    on: (s) => Boolean(s.fractalWarpV2?.enabled) && Math.abs(s.fractalWarpV2?.magnitude ?? 0) > 0.001,
+    set: (s, x) => enabledPatch(s, x),
+    preview: (s) => enabledPatch(s, true),
+    main: [
+      { t: 'slider', key: 'fw2_magnitude', label: 'Warp v2 strength', min: -100, max: 100, step: 1, write: w('magnitude') },
+      { t: 'slider', key: 'fw2_detail', label: 'Warp v2 detail', min: 10, max: 400, step: 5, write: w('detail') },
+    ],
+    more: [
+      { t: 'slider', key: 'fw2_parallaxX', label: 'Warp v2 flow X', min: -200, max: 200, step: 1, write: w('parallaxX') },
+      { t: 'slider', key: 'fw2_parallaxY', label: 'Warp v2 flow Y', min: -200, max: 200, step: 1, write: w('parallaxY') },
+      { t: 'slider', key: 'fw2_parallaxYSpeed', label: 'Warp v2 flow speed', min: 0, max: 300, step: 5, unit: '%', write: w('parallaxYSpeed') },
+      { t: 'slider', key: 'fw2_lacunarity', label: 'Warp v2 lacunarity', min: 100, max: 400, step: 5, write: w('lacunarity') },
+      { t: 'slider', key: 'fw2_octaves', label: 'Warp v2 octaves', min: 1, max: 6, step: 1, write: w('octaves') },
+      { t: 'note', text: 'Fractal warp v2: strength can be negative (it pushes the ripple the other way); detail sets the size of the bends; flow X/Y and speed set how the pattern drifts over time; lacunarity is the gap between octaves; octaves 1–6 stack finer waves. Preview = export.' },
+    ],
+  };
+}
 /** The 'off' value of each switchable editorialFx field. */
 const EMPTY_ED: Partial<Record<EdField, unknown>> = { fadeIn: false, fill: false, fontSwitch: false, symbol3d: false };
 
@@ -598,7 +650,7 @@ function classicFx(styleId: LyricAnimationStyle): StyleFxAdapter<ClassicFx> {
   // 2026-12-29 Primo v1 / riri v4: fade in, fill in, light sweep, emboss, font switch, capital first word, symbol 3D
   if (styleId === 'editorial' || styleId === 'riri-v4') rows.push(...editorialRows<ClassicFx>());
   // 2026-12-29 riri v4: fractal warp (top-level style keys; on by default in the preset)
-  if (styleId === 'riri-v4') rows.push(fractalWarpRow<ClassicFx>());
+  if (styleId === 'riri-v4') rows.push(fractalWarpRow<ClassicFx>(), fractalWarpV2Row<ClassicFx>());
   if (styleId === 'riri-v4') rows.push(riri4IntroOutroRow<ClassicFx>());
   else if (hasLyricIntro(styleId)) rows.push(introRow<ClassicFx>());
   // 2026-12-28 Word explode + Closing bars (Primo v2)
