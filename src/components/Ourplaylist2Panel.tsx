@@ -257,7 +257,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     font: {
       label: 'Font changer',
-      hint: 'Big words in elegant faces: choose from 53 script, serif italic and display fonts (now with Mickten, Berkshire Swash and Coolvetica Rg), or Alternate two faces (Mickten → Coolvetica Rg → repeat). Picked per word (the same every time you play or export), never the same face twice in a row.',
+      hint: 'Big words in elegant faces: choose from 53 script, serif italic and display fonts (now with Mickten, Berkshire Swash and Coolvetica Rg), or Alternate two faces (Mickten → Coolvetica Rg → repeat, each face with its own letter case). Picked per word (the same every time you play or export), never the same face twice in a row.',
       on: s.fontRandOn,
       toggle: () => set({ fontRandOn: !s.fontRandOn }),
       settings: () => (
@@ -285,6 +285,10 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             onAltA={(v) => set({ fontRandAltA: v })}
             onAltB={(v) => set({ fontRandAltB: v })}
             onAltStart={(v) => set({ fontRandAltStart: v })}
+            altACase={s.fontRandAltACase}
+            altBCase={s.fontRandAltBCase}
+            onAltACase={(v) => set({ fontRandAltACase: v })}
+            onAltBCase={(v) => set({ fontRandAltBCase: v })}
           />
           <Advanced testId="op2-font-advanced">
             <CaseSelect<Op2FontCase>

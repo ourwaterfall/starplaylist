@@ -3,13 +3,14 @@
  * searchable list grouped Script / Serif italic / Display; each name is written in its own face,
  * loaded only once its row scrolls into view; a checkbox per face, Select all / None / Only this, a
  * count, and Random / In turn / Two faces. Two faces (v22) skips the list: Face A and Face B take
- * turns (Mickten then Coolvetica Rg by default), and either can be any of the 53 faces. At least one
- * face always stays selected.
+ * turns (Mickten then Coolvetica Rg by default), either can be any of the 53 faces, and each face
+ * has its own letter case (v22b: First letter capital / ALL UPPERCASE / all lowercase / As typed).
+ * At least one face always stays selected.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { OP2_ELEGANT_FONTS, OP2_FONT_GROUPS, op2EnsureFont, type Op2ElegantFont } from '../utils/op2Fonts';
-import type { Op2FontAltStart, Op2FontPick } from '../utils/op2TextFx';
+import { OP2_FACE_CASES, OP2_FACE_CASE_LABELS, type Op2FaceCase, type Op2FontAltStart, type Op2FontPick } from '../utils/op2TextFx';
 import { PSeg, PickItem, panelHint, panelInput } from './styleControls';
 
 /** The selection after toggling `id` (catalogue order; the last face cannot be turned off). */
@@ -127,6 +128,11 @@ export function Op2FontPicker(p: {
   onAltA: (v: string) => void;
   onAltB: (v: string) => void;
   onAltStart: (v: Op2FontAltStart) => void;
+  /** 'Two faces': each face's own letter case (First letter capital, ALL UPPERCASE, all lowercase, ...). */
+  altACase: Op2FaceCase;
+  altBCase: Op2FaceCase;
+  onAltACase: (v: Op2FaceCase) => void;
+  onAltBCase: (v: Op2FaceCase) => void;
 }) {
   const [q, setQ] = useState('');
   const root = useRef<HTMLDivElement | null>(null);
@@ -151,12 +157,33 @@ export function Op2FontPicker(p: {
       </select>
     </label>
   );
+  const caseSelect = (which: 'a' | 'b', label: string, val: Op2FaceCase, onVal: (v: Op2FaceCase) => void) => (
+    <label className="block min-w-0 space-y-1">
+      <span className="block text-[11px] text-[var(--text-muted)]">{label}</span>
+      <select aria-label={label} data-testid={`op2-font-alt-${which}-case`} className={`${panelInput} w-full`} value={val} onChange={(e) => onVal(e.target.value as Op2FaceCase)}>
+        {OP2_FACE_CASES.map((c) => (
+          <option key={c} value={c}>
+            {OP2_FACE_CASE_LABELS[c]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
   return (
     <PickItem label="Font changer faces">
       <div data-testid="op2-font-picker" className="space-y-2">
         {alt ? (
           <div data-testid="op2-font-alt" className="space-y-2">
-            <div className="grid grid-cols-2 gap-3">{faceSelect('a', 'Face A', p.altA, p.onAltA)}{faceSelect('b', 'Face B', p.altB, p.onAltB)}</div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="min-w-0 space-y-2">
+                {faceSelect('a', 'Face A', p.altA, p.onAltA)}
+                {caseSelect('a', 'Face A letter case', p.altACase, p.onAltACase)}
+              </div>
+              <div className="min-w-0 space-y-2">
+                {faceSelect('b', 'Face B', p.altB, p.onAltB)}
+                {caseSelect('b', 'Face B letter case', p.altBCase, p.onAltBCase)}
+              </div>
+            </div>
             <PSeg<Op2FontAltStart>
               label="Starts with"
               value={p.altStart}
@@ -166,7 +193,7 @@ export function Op2FontPicker(p: {
               ]}
               onChange={p.onAltStart}
             />
-            <p className={panelHint}>Two faces: the changed big words take the two faces in turn, Face A then Face B then Face A… (Face B first when Starts with is Face B). Default: Mickten, then Coolvetica Rg. Works with First big word, Last big word and Every N (Every 2nd = the 2nd, 4th, … big word changes face, so those words alternate too).</p>
+            <p className={panelHint}>Two faces: the changed big words take the two faces in turn, Face A then Face B then Face A… (Face B first when Starts with is Face B). Default: Mickten (First letter capital), then Coolvetica Rg (all lowercase). Each face has its own letter case: First letter capital, ALL UPPERCASE, all lowercase, As typed, or Same as “Letter case (these faces)”. Works with First big word, Last big word and Every N (Every 2nd = every other big word changes face, so those words alternate too).</p>
           </div>
         ) : (
           <>

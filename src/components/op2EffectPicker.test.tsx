@@ -84,6 +84,9 @@ test('v22: the row is called Font changer (not Random font); letter case is a dr
   for (const l of ['ALL UPPERCASE', 'all lowercase', 'Title Case', 'Sentence case', 'As typed']) {
     assert.ok(opts('op2-line-case').includes(`>${l}</option>`), `normal: ${l}`);
     assert.ok(opts('op2-big-case').includes(`>${l}</option>`), `big: ${l}`);
+  }
+  // the changed faces write one word, so Title Case is labelled First letter capital there
+  for (const l of ['ALL UPPERCASE', 'all lowercase', 'First letter capital', 'Sentence case', 'As typed']) {
     assert.ok(opts('op2-font-case').includes(`>${l}</option>`), `changed faces: ${l}`);
   }
   assert.ok(opts('op2-font-case').includes('>Same as big words</option>'));
@@ -106,6 +109,18 @@ test('v22 Two faces: Face A / Face B dropdowns (Mickten, Coolvetica Rg by defaul
   assert.match(html, /data-testid="op2-font-alt-a"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="mickten" selected=""/);
   assert.match(html, /data-testid="op2-font-alt-b"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="coolvetica" selected=""/);
   assert.ok(html.includes('aria-label="Starts with"') && html.includes('>Face A</button>') && html.includes('>Face B</button>'));
+  // v22b: each face has its own letter case dropdown; defaults Face A First letter capital, Face B all lowercase
+  assert.ok(html.includes('aria-label="Face A letter case"') && html.includes('aria-label="Face B letter case"'));
+  assert.ok(html.includes('data-testid="op2-font-alt-a-case"') && html.includes('data-testid="op2-font-alt-b-case"'));
+  for (const l of ['First letter capital', 'ALL UPPERCASE', 'all lowercase', 'As typed', 'Same as “Letter case (these faces)”']) {
+    assert.ok(alt.includes(`>${l}</option>`), `face case: ${l}`);
+  }
+  assert.match(html, /data-testid="op2-font-alt-a-case"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="title" selected=""/);
+  assert.match(html, /data-testid="op2-font-alt-b-case"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="lower" selected=""/);
+  // both faces can be changed on their own
+  const cased = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandAltACase: 'upper', fontRandAltBCase: 'title' });
+  assert.match(cased, /data-testid="op2-font-alt-a-case"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="upper" selected=""/);
+  assert.match(cased, /data-testid="op2-font-alt-b-case"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="title" selected=""/);
   // a saved custom pair shows as chosen
   const custom = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandAltA: 'allura', fontRandAltB: 'berkshireswash', fontRandAltStart: 'b' });
   assert.match(custom, /data-testid="op2-font-alt-a"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="allura" selected=""/);

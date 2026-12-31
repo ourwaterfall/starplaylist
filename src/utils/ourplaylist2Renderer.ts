@@ -94,6 +94,7 @@ import {
   op2FadeAt,
   op2FontChoices,
   op2SpacedOffsets,
+  op2FaceWordText,
   op2SpacingEm,
   op2SpacingPeakEm,
   op2SweepAt,
@@ -1242,11 +1243,9 @@ function bigLayoutBase(ctx: CanvasRenderingContext2D, W: number, H: number, u: n
   const raw = line.words[w] ?? partRaw ?? '';
   const fid = frameFonts.get(`${line.index}:${w}`);
   const ef = fid ? op2ElegantFont(fid) : undefined;
-  // v22: the big words' own letter case; a changed word's face uses its own case ('same' = as the big word)
-  const caseOf = (x: string) => {
-    if (!ef || s.fontRandCase === 'same') return op2BigShown(x, s, style);
-    return shown(op2CaseText(x, s.fontRandCase), 'none', style);
-  };
+  // v22: the big words' own letter case; a changed word's face uses its own case ('same' = as the big
+  // word). Two faces (v22b): each face has its own case (Face A / Face B), else the shared one.
+  const caseOf = (x: string) => (ef && fid ? shown(op2FaceWordText(x, fid, s, op2BigShown(x, s, style)), 'none', style) : op2BigShown(x, s, style));
   const full = caseOf(raw);
   const part = partRaw === undefined ? full : caseOf(partRaw);
   const spaced = !ef?.connected;
