@@ -168,7 +168,7 @@ import {
   type SongMatchInfo,
 } from './utils/songAgentClient';
 import { describeIdentity, isDefaultArtist, isDefaultTitle, mergeOfficialIntoTimedLines, type IdConfidence } from './utils/songIdentify';
-import { classifyMediaFile, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
+import { classifyMediaFile, GALLERY_AUDIO_VIDEO_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { WaveformTimeline } from './components/WaveformTimeline';
 import { LivePreviewPip, type PipCorner } from './components/LivePreviewPip';
@@ -5634,7 +5634,7 @@ export default function App() {
           <input
             ref={reattachInputRef}
             type="file"
-            accept={MEDIA_FILE_ACCEPT}
+            accept={GALLERY_AUDIO_VIDEO_ACCEPT}
             aria-label="Re-attach audio file"
             className="hidden"
             onChange={(e) => {

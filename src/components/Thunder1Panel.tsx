@@ -21,6 +21,7 @@ import {
   type Thunder1Sticker,
 } from '../utils/thunder1Style';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
+import { GALLERY_PHOTO_VIDEO_ACCEPT } from '../utils/uploadMedia';
 import { CD_SIZE_MAX, CD_SIZE_MIN } from '../utils/cdLayout';
 import { CdImagePicker } from './CdImagePicker';
 import { PColor, PSeg, PSlider, PToggle, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle } from './styleControls';
@@ -323,10 +324,10 @@ export const Thunder1Panel: React.FC<Props> = ({ style, onUpdateStyle, photoId, 
             <div className="flex gap-1.5">
               <label className={`flex-1 h-9 rounded-md border border-dashed border-[var(--accent)]/70 bg-[var(--accent-soft)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer ${bgBusy ? 'opacity-60 pointer-events-none' : ''}`}>
                 <Upload className="w-3.5 h-3.5" />
-                {s.clips.length ? 'Replace background' : 'Upload your background'}
+                {s.clips.length ? 'Replace background' : 'Choose your background'}
                 <input
                   type="file"
-                  accept="video/*,image/jpeg,image/png,image/webp,image/avif"
+                  accept={GALLERY_PHOTO_VIDEO_ACCEPT}
                   aria-label="Upload your background"
                   className="sr-only"
                   onChange={(e) => {

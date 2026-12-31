@@ -36,7 +36,7 @@ import {
   type BatchStatus,
 } from '../../utils/batchImport/queueModel';
 import { DEFAULT_COPY_GROUPS, SETTINGS_GROUPS, spreadStyles, type SettingsGroupId } from '../../utils/settingsCopy';
-import { MEDIA_FILE_ACCEPT } from '../../utils/uploadMedia';
+import { GALLERY_AUDIO_VIDEO_ACCEPT, MEDIA_FILE_ACCEPT } from '../../utils/uploadMedia';
 import { SYNC_EFFORT_LABELS, type SyncEffort } from '../../utils/syncSettings';
 import { formatTimecode } from '../../utils/lyrics';
 import { formatSection } from '../../utils/sectionPlacement';
@@ -188,6 +188,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
   const items = state.items;
   const s = useMemo(() => summarize(items), [items]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const allFilesInputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [newEffort, setNewEffort] = useState<SyncEffort>(defaultSyncEffort);
   const [newStyle, setNewStyle] = useState<LyricAnimationStyle | ''>('');
@@ -319,9 +320,25 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
               ref={inputRef}
               type="file"
               multiple
-              accept={MEDIA_FILE_ACCEPT}
+              accept={GALLERY_AUDIO_VIDEO_ACCEPT}
               aria-label="Choose audio or video files"
               data-testid="batch-file-input"
+              className="hidden"
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                const files = e.target.files ? Array.from(e.target.files) : [];
+                e.target.value = '';
+                void addFiles(files);
+              }}
+            />
+            {/* Files fallback: extension list, so odd downloads (AMR, MKA…) can still be picked. */}
+            <input
+              ref={allFilesInputRef}
+              type="file"
+              multiple
+              accept={MEDIA_FILE_ACCEPT}
+              aria-label="Choose audio or video files from Files (all formats)"
+              data-testid="batch-all-files-input"
               className="hidden"
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => {
@@ -333,6 +350,17 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
             <Upload className="w-6 h-6 mx-auto text-[var(--accent)]" />
             <div className="text-sm font-semibold mt-1.5">Choose songs or videos</div>
             <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Up to 50 at once · {state.settings.concurrency} {state.settings.concurrency === 1 ? 'is' : 'are'} synced at a time, the rest wait their turn · MP3, WAV, M4A, OGG, FLAC, MP4, MOV, WEBM</div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                allFilesInputRef.current?.click();
+              }}
+              onKeyDown={(e) => e.stopPropagation()}
+              className="text-[11px] font-medium text-[var(--accent)] underline underline-offset-2 mt-1.5"
+            >
+              File not in the gallery? Browse all file types
+            </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <label className="text-[11px] text-[var(--text-muted)]">

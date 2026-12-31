@@ -11,6 +11,7 @@ import { FONT_OPTIONS } from '../data/presets';
 import { OURPLAYLIST_DEFAULTS, OUR_BIG_FONT_REFERENCE, OUR_COLOUR_PRESETS, OUR_MAX_CLIPS, addClips, moveClip, ourplaylistSettings, removeClip, type OurLineFont, type OurClip, type OurSwitchMode, type OurplaylistSettings } from '../utils/ourplaylistStyle';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
+import { GALLERY_PHOTO_VIDEO_ACCEPT } from '../utils/uploadMedia';
 import { PAdvanced, PSection, CensorToggle, PSlider, PToggle, PColor, PSeg, PaletteGrid, panelBtn, panelInput } from './styleControls';
 import { BigFontPicker, DecoControls, LineFontPicker } from './ourplaylistControls';
 import { StyleFxSection } from './StyleFxSection';
@@ -122,11 +123,11 @@ export const OurplaylistPanel: React.FC<Props> = ({ style, onUpdateStyle, getCur
           {s.clips.length === 0 ? ' Without clips, the imported video is used.' : ''}
         </p>
         <label className={`${smallBtn} w-full h-9 cursor-pointer ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
-          <Upload className="w-3.5 h-3.5" /> Add videos or photos
+          <Upload className="w-3.5 h-3.5" /> Choose videos or photos
           <input
             type="file"
             multiple
-            accept="video/*,image/jpeg,image/png,image/webp,image/avif"
+            accept={GALLERY_PHOTO_VIDEO_ACCEPT}
             className="sr-only"
             aria-label="Add background videos or photos"
             onChange={(e) => {

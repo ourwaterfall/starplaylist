@@ -17,7 +17,12 @@
  * turns decoder errors into a clear message.
  */
 
-/** File-input `accept`: the MIME families plus explicit extensions, so Android pickers show every song file. */
+/**
+ * "Browse all file types" fallback `accept`: the MIME families plus explicit extensions, so odd
+ * downloads (AMR, MKA, 3GP…) can still be picked. The extension list makes Android open the Files
+ * browser instead of the Gallery, so it is only used by the secondary fallback picker; the primary
+ * import pickers use GALLERY_AUDIO_VIDEO_ACCEPT.
+ */
 export const MEDIA_FILE_ACCEPT = [
   'audio/*',
   'video/*',
@@ -47,6 +52,30 @@ export const MEDIA_FILE_ACCEPT = [
 
 /** Largest file the browser decodes in memory (a phone runs out of memory decoding more). */
 export const MAX_MEDIA_FILE_BYTES = 400 * 1024 * 1024;
+
+/**
+ * Gallery-friendly file-input `accept` values. Android picks which apps to offer in the chooser
+ * from this string: plain MIME families (`image/*`, `video/*`, `audio/*`) show the Gallery / Google
+ * Photos picker next to Files, while extension lists (`.mp3`, `.m4a`…), single subtypes
+ * (`image/jpeg,image/png,…`) or `image/gif` alone make the chooser fall back to the Files browser
+ * and grey gallery items out. Keep these MIME-only and never add `capture` (that forces the camera).
+ */
+export const GALLERY_IMAGE_ACCEPT = 'image/*';
+export const GALLERY_VIDEO_ACCEPT = 'video/*';
+/** Photos or videos (background clips, covers): the gallery shows both. */
+export const GALLERY_PHOTO_VIDEO_ACCEPT = 'image/*,video/*';
+/** Moving backdrops: videos, GIFs and animated WebP / APNG (see movingBackdropKind). */
+export const GALLERY_BACKDROP_ACCEPT = 'video/*,image/gif,image/webp,image/apng';
+/** Song / video import and re-attach: audio and video families so gallery videos stay selectable. */
+export const GALLERY_AUDIO_VIDEO_ACCEPT = 'audio/*,video/*';
+/** True when an `accept` string lists MIME types only (no `.ext` tokens): Android keeps Gallery / Photos available. */
+export function isMimeOnlyAccept(accept: string): boolean {
+  const tokens = accept
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+  return tokens.length > 0 && tokens.every((t) => /^[a-z0-9.+-]+\/(?:\*|[a-z0-9.+*-]+)$/i.test(t));
+}
 
 const AUDIO_EXT = new Set(['mp3', 'm4a', 'aac', 'wav', 'wave', 'ogg', 'oga', 'opus', 'flac', 'weba', 'amr', 'aif', 'aiff', 'caf', 'mka', 'wma']);
 const VIDEO_EXT = new Set(['mp4', 'm4v', 'mov', 'webm', '3gp', '3gpp', 'mkv', 'avi']);
