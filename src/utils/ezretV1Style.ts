@@ -26,6 +26,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { estimateSyllables } from './syncCore';
 import { syllableSteps, syllableTimingKey } from './syllableTiming';
+import type { GapSymbolPlace } from './beatInvert';
 
 export const EZRET_V1_VERSION = 1;
 
@@ -405,6 +406,17 @@ export const EZRET_GEOM = {
   /** Shortest time between two pieces (s): closer syllables stay in one piece. */
   minStep: 0.2,
 } as const;
+
+/**
+ * Where ezret v1's instrumental gap symbol sits (frame px): the giant word's centre (bigCy % of the
+ * height, moved by textY % like every screen of the style) at the frame's horizontal centre. Sized
+ * against the short side (720 on a 720p landscape / 4:3 frame, where the giant word's cap is 0.66 H and
+ * its long-word fit 0.5 H; in portrait the giant word is fitted to the width, 0.916 W): the default
+ * 130 % symbol's ink is ~0.24 of the short side, about a third of a giant word's cap.
+ */
+export function ezretV1GapSymbolPlace(s: Pick<EzretV1Settings, 'textY'>, W: number, H: number): GapSymbolPlace {
+  return { cx: W / 2, cy: EZRET_GEOM.bigCy * H * (s.textY / 100), unit: Math.min(W, H) };
+}
 
 /**
  * Background flicker: a smooth value noise, one new random value every 1/flickerHz s, eased in and

@@ -34,6 +34,7 @@ import {
   ezretPlanKey,
   ezretStateAt,
   ezretV1Settings,
+  ezretV1GapSymbolPlace,
   ezretWeave,
   planEzret,
   type EzretFace,
@@ -481,7 +482,11 @@ export function renderEzretV1Frame(o: EzretV1FrameInput) {
       const m = ezretFlicker(t, s.seed, s.flicker);
       main.fillStyle = tint(light ? col.light : col.dark, m);
       main.fillRect(0, 0, W, H);
-      if (bi.symOn) drawGapSymbol(main, W / 2, H / 2, Math.min(W, H), gs, t, bi, light ? col.inkLight : col.inkDark);
+      if (bi.symOn) {
+        // the style's text centre (giant word centre, shifted by textY), sized against the frame height
+        const gp = ezretV1GapSymbolPlace(s, W, H);
+        drawGapSymbol(main, gp.cx, gp.cy, gp.unit, gs, t, bi, light ? col.inkLight : col.inkDark);
+      }
       main.restore();
       return;
     }

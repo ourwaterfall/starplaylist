@@ -54,7 +54,7 @@ import { displayChunkMeta, splitDisplayLyrics } from './displayLines';
 import { translatedDisplayLyrics, translateSettingsOf } from './lyricTranslate';
 import { heldDisplayLyrics } from './displayHold';
 import { activeBeatsFor } from './beatStore';
-import { beatInvertSettings, drawGapSymbol, styleGapStateAt, styleHasBeatInvert, styleLyricFlipAt } from './beatInvert';
+import { beatInvertSettings, classicGapSymbolPlace, drawGapSymbol, styleGapStateAt, styleHasBeatInvert, styleLyricFlipAt } from './beatInvert';
 import { noteVocalLyrics } from './vocalOnsetStore';
 import { wordFadeIn } from './wordFade';
 import { renderOurplaylistFrame } from './ourplaylistRenderer';
@@ -2902,8 +2902,17 @@ function renderStyleFrame(opts: RenderFrameOptions) {
       }
     } else if (beatGap && beatBi.symOn) {
       // instrumental beat invert: the picked symbol (music notes, "..." or one of 18) with its
-      // entrance animation and beat pulse, in the text colour
-      drawGapSymbol(drawCtx, width / 2, height / 2, Math.min(width, height), beatGap, adjustedTime, beatBi, fgColor);
+      // entrance animation and beat pulse, in the text colour, on the style's own text line
+      // (verticalPosition) and at its own text scale (beatInvert.ts: classicGapSymbolPlace), in frame
+      // units whatever transform the content layer carries (warp preview scale / Closing bars layer)
+      const place = classicGapSymbolPlace(animStyle, style, width, height, beatBi.size);
+      drawCtx.save();
+      drawCtx.setTransform(sceneRatioX, 0, 0, sceneRatioY, 0, 0);
+      drawCtx.globalAlpha = 1;
+      drawCtx.globalCompositeOperation = 'source-over';
+      drawCtx.filter = 'none';
+      drawGapSymbol(drawCtx, place.cx, place.cy, place.unit, beatGap, adjustedTime, beatBi, fgColor);
+      drawCtx.restore();
     } else if (animStyle === 'boxed-narrow') {
       // Instrumental / pre-vocal pause indicator ("...") matching Narrow Box aesthetic
       const safeVertPos = Number.isFinite(style.verticalPosition) ? style.verticalPosition : 50;

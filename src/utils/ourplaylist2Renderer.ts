@@ -598,7 +598,11 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
     if (gs) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      drawGapSymbol(ctx, W / 2, H / 2, u, gs, t, biS, ink);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.filter = 'none';
+      // the centred screen's own centre (W/2, H/2) at the big-word text scale (bigSize %)
+      drawGapSymbol(ctx, W / 2, H / 2, u * (s.bigSize / 100), gs, t, biS, ink);
       ctx.restore();
     }
   }
