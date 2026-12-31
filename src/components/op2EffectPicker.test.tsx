@@ -1,6 +1,6 @@
 /**
  * ourplaylist v2 Style tab, server-rendered (2026-12-26): every effect (the v20 Line sweep, Text
- * spacing, Random font, Fade in text and the older ones) is a row of the shared EffectPicker with its
+ * spacing, Font changer (Random font until v22), Fade in text and the older ones) is a row of the shared EffectPicker with its
  * own preview thumbnail, on / off switch and gear; no settings sheet is open at first; new projects
  * show Line sweep + Text spacing on, an old save shows them off.
  */
@@ -49,11 +49,12 @@ test('new project: Line sweep and Text spacing on; an old save: off (keeps its l
   assert.match(rowOf(old, 'spacing'), /data-on="0"/);
 });
 
-test('settings: essentials + a closed Advanced group; Random font lists its 50 faces as checkboxes', () => {
+test('settings: essentials + a closed Advanced group; Font changer (v22) lists its 53 faces as checkboxes', () => {
   const html = render({ v: 20, fontRandOn: true, fontRandList: ['italianno', 'allura'] });
   for (const id of ['sweep', 'spacing', 'font', 'fade']) assert.ok(html.includes(`data-testid="op2-${id}-advanced"`), `${id} advanced`);
   assert.ok(html.includes('aria-label="Sweep on"') && html.includes('aria-label="How often (every N)"'));
-  // v21: a searchable list of 50 faces grouped Script / Serif italic / Display, a count, Select all / None, Only this
+  // v21 / v22: a searchable list of 53 faces grouped Script / Serif italic / Display, a count, Select all / None, Only this
+  // (v22 adds Mickten, Berkshire Swash and Coolvetica Rg)
   const list = /data-testid="op2-font-list"[\s\S]*?Pick from the selected faces/.exec(html)?.[0] ?? '';
   assert.ok(html.includes('aria-label="Search fonts"'));
   assert.ok(/data-testid="op2-font-count"[^>]*>2<!-- --> selected/.test(html) || html.includes('>2 selected<'), 'count');
@@ -62,4 +63,52 @@ test('settings: essentials + a closed Advanced group; Random font lists its 50 f
   for (const f of OP2_ELEGANT_FONTS) assert.ok(list.includes(`aria-label="${f.label}"`), f.label);
   assert.equal((list.match(/type="checkbox"/g) ?? []).length, OP2_ELEGANT_FONTS.length);
   assert.equal((list.match(/checked=""/g) ?? []).length, 2);
+  for (const label of ['Mickten', 'Berkshire Swash', 'Coolvetica Rg']) assert.ok(list.includes(`aria-label="${label}"`), label);
+});
+
+test('v22: the row is called Font changer (not Random font); letter case is a dropdown for normal lines, big words and the changed faces', () => {
+  const html = render({ v: 22, fontRandOn: true });
+  const row = rowOf(html, 'font');
+  assert.ok(row.includes('Font changer'), 'renamed row');
+  assert.ok(!row.includes('Random font'), 'the old name is gone');
+  // three independent letter-case dropdowns
+  for (const [id, label] of [
+    ['op2-line-case', 'Normal words letter case'],
+    ['op2-big-case', 'Big words letter case'],
+    ['op2-font-case', 'Letter case (these faces)'],
+  ]) {
+    assert.ok(row.includes(`data-testid="${id}"`) || html.includes(`data-testid="${id}"`), id);
+    assert.ok(html.includes(`aria-label="${label}"`), label);
+  }
+  const opts = (id: string) => new RegExp(`data-testid="${id}"[\\s\\S]*?</select>`).exec(html)?.[0] ?? '';
+  for (const l of ['ALL UPPERCASE', 'all lowercase', 'Title Case', 'Sentence case', 'As typed']) {
+    assert.ok(opts('op2-line-case').includes(`>${l}</option>`), `normal: ${l}`);
+    assert.ok(opts('op2-big-case').includes(`>${l}</option>`), `big: ${l}`);
+    assert.ok(opts('op2-font-case').includes(`>${l}</option>`), `changed faces: ${l}`);
+  }
+  assert.ok(opts('op2-font-case').includes('>Same as big words</option>'));
+  assert.ok(opts('op2-big-case').includes('>Same as normal lines</option>'));
+  // the old Big words in CAPITALS switch is gone (its value now lives in the case dropdown)
+  assert.ok(!row.includes('Big words in CAPITALS'));
+  // the font picker now offers Two faces
+  assert.ok(html.includes('>Two faces</button>'));
+});
+
+test('v22 Two faces: Face A / Face B dropdowns (Mickten, Coolvetica Rg by default), Starts with, instead of the list', () => {
+  const html = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate' });
+  const alt = /data-testid="op2-font-alt"[\s\S]*?Two faces/.exec(html)?.[0] ?? '';
+  assert.ok(html.includes('data-testid="op2-font-alt"'));
+  assert.ok(!html.includes('data-testid="op2-font-list"'), 'the 53-face list is hidden while Two faces is picked');
+  assert.ok(html.includes('aria-label="Face A"') && html.includes('aria-label="Face B"'));
+  assert.ok(html.includes('data-testid="op2-font-alt-a"') && html.includes('data-testid="op2-font-alt-b"'));
+  for (const label of ['Mickten', 'Berkshire Swash', 'Coolvetica Rg']) assert.ok(alt.includes(`>${label}</option>`), label);
+  // the default faces: Face A Mickten, Face B Coolvetica Rg
+  assert.match(html, /data-testid="op2-font-alt-a"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="mickten" selected=""/);
+  assert.match(html, /data-testid="op2-font-alt-b"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="coolvetica" selected=""/);
+  assert.ok(html.includes('aria-label="Starts with"') && html.includes('>Face A</button>') && html.includes('>Face B</button>'));
+  // a saved custom pair shows as chosen
+  const custom = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandAltA: 'allura', fontRandAltB: 'berkshireswash', fontRandAltStart: 'b' });
+  assert.match(custom, /data-testid="op2-font-alt-a"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="allura" selected=""/);
+  assert.match(custom, /data-testid="op2-font-alt-b"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="berkshireswash" selected=""/);
+  assert.match(custom, /aria-label="Starts with"[\s\S]*?<button[^>]*aria-checked="true"[^>]*>Face B<\/button>/);
 });

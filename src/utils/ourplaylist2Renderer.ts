@@ -89,9 +89,9 @@ import { op2FxAny } from './op2LiquidFx';
 import { composeOp2Fx, type FxRun } from './op2LiquidFxRender';
 import {
   op2ElegantFont,
+  op2CaseText,
   op2FadeApplies,
   op2FadeAt,
-  op2FontCaseText,
   op2FontChoices,
   op2SpacedOffsets,
   op2SpacingEm,
@@ -235,6 +235,22 @@ export function ourplaylist2Plan(lines: LyricLine[], s: Ourplaylist2Settings, du
 function shown(text: string, mode: Parameters<typeof applyTextCase>[1], style: LyricStyleConfig): string {
   const cased = applyTextCase(text, mode);
   return shouldBlurLyricWord(cased, style.blurProfanity !== false) ? maskCurseWord(cased) : cased;
+}
+
+/**
+ * v22 letter case: a normal line's word as drawn (its own Op2LineCase, 'asis' = the shared Letter
+ * case), then the censor mask. Old saves keep their exact look.
+ */
+function op2LineShown(text: string, s: Ourplaylist2Settings, style: LyricStyleConfig): string {
+  const cased = s.lineCase === 'asis' ? applyTextCase(text, style.textCase ?? 'none') : op2CaseText(text, s.lineCase);
+  return shown(cased, 'none', style);
+}
+
+/** v22 letter case: a big word as drawn (its own Op2BigCase, 'lines' = same as the normal lines). */
+function op2BigShown(text: string, s: Ourplaylist2Settings, style: LyricStyleConfig): string {
+  if (s.bigCase === 'lines') return op2LineShown(text, s, style);
+  const cased = s.bigCase === 'asis' ? applyTextCase(text, style.textCase ?? 'none') : op2CaseText(text, s.bigCase);
+  return shown(cased, 'none', style);
 }
 
 function hexRgb(h: string): [number, number, number] {
@@ -822,8 +838,7 @@ function op2FinalWords(line: Op2Line): string[] {
 /** A complete normal line's words as drawNormalLine draws them (font, squeeze, each word's left edge / width). */
 function op2NormalWordItems(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig, which: readonly number[], age: number, seeds: readonly number[], dur?: number): ExplodeWordItem[] {
   const lf = lineFont(ctx, style, s);
-  const mode = s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
-  const words = op2FinalWords(line).map((w) => shown(w, mode, style));
+  const words = op2FinalWords(line).map((w) => op2LineShown(w, s, style));
   let cap = OP2_LINE_CAP * u * (s.lineSize / 100);
   let px = cap / lf.cap;
   const sq = lf.squeeze * (s.lineSqueeze / 100);
@@ -891,8 +906,7 @@ function lineTextBox(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
     return { x0: best.x0, x1: best.x1, y0: best.top, y1: best.bottom };
   }
   const lf = lineFont(ctx, style, s);
-  const mode = s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
-  const words = line.words.map((w) => shown(w, mode, style));
+  const words = line.words.map((w) => op2LineShown(w, s, style));
   let cap = OP2_LINE_CAP * u * (s.lineSize / 100);
   let px = cap / lf.cap;
   const sq = lf.squeeze * (s.lineSqueeze / 100);
@@ -1225,11 +1239,14 @@ function bigLayout(ctx: CanvasRenderingContext2D, W: number, H: number, u: numbe
 
 function bigLayoutBase(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, w: number, s: Ourplaylist2Settings, style: LyricStyleConfig, t: number | 'peak', partRaw?: string): BigLayout {
   const maxW = W * OP2_MAX_W;
-  const mode = s.bigCaps ? 'upper' : s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
   const raw = line.words[w] ?? partRaw ?? '';
   const fid = frameFonts.get(`${line.index}:${w}`);
   const ef = fid ? op2ElegantFont(fid) : undefined;
-  const caseOf = (x: string) => (ef ? shown(op2FontCaseText(x, s.fontRandCase, applyTextCase(x, mode)), 'none', style) : shown(x, mode, style));
+  // v22: the big words' own letter case; a changed word's face uses its own case ('same' = as the big word)
+  const caseOf = (x: string) => {
+    if (!ef || s.fontRandCase === 'same') return op2BigShown(x, s, style);
+    return shown(op2CaseText(x, s.fontRandCase), 'none', style);
+  };
   const full = caseOf(raw);
   const part = partRaw === undefined ? full : caseOf(partRaw);
   const spaced = !ef?.connected;
@@ -1490,8 +1507,7 @@ function drawNormalLine(
   // normal line: words so far, centred (re-centred as it grows), size fixed by the whole line
   const lf = lineFont(ctx, style, s);
   // normal words: lower case by default, the first letter of the line too (no auto capital)
-  const mode = s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
-  const words = line.words.map((w) => shown(w, mode, style));
+  const words = line.words.map((w) => op2LineShown(w, s, style));
   let cap = OP2_LINE_CAP * u * (s.lineSize / 100);
   let px = cap / lf.cap;
   const sq = lf.squeeze * (s.lineSqueeze / 100);
@@ -1522,7 +1538,7 @@ function drawNormalLine(
     font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   }
   const shownWords = words.slice(0, vis.word);
-  shownWords.push(shown(vis.part, mode, style));
+  shownWords.push(op2LineShown(vis.part, s, style));
   const visW = widthOf(font, shownWords);
   const x0 = W / 2 - visW / 2;
   const baseline = H / 2 + cap / 2;
@@ -1631,10 +1647,9 @@ function bigWordGeom(ctx: CanvasRenderingContext2D, W: number, H: number, u: num
 /** A finished normal line as drawLine draws it, with its real ink box. */
 function normalLineGeom(ctx: CanvasRenderingContext2D, W: number, H: number, u: number, line: Op2Line, s: Ourplaylist2Settings, style: LyricStyleConfig) {
   const lf = lineFont(ctx, style, s);
-  const mode = s.lineCase === 'asis' ? style.textCase ?? 'none' : s.lineCase;
-  const words = line.words.map((w) => shown(w, mode, style));
+  const words = line.words.map((w) => op2LineShown(w, s, style));
   const last = line.steps[line.steps.length - 1];
-  if (last) words[last.w] = shown(last.part, mode, style);
+  if (last) words[last.w] = op2LineShown(last.part, s, style);
   let cap = OP2_LINE_CAP * u * (s.lineSize / 100);
   let px = cap / lf.cap;
   const sq = lf.squeeze * (s.lineSqueeze / 100);

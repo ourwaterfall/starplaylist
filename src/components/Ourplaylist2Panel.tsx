@@ -8,7 +8,7 @@
 import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, Shuffle } from 'lucide-react';
 import type { AspectRatio, LyricStyleConfig, TextCaseMode } from '../types/studio';
-import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, OP2_BIG_FONT_SAME, type Op2ScriptLines, type Op2ScriptWords, type Op2ScriptColorMode, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
+import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2BigCase, OP2_BIG_CASES, OP2_BIG_CASE_LABELS, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, OP2_BIG_FONT_SAME, type Op2ScriptLines, type Op2ScriptWords, type Op2ScriptColorMode, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
 import { BigFontPicker, DecoControls, NormalWordsFontPicker, SYMBOL_THICKNESS_HINT, SpinSlider, SwatchRow, SymbolPaintSeg, SymbolPicker, symbolHasPoints } from './ourplaylistControls';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBox, panelBtn, panelH3, panelHint, panelInput, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker, PickItem } from './styleControls';
@@ -19,7 +19,7 @@ import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
 import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2FxTarget, type Op2Liq2Timing, type Op2PopTarget } from '../utils/op2LiquidFx';
-import { OP2_TEXTFX_RANGES, type Op2FontApply, type Op2FontCase, type Op2SpacingDir, type Op2SweepColorMode, type Op2SweepTarget } from '../utils/op2TextFx';
+import { OP2_FONT_CASES, OP2_FONT_CASE_LABELS, OP2_TEXTFX_RANGES, OP2_WORD_CASES, OP2_WORD_CASE_LABELS, type Op2FontApply, type Op2FontCase, type Op2SpacingDir, type Op2SweepColorMode, type Op2SweepTarget, type Op2WordCase } from '../utils/op2TextFx';
 import { OP2_PREVIEW_SCOPE, op2EffectPreview, type Op2EffectId } from '../utils/op2Preview';
 import { op2ThumbRenderer, type Op2ThumbRender } from '../utils/op2PreviewThumb';
 import { getLivePreview, startLivePreview, stopLivePreview, subscribeLivePreview } from '../utils/livePreview';
@@ -124,6 +124,24 @@ function RerollRow(p: { onReroll: () => void }) {
   );
 }
 
+/** A letter-case choice (v22): a labelled dropdown, because six choices do not fit one row at 360 px. */
+function CaseSelect<T extends string>(p: { label: string; value: T; options: ReadonlyArray<readonly [T, string]>; onChange: (v: T) => void; testId?: string }) {
+  return (
+    <PickItem label={p.label}>
+      <label className="block min-w-0 space-y-1">
+        <span className="block text-[11px] text-[var(--text-muted)]">{p.label}</span>
+        <select aria-label={p.label} data-testid={p.testId} className={`${panelInput} w-full`} value={p.value} onChange={(e) => p.onChange(e.target.value as T)}>
+          {p.options.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </select>
+      </label>
+    </PickItem>
+  );
+}
+
 interface Props {
   style: LyricStyleConfig;
   onUpdateStyle: (patch: Partial<LyricStyleConfig>) => void;
@@ -213,7 +231,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     spacing: {
       label: 'Text spacing',
-      hint: "Each big word's letter spacing animates smoothly. It takes as long as the word is sung: a quick word settles fast, a held word slowly opens up. Joined script faces (Random font) keep their own spacing.",
+      hint: "Each big word's letter spacing animates smoothly. It takes as long as the word is sung: a quick word settles fast, a held word slowly opens up. Joined script faces (Font changer) keep their own spacing.",
       on: s.spacingOn,
       toggle: () => set({ spacingOn: !s.spacingOn }),
       settings: () => (
@@ -238,8 +256,8 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       ),
     },
     font: {
-      label: 'Random font',
-      hint: 'Big words in elegant faces: choose from 50 script, serif italic and display fonts. Picked per word (the same every time you play or export), never the same face twice in a row.',
+      label: 'Font changer',
+      hint: 'Big words in elegant faces: choose from 53 script, serif italic and display fonts (now with Mickten, Berkshire Swash and Coolvetica Rg), or Alternate two faces (Mickten → Coolvetica Rg → repeat). Picked per word (the same every time you play or export), never the same face twice in a row.',
       on: s.fontRandOn,
       toggle: () => set({ fontRandOn: !s.fontRandOn }),
       settings: () => (
@@ -256,17 +274,25 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             onChange={(v) => set({ fontRandApply: v })}
           />
           {s.fontRandApply === 'every' && <PSlider label="Every Nth big word" value={s.fontRandEvery} min={TR.fontRandEvery[0]} max={TR.fontRandEvery[1]} onChange={(v) => set({ fontRandEvery: v })} />}
-          <Op2FontPicker value={s.fontRandList} pick={s.fontRandPick} onChange={(v) => set({ fontRandList: v })} onPick={(v) => set({ fontRandPick: v })} />
+          <Op2FontPicker
+            value={s.fontRandList}
+            pick={s.fontRandPick}
+            onChange={(v) => set({ fontRandList: v })}
+            onPick={(v) => set({ fontRandPick: v })}
+            altA={s.fontRandAltA}
+            altB={s.fontRandAltB}
+            altStart={s.fontRandAltStart}
+            onAltA={(v) => set({ fontRandAltA: v })}
+            onAltB={(v) => set({ fontRandAltB: v })}
+            onAltStart={(v) => set({ fontRandAltStart: v })}
+          />
           <Advanced testId="op2-font-advanced">
-            <PSeg<Op2FontCase>
+            <CaseSelect<Op2FontCase>
               label="Letter case (these faces)"
               value={s.fontRandCase}
-              options={[
-                ['lower', 'lower case'],
-                ['title', 'Title'],
-                ['same', 'As big words'],
-              ]}
+              options={OP2_FONT_CASES.map((c) => [c, OP2_FONT_CASE_LABELS[c]] as const)}
               onChange={(v) => set({ fontRandCase: v })}
+              testId="op2-font-case"
             />
             <PSlider label="Font size" value={s.fontRandSize} min={TR.fontRandSize[0]} max={TR.fontRandSize[1]} step={5} unit="%" onChange={(v) => set({ fontRandSize: v })} />
           </Advanced>
@@ -316,7 +342,13 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <PSlider label="Big size" value={s.bigSize} min={30} max={150} unit="%" onChange={(v) => set({ bigSize: v })} />
             <PSlider label="Big width" value={s.bigSqueeze} min={30} max={140} unit="%" onChange={(v) => set({ bigSqueeze: v })} />
           </div>
-          <PToggle label="Big words in CAPITALS" checked={s.bigCaps} onChange={(v) => set({ bigCaps: v })} />
+          <CaseSelect<Op2BigCase>
+            label="Big words letter case"
+            value={s.bigCase}
+            options={OP2_BIG_CASES.filter((c) => c !== 'asis' || s.bigCase === 'asis').map((c) => [c, OP2_BIG_CASE_LABELS[c]] as const)}
+            onChange={(v) => set({ bigCase: v, bigCaps: v === 'upper' })}
+            testId="op2-big-case"
+          />
           <p className={panelHint}>Every other (default): every 2nd line comes in as big words, one huge word at a time, however long the line is. A lyric line longer than "Most words on a normal line" (4) shows its first words as a normal line and the rest as big words, then the next line starts normal again. Big words always fit the frame width; Big width 100 % = the font's own best width.</p>
         </>
       ),
@@ -802,16 +834,12 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <NormalWordsFontPicker value={s.lineFont} onChange={(v) => set({ lineFont: v })} onUploadFont={onUploadFont} />
         <BigFontPicker id="op2-big-font" label="Big words font" value={s.bigFont} extra={[[OP2_BIG_FONT_SAME, 'Same as normal words']]} onChange={(v) => set({ bigFont: v })} userFonts={userFonts} onUploadFont={onUploadFont} />
         <StyleFontPicker id="op2-font" style={style} onUpdateStyle={onUpdateStyle} userFonts={userFonts} onUploadFont={onUploadFont} defaultLabel={s.lineFont === 'coolvetica' ? 'Coolvetica Rg / Onest' : 'Condensed'} />
-        <span className="text-[11px] text-[var(--text-muted)]">Normal words</span>
-        <PSeg<Op2LineCase>
+        <CaseSelect<Op2LineCase>
           label="Normal words letter case"
           value={s.lineCase}
-          options={[
-            ['lower', 'lower case'],
-            ['upper', 'CAPITALS'],
-            ['asis', 'Letter case…'],
-          ]}
+          options={([...OP2_WORD_CASES, ...(s.lineCase === 'asis' ? (['asis'] as const) : [])] as ReadonlyArray<Op2LineCase>).map((c) => [c, c === 'asis' ? 'Letter case…' : OP2_WORD_CASE_LABELS[c as Op2WordCase]] as const)}
           onChange={(v) => set({ lineCase: v })}
+          testId="op2-line-case"
         />
         <span className="text-[11px] text-[var(--text-muted)]">Words come in</span>
         <PSeg<Op2Reveal>
@@ -856,7 +884,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
-      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="moving line ribbon forcefield fluid neon pattern shuffle line sweep inside glow shine text spacing tracking random font fonts script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning electric border fluid glass refraction lens metallic paint liquid metal chrome bolts speed-ups bursts">
+      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="moving line ribbon forcefield fluid neon pattern shuffle line sweep inside glow shine text spacing tracking random font font changer fonts mickten berkshire swash coolvetica rg script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning electric border fluid glass refraction lens metallic paint liquid metal chrome bolts speed-ups bursts">
         <span className="text-[11px] text-[var(--text-muted)]">Switch = on / off · gear = settings · tap a preview to play it (5 s, not saved)</span>
         <EffectPicker label="ourplaylist v2 effects" testId="op2-fx" mode="multi" thumb={thumb} rows={effectRows} onToggle={(id) => fx[id as Op2EffectId].toggle()} mountClosed={() => true} />
       </PSection>

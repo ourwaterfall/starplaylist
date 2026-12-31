@@ -8,11 +8,17 @@ import type { LyricLine } from '../types/studio';
 import { OP2_VERSION, buildOp2Plan, migrateOp2, ourplaylist2Settings, type Op2Plan, type Ourplaylist2Settings } from './ourplaylist2Style';
 import {
   OP2_ELEGANT_IDS,
+  OP2_FONT_ALT_DEFAULT,
+  OP2_FONT_CASES,
+  OP2_FONT_PICKS,
   OP2_TEXTFX_DEFAULTS,
+  OP2_WORD_CASES,
   easeInOutCubic,
   op2EveryNth,
   op2FadeApplies,
   op2FadeAt,
+  op2CaseText,
+  op2FontAltFaces,
   op2FontCaseText,
   op2FontChoices,
   op2FontRandApplies,
@@ -57,9 +63,9 @@ const planOf = (s: Ourplaylist2Settings): Op2Plan => buildOp2Plan(SONG, s, 20);
 
 // ---- settings / migration ---------------------------------------------------------------------------------
 
-test('new projects: Line sweep and Text spacing on (Normal frequency), Random font and Fade off', () => {
+test('new projects: Line sweep and Text spacing on (Normal frequency), Font changer (Random font) and Fade off', () => {
   const s = ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION } } as never);
-  assert.equal(OP2_VERSION, 21);
+  assert.equal(OP2_VERSION, 22);
   assert.equal(s.sweepOn, true);
   assert.equal(s.spacingOn, true);
   assert.equal(s.fontRandOn, false);
@@ -102,6 +108,28 @@ test('sanitize: ranges clamp, unknown enums fall back, the face list keeps known
   assert.equal(r.sweepColor, '#ABCDEF');
   assert.deepEqual(sanitizeFontList([], OP2_ELEGANT_IDS), [...OP2_ELEGANT_IDS]);
   assert.deepEqual(sanitizeFontList('x', OP2_ELEGANT_IDS), [...OP2_ELEGANT_IDS]);
+  // v22 Font changer: the pick, the two alternating faces (Mickten, Coolvetica Rg by default) and the
+  // word letter cases; unknown values fall back, the new cases are kept
+  const d = sanitizeOp2TextFx({});
+  assert.equal(d.fontRandPick, 'random');
+  assert.deepEqual([d.fontRandAltA, d.fontRandAltB], [...OP2_FONT_ALT_DEFAULT]);
+  assert.equal(d.fontRandAltStart, 'a');
+  assert.equal(d.fontRandCase, 'lower');
+  const v = sanitizeOp2TextFx({ fontRandPick: 'alternate', fontRandAltA: 'nope', fontRandAltB: 'playfair', fontRandAltStart: 'b', fontRandCase: 'sentence' });
+  assert.equal(v.fontRandPick, 'alternate');
+  assert.deepEqual([v.fontRandAltA, v.fontRandAltB], ['mickten', 'playfair']);
+  assert.equal(v.fontRandAltStart, 'b');
+  assert.equal(v.fontRandCase, 'sentence');
+  const x = sanitizeOp2TextFx({ fontRandPick: 'nope', fontRandAltStart: 'z', fontRandCase: 'nope', fontRandAltB: 'x' });
+  assert.equal(x.fontRandPick, 'random');
+  assert.equal(x.fontRandAltStart, 'a');
+  assert.equal(x.fontRandCase, 'lower');
+  assert.equal(x.fontRandAltB, 'coolvetica');
+  assert.deepEqual(op2FontAltFaces({}), [...OP2_FONT_ALT_DEFAULT]);
+  assert.deepEqual(op2FontAltFaces({ fontRandAltA: 'allura', fontRandAltB: 'bad' }), ['allura', 'coolvetica']);
+  assert.deepEqual([...OP2_FONT_PICKS], ['random', 'cycle', 'alternate']);
+  assert.deepEqual([...OP2_WORD_CASES], ['upper', 'lower', 'title', 'sentence', 'typed']);
+  assert.ok(OP2_FONT_CASES.includes('same') && OP2_FONT_CASES.includes('sentence') && OP2_FONT_CASES.includes('typed'));
 });
 
 // ---- every N ---------------------------------------------------------------------------------------------
@@ -326,10 +354,75 @@ test('random font: letter case of the elegant words; the export loads the select
   assert.equal(op2FontCaseText('TONIGHT', 'lower', 'TONIGHT'), 'tonight');
   assert.equal(op2FontCaseText('tonight', 'title', 'TONIGHT'), 'Tonight');
   assert.equal(op2FontCaseText('tonight', 'same', 'TONIGHT'), 'TONIGHT');
+  // v22: every case is available to the changed faces too, 'same' keeps the big word's case
+  assert.equal(op2FontCaseText('tonight', 'upper', 'tonight'), 'TONIGHT');
+  assert.equal(op2FontCaseText('tonight', 'sentence', 'tonight'), 'Tonight');
+  assert.equal(op2FontCaseText('TONIGHT', 'typed', 'tonight'), 'TONIGHT');
+  assert.equal(op2FontCaseText('TONIGHT', 'same', 'tonight'), 'tonight');
   const loads = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 20, fontRandOn: true, fontRandList: ['greatvibes', 'playfair'] } });
   assert.ok(loads.includes('400 96px "Op2 Great Vibes"') && loads.includes('500 96px "Op2 Playfair Italic"'));
   assert.ok(!loads.includes('400 96px "Op2 Allura"'));
   assert.ok(!ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 20 } }).some((f) => f.includes('Op2 Great Vibes')), 'off: nothing extra to load');
+  // v22 Two faces: the two alternating faces are loaded first (so the preview's eager cap keeps them)
+  const alt = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandList: ['cinzel'] } });
+  const altAt = alt.indexOf('400 96px "Mickten"');
+  assert.ok(altAt >= 0 && alt[altAt + 1] === '400 96px "Coolvetica Rg"', 'Mickten then Coolvetica Rg, before the picked faces');
+  assert.ok(alt.indexOf('600 96px "Op2F Cinzel"') > altAt + 1, 'the picked list loads after them');
+  assert.ok(alt.includes('600 96px "Op2F Cinzel"'), 'the picked list stays loaded too');
+  const custom = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandAltA: 'allura', fontRandAltB: 'playfair', fontRandList: ['cinzel'] } });
+  const cAt = custom.indexOf('400 96px "Op2 Allura"');
+  assert.ok(cAt >= 0 && custom[cAt + 1] === '500 96px "Op2 Playfair Italic"', 'the chosen faces take the two slots');
+  assert.ok(custom.indexOf('600 96px "Op2F Cinzel"') > cAt + 1);
+  assert.ok(!custom.includes('400 96px "Mickten"'));
+  // alternate off (Random / In turn) does not add the two faces
+  const rand = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 22, fontRandOn: true, fontRandPick: 'random', fontRandList: ['cinzel'] } });
+  assert.ok(!rand.includes('400 96px "Mickten"'));
+});
+
+test('v22 Font changer: Two faces alternates the two chosen faces (Mickten then Coolvetica Rg by default), with First big word / Last big word / Every N', () => {
+  const s = settings({ fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'alternate' });
+  const plan = planOf(s);
+  const changed = plan.lines.filter((l) => l.big).reduce((n, l) => n + l.words.filter((_, w) => op2FontRandApplies(l, w, s)).length, 0);
+  assert.equal(changed, 7, 'every big word');
+  const seq = [...op2FontChoices(plan, s, 7).values()];
+  assert.equal(seq.length, changed);
+  assert.deepEqual(seq, ['mickten', 'coolvetica', 'mickten', 'coolvetica', 'mickten', 'coolvetica', 'mickten']);
+  // Face B first
+  assert.deepEqual([...op2FontChoices(plan, { ...s, fontRandAltStart: 'b' }, 7).values()].slice(0, 4), ['coolvetica', 'mickten', 'coolvetica', 'mickten']);
+  // the faces are customizable (any of the 53)
+  assert.deepEqual([...op2FontChoices(plan, { ...s, fontRandAltA: 'allura', fontRandAltB: 'cinzel' }, 7).values()].slice(0, 4), ['allura', 'cinzel', 'allura', 'cinzel']);
+  // First big word: the first big word of every big line takes a face, alternating down the song
+  const first = { ...s, fontRandApply: 'first' as const };
+  assert.deepEqual([...op2FontChoices(plan, first, 7).values()], ['mickten', 'coolvetica', 'mickten']);
+  // Last big word: likewise, starting from the 1st changed word (the last word of the first big line)
+  const last = { ...s, fontRandApply: 'last' as const };
+  assert.deepEqual([...op2FontChoices(plan, last, 7).values()], ['mickten', 'coolvetica', 'mickten']);
+  // Every 2nd big word: the changed words are the 1st, 3rd, 5th, 7th big word, so they alternate too
+  const every2 = { ...s, fontRandApply: 'every' as const, fontRandEvery: 2 };
+  const changed2 = plan.lines.filter((l) => l.big).flatMap((l) => l.words.map((_, w) => op2FontRandApplies(l, w, every2))).filter(Boolean).length;
+  assert.equal(changed2, 4);
+  assert.deepEqual([...op2FontChoices(plan, every2, 7).values()], ['mickten', 'coolvetica', 'mickten', 'coolvetica']);
+  // Mickten on its own (one face picked, Random): the first big word of every big line, or every other big word
+  const mickten = { ...s, fontRandPick: 'random' as const, fontRandList: ['mickten'] };
+  assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'first' as const }, 7).values()], ['mickten', 'mickten', 'mickten']);
+  assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'every' as const, fontRandEvery: 2 }, 7).values()], ['mickten', 'mickten', 'mickten', 'mickten']);
+  assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'every' as const, fontRandEvery: 1 }, 7).values()], Array(7).fill('mickten'));
+  // off: nothing
+  assert.equal(op2FontChoices(plan, { ...s, fontRandOn: false }, 7).size, 0);
+});
+
+test('v22 letter case: ALL UPPERCASE, all lowercase, Title Case, Sentence case, As typed (apostrophes kept)', () => {
+  assert.equal(op2CaseText("don't stop the music", 'upper'), "DON'T STOP THE MUSIC");
+  assert.equal(op2CaseText("DON'T STOP THE MUSIC", 'lower'), "don't stop the music");
+  assert.equal(op2CaseText("don't stop the music", 'title'), "Don't Stop The Music");
+  assert.equal(op2CaseText("don't stop the music", 'sentence'), "Don't stop the music");
+  assert.equal(op2CaseText("HeLLo WoRLD", 'sentence'), 'Hello world');
+  assert.equal(op2CaseText("HeLLo WoRLD", 'typed'), "HeLLo WoRLD");
+  assert.equal(op2CaseText('', 'title'), '');
+  assert.equal(op2CaseText('rock & roll', 'title'), 'Rock & Roll');
+  assert.equal(op2CaseText('éclair au chocolat', 'sentence'), 'Éclair au chocolat');
+  // every mode is a pure function (same word, same result)
+  for (const m of OP2_WORD_CASES) assert.equal(op2CaseText('Tonight', m), op2CaseText('Tonight', m));
 });
 
 // ---- 4. Fade in text -------------------------------------------------------------------------------------
@@ -372,6 +465,10 @@ test('previews: each effect on (on every line / word), only in the live player, 
   assert.equal(shown.fontRandOn, true);
   assert.equal(shown.fontRandEvery, 1);
   assert.equal(JSON.stringify(s), before);
+  // v22: the Font changer preview keeps Two faces when it is picked (Random / In turn preview as In turn)
+  assert.equal(op2EffectPreview('font', settings({ fontRandPick: 'alternate' })).patch.fontRandPick, 'alternate');
+  assert.equal(op2EffectPreview('font', settings({ fontRandPick: 'alternate' })).patch.fontRandEvery, 1);
+  assert.equal(op2EffectPreview('font', settings({ fontRandPick: 'random' })).patch.fontRandPick, 'cycle');
   assert.equal(op2EffectPreview('big', settings({ bigRule: 'none' })).patch.bigRule, 'alternate');
   assert.equal(OP2_PREVIEW_SCOPE, 'ourplaylist-v2');
 });

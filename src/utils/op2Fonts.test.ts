@@ -16,17 +16,37 @@ import type { LyricLine } from '../types/studio';
 
 const FONTS = join(process.cwd(), 'public', 'fonts');
 
-test('catalogue: 50 faces, unique ids and families, every group filled', () => {
-  assert.equal(OP2_ELEGANT_FONTS.length, 50);
-  assert.equal(new Set(OP2_ELEGANT_IDS).size, 50);
-  assert.equal(new Set(OP2_ELEGANT_FONTS.map((f) => f.family)).size, 50);
+test('catalogue: 53 faces (v22: + Mickten, Berkshire Swash, Coolvetica Rg), unique ids and families, every group filled', () => {
+  assert.equal(OP2_ELEGANT_FONTS.length, 53);
+  assert.equal(new Set(OP2_ELEGANT_IDS).size, 53);
+  assert.equal(new Set(OP2_ELEGANT_FONTS.map((f) => f.family)).size, 53);
   for (const [g] of OP2_FONT_GROUPS) assert.ok(OP2_ELEGANT_FONTS.filter((f) => f.group === g).length >= 10, g);
   for (const f of OP2_ELEGANT_FONTS) assert.equal(f.load, `${f.weight} 96px "${f.family}"`);
+  // v22: the user's three new faces, the first two at the top of Script, Coolvetica Rg at the top of Display
+  const byId = Object.fromEntries(OP2_ELEGANT_FONTS.map((f) => [f.id, f]));
+  assert.equal(byId.mickten.label, 'Mickten');
+  assert.equal(byId.mickten.group, 'script');
+  assert.equal(byId.mickten.connected, true);
+  assert.equal(byId.berkshireswash.label, 'Berkshire Swash');
+  assert.equal(byId.berkshireswash.group, 'script');
+  assert.equal(byId.coolvetica.label, 'Coolvetica Rg');
+  assert.equal(byId.coolvetica.group, 'display');
+  // all three draw from CSS families the app already has (no FontFace registered on demand)
+  for (const id of ['mickten', 'berkshireswash', 'coolvetica']) assert.equal(byId[id].css, true, id);
+  // Mickten falls back to Berkshire Swash; Coolvetica Rg falls back to Onest when the device lacks it
+  assert.ok(byId.mickten.stack.includes('"Berkshire Swash"'));
+  assert.ok(byId.coolvetica.stack.includes('"Onest"'));
 });
 
-test('files: all 50 woff2 exist (real woff2, Latin subset sized) with an OFL / Apache licence beside them; reasonable total', () => {
+test('files: every bundled woff2 exists (real woff2, Latin subset sized) with an OFL / Apache licence beside it; reasonable total', () => {
   let total = 0;
   for (const f of OP2_ELEGANT_FONTS) {
+    // Coolvetica Rg is the device / uploaded face (no bundled file); it is in the catalogue for picking only
+    if (!f.file) {
+      assert.equal(f.id, 'coolvetica');
+      assert.equal(f.license, '');
+      continue;
+    }
     const p = join(FONTS, f.file);
     assert.ok(existsSync(p), `${f.file} exists`);
     const buf = readFileSync(p);
@@ -34,6 +54,11 @@ test('files: all 50 woff2 exist (real woff2, Latin subset sized) with an OFL / A
     const size = statSync(p).size;
     assert.ok(size > 4000 && size < 120000, `${f.file} ${size} B`);
     total += size;
+    // Mickten is the device's own copy (no OFL licence file); Berkshire Swash beside it carries the OFL
+    if (!f.license) {
+      assert.equal(f.id, 'mickten');
+      continue;
+    }
     const lic = join(FONTS, f.license);
     assert.ok(existsSync(lic), `${f.license} exists`);
     const txt = readFileSync(lic, 'utf8');
@@ -66,8 +91,12 @@ test('picker helpers: toggle keeps at least one, Select all / None act on the sh
   const scripts = op2FilterFonts('script').map((f) => f.id);
   assert.ok(scripts.length >= 20 && scripts.includes('pinyonscript'));
   assert.deepEqual(op2FilterFonts('BODONI').map((f) => f.id), ['bodonimoda']);
-  assert.equal(op2FilterFonts('').length, 50);
-  assert.equal(op2SelectFonts([], OP2_ELEGANT_IDS).length, 50);
+  assert.equal(op2FilterFonts('').length, 53);
+  assert.equal(op2SelectFonts([], OP2_ELEGANT_IDS).length, 53);
+  // v22: the new faces are searchable by name
+  assert.deepEqual(op2FilterFonts('mickten').map((f) => f.id), ['mickten']);
+  assert.deepEqual(op2FilterFonts('berkshire').map((f) => f.id), ['berkshireswash']);
+  assert.deepEqual(op2FilterFonts('coolvetica').map((f) => f.id), ['coolvetica']);
   assert.deepEqual(op2ClearFonts(['allura', 'cinzel'], OP2_ELEGANT_IDS), ['allura'], 'None keeps one');
   assert.deepEqual(op2ClearFonts(['allura', 'cinzel'], ['cinzel']), ['allura']);
 });

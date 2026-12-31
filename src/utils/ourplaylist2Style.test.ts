@@ -537,3 +537,28 @@ test('the "Big on every" setting is kept: every 3rd screen, and the short rule s
   const none = buildOp2Plan(lyr, ourplaylist2Settings({ ourplaylist2: { bigRule: 'none' } } as never), 20);
   assert.ok(none.lines.every((l) => !l.big));
 });
+
+test('v22 letter case: normal lines, big words and Font changer words each have their own case; old saves keep their look', () => {
+  assert.equal(OP2_VERSION, 22);
+  const d = ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION } } as never);
+  assert.equal(d.lineCase, 'lower');
+  assert.equal(d.bigCase, 'upper', 'new projects: big words in CAPITALS (as before)');
+  // every case can be picked for normal lines and for big words, unknown values fall back
+  for (const c of ['upper', 'lower', 'title', 'sentence', 'typed'] as const) {
+    const s = ourplaylist2Settings({ ourplaylist2: { v: 22, lineCase: c, bigCase: c } } as never);
+    assert.equal(s.lineCase, c);
+    assert.equal(s.bigCase, c);
+  }
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 22, bigCase: 'nope', lineCase: 'nope' } } as never).bigCase, 'upper');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 22, lineCase: 'nope' } } as never).lineCase, 'lower');
+  // big words can follow the normal lines, or the shared Letter case (legacy values stay selectable)
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 22, bigCase: 'lines' } } as never).bigCase, 'lines');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 22, bigCase: 'asis' } } as never).bigCase, 'asis');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 22, lineCase: 'asis' } } as never).lineCase, 'asis');
+  // pre-v22 save with Big words in CAPITALS on: ALL UPPERCASE; off: same as the normal lines
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 21, bigCaps: true, lineCase: 'title' } } as never).bigCase, 'upper');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 21, bigCaps: false, lineCase: 'title' } } as never).bigCase, 'lines');
+  assert.equal(ourplaylist2Settings({ ourplaylist2: { v: 21, bigCaps: false, lineCase: 'title' } } as never).lineCase, 'title');
+  // the preset and the migration agree
+  assert.equal(presetDefaults('ourplaylist-v2').ourplaylist2?.bigCase ?? 'upper', 'upper');
+});

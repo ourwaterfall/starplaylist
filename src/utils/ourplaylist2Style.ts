@@ -101,7 +101,7 @@ import {
   type OpUnfilled,
 } from './ourplaylistShared';
 import { OP2_LIQUID_DEFAULTS, op2SongWordMedian, sanitizeOp2Liquid, type Op2LiquidSettings } from './op2LiquidFx';
-import { OP2_TEXTFX_DEFAULTS, migrateOp2TextFx, sanitizeOp2TextFx, type Op2TextFxSettings } from './op2TextFx';
+import { OP2_TEXTFX_DEFAULTS, migrateOp2TextFx, sanitizeOp2TextFx, type Op2TextFxSettings, type Op2WordCase } from './op2TextFx';
 import { OP2_FONTS_V20 } from './op2Fonts';
 
 // ---- Settings ----------------------------------------------------------------------------------
@@ -268,9 +268,28 @@ export type Op2LineFont = 'coolvetica' | 'condensed' | 'bebas-neue' | 'victory-s
 export const OP2_LINE_FONTS: readonly Op2LineFont[] = ['coolvetica', 'condensed', 'bebas-neue', 'victory-striker', 'might', 'breaking', 'marathon', 'biscora'];
 /** Big words font 'same' (2026-12-29): the big words draw in the Normal words font. */
 export const OP2_BIG_FONT_SAME = 'same';
-/** Letter case of the normal (small) lines: all lower case (default since v3, first letter too), CAPITALS, or the shared Letter case. */
-export type Op2LineCase = 'lower' | 'upper' | 'asis';
-export const OP2_LINE_CASES: readonly Op2LineCase[] = ['lower', 'upper', 'asis'];
+/**
+ * Letter case of the normal (small) lines (v22: fully customizable): ALL UPPERCASE, all lowercase
+ * (default since v3, first letter too), Title Case, Sentence case, As typed, or 'asis' = the shared
+ * Letter case (kept so saves that picked "Letter case…" look the same).
+ */
+export type Op2LineCase = Op2WordCase | 'asis';
+export const OP2_LINE_CASES: readonly Op2LineCase[] = ['upper', 'lower', 'title', 'sentence', 'typed', 'asis'];
+/**
+ * Letter case of the big words (v22): one of the word cases, 'asis' = the shared Letter case, or
+ * 'lines' = same as the normal lines (what big words did before v22 when Big words in CAPITALS was off).
+ */
+export type Op2BigCase = Op2WordCase | 'asis' | 'lines';
+export const OP2_BIG_CASES: readonly Op2BigCase[] = ['upper', 'lower', 'title', 'sentence', 'typed', 'asis', 'lines'];
+export const OP2_BIG_CASE_LABELS: Record<Op2BigCase, string> = {
+  upper: 'ALL UPPERCASE',
+  lower: 'all lowercase',
+  title: 'Title Case',
+  sentence: 'Sentence case',
+  typed: 'As typed',
+  asis: 'Letter case…',
+  lines: 'Same as normal lines',
+};
 /** When the dark strobe fires: a burst on every new line, every big word, both, or all the time while lyrics are on screen. */
 export type Op2BlackWhere = 'lines' | 'big' | 'both' | 'continuous';
 export const OP2_BLACK_WHERE: readonly Op2BlackWhere[] = ['lines', 'big', 'both', 'continuous'];
@@ -354,6 +373,11 @@ export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings,
   bigMaxWords: number;
   /** Big words in CAPITALS (reference). */
   bigCaps: boolean;
+  /**
+   * v22: the letter case big words draw in ('lines' = same as normal lines). Saves from before v22
+   * have no bigCase key: bigCaps true reads as 'upper', false as 'lines' (their old look).
+   */
+  bigCase: Op2BigCase;
   reveal: Op2Reveal;
   /** Colours swap on every reveal step (derived from `invertMode`: 'step' and 'smart'). */
   flipOnWords: boolean;
@@ -546,7 +570,7 @@ export const OP2_WM_ANIM_LABELS: Record<Op2WmAnim, string> = {
   wipe: 'Mask wipe',
 };
 
-export const OP2_VERSION = 21;
+export const OP2_VERSION = 22;
 
 export const OP2_DEFAULTS: Ourplaylist2Settings = {
   v: OP2_VERSION,
@@ -577,6 +601,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   bigEvery: 2,
   bigMaxWords: 5,
   bigCaps: true,
+  bigCase: 'upper',
   reveal: 'syllable',
   // v15 (2026-12-23, the user: "on syllable / word-finisher steps the auto invert must still count"):
   // Smart - every word / syllable / finisher step inverts the background, text, watermark and
@@ -1013,6 +1038,8 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     bigEvery: Math.round(num(r.bigEvery, 2, 6, D.bigEvery)),
     bigMaxWords: Math.round(num(r.bigMaxWords, 1, 6, D.bigMaxWords)),
     bigCaps: bool(r.bigCaps, D.bigCaps),
+    // v22: a save from before has no bigCase: CAPITALS on = 'upper', off = same as the normal lines
+    bigCase: r.bigCase === undefined ? (bool(r.bigCaps, D.bigCaps) ? 'upper' : 'lines') : pick(r.bigCase, OP2_BIG_CASES, D.bigCase),
     reveal: pick(r.reveal, ['syllable', 'word'] as const, D.reveal),
     // Auto invert: the mode, unless an older control set only the word-swap switch against it
     // (Effects "Colour swap on words": on = Every step, off = Per screen)

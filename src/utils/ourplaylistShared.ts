@@ -8,7 +8,7 @@
 
 import { syllableStepAt, syllableSteps } from './syllableTiming';
 import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbolPaintMode } from './opSymbols';
-import { OP2_TEXTFX_DEFAULTS, sanitizeFontList } from './op2TextFx';
+import { OP2_TEXTFX_DEFAULTS, op2FontAltFaces, sanitizeFontList } from './op2TextFx';
 import { OP2_FONTS_V20, op2FontLoadsFor } from './op2Fonts';
 import { libFontById, libFontLoad } from './lyricFontLibrary';
 
@@ -99,11 +99,18 @@ export function ourplaylistFontLoads(style: { animationStyle?: string; ourplayli
   // v16 Script overlay on ourplaylist v2 big words: Italianno ("Thunder Script", src/index.css)
   const script = id === 'ourplaylist-v2' && (raw as { scriptOn?: unknown } | undefined)?.scriptOn === true ? ['400 96px "Thunder Script"'] : [];
   // (v19's Liquid text v1 Bodoni face is no longer used since v20: the style keeps its own fonts)
-  // v20 Random font (big words): the selected elegant faces
-  const rf = id === 'ourplaylist-v2' ? (raw as { fontRandOn?: unknown; fontRandList?: unknown } | undefined) : undefined;
-  // (only the selected faces are registered and loaded: v21 has 50; a pre-v21 save that never chose = the v20 six)
+  // v20 Font changer (big words; Random font until v22): the selected elegant faces
+  const rf = id === 'ourplaylist-v2' ? (raw as { fontRandOn?: unknown; fontRandList?: unknown; fontRandPick?: unknown; fontRandAltA?: unknown; fontRandAltB?: unknown } | undefined) : undefined;
+  // (only the selected faces are registered and loaded: v21 has 50 + v22's Mickten, Berkshire Swash
+  // and Coolvetica Rg; a pre-v21 save that never chose = the v20 six)
   const oldSave = rf && typeof (rf as { v?: unknown }).v === 'number' && ((rf as { v: number }).v < 21);
-  const elegant = rf?.fontRandOn === true ? op2FontLoadsFor(sanitizeFontList(rf.fontRandList, oldSave ? OP2_FONTS_V20 : OP2_TEXTFX_DEFAULTS.fontRandList)) : [];
+  let elegant: string[] = [];
+  if (rf?.fontRandOn === true) {
+    const ids = sanitizeFontList(rf.fontRandList, oldSave ? OP2_FONTS_V20 : OP2_TEXTFX_DEFAULTS.fontRandList);
+    // v22 Alternate two faces: its two faces load first (so the preview's eager cap keeps them)
+    const alt = rf.fontRandPick === 'alternate' ? op2FontAltFaces(rf) : null;
+    elegant = op2FontLoadsFor(alt ? [...alt.filter((x) => !ids.includes(x)), ...ids] : ids);
+  }
   // 2026-12-29 Normal words font from the lyric font library (ourplaylist v2 lineFont)
   const lf = id === 'ourplaylist-v2' ? libFontById((raw as { lineFont?: unknown } | undefined)?.lineFont) : null;
   return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...(lf ? [libFontLoad(lf)] : []), ...script, ...elegant];
