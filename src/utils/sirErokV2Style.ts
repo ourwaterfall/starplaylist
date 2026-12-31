@@ -52,7 +52,7 @@ import { beatInvertSettings, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTim
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 import { EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
-export const SIR_EROK_V2_VERSION = 12;
+export const SIR_EROK_V2_VERSION = 13;
 // ---- fonts -------------------------------------------------------------------------------------------------
 
 export const EROK2_FONTS = [
@@ -104,29 +104,36 @@ export type Erok2FrameCamVersion = 'v1' | 'v2';
 /** Auto text stretch: the whole text block (reference) or only the newest word. */
 export type Erok2StretchScope = 'block' | 'word';
 /**
- * The disc / media artwork. 'classic' is the original look (the disc picture printed on the disc in
- * the white line-art case), 'xray' the X-ray glass reference and 'vinyl' the vinyl record; the other
- * 13 are different physical objects with their own silhouettes, materials and printing (see
- * sirErokV2CdArt.ts): cassette tape, MiniDisc, mini CD sleeve, 7" single, picture disc, digipak, slim
- * case, tyvek envelope, spindle, wallet sleeve, floppy disk, tape reel and 8-track cartridge.
+ * The disc / case artwork. 'classic' is the original look (the disc picture printed on the disc in
+ * the white line-art case) and 'xray' the X-ray glass reference. The other 18 are detailed painted
+ * jewel-case fronts (see sirErokV2CdArt.ts, bitmaps in src/assets/thunder and src/assets/erok2cd):
+ * the six thunderclouds looks sampled from the reference clips (gold, amethyst, frost, outline,
+ * chrome, smoke) and twelve new cases in the same style (rose gold filigree, obsidian silver, crimson
+ * lacquer, holo chrome, glacier ice, emerald baroque, gothic noir, pink kawaii, matte black serpent,
+ * cyber neon, Carrara marble, magma lava). The case front is drawn over the spinning disc, which
+ * shows through its transparent tray opening and is printed with the user's CD picture.
  */
 export const EROK2_CD_STYLES = [
   { id: 'classic', label: 'Classic', hint: 'Your CD image printed on the disc in the white line-art case (the original look)' },
   { id: 'xray', label: 'X-ray Glass', hint: 'Clear see-through disc with glowing rings in a glowing white wireframe case on black (the reference)' },
-  { id: 'cassette', label: 'Cassette Tape', hint: 'Compact cassette: clear shell, two spinning reels, paper label with your picture' },
-  { id: 'minidisc', label: 'MiniDisc', hint: 'MiniDisc cartridge with the disc in a round window and a sliding metal shutter' },
-  { id: 'minicd', label: 'Mini CD Sleeve', hint: '8 cm mini CD sliding out of a printed card sleeve' },
-  { id: 'vinyl', label: 'Vinyl Record', hint: 'Black grooved vinyl in a paper sleeve, your picture on the centre label' },
-  { id: 'single7', label: '7" Single', hint: '7-inch vinyl single in a printed picture sleeve' },
-  { id: 'picturedisc', label: 'Picture Disc', hint: 'Shaped vinyl picture disc in a clear PVC sleeve' },
-  { id: 'digipak', label: 'Card Digipak', hint: 'Cardboard gatefold digipak: printed left panel, black tray and disc on the right' },
-  { id: 'slimcase', label: 'Slim Case', hint: 'Tinted blue slim jewel case with a printed booklet and spine' },
-  { id: 'envelope', label: 'Tyvek Envelope', hint: 'CD-R in a cream tyvek envelope with a round window, red marker writing and a stamp' },
-  { id: 'spindle', label: 'Spindle Stack', hint: 'Stack of CDs on a spindle in a clear cake box' },
-  { id: 'wallet', label: 'Wallet Sleeve', hint: 'CD in a clear plastic wallet sleeve with a folded flap and snap button' },
-  { id: 'floppy', label: 'Floppy Disk', hint: '3.5" floppy disk: cobalt shell, metal shutter and a paper label with your picture' },
-  { id: 'reel', label: 'Tape Reel', hint: 'Reel-to-reel tape reel: aluminium flange with spokes over wound tape' },
-  { id: 'eighttrack', label: '8-Track Cart', hint: '8-track cartridge with a wrap label and a single spinning reel in the window' },
+  { id: 'gold', label: 'Gold Tray', hint: 'Brushed gold metal tray with an advisory sticker, moulded cut-outs and a gold hub' },
+  { id: 'amethyst', label: 'Amethyst Crest', hint: 'Purple amethyst case with a tribal crest, thorns, roses and an ornate hub' },
+  { id: 'frost', label: 'Frost Tray', hint: 'Frosted silver tray with a white hub, moulded cut-outs and a label window' },
+  { id: 'outline', label: 'Clear Outline', hint: 'Clear outline case with white label sheets, a barcode strip and a clear tray' },
+  { id: 'chrome', label: 'Chrome X-Frame', hint: 'Black chrome X-frame case with glowing bevels, a barcode strip and label window' },
+  { id: 'smoke', label: 'Smoke Tray', hint: 'Smoked charcoal tray with a label window, moulded cut-outs and a dark hub' },
+  { id: 'rosegold', label: 'Rose Gold Filigree', hint: 'Blush rose-gold case with engraved baroque filigree, pink roses, a ROSE GOLD card and barcode' },
+  { id: 'obsidian', label: 'Obsidian Silver', hint: 'Polished black obsidian with a silver tribal crest, thorns and a silver rose' },
+  { id: 'crimson', label: 'Crimson Lacquer', hint: 'Deep red lacquer with gold corner scrollwork, a crimson hub and CRIMSON card' },
+  { id: 'holo', label: 'Holo Chrome', hint: 'Iridescent holographic chrome X-frame with prismatic bevels, star glints and a label strip' },
+  { id: 'glacier', label: 'Glacier Ice', hint: 'Icy blue frosted glass tray with frost crystals, snowflake corners and a white hub' },
+  { id: 'emerald', label: 'Emerald Baroque', hint: 'Emerald green baroque case with a dark thorn crest, gold scrollwork and an ornate hub' },
+  { id: 'gothic', label: 'Gothic Noir', hint: 'Black and silver gothic case with crosses, an advisory badge and a spine label strip' },
+  { id: 'kawaii', label: 'Pink Kawaii', hint: 'Pastel pink kawaii case with hearts, sparkles, a heart hub and a pink advisory badge' },
+  { id: 'serpent', label: 'Matte Black Serpent', hint: 'Matte black case with a green scaled serpent coiled around the tray and a glowing eye' },
+  { id: 'cyber', label: 'Cyber Neon', hint: 'Neon blue cyber case with glowing circuit lines, a playlist sticker and an advisory badge' },
+  { id: 'marble', label: 'Carrara Marble', hint: 'White Carrara marble with gold veins, gold corner scrollwork and a marble hub' },
+  { id: 'magma', label: 'Magma Lava', hint: 'Black volcanic rock with glowing orange lava cracks and a molten hub' },
 ] as const;
 export type Erok2CdStyle = (typeof EROK2_CD_STYLES)[number]['id'];
 export const EROK2_CD_STYLE_IDS = EROK2_CD_STYLES.map((s) => s.id) as readonly Erok2CdStyle[];
@@ -530,6 +537,20 @@ function migrateV11(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * v13 (2026-12-30): the 14 media objects (cassette, MiniDisc, mini CD, vinyl, 7" single, picture disc,
+ * digipak, slim case, envelope, spindle, wallet, floppy, tape reel, 8-track) were removed and replaced
+ * by 18 painted jewel-case artworks: the six thunderclouds looks plus twelve new ornate cases.
+ * 'classic' and 'xray' keep their id and every id still in the list is kept; a removed media object
+ * falls back to 'classic' so old projects keep the original look instead of an unrelated case.
+ */
+const EROK2_CD_V12_KEPT: ReadonlySet<string> = new Set<string>(EROK2_CD_STYLE_IDS);
+function migrateV12(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  out.cdStyle = typeof out.cdStyle === 'string' && EROK2_CD_V12_KEPT.has(out.cdStyle) ? out.cdStyle : 'classic';
+  return out;
+}
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
   const raw = (style?.sirErokV2 && typeof style.sirErokV2 === 'object' ? style.sirErokV2 : {}) as Record<string, unknown>;
@@ -544,6 +565,7 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   const r9 = typeof raw.v === 'number' && raw.v < 10 ? migrateV9(r) : r;
   const r10 = typeof raw.v === 'number' && raw.v < 11 ? migrateV10(r9) : r9;
   const r11 = typeof raw.v === 'number' && raw.v < 12 ? migrateV11(r10) : r10;
+  const r12 = typeof raw.v === 'number' && raw.v < 13 ? migrateV12(r11) : r11;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
@@ -559,7 +581,7 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   out.align = oneOf(r10.align, ['left', 'center'] as const, D.align);
   out.frameCamVersion = oneOf(r10.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
   out.discSource = oneOf(r10.discSource, ['cover', 'print'] as const, D.discSource);
-  out.cdStyle = oneOf(r11.cdStyle, EROK2_CD_STYLE_IDS, D.cdStyle);
+  out.cdStyle = oneOf(r12.cdStyle, EROK2_CD_STYLE_IDS, D.cdStyle);
   out.stretchScope = oneOf(r10.stretchScope, ['block', 'word'] as const, D.stretchScope);
   out.handleText = typeof r10.handleText === 'string' ? r10.handleText.slice(0, 64) : D.handleText;
   out.cdImageId = typeof r10.cdImageId === 'string' ? r10.cdImageId.slice(0, 120) : D.cdImageId;

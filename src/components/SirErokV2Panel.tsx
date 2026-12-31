@@ -69,9 +69,9 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       </StyleFxSection>
 
       {/* ---------------- CD style (artwork) ---------------- */}
-      <PSection group="background" title="CD style" testId="sirerokv2-cd-style-section" keywords="cd disc tape cassette minidisc mini disc vinyl single picture disc digipak slim case envelope tyvek spindle wallet floppy disk reel eighttrack 8-track cartridge artwork xray glass classic">
+      <PSection group="background" title="CD style" testId="sirerokv2-cd-style-section" keywords="cd disc case jewel case artwork xray glass classic gold amethyst frost outline chrome smoke rose gold filigree obsidian silver crimson lacquer holo holographic glacier ice emerald baroque gothic noir kawaii pink serpent cyber neon marble magma lava thunderclouds">
         <CdStylePicker value={s.cdStyle} onChange={(v) => set({ cdStyle: v })} />
-        <p className={panelHint}>16 disc and media types, each a different object. <b>Classic</b> is the original look (your CD image printed on the disc in the white line-art case) and <b>X-ray Glass</b> the clear see-through disc in a glowing wireframe case. The rest are cassette tape, MiniDisc, mini CD sleeve, vinyl LP, 7" single, picture disc, card digipak, slim case, tyvek envelope, spindle stack, wallet sleeve, floppy disk, tape reel and 8-track cartridge. The spin, tilt, size and camera movement apply to all of them.</p>
+        <p className={panelHint}>20 disc and case styles. <b>Classic</b> is the original look (your CD image printed on the disc in the white line-art case) and <b>X-ray Glass</b> the clear see-through disc in a glowing wireframe case. The other 18 are painted jewel cases with real tray texture, bevels, stickers and hubs: the six thunderclouds looks (gold, amethyst, frost, clear outline, chrome, smoke) and twelve new ornate cases (rose gold filigree, obsidian silver, crimson lacquer, holo chrome, glacier ice, emerald baroque, gothic noir, pink kawaii, matte black serpent, cyber neon, Carrara marble, magma lava). Your CD image is printed on the disc that shows through each case and spins inside it; the spin, tilt, size and camera movement apply to all of them.</p>
       </PSection>
 
       {/* ---------------- CD image ---------------- */}

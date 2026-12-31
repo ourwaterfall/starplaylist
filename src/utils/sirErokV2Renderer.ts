@@ -58,10 +58,11 @@ import {
   type Erok2Layout,
   type Erok2View,
   type Erok2Seg,
+  type Erok2CdStyle,
   type SirErokV2Settings,
 } from './sirErokV2Style';
 import { beatInvertSettings, drawGapSymbol, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes } from './beatInvert';
-import { drawErok2CdArt, setErok2PrintPicture } from './sirErokV2CdArt';
+import { drawErok2CdArt, preloadErok2CaseArt, setErok2PrintPicture } from './sirErokV2CdArt';
 
 export interface SirErokV2FrameInput {
   ctx: CanvasRenderingContext2D;
@@ -129,9 +130,12 @@ function loadArtImage(url: string): ArtImage {
   artImages.set(url, st);
   return st;
 }
-/** Starts loading the disc and case bitmaps (resolves once they are usable or failed). */
-export function preloadSirErokV2Art(): Promise<void> {
-  return loadArtImage(DISC_URL).promise;
+/**
+ * Starts loading the disc bitmap and the painted case artwork of `cdStyle` (all case artworks when no
+ * style is given); resolves once they are usable or failed.
+ */
+export function preloadSirErokV2Art(cdStyle?: Erok2CdStyle): Promise<void> {
+  return Promise.all([loadArtImage(DISC_URL).promise, preloadErok2CaseArt(cdStyle)]).then(() => undefined);
 }
 function artImage(url: string): HTMLImageElement | null {
   const st = artImages.get(url) ?? loadArtImage(url);
@@ -977,7 +981,7 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         c.drawImage(cb.cv as unknown as CanvasImageSource, geo.discX - cb.ox * sc, geo.discY - cb.oy * sc, cb.cv.width * sc, cb.cv.height * sc);
       }
     } else {
-      // every other style is its own physical object (cassette, MiniDisc, vinyl, digipak, floppy, ...)
+      // every other style: the X-ray glass case or one of the 18 painted jewel cases (disc + case bitmap)
       drawErok2CdArt(c, {
         style: cdStyle,
         discX: geo.discX,
