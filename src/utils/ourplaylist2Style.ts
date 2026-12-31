@@ -510,7 +510,7 @@ export interface Ourplaylist2Settings extends OpDecoSettings, Op2LiquidSettings,
   fluidGlass: FluidGlassSettings;
   lightning: LightningSettings;
   metallic: MetallicSettings;
-  /** 2026-12-28 Moving line (movingLineFx.ts): one smooth line (plain / glow / forcefield / fluid) crossing the video in a new pattern each pass. Off by default. */
+  /** 2026-12-28 Moving line (movingLineFx.ts): one smooth line (plain / glow / star line) crossing the video in a new pattern each pass. Off by default. */
   movingLine: MovingLineSettings;
   /** 2026-12-28 Word explode + Vertical bars + 'Hide symbols while these effects are on' (wordFx.ts; shared with Primo v2). Off by default. */
   wordFx: WordFxSettings;

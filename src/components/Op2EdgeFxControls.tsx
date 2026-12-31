@@ -653,8 +653,7 @@ function ChipPick<T extends string>(p: { label: string; value: T; options: Array
 const ML_MATERIAL_HINT: Record<MovingLineMaterial, string> = {
   plain: 'A clean solid line, no glow.',
   glow: 'A neon line: white-hot core, inner bloom and a wide soft halo.',
-  forcefield: 'Shimmering energy: a bright flickering rim with flowing light bands inside.',
-  fluid: 'Liquid metal / glass: a shaded tube with reflections and a glint flowing along it.',
+  star: 'The Star border look along the line: a white-hot sparkle head with a cross of light, a glowing trail fading behind it and drifting sparkle dust.',
 };
 
 /**
@@ -666,7 +665,7 @@ export function MovingLineControls(p: { value: MovingLineSettings; onChange: (v:
   const set = (patch: Partial<MovingLineSettings>) => p.onChange({ ...v, ...patch });
   return (
     <>
-      <ChipPick<MovingLineMaterial> label="Line material" value={v.material} options={ML_MATERIALS.map((m) => [m, ML_MATERIAL_LABELS[m]])} onChange={(material) => set({ material })} testId="op2-ml-material" cols={2} />
+      <ChipPick<MovingLineMaterial> label="Line material" value={v.material} options={ML_MATERIALS.map((m) => [m, ML_MATERIAL_LABELS[m]])} onChange={(material) => set({ material })} testId="op2-ml-material" cols={3} />
       <p className={panelHint}>{ML_MATERIAL_HINT[v.material]}</p>
       <ChipPick<MovingLinePattern | 'random'>
         label="Line pattern"

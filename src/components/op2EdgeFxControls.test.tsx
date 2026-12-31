@@ -171,10 +171,12 @@ test('Moving line: an effect row after Metallic paint (preview, switch, gear), o
   assert.ok(row.includes('data-testid="op2-fx-gear-movingLine"'));
   assert.ok(row.includes('data-testid="op2-fx-preview-movingLine"'));
   assert.match(row, /data-on="0"/);
-  const on = render({ v: 21, movingLine: { on: true, material: 'fluid', pattern: 'spiral' } });
+  const on = render({ v: 21, movingLine: { on: true, material: 'star', pattern: 'spiral' } });
   assert.match(rowOf(on, 'movingLine'), /data-on="1"/);
-  for (const m of ['plain', 'glow', 'forcefield', 'fluid']) assert.ok(on.includes(`data-testid="op2-ml-material-${m}"`), m);
-  assert.match(on, /aria-checked="true"[^>]*data-testid="op2-ml-material-fluid"/);
+  for (const m of ['plain', 'glow', 'star']) assert.ok(on.includes(`data-testid="op2-ml-material-${m}"`), m);
+  for (const m of ['forcefield', 'fluid']) assert.equal(on.includes(`data-testid="op2-ml-material-${m}"`), false, `${m} removed`);
+  assert.match(on, /aria-checked="true"[^>]*data-testid="op2-ml-material-star"/);
+  assert.ok(on.includes('Star line'));
   // the picker lists every pattern (28+)
   assert.ok(ML_PATTERNS.length >= 28);
   for (const p of ['random', ...ML_PATTERNS]) assert.ok(on.includes(`data-testid="op2-ml-pattern-${p}"`), p);

@@ -7,9 +7,8 @@
  * true half circle. Materials, from that distance:
  *  - Plain: a crisp clean ribbon (a touch brighter at the head).
  *  - Glow: a white-hot core, an inner bloom and a wide soft halo.
- *  - Forcefield: shimmering energy, flowing noise bands inside, a bright flickering rim, a soft halo.
- *  - Fluid: a liquid-metal / glass tube: shaded body, environment bands sliding along it, a specular
- *    highlight and a glint flowing down its length, a fresnel rim and a refraction-like caustic core.
+ * (2026-12-31: Forcefield and Fluid were removed; "Star line" is drawn on the 2D canvas by the Star
+ * border's own code in movingLineFx.ts, so it needs no shader material.)
  * Rendered on the shared offscreen context (op2FxGl.ts) at the frame's full resolution (the line is
  * thin, so a scaled-down render would blur its edge; only its own strip is shaded), with MAX blending
  * (a loop crossing itself never doubles up), then drawn onto the 2D frame. Returns false without
@@ -45,32 +44,10 @@ uniform float uAlpha;
 uniform float uGlowR;
 uniform float uGlow;
 uniform float uTime;
-uniform float uMat;     // 0 plain, 1 glow, 2 forcefield, 3 fluid
+uniform float uMat;     // 0 plain, 1 glow
 uniform float uPx;      // frame px per CSS px
 uniform float uWhite;   // 1 = light colour on a dark screen (whiter hot core)
 uniform float uSeed;
-
-float hash(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-float fbm(vec2 p) {
-  float a = 0.5;
-  float r = 0.0;
-  for (int i = 0; i < 3; i++) {
-    r += a * noise(p);
-    p = p * 2.03 + vec2(1.7, 9.2);
-    a *= 0.5;
-  }
-  return r / 0.875;
-}
 
 void main() {
   float across = vRib.x;
@@ -103,43 +80,9 @@ void main() {
     float g = clamp((0.6 * bloom + 0.38 * halo) * gk * (1.0 + 0.4 * headK), 0.0, 1.0);
     a = core + (1.0 - core) * g;
     rgb = c * core + uCol * (1.0 - core) * g;
-  } else if (uMat < 2.5) {
-    float r = clamp(d / hw, 0.0, 1.0);
-    float n1 = fbm(vec2(s * 0.055 - uTime * 1.9 + uSeed, across / hw * 1.3 + uTime * 0.6));
-    float n2 = noise(vec2(s * 0.021 + uTime * 1.1, uSeed * 3.1 - uTime * 0.5));
-    float bands = 0.5 + 0.5 * sin(s * 0.3 - uTime * 7.5 + n1 * 6.0 + across / hw * 1.4);
-    float flick = 0.82 + 0.18 * sin(s * 0.7 - uTime * 13.0 + n2 * 4.0);
-    float rim = smoothstep(0.58, 0.9, r) * core * flick;
-    float inner = core * (0.12 + 0.85 * pow(n1, 1.3) * bands + 0.4 * pow(bands, 6.0) * n2);
-    float body = clamp(rim + inner, 0.0, 1.0);
-    float g = clamp((0.35 * bloom + 0.42 * halo) * gk * (0.65 + 0.35 * n2 + 0.3 * headK), 0.0, 1.0);
-    a = body + (1.0 - body) * g;
-    vec3 c = mix(uCol, white, clamp((rim * 0.5 + inner * 0.3 + headK * 0.25) * uWhite, 0.0, 1.0));
-    rgb = c * body + uCol * (1.0 - body) * g;
   } else {
-    float nx = clamp(across / hw, -1.0, 1.0);
-    float nz = sqrt(max(0.0, 1.0 - nx * nx));
-    vec3 N = normalize(vec3(nx, 0.0, nz));
-    vec3 Ld = normalize(vec3(-0.5, 0.0, 1.0));
-    float diff = 0.35 + 0.65 * max(0.0, dot(N, Ld));
-    // environment bands reflected in the tube, sliding along it
-    vec3 Rf = vec3(2.0 * nx * nz, 0.0, 2.0 * nz * nz - 1.0);
-    float env = 0.5 + 0.5 * sin(Rf.x * 2.4 + s * 0.016 - uTime * 1.3);
-    // a soft specular highlight off-centre, brighter where it flows
-    float flow = 0.6 + 0.4 * sin(s * 0.045 - uTime * 3.0);
-    float spec = pow(max(0.0, dot(N, normalize(Ld + vec3(0.0, 0.0, 1.0)))), 48.0) * flow;
-    // a glint travelling down the length
-    float gl = fract(s * 0.0035 - uTime * 0.42 + uSeed);
-    float glint = exp(-pow((gl - 0.5) * 9.0, 2.0)) * pow(nz, 3.0);
-    float fres = pow(1.0 - nz, 2.5);
-    // refraction-like caustic through the middle
-    float caus = (0.5 + 0.5 * sin(s * 0.08 + nx * 3.0 - uTime * 2.2)) * pow(nz, 4.0);
-    vec3 body = uCol * diff * (0.72 + 0.28 * env) + uCol * caus * 0.25;
-    vec3 c = body + white * (spec * 0.85 + glint * 0.55 + fres * 0.22 + headK * 0.12) + mix(uCol, white, 0.5) * env * 0.12;
-    float g = clamp((0.28 * bloom + 0.2 * halo) * gk, 0.0, 1.0);
-    float ca = core * (0.86 + 0.14 * fres);
-    a = ca + (1.0 - ca) * g;
-    rgb = min(c, vec3(1.0)) * ca + uCol * (1.0 - ca) * g;
+    a = core;
+    rgb = uCol * core;
   }
   float A = vEx.y * uAlpha;
   fragColor = vec4(rgb * A, a * A);
@@ -199,7 +142,8 @@ function setup(st: FxGl): MlGl | null {
   return out;
 }
 
-const MAT: Record<MovingLineSettings['material'], number> = { plain: 0, glow: 1, forcefield: 2, fluid: 3 };
+// Star line is drawn on the 2D canvas (starBorderFx.ts), so renderMovingLineGl only sees plain / glow.
+const MAT: Record<MovingLineSettings['material'], number> = { plain: 0, glow: 1, star: 1 };
 
 export interface MlGlInput {
   W: number;
