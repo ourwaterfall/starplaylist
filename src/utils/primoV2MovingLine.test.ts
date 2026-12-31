@@ -52,8 +52,13 @@ test('Primo v2 picker: Moving line row, off by default, Show line on = Normal / 
   style = { ...style, ...fxCtlPatch(KINETIC_FLIP_FX, style, apply!, 'big') } as LyricStyleConfig;
   assert.equal(sanitizeMovingLine(style.movingLine).apply, 'big');
   const mat = ctls.find((c) => c.key === 'ml_material')!;
-  style = { ...style, ...fxCtlPatch(KINETIC_FLIP_FX, style, mat, 'forcefield') } as LyricStyleConfig;
-  assert.equal(sanitizeMovingLine(style.movingLine).material, 'forcefield');
+  assert.deepEqual((mat as { options: Array<[string, string]> }).options, [
+    ['plain', 'Plain'],
+    ['glow', 'Glow'],
+    ['star', 'Star line'],
+  ]);
+  style = { ...style, ...fxCtlPatch(KINETIC_FLIP_FX, style, mat, 'star') } as LyricStyleConfig;
+  assert.equal(sanitizeMovingLine(style.movingLine).material, 'star');
   assert.equal(sanitizeMovingLine(style.movingLine).apply, 'big', 'other settings kept');
   // junk falls back
   assert.equal(sanitizeMovingLine({ apply: 'sideways' }).apply, 'both');

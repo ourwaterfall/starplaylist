@@ -631,7 +631,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     movingLine: {
       label: 'Moving line',
-      hint: 'One smooth line (plain, glow, forcefield or fluid) comes on screen, travels across the video in a new pattern and direction each pass, then disappears. Different for every video.',
+      hint: 'One smooth line (plain, glow or star line) comes on screen, travels across the video in a new pattern and direction each pass, then disappears. Different for every video.',
       on: s.movingLine.on,
       toggle: () => set({ movingLine: { ...s.movingLine, on: !s.movingLine.on } }),
       settings: () => <MovingLineControls value={s.movingLine} onChange={(v) => set({ movingLine: v })} />,

@@ -1,9 +1,11 @@
 /**
  * ourplaylist v2 "Moving line" (2026-12-28, the user: "add moving lines ... only one line, it moves in
  * different patterns then disappears and moves in different directions each video, with glow, or a
- * forcefield, or a very smooth fluid material, or plain ... comes on the screen then disappears in
- * unique patterns"). v2 (same day: "make it a bit higher quality and curving more and more smooth and
- * amazing quality patterns").
+ * very smooth material, or plain ... comes on the screen then disappears in unique patterns"). v2
+ * (same day: "make it a bit higher quality and curving more and more smooth and amazing quality
+ * patterns"). 2026-12-31: the Forcefield and Fluid materials were removed and "Star line" added: the
+ * line drawn with the Star border's own star / comet light (sparkle head with a cross of light, a
+ * glowing trail fading behind it, radial bloom, drifting sparkle dust), via starBorderFx.ts.
  *
  * ONE ribbon is on screen at a time. Each pass it comes on screen (slides in from outside the frame,
  * draws on from its tip, unspools from a point, or fades in), travels along a long flowing path that
@@ -28,15 +30,19 @@
  * outline, round head, layered glow).
  */
 import { renderMovingLineGl } from './movingLineGl';
-import { edgeFxColor, edgeFxIsLight, edgeFxPx, parseColor, rng, type EdgeFxColors, type EdgeFxPlanLike, type EdgeFxScreen, EDGE_FX_COLORS } from './op2EdgeFx';
+import { drawStarBorder, drawStarMotes, starColors, type StarMote, type StarState } from './starBorderFx';
+import type { Outline } from './edgeShape';
+import { edgeFxColor, edgeFxIsLight, edgeFxPx, hash01, parseColor, rng, STAR_BORDER_DEFAULTS, type EdgeFxColors, type EdgeFxPlanLike, type EdgeFxScreen, type StarBorderSettings, EDGE_FX_COLORS } from './op2EdgeFx';
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 // ---- settings ------------------------------------------------------------------------------------
 
-export type MovingLineMaterial = 'plain' | 'glow' | 'forcefield' | 'fluid';
-export const ML_MATERIALS: readonly MovingLineMaterial[] = ['plain', 'glow', 'forcefield', 'fluid'];
-export const ML_MATERIAL_LABELS: Record<MovingLineMaterial, string> = { plain: 'Plain', glow: 'Glow', forcefield: 'Forcefield', fluid: 'Fluid' };
+export type MovingLineMaterial = 'plain' | 'glow' | 'star';
+export const ML_MATERIALS: readonly MovingLineMaterial[] = ['plain', 'glow', 'star'];
+export const ML_MATERIAL_LABELS: Record<MovingLineMaterial, string> = { plain: 'Plain', glow: 'Glow', star: 'Star line' };
+/** Saved projects may still hold a removed material: Forcefield and Fluid load as Glow (the closest look left). */
+const ML_LEGACY_MATERIAL: Record<string, MovingLineMaterial> = { forcefield: 'glow', fluid: 'glow' };
 
 export type MovingLinePattern =
   | 'sweep'
@@ -236,9 +242,10 @@ export function sanitizeMovingLine(raw: unknown): MovingLineSettings {
   const D = MOVING_LINE_DEFAULTS;
   const R = MOVING_LINE_RANGES;
   const pat = typeof r.pattern === 'string' && LEGACY_PATTERN[r.pattern] ? LEGACY_PATTERN[r.pattern] : r.pattern;
+  const mat = typeof r.material === 'string' && ML_LEGACY_MATERIAL[r.material] ? ML_LEGACY_MATERIAL[r.material] : r.material;
   return {
     on: typeof r.on === 'boolean' ? r.on : D.on,
-    material: pick(r.material, ML_MATERIALS, D.material),
+    material: pick(mat, ML_MATERIALS, D.material),
     pattern: pick(pat, ['random', ...ML_PATTERNS] as const, D.pattern),
     entry: pick(r.entry, ML_ENTRIES, D.entry),
     exit: pick(r.exit, ML_EXITS, D.exit),
@@ -1093,12 +1100,19 @@ export interface MlState {
   particles: MlParticle[];
 }
 
-/** Where the head and tail are at `t` (pure: the same at the same time in the preview and the export). */
-export function mlState(s: MovingLineSettings, plan: EdgeFxPlanLike | null, t: number, W: number, H: number, seed: number, lowBudget = false): MlState | null {
-  if (!s.on || W < 4 || H < 4) return null;
-  const pass = mlPassAt(s, plan, t);
-  if (!pass) return null;
-  const sh = mlShape(s, seed, pass.k, W, H);
+interface MlHeadInfo {
+  u: number;
+  head: number;
+  tail: number;
+  len: number;
+  alpha: number;
+  widthK: number;
+  /** Shrink's glowing end point, if it is on screen. */
+  shrink: MlParticle | null;
+}
+
+/** Where the head and tail are at `t` for one pass and shape (pure; shared by mlState and the Star line's dust). */
+function mlHeadInfo(s: MovingLineSettings, pass: MlPass, sh: MlShape, t: number, W: number, H: number): MlHeadInfo {
   const u = clamp01((t - pass.start) / pass.dur);
   const m = Math.min(W, H);
   const px = edgeFxPx(W, H);
@@ -1123,8 +1137,7 @@ export function mlState(s: MovingLineSettings, plan: EdgeFxPlanLike | null, t: n
   let tail = head - len;
   let alpha = 1;
   let widthK = 1;
-  let front = -1;
-  const particles: MlParticle[] = [];
+  let shrink: MlParticle | null = null;
   if (stopsOnScreen && u > travelEnd) {
     const v = (u - travelEnd) / (1 - travelEnd);
     const e = easeIO(v / 0.8);
@@ -1136,7 +1149,7 @@ export function mlState(s: MovingLineSettings, plan: EdgeFxPlanLike | null, t: n
       const hw = s.thickness * px * 0.5 * ML_BODY[s.material];
       const flare = Math.sin(Math.PI * clamp01((v - 0.45) / 0.55));
       const glowA = smoothstep(0.35, 0.7, v) * (1 - smoothstep(0.75, 1, v));
-      particles.push({ x: pt.x, y: pt.y, r: Math.max(px, hw * (0.9 + 1.6 * flare)), a: glowA, hot: true });
+      shrink = { x: pt.x, y: pt.y, r: Math.max(px, hw * (0.9 + 1.6 * flare)), a: glowA, hot: true };
       alpha = 1 - smoothstep(0.7, 0.86, v);
     } else {
       // retract: the head pulls back along the path into the tail
@@ -1144,6 +1157,26 @@ export function mlState(s: MovingLineSettings, plan: EdgeFxPlanLike | null, t: n
       alpha = 1 - smoothstep(0.75, 1, v);
     }
   }
+  return { u, head, tail, len, alpha, widthK, shrink };
+}
+
+/** The head's arc position along a pass's shape at `t` (the Star line's dust uses it for past positions). */
+export function mlHeadArc(s: MovingLineSettings, pass: MlPass, sh: MlShape, t: number, W: number, H: number): number {
+  return mlHeadInfo(s, pass, sh, t, W, H).head;
+}
+
+/** Where the head and tail are at `t` (pure: the same at the same time in the preview and the export). */
+export function mlState(s: MovingLineSettings, plan: EdgeFxPlanLike | null, t: number, W: number, H: number, seed: number, lowBudget = false): MlState | null {
+  if (!s.on || W < 4 || H < 4) return null;
+  const pass = mlPassAt(s, plan, t);
+  if (!pass) return null;
+  const sh = mlShape(s, seed, pass.k, W, H);
+  const info = mlHeadInfo(s, pass, sh, t, W, H);
+  const { u, head, tail, len, alpha, widthK } = info;
+  const px = edgeFxPx(W, H);
+  let front = -1;
+  const particles: MlParticle[] = [];
+  if (info.shrink) particles.push(info.shrink);
   if (sh.exit === 'fade' || sh.exit === 'dissolve') {
     const u0 = sh.exit === 'fade' ? 0.6 : 0.52;
     if (u > u0) front = 1.4 * easeIO((u - u0) / (1 - u0 - 0.03));
@@ -1175,8 +1208,8 @@ export function mlState(s: MovingLineSettings, plan: EdgeFxPlanLike | null, t: n
       });
     }
   }
-  if (sh.entry === 'fade') alpha *= smoothstep(0, 0.22, u);
-  return { pass, shape: sh, tail, head, tailLen: Math.max(1e-3, len), u, alpha, widthK, front, particles };
+  const alphaOut = sh.entry === 'fade' ? alpha * smoothstep(0, 0.22, u) : alpha;
+  return { pass, shape: sh, tail, head, tailLen: Math.max(1e-3, len), u, alpha: alphaOut, widthK, front, particles };
 }
 
 // ---- ribbon samples ------------------------------------------------------------------------------
@@ -1198,7 +1231,7 @@ export interface MlRibbon {
 }
 
 /** Ribbon width per material (x the line thickness). */
-export const ML_BODY: Record<MovingLineMaterial, number> = { plain: 1, glow: 1, forcefield: 2.2, fluid: 1.9 };
+export const ML_BODY: Record<MovingLineMaterial, number> = { plain: 1, glow: 1, star: 1 };
 
 /** Samples of the visible part of the ribbon (tail tapering to nothing, full width to the round head), at most `maxN`. */
 export function mlRibbon(st: MlState, s: MovingLineSettings, W: number, H: number, t: number, maxN: number): MlRibbon | null {
@@ -1222,7 +1255,6 @@ export function mlRibbon(st: MlState, s: MovingLineSettings, W: number, H: numbe
     tx: 1,
     ty: 0,
   };
-  const fluid = s.material === 'fluid';
   for (let i = 0; i < n; i++) {
     const q = s0 + ((s1 - s0) * i) / (n - 1);
     const p = mlPointAt(sh, q);
@@ -1230,7 +1262,7 @@ export function mlRibbon(st: MlState, s: MovingLineSettings, W: number, H: numbe
     // tail tapers to zero thickness, full width toward the head (the shader rounds the head)
     let k = Math.pow(smoothstep(0, 0.72, v), 0.85);
     // subtle width breathing along the line
-    k *= 1 + 0.07 * Math.sin(q / px / 47 - t * 2.3) + (fluid ? 0.08 * Math.sin(q / px / 19 + t * 3.7) : 0);
+    k *= 1 + 0.07 * Math.sin(q / px / 47 - t * 2.3);
     let a = smoothstep(0, 0.6, v);
     if (st.front >= 0) a *= smoothstep(st.front - 0.4, st.front, v);
     R.x[i] = p.x;
@@ -1250,7 +1282,7 @@ export function mlRibbon(st: MlState, s: MovingLineSettings, W: number, H: numbe
 }
 
 /** Glow reach beyond the core, frame px. */
-export const mlGlowR = (s: MovingLineSettings, px: number) => (s.material === 'plain' ? 0 : s.glow * (10 + s.thickness * 2.4) * px * (s.material === 'fluid' ? 0.45 : s.material === 'forcefield' ? 0.8 : 1));
+export const mlGlowR = (s: MovingLineSettings, px: number) => (s.material === 'plain' ? 0 : s.glow * (10 + s.thickness * 2.4) * px);
 
 /** The line colour on this screen, and whether it is light on a dark screen (whiter core, added light). */
 export function mlColor(s: MovingLineSettings, scr: EdgeFxScreen): { color: string; rgb: [number, number, number]; lightOnDark: boolean } {
@@ -1266,10 +1298,9 @@ const mix = (a: [number, number, number], b: [number, number, number], f: number
 
 /**
  * The ribbon with Canvas 2D (no WebGL2): the tapered outline filled in chunks (each chunk its own
- * alpha, so the tail still fades), a round head cap, layered glow outlines, and per material a hot
- * core (Glow), rims (Forcefield) or a shaded body with a flowing highlight (Fluid).
+ * alpha, so the tail still fades), a round head cap, layered glow outlines, and for Glow a hot core.
  */
-export function drawMovingLine2d(ctx: Ctx, rb: MlRibbon, s: MovingLineSettings, col: ReturnType<typeof mlColor>, alpha: number, t: number, px: number): void {
+export function drawMovingLine2d(ctx: Ctx, rb: MlRibbon, s: MovingLineSettings, col: ReturnType<typeof mlColor>, alpha: number, px: number): void {
   const C = col.rgb;
   const white: [number, number, number] = [255, 255, 255];
   const glowR = mlGlowR(s, px);
@@ -1326,35 +1357,12 @@ export function drawMovingLine2d(ctx: Ctx, rb: MlRibbon, s: MovingLineSettings, 
         ctx.fill();
       }
     }
-    if (s.material === 'plain' || s.material === 'glow') {
-      band(a0, b1, 1, 0, 0, cap);
-      ctx.fillStyle = rgba(C, A);
-      ctx.fill();
-      if (s.material === 'glow' && col.lightOnDark) {
-        band(a0, b1, 0.42, 0, 0, cap);
-        ctx.fillStyle = rgba(mix(C, white, 0.75), A * 0.9);
-        ctx.fill();
-      }
-    } else if (s.material === 'forcefield') {
-      band(a0, b1, 1, 0, 0, cap);
-      ctx.fillStyle = rgba(C, A * (0.18 + 0.12 * Math.sin(c * 0.9 - t * 7)));
-      ctx.fill();
-      for (const side of [-0.8, 0.8]) {
-        band(a0, b1, 0.17, 0, side);
-        ctx.fillStyle = rgba(col.lightOnDark ? mix(C, white, 0.4) : C, A * 0.95);
-        ctx.fill();
-      }
-    } else {
-      // fluid: a darker body, the colour, and a highlight off-centre that pulses along it
-      band(a0, b1, 1, 0, 0, cap);
-      ctx.fillStyle = rgba(mix(C, [0, 0, 0], 0.32), A);
-      ctx.fill();
-      band(a0, b1, 0.7, 0, 0.12, cap);
-      ctx.fillStyle = rgba(C, A);
-      ctx.fill();
-      const hl = 0.5 + 0.5 * Math.sin(rb.s[a0] / px / 30 - t * 4);
-      band(a0, b1, 0.17, 0, -0.42);
-      ctx.fillStyle = rgba(white, A * (0.35 + 0.5 * hl));
+    band(a0, b1, 1, 0, 0, cap);
+    ctx.fillStyle = rgba(C, A);
+    ctx.fill();
+    if (s.material === 'glow' && col.lightOnDark) {
+      band(a0, b1, 0.42, 0, 0, cap);
+      ctx.fillStyle = rgba(mix(C, white, 0.75), A * 0.9);
       ctx.fill();
     }
   }
@@ -1393,6 +1401,133 @@ export function drawMlParticles(ctx: Ctx, ps: MlParticle[], s: MovingLineSetting
   ctx.restore();
 }
 
+// ---- Star line ----------------------------------------------------------------------------------
+
+const TAU = Math.PI * 2;
+
+/**
+ * An open polyline outline (arc length clamped at both ends) in CSS px: the Star border's drawing
+ * helpers walk an Outline by arc length, and the moving line's visible ribbon is its open path.
+ */
+function mlOpenOutline(rb: MlRibbon, from: number, px: number): Outline | null {
+  const n = rb.n - from;
+  if (n < 2) return null;
+  const xs = new Float32Array(n);
+  const ys = new Float32Array(n);
+  const cum = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    xs[i] = rb.x[from + i] / px;
+    ys[i] = rb.y[from + i] / px;
+    if (i > 0) cum[i + 1] = cum[i] + Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]);
+  }
+  const total = cum[n];
+  if (!(total > 1e-3)) return null;
+  return {
+    total,
+    pointAt(distance, out) {
+      const s = Math.min(total, Math.max(0, distance));
+      let a = 0;
+      let b = n;
+      while (a < b) {
+        const m = (a + b) >> 1;
+        if (cum[m + 1] < s) a = m + 1;
+        else b = m;
+      }
+      const i = Math.min(a, n - 2);
+      const seg = cum[i + 1] - cum[i] || 1;
+      const k = Math.min(1, Math.max(0, (s - cum[i]) / seg));
+      const dx = xs[i + 1] - xs[i];
+      const dy = ys[i + 1] - ys[i];
+      out.x = xs[i] + dx * k;
+      out.y = ys[i] + dy * k;
+      const len = Math.hypot(dx, dy) || 1;
+      out.nx = dy / len;
+      out.ny = -dx / len;
+      return out;
+    },
+    trace(ctx) {
+      ctx.moveTo(xs[0], ys[0]);
+      for (let i = 1; i < n; i++) ctx.lineTo(xs[i], ys[i]);
+    },
+  };
+}
+
+/**
+ * "Star line" (2026-12-31, the user: "use the same line from star border as a new moving line mode"):
+ * the moving line drawn with the Star border's own star / comet light (starBorderFx.ts): a glowing
+ * trail fading toward the tail (white-hot near the head), a radial bloom and a white-hot sparkle head
+ * with a cross of light at the line's head, and sparkle dust drifting off the path behind it (emitted
+ * at the head's past positions, so it stays in the frame like the Star border's dust). Everything is
+ * a pure function of the song time (preview == export) and drawn on the frame's 2D context, so it
+ * works with and without WebGL2 and for every pattern and entry / exit.
+ */
+function drawStarLine(o: MovingLineInput, st: MlState, rb: MlRibbon, alpha: number, t: number, px: number): void {
+  const s = o.s;
+  // the visible part (Dissolve's fade front cuts the tail away)
+  let from = 0;
+  while (from < rb.n - 2 && rb.a[from] < 0.02) from++;
+  const shape = mlOpenOutline(rb, from, px);
+  if (!shape) return;
+  const total = shape.total;
+  const sb: StarBorderSettings = {
+    ...STAR_BORDER_DEFAULTS,
+    on: true,
+    bursts: false,
+    outline: 'shape',
+    colors: s.colors,
+    color: s.color,
+    trailOwn: false,
+    duration: 1,
+    // the moving line's thickness / glow sliders, mapped to the Star border's own line weight and bloom
+    thickness: Math.max(1, Math.min(4, 1 + s.thickness * 0.18)),
+    trailLength: 1,
+    stars: 1,
+    glow: Math.max(0, Math.min(1.5, s.glow * 0.85)),
+    sparkle: true,
+    pulse: false,
+    track: false,
+    still: false,
+  };
+  const colors = starColors(sb, o.screen);
+  // one star at the end of the open path (the line's head), the whole visible line as its trail
+  const state: StarState = { frac: 1, motion: 1, lap: 0, lapMotion: 0, reveal: alpha, boost: 0, flash: 0, pulses: [] };
+  const ctx = o.ctx;
+  ctx.save();
+  ctx.setTransform(px, 0, 0, px, 0, 0);
+  drawStarBorder({ ctx, outlines: [shape], s: sb, state, colors, t, triggers: [], salt: 0, pace: { v: total, t0: t - 1 }, open: true, dust: false });
+  // drifting sparkle dust, emitted on the Star border's fixed time slots at the head's position then
+  const w = 1 / 14;
+  const k0 = Math.floor((t - 0.85) / w);
+  const k1 = Math.floor(t / w);
+  const motes: StarMote[] = [];
+  for (let k = k0; k <= k1; k++) {
+    const h = (n: number) => hash01(k, n, o.seed % 997, 0);
+    const tb = (k + h(1)) * w;
+    if (tb > t || tb < st.pass.start) continue;
+    if (h(2) >= 8 / 14) continue;
+    const life = 0.35 + h(3) * 0.5;
+    const age = t - tb;
+    if (age >= life) continue;
+    const q = mlHeadArc(s, st.pass, st.shape, tb, o.W, o.H);
+    const pt = mlPointAt(st.shape, q);
+    const nx = -pt.ty;
+    const ny = pt.tx;
+    const x0 = pt.x / px + nx * (h(7) * 3 - 1);
+    const y0 = pt.y / px + ny * (h(7) * 3 - 1);
+    const speed = age > 0.02 ? (st.head - q) / px / age : 0;
+    const push = 3 + h(5) * 10;
+    const drift = (h(6) - 0.5) * 8;
+    const vx = nx * push - ny * drift - speed * -ny * 0.04;
+    const vy = ny * push + nx * drift - speed * nx * 0.04;
+    const travel = (1 - Math.exp(-2.2 * age)) / 2.2;
+    motes.push({ x: x0 + vx * travel, y: y0 + vy * travel, left: 1 - age / life, size: 0.45 + h(8) * 0.7, seed: h(9) * TAU });
+  }
+  if (motes.length > 48) motes.splice(0, motes.length - 48);
+  ctx.globalCompositeOperation = colors.light ? 'source-over' : 'lighter';
+  drawStarMotes(ctx, motes, colors, colors.light, alpha, t);
+  ctx.restore();
+}
+
 // ---- entry point ---------------------------------------------------------------------------------
 
 export interface MovingLineInput {
@@ -1425,11 +1560,14 @@ export function drawMovingLine(o: MovingLineInput): void {
   if (alpha > 0.002) {
     const rb = mlRibbon(st, s, W, H, t, lowBudget ? 320 : o.exporting ? 3000 : 1200);
     if (rb) {
-      const glowR = mlGlowR(s, px);
-      const ok =
-        !o.noGl &&
-        renderMovingLineGl(o.ctx, { W, H, rb, s, rgb: col.rgb, lightOnDark: col.lightOnDark, alpha, glowR, t, px, seed: o.seed, exporting: Boolean(o.exporting), lowBudget });
-      if (!ok) drawMovingLine2d(o.ctx, rb, s, col, alpha, t, px);
+      if (s.material === 'star') drawStarLine(o, st, rb, alpha, t, px);
+      else {
+        const glowR = mlGlowR(s, px);
+        const ok =
+          !o.noGl &&
+          renderMovingLineGl(o.ctx, { W, H, rb, s, rgb: col.rgb, lightOnDark: col.lightOnDark, alpha, glowR, t, px, seed: o.seed, exporting: Boolean(o.exporting), lowBudget });
+        if (!ok) drawMovingLine2d(o.ctx, rb, s, col, alpha, px);
+      }
     }
   }
   drawMlParticles(o.ctx, st.particles, s, col, s.opacity / 100);

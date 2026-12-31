@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import {
   MOVING_LINE_DEFAULTS,
+  ML_MATERIALS,
   ML_PATTERNS,
   mlPassAt,
   mlLinePasses,
@@ -53,7 +54,12 @@ test('Moving line: off by default, sanitises, saved per style, the effect previe
   assert.equal(sanitizeMovingLine(sanitizeMovingLine({ layer: 'behind', v: 2 })).layer, 'behind');
   const st = ourplaylist2Settings({ ourplaylist2: { v: 21, movingLine: { on: true, material: 'forcefield' } } } as unknown as LyricStyleConfig);
   assert.equal(st.movingLine.on, true);
-  assert.equal(st.movingLine.material, 'forcefield');
+  // 2026-12-31: Forcefield and Fluid were removed; saved styles load them as Glow, and Star line is selectable
+  assert.equal(st.movingLine.material, 'glow');
+  assert.equal(sanitizeMovingLine({ material: 'fluid' }).material, 'glow');
+  assert.equal(sanitizeMovingLine({ material: 'forcefield' }).material, 'glow');
+  assert.equal(sanitizeMovingLine({ material: 'star' }).material, 'star');
+  assert.deepEqual([...ML_MATERIALS], ['plain', 'glow', 'star']);
   const old = ourplaylist2Settings({ ourplaylist2: { v: 19 } } as unknown as LyricStyleConfig);
   assert.equal(old.movingLine.on, false);
   const pv = op2EffectPreview('movingLine', old).patch.movingLine as MovingLineSettings;
@@ -267,9 +273,11 @@ test('exits: fade along the length (tail first), dissolve sheds particles along 
   assert.ok(sh.st.particles.some((q) => q.hot && q.a > 0.2), 'a glowing point');
 });
 
-test('shader source: all four materials, analytic anti-aliased edges with a round cap, premultiplied output', () => {
+test('shader source: Plain and Glow materials, analytic anti-aliased edges with a round cap, premultiplied output', () => {
   assert.match(ML_VS, /aRib/);
-  for (const k of ['uMat < 0.5', 'uMat < 1.5', 'uMat < 2.5', 'fwidth(across)', 'length(vec2(across, past))', 'fragColor = vec4(rgb * A, a * A)']) assert.ok(ML_FS.includes(k), k);
+  for (const k of ['uMat < 0.5', 'uMat < 1.5', 'fwidth(across)', 'length(vec2(across, past))', 'fragColor = vec4(rgb * A, a * A)']) assert.ok(ML_FS.includes(k), k);
+  // Forcefield and Fluid were removed (Star line is drawn on the 2D canvas by the Star border code)
+  assert.equal(/forcefield|fluid|fbm\(|uMat < 2\.5/.test(ML_FS), false);
 });
 
 // ---- real frames (Canvas 2D stand-in; set CANVAS_MOD to @napi-rs/canvas) ----------------------------
@@ -315,8 +323,8 @@ test('frames: off = the unchanged frame; on = a line, the same in preview and ex
   if (!napi) return;
   const time = 1.6;
   const base = await frame(napi, null, time);
-  assert.equal(diff(base, await frame(napi, { on: false, material: 'fluid' }, time)), 0, 'off draws nothing');
-  for (const material of ['plain', 'glow', 'forcefield', 'fluid'] as const) {
+  assert.equal(diff(base, await frame(napi, { on: false, material: 'star' }, time)), 0, 'off draws nothing');
+  for (const material of ['plain', 'glow', 'star'] as const) {
     const on = await frame(napi, { on: true, material, pattern: 'sweep', entry: 'slide', exit: 'slide' }, time);
     assert.ok(diff(base, on) > 150, `${material} draws a line`);
     assert.equal(diff(on, await frame(napi, { on: true, material, pattern: 'sweep', entry: 'slide', exit: 'slide' }, time, 'Song|Artist', true)), 0, `${material} preview == export`);

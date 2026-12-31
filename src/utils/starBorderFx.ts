@@ -147,6 +147,13 @@ export interface StarDrawInput {
    * when an outline is re-traced a fraction of a px longer or shorter. Null = laps (one per Lap time).
    */
   pace?: { v: number; t0: number } | null;
+  /**
+   * An open path (the moving line's "Star line", 2026-12-31): the trail may run the whole path
+   * (no closed-loop spacing cap) and the star sits at its end.
+   */
+  open?: boolean;
+  /** Draw the drifting sparkle dust here (default true; the moving line emits its own along the path). */
+  dust?: boolean;
 }
 
 /** Where a star head is along an outline of `total` px (arc length) and how fast it moves (px / s, signed). */
@@ -177,70 +184,12 @@ export function drawStarBorder(o: StarDrawInput): void {
   ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
   ctx.lineCap = 'butt';
 
-  const stroke = (x1: number, y1: number, x2: number, y2: number, width: number, style: string | CanvasGradient) => {
-    ctx.lineWidth = width;
-    ctx.strokeStyle = style;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-  };
-
   const drawTrail = (shape: Outline, head: number, length: number, sign: number, intensity: number, tip = true) => {
-    if (length < 0.5 || intensity <= 0) return;
-    const steps = clamp(Math.ceil(length / 2), 2, 90);
-    shape.pointAt(head, point);
-    let px = point.x;
-    let py = point.y;
-    for (let i = 1; i <= steps; i++) {
-      shape.pointAt(head - sign * length * (i / steps), point);
-      const u = 1 - (i - 0.5) / steps;
-      const fade = u * u * intensity;
-      let tone = mix(colors.tail, colors.head, u);
-      if (!light) tone = mix(tone, WHITE, u ** 6 * 0.65);
-      ctx.lineCap = tip && i === 1 ? 'round' : 'butt';
-      stroke(px, py, point.x, point.y, 2 + 6 * s.glow, rgba(tone, fade * (light ? 0.1 : 0.2) * s.glow));
-      stroke(px, py, point.x, point.y, thickness, rgba(tone, fade));
-      px = point.x;
-      py = point.y;
-    }
+    drawStarTrail(ctx, shape, head, length, sign, intensity, s, colors, light, tip);
   };
 
   const drawHead = (x: number, y: number, intensity: number, twinkle: number) => {
-    if (intensity <= 0) return;
-    const tone = colors.head;
-    const reach = (12 + 40 * s.glow) * (light ? 0.6 : 1);
-    const bloom = ctx.createRadialGradient(x, y, 0, x, y, reach);
-    const strength = (light ? 0.08 : 0.4) * s.glow * intensity;
-    bloom.addColorStop(0, rgba(tone, strength));
-    bloom.addColorStop(0.2, rgba(tone, strength * 0.4));
-    bloom.addColorStop(0.5, rgba(tone, strength * 0.1));
-    bloom.addColorStop(1, rgba(tone, 0));
-    ctx.fillStyle = bloom;
-    ctx.fillRect(x - reach, y - reach, reach * 2, reach * 2);
-    if (!s.sparkle) return;
-    const size = (1 + thickness * 0.6) * (light ? 0.85 : 1);
-    const core = ctx.createRadialGradient(x, y, 0, x, y, size * 2.2);
-    core.addColorStop(0, rgba(light ? tone : WHITE, intensity));
-    core.addColorStop(light ? 0.3 : 0.4, rgba(light ? tone : mix(tone, WHITE, 0.5), intensity * 0.9));
-    core.addColorStop(light ? 0.55 : 1, rgba(tone, light ? intensity * 0.12 : 0));
-    core.addColorStop(1, rgba(tone, 0));
-    ctx.fillStyle = core;
-    ctx.beginPath();
-    ctx.arc(x, y, size * 2.2, 0, TAU);
-    ctx.fill();
-    const spike = (3 + 4 * s.glow + thickness * 1.5) * twinkle;
-    const center = light ? tone : WHITE;
-    const horizontal = ctx.createLinearGradient(x - spike, y, x + spike, y);
-    horizontal.addColorStop(0, rgba(tone, 0));
-    horizontal.addColorStop(0.5, rgba(center, intensity * 0.95));
-    horizontal.addColorStop(1, rgba(tone, 0));
-    stroke(x - spike, y, x + spike, y, light ? 0.75 : 1, horizontal);
-    const vertical = ctx.createLinearGradient(x, y - spike, x, y + spike);
-    vertical.addColorStop(0, rgba(tone, 0));
-    vertical.addColorStop(0.5, rgba(center, intensity * 0.95));
-    vertical.addColorStop(1, rgba(tone, 0));
-    stroke(x, y - spike, x, y + spike, light ? 0.75 : 1, vertical);
+    drawStarHead(ctx, x, y, intensity, twinkle, s, colors, light);
   };
 
   const stars = clamp(Math.round(s.stars), 1, 6);
@@ -255,7 +204,7 @@ export function drawStarBorder(o: StarDrawInput): void {
     const sign = head.speed > 0 || (head.speed === 0 && cruiseDir >= 0) ? 1 : -1;
     const speed = Math.abs(head.speed);
     const span = s.trailLength * dur;
-    const length = Math.min(speed * span, spacing * 0.92, total * 0.6);
+    const length = o.open ? Math.min(speed * span, total * 0.98) : Math.min(speed * span, spacing * 0.92, total * 0.6);
     const phase = head.at;
     // the speed a still star is measured against: the cruise (constant px / s, or one lap per Lap time)
     const cruise = o.pace ? o.pace.v : total / dur;
@@ -295,9 +244,109 @@ export function drawStarBorder(o: StarDrawInput): void {
       const twinkle = 0.82 + 0.18 * Math.sin(t * 6.1 + i * 2.3) * Math.sin(t * 2.7 + i);
       drawHead(point.x, point.y, Math.min(1.3, intensity), twinkle);
     }
-    if (s.sparkle && !s.still && state.reveal > 0.05) drawDust(ctx, shape, s, o, si, light, colors, state.reveal);
+    if (s.sparkle && !s.still && state.reveal > 0.05 && o.dust !== false) drawDust(ctx, shape, s, o, si, light, colors, state.reveal);
   });
   ctx.restore();
+}
+
+const stroke = (ctx: Ctx, x1: number, y1: number, x2: number, y2: number, width: number, style: string | CanvasGradient) => {
+  ctx.lineWidth = width;
+  ctx.strokeStyle = style;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+};
+
+/**
+ * The star's glowing trail behind a head along `shape` (the Star border's own trail drawing, shared
+ * with the moving line's "Star line"). The caller has saved the context and set its composite mode
+ * and line cap, as drawStarBorder does.
+ */
+export function drawStarTrail(ctx: Ctx, shape: Outline, head: number, length: number, sign: number, intensity: number, s: StarBorderSettings, colors: StarColors, light: boolean, tip = true): void {
+  if (length < 0.5 || intensity <= 0) return;
+  const thickness = Math.max(0.5, s.thickness);
+  const point = { x: 0, y: 0, nx: 0, ny: -1 };
+  const steps = clamp(Math.ceil(length / 2), 2, 90);
+  shape.pointAt(head, point);
+  let px = point.x;
+  let py = point.y;
+  for (let i = 1; i <= steps; i++) {
+    shape.pointAt(head - sign * length * (i / steps), point);
+    const u = 1 - (i - 0.5) / steps;
+    const fade = u * u * intensity;
+    let tone = mix(colors.tail, colors.head, u);
+    if (!light) tone = mix(tone, WHITE, u ** 6 * 0.65);
+    ctx.lineCap = tip && i === 1 ? 'round' : 'butt';
+    stroke(ctx, px, py, point.x, point.y, 2 + 6 * s.glow, rgba(tone, fade * (light ? 0.1 : 0.2) * s.glow));
+    stroke(ctx, px, py, point.x, point.y, thickness, rgba(tone, fade));
+    px = point.x;
+    py = point.y;
+  }
+}
+
+/**
+ * The star's sparkle head: radial bloom, white-hot core and cross of light (the Star border's own head
+ * drawing, shared with the moving line's "Star line").
+ */
+export function drawStarHead(ctx: Ctx, x: number, y: number, intensity: number, twinkle: number, s: StarBorderSettings, colors: StarColors, light: boolean): void {
+  if (intensity <= 0) return;
+  const thickness = Math.max(0.5, s.thickness);
+  const tone = colors.head;
+  const reach = (12 + 40 * s.glow) * (light ? 0.6 : 1);
+  const bloom = ctx.createRadialGradient(x, y, 0, x, y, reach);
+  const strength = (light ? 0.08 : 0.4) * s.glow * intensity;
+  bloom.addColorStop(0, rgba(tone, strength));
+  bloom.addColorStop(0.2, rgba(tone, strength * 0.4));
+  bloom.addColorStop(0.5, rgba(tone, strength * 0.1));
+  bloom.addColorStop(1, rgba(tone, 0));
+  ctx.fillStyle = bloom;
+  ctx.fillRect(x - reach, y - reach, reach * 2, reach * 2);
+  if (!s.sparkle) return;
+  const size = (1 + thickness * 0.6) * (light ? 0.85 : 1);
+  const core = ctx.createRadialGradient(x, y, 0, x, y, size * 2.2);
+  core.addColorStop(0, rgba(light ? tone : WHITE, intensity));
+  core.addColorStop(light ? 0.3 : 0.4, rgba(light ? tone : mix(tone, WHITE, 0.5), intensity * 0.9));
+  core.addColorStop(light ? 0.55 : 1, rgba(tone, light ? intensity * 0.12 : 0));
+  core.addColorStop(1, rgba(tone, 0));
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(x, y, size * 2.2, 0, TAU);
+  ctx.fill();
+  const spike = (3 + 4 * s.glow + thickness * 1.5) * twinkle;
+  const center = light ? tone : WHITE;
+  const horizontal = ctx.createLinearGradient(x - spike, y, x + spike, y);
+  horizontal.addColorStop(0, rgba(tone, 0));
+  horizontal.addColorStop(0.5, rgba(center, intensity * 0.95));
+  horizontal.addColorStop(1, rgba(tone, 0));
+  stroke(ctx, x - spike, y, x + spike, y, light ? 0.75 : 1, horizontal);
+  const vertical = ctx.createLinearGradient(x, y - spike, x, y + spike);
+  vertical.addColorStop(0, rgba(tone, 0));
+  vertical.addColorStop(0.5, rgba(center, intensity * 0.95));
+  vertical.addColorStop(1, rgba(tone, 0));
+  stroke(ctx, x, y - spike, x, y + spike, light ? 0.75 : 1, vertical);
+}
+
+export interface StarMote {
+  x: number;
+  y: number;
+  /** 1 at birth, 0 at the end of its life. */
+  left: number;
+  size: number;
+  seed: number;
+}
+
+/** Draws drifting sparkle dust motes (shared with the moving line's "Star line"). */
+export function drawStarMotes(ctx: Ctx, motes: readonly StarMote[], colors: StarColors, light: boolean, reveal: number, t: number): void {
+  for (const mote of motes) {
+    const shimmer = 0.45 + 0.55 * Math.sin(t * 20 + mote.seed);
+    const alpha = mote.left * shimmer * reveal * (light ? 0.35 : 0.9);
+    if (alpha <= 0.01) continue;
+    ctx.fillStyle = rgba(light ? colors.head : mix(colors.tail, WHITE, 0.6), alpha);
+    ctx.beginPath();
+    ctx.arc(mote.x, mote.y, mote.size * (0.6 + 0.4 * mote.left), 0, TAU);
+    ctx.fill();
+  }
 }
 
 /** The sparkle dust: motes emitted on fixed slots (hashed), each on its closed-form drift path. */
@@ -311,7 +360,7 @@ function drawDust(ctx: Ctx, shape: Outline, s: StarBorderSettings, o: StarDrawIn
   const k0 = Math.floor((t - 0.85) / w);
   const k1 = Math.floor(t / w);
   const point = { x: 0, y: 0, nx: 0, ny: -1 };
-  const motes: Array<{ x: number; y: number; left: number; size: number; seed: number }> = [];
+  const motes: StarMote[] = [];
   const pace0 = 1 / Math.max(0.3, s.duration);
   for (let k = k0; k <= k1; k++) {
     const h = (n: number) => hash01(k, n, o.salt, si);
@@ -337,13 +386,5 @@ function drawDust(ctx: Ctx, shape: Outline, s: StarBorderSettings, o: StarDrawIn
     motes.push({ x: x0 + vx * travel, y: y0 + vy * travel, left: 1 - age / life, size: 0.45 + h(8) * 0.7, seed: h(9) * TAU });
   }
   if (motes.length > 48) motes.splice(0, motes.length - 48);
-  for (const mote of motes) {
-    const shimmer = 0.45 + 0.55 * Math.sin(t * 20 + mote.seed);
-    const alpha = mote.left * shimmer * reveal * (light ? 0.35 : 0.9);
-    if (alpha <= 0.01) continue;
-    ctx.fillStyle = rgba(light ? colors.head : mix(colors.tail, WHITE, 0.6), alpha);
-    ctx.beginPath();
-    ctx.arc(mote.x, mote.y, mote.size * (0.6 + 0.4 * mote.left), 0, TAU);
-    ctx.fill();
-  }
+  drawStarMotes(ctx, motes, colors, light, reveal, t);
 }

@@ -135,7 +135,7 @@ function movingLineRow<S extends ClassicFx>(): FxRow<S> {
   return {
     id: 'movingLine',
     label: 'Moving line',
-    hint: "One smooth line (glow, forcefield, fluid or plain) crossing the video in a new pattern each pass, like ourplaylist v2's. Show it on normal words, big words, or both.",
+    hint: "One smooth line (glow, star line or plain) crossing the video in a new pattern each pass, like ourplaylist v2's. Show it on normal words, big words, or both.",
     on: (s) => s.movingLine.on,
     set: (s, on) => ({ movingLine: sanitizeMovingLine({ ...s.movingLine, on }) }) as unknown as Partial<S>,
     preview: (s) => ({ movingLine: sanitizeMovingLine({ ...s.movingLine, on: true, apply: 'both', timing: 'interval', every: Math.min(s.movingLine.every, 4) }) }) as unknown as Partial<S>,
