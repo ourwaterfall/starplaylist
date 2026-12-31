@@ -31,6 +31,7 @@ import {
   ilhamV5FitRows,
   ilhamV5InvertBeats,
   ilhamV5InvertedAt,
+  ilhamV5GapSymbolPlace,
   ilhamV5PartText,
   ilhamV5PreSmearAt,
   ilhamV5Rows,
@@ -463,7 +464,17 @@ export function renderIlhamV5Frame(o: IlhamV5FrameInput): void {
   else if (bi.symOn) {
     // instrumental beat invert: the picked symbol in a gap (it follows the beat flips' colour swap)
     const gap = instrGapPlan(o.lyrics || [], o.durationSec, bi, o.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn }).find((g) => t >= g.start && t < g.end);
-    if (gap) drawGapSymbol(textOut, W / 2, H / 2, Math.min(W, H), gapStateFromFlips(gap, plan.beats[s.invertBy], t), t, bi, css(inkNow));
+    if (gap) {
+      // the style's text block centre (textX / textY) and its own lyric size (textSize)
+      const gp = ilhamV5GapSymbolPlace(s, W, H);
+      textOut.save();
+      textOut.setTransform(1, 0, 0, 1, 0, 0);
+      textOut.globalAlpha = 1;
+      textOut.globalCompositeOperation = 'source-over';
+      textOut.filter = 'none';
+      drawGapSymbol(textOut, gp.cx, gp.cy, gp.unit, gapStateFromFlips(gap, plan.beats[s.invertBy], t), t, bi, css(inkNow));
+      textOut.restore();
+    }
   }
 
   // the handle, and (export) close to black at the end like the reference

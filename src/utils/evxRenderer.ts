@@ -445,8 +445,16 @@ export function renderEvxFrame(i: EvxFrameInput): void {
     if (p.kind === 'dots') {
       // instrumental beat invert: the picked symbol instead of the three dots (evx has no own dots setting)
       const gap = bi.symOn ? instrGapPlan(lines, i.durationSec ?? 0, bi, i.beats ?? null, { every: bi.every, offsetMs: bi.offsetMs, minGap: bi.minGap, beatOn: bi.beatOn }).find((g) => p.start >= g.start - 1e-6 && p.end <= g.end + 1e-6) : null;
-      if (gap) drawGapSymbol(c, W / 2, H / 2, u, gapStateFromFlips(gap, plan.flips, t), t, bi, fg);
-      else drawDots(c, W, H, u, p, t, s, fg);
+      if (gap) {
+        // the dots screen's own centre (W/2, H/2) at the style's text size (textSize % of its unit)
+        c.save();
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.globalAlpha = 1;
+        c.globalCompositeOperation = 'source-over';
+        c.filter = 'none';
+        drawGapSymbol(c, W / 2, H / 2, u * (s.textSize / 100), gapStateFromFlips(gap, plan.flips, t), t, bi, fg);
+        c.restore();
+      } else drawDots(c, W, H, u, p, t, s, fg);
       if (layer) ctx.drawImage(layer.canvas, 0, 0);
     } else {
       const lay = getLayout(pi, p, c, W, H, u, s, style);

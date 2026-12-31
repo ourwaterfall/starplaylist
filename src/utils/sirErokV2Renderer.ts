@@ -48,6 +48,7 @@ import {
   erok2MoveGlowAmount,
   EROK2_FRAMECAM_REST,
   erok2TextMove,
+  erok2GapSymbolPlace,
   erok2Overlay,
   erok2SegAt,
   erok2Spin,
@@ -1113,7 +1114,10 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.globalAlpha = 1;
     c.globalCompositeOperation = 'source-over';
-    drawGapSymbol(c, W / 2, H / 2, Math.min(W, H), gapState, t, bi, ink);
+    c.filter = 'none';
+    // the style's lyric block centre (left text area / below the case in portrait), its own text size
+    const gp = erok2GapSymbolPlace(s, W, H, t);
+    drawGapSymbol(c, gp.cx, gp.cy, gp.unit, gapState, t, bi, ink);
     c.restore();
   }
   c.save();

@@ -29,6 +29,7 @@ import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
 import { lineEndWordText, typingSchedule } from './wordFinisher';
 import { alternateScaleAt, alternateStepScale } from './sizeAlternator';
+import { gapSymbolEmUnit, type GapSymbolPlace } from './beatInvert';
 
 /**
  * v3 (2026-12-26): auto invert (the colours swap on every word, every syllable step and every
@@ -917,6 +918,17 @@ export const ILHAM_V5_GEOM = {
 /** Size unit: 1 at 960x720; the height in landscape, the width in portrait. */
 export function ilhamV5Unit(W: number, H: number): number {
   return Math.max(0.05, Math.min(H / 720, W / 960));
+}
+
+/**
+ * Where ilham v5's instrumental gap symbol sits (frame px): the centre of the text block the style
+ * draws its lyrics around, (textX % of the width, textY % of the height), at the style's own lyric
+ * size (textSize % of the 69 px reference em, scaled by ilhamV5Unit): the default 130 % is 1.3x the
+ * lyric letters, so the symbol is never huge next to this style's small text.
+ */
+export function ilhamV5GapSymbolPlace(s: Pick<IlhamV5Settings, 'textX' | 'textY' | 'textSize'>, W: number, H: number): GapSymbolPlace {
+  const em = ILHAM_V5_GEOM.em * ilhamV5Unit(W, H) * (s.textSize / 100);
+  return { cx: (s.textX / 100) * W, cy: (s.textY / 100) * H, unit: gapSymbolEmUnit(em) };
 }
 
 /**

@@ -48,7 +48,7 @@
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { hash3, strHash } from './textSpriteCache';
 import { RIRI_GLOW_RELEASE_SEC, RIRI_GLOW_STEP_SEC, RIRI_GLOW_TAPS, RIRI_MOTION_RADIUS, computeRiriCamera, ririGlowAmount, ririGlowEnvelope } from './ririStyle';
-import { beatInvertSettings, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes } from './beatInvert';
+import { beatInvertSettings, gapSymbolEmUnit, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes, type GapSymbolPlace } from './beatInvert';
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 import { EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
@@ -788,6 +788,28 @@ export function erok2BlockCenter(s: Pick<SirErokV2Settings, 'boxCenterX' | 'boxC
 export function erok2Box(s: Pick<SirErokV2Settings, 'boxWidth' | 'boxHeight'>, stage: Erok2Stage): { w: number; h: number } {
   if (stage.portrait) return { w: Math.min(stage.sw * 0.9, (s.boxWidth / 100) * EROK2_LAND.sw * 1.35), h: Math.min(stage.sh * 0.46, (s.boxHeight / 100) * EROK2_LAND.sh * 1.15) };
   return { w: (s.boxWidth / 100) * stage.sw, h: (s.boxHeight / 100) * stage.sh };
+}
+
+/**
+ * Where sir.erok v2's instrumental gap symbol sits (frame px): the centre of the lyric text block
+ * (erok2BlockCenter, carried by the block's own sideways sway erok2TextMove) mapped through the stage
+ * -> frame view (erok2View). The lyrics live on the left in landscape and below the case in portrait,
+ * so the symbol does too, clear of the jewel case, the handle and the waveform at any aspect ratio.
+ * Sized against the style's own lyric em (maxEm, the layout's full-block size): the default 130 % is
+ * 1.3x the lyric text.
+ */
+export function erok2GapSymbolPlace(
+  s: Pick<SirErokV2Settings, 'boxCenterX' | 'boxCenterY' | 'maxEm' | 'swing' | 'swingSpeed' | 'sway' | 'textRoll'>,
+  width: number,
+  height: number,
+  tSec: number
+): GapSymbolPlace {
+  const v = erok2View(width, height);
+  const bc = erok2BlockCenter(s, v.stage);
+  const tm = erok2TextMove(tSec, s, v.stage.sw);
+  // erok2Layout's em for a full block: maxEm % of the reference stage height (portrait's own 1.15x)
+  const em = (s.maxEm / 100) * (v.stage.portrait ? 1.15 : 1) * EROK2_LAND.sh;
+  return { cx: v.ox + v.k * (bc.x + tm.dx), cy: v.oy + v.k * bc.y, unit: gapSymbolEmUnit(v.k * em) };
 }
 
 // ---- CD movement --------------------------------------------------------------------------------------------

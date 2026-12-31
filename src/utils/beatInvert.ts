@@ -29,7 +29,11 @@ export const INSTR_ANIMS: ReadonlyArray<readonly [InstrAnim, string]> = [
 export const INSTR_BEATS_EVERY: readonly number[] = [1, 2, 4];
 export const BEAT_INVERT_MIN_GAP = 0.3;
 export const BEAT_INVERT_MAX_GAP = 5;
-/** Size 100 = the symbol is 26 % of the frame unit tall (about 187 px on a 720p frame). */
+/**
+ * Size 100 = the symbol's box is 26 % of the unit tall (its ink is ~0.71 of that, so ~187 px on a 720p
+ * frame when the unit is the frame). Styles with their own text pass `gapSymbolEmUnit(em)` as the unit,
+ * so size 100 % is exactly one lyric em tall and the default 130 % is 1.3x the style's own lyric text.
+ */
 export const INSTR_SYMBOL_SIZE_BASE = 0.26;
 export const INSTR_SYMBOL_SIZE_MIN = 20;
 export const INSTR_SYMBOL_SIZE_MAX = 400;
@@ -768,4 +772,63 @@ export function drawGapSymbol(ctx: C, cx: number, cy: number, unit: number, gs: 
   const e = instrEntrance(s.anim, entAge, s.animSec);
   const bump = 1 + (s.pulse / 100) * 0.22 * Math.exp(-beatAge * 7);
   drawInstrSymbol(ctx, s.symbol, cx, cy, px, color, { ...e, scale: e.scale * bump });
+}
+
+// ---- where each style puts its gap symbol (pure: style settings + frame size -> frame px) -------------
+
+/** A gap symbol's centre (frame px) and size unit (the `unit` drawGapSymbol scales by). */
+export interface GapSymbolPlace {
+  cx: number;
+  cy: number;
+  unit: number;
+}
+
+/**
+ * Size unit for a style whose lyric text is `emPx` px tall: at size 100 % the symbol's box is one
+ * lyric em, so the size slider reads in lyric-letter heights (default 130 % = 1.3x the style's text).
+ */
+export function gapSymbolEmUnit(emPx: number): number {
+  return Math.max(1, emPx) / INSTR_SYMBOL_SIZE_BASE;
+}
+
+/**
+ * Classic canvas styles (Primo v2 kinetic-flip, editorial, riri v4, Narrow Box): every one centres its
+ * text block on the frame's middle line at `verticalPosition` (22..78 % of the height), so the gap
+ * symbol sits on that same line instead of the frame's centre when the text has been moved.
+ * - editorial / riri v4: sized against the line font the engine uses (editorialFx / riri v4 rows).
+ * - Narrow Box: the words fill a square box centred on (width / 2, verticalPosition) from the box's
+ *   left edge; the style's own "..." indicator began on that edge on the middle line, so the symbol
+ *   does too (its ink starts at the box's left edge), sized against the box's Narrow face (the
+ *   0.22 x box "..." size it had).
+ * - kinetic-flip (Primo v2): its screens are the giant punch words, so the symbol keeps the frame unit.
+ */
+export function classicGapSymbolPlace(
+  animStyle: string,
+  style: Pick<LyricStyleConfig, 'verticalPosition' | 'normalTextSize' | 'fontSize'>,
+  width: number,
+  height: number,
+  sizePct = 130
+): GapSymbolPlace {
+  const vert = Number.isFinite(style.verticalPosition) ? (style.verticalPosition as number) : 50;
+  const cy = height * (Math.max(22, Math.min(78, vert)) / 100);
+  const normalSize = style.normalTextSize ?? style.fontSize ?? 110;
+  const cx = width / 2;
+  if (animStyle === 'boxed-narrow') {
+    const boxFactor = 0.34 + Math.max(0, Math.min(1, (normalSize - 24) / 86)) * 0.22;
+    const boxSize = Math.round(Math.min(width, height) * boxFactor);
+    // the dot size the style's own "..." indicator used (0.22 of the box, at least 26 px)
+    const em = Math.max(26, Math.round(boxSize * 0.22));
+    // the "..." was fillText('...', width / 2 - boxSize / 2, verticalPosition) on a middle baseline: its
+    // ink began at the box's left edge. Start the symbol's ink (the widest glyph is ~1.22 x its box) there.
+    const px = em * (Math.max(INSTR_SYMBOL_SIZE_MIN, Math.min(INSTR_SYMBOL_SIZE_MAX, sizePct)) / 100);
+    const boxLeft = Math.round(width / 2 - boxSize / 2);
+    return { cx: boxLeft + 0.61 * px, cy, unit: gapSymbolEmUnit(em) };
+  }
+  if (animStyle === 'kinetic-flip') return { cx, cy, unit: Math.min(width, height) };
+  const baseScaleRef = height > width ? width * 1.48 : Math.min(width * 0.85, height * 1.32);
+  const em =
+    animStyle === 'editorial' || animStyle === 'riri-v4'
+      ? Math.max(22, Math.round((normalSize / 66) * Math.min(height * 0.152, width * 0.114)))
+      : Math.max(22, Math.round((normalSize / 1080) * baseScaleRef));
+  return { cx, cy, unit: gapSymbolEmUnit(em) };
 }
