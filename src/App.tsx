@@ -100,11 +100,14 @@ import { createAssetId, deleteAsset, loadAsset, saveAsset } from './utils/assetS
 import { addUserFont, restoreUserFonts, type UserFont } from './utils/fontStore';
 import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from './utils/photoBackdrop';
 import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
+import { decideAliasCopy } from './utils/mediaLookup';
+import { primeMediaInGesture } from './utils/mediaGesture';
 import { isTransientError, requestPersistentStorage, starOutbox } from './stardb';
 import { advanceClockTime, backdropResyncAction, smoothAudioTime, type SmoothClock } from './utils/playbackClock';
 import { styleUsesVideoBackdrop } from './utils/ilhamStyle';
 import {
   auth,
+  checkAliasCopyAgainstCloud,
   compareCloudMedia,
   deleteCloudProject,
   deleteCloudStylePreset,
@@ -278,6 +281,9 @@ async function completeLyricsToEnd(
     return { lines, wordsAdded: 0 };
   }
 }
+
+/** How long opening a video waits for the server to confirm a shared cached copy is its song. */
+const ALIAS_CHECK_TIMEOUT_MS = 1200;
 
 const lsProjectsKey = (uid: string) => `cadence_projects_v3_${uid}`;
 const lsActiveIdKey = (uid: string) => `cadence_active_project_v3_${uid}`;
@@ -560,6 +566,9 @@ export default function App() {
   const [isRefining, setIsRefining] = useState(false);
 
   const isPlayingRef = useRef(false);
+  /** Non-zero while a Play tap waits for the open video's song to load (see handleTogglePlay). */
+  const playPendingRef = useRef(0);
+  const playTokenRef = useRef(0);
   const activeLineIdRef = useRef<string | null>(null);
   const volumeRef = useRef(0.85);
   const isMutedRef = useRef(false);
@@ -1385,7 +1394,11 @@ export default function App() {
     // no account, for layout screenshots. `import.meta.env.MODE` is fixed at build time, so a normal
     // build drops this branch.
     if (import.meta.env.MODE === 'harness' && new URLSearchParams(location.search).get('harness') === 'app') {
-      void import('./harness/appHarness').then(({ harnessUser }) => void onAuth(harnessUser()));
+      void import('./harness/appHarness').then(({ harnessUser, installHarnessCloudUser }) => {
+        const stub = harnessUser();
+        installHarnessCloudUser(stub);
+        void onAuth(stub);
+      });
       return undefined;
     }
     const unsub = onAuthStateChanged(auth, onAuth);
@@ -1816,8 +1829,9 @@ export default function App() {
         if (match !== 'mismatch' || seq !== mediaLoadSeqRef.current || activeProjectIdRef.current !== proj.id) return;
         const fetched = await fetchPublicMediaBlob(mediaId);
         if (seq !== mediaLoadSeqRef.current || activeProjectIdRef.current !== proj.id) return;
-        await saveLocalMediaBlob(proj.id, fetched.blob, fetched.mimeType, mediaId);
-        setStoredMediaIds((prev) => new Set(prev).add(proj.id));
+        void saveLocalMediaBlob(proj.id, fetched.blob, fetched.mimeType, mediaId).then((ok) => {
+          if (ok) setStoredMediaIds((prev) => new Set(prev).add(proj.id));
+        });
         const wasPlaying = isPlayingRef.current;
         const at = currentTimeRef.current;
         const attached = await attachMediaBlob(proj.id, fetched.blob, isVideoBackdrop, fetched.mimeType, proj.sourceFileName);
@@ -1872,10 +1886,23 @@ export default function App() {
         const stored = await loadLocalMediaBlob(proj.id, proj.mediaId);
         if (seq !== mediaLoadSeqRef.current) return false;
         // A file found only under the shared `media:<id>` cache belongs to whichever song was last
-        // saved under that id. It is attached straight away (nothing on the network is waited for
-        // before Play) and checked against the server in the background: if the id holds different
-        // bytes, the correct audio is downloaded and swapped in.
-        const usableStored = stored?.blob ? stored : null;
+        // saved under that id, which can be another video's song. It is checked against the server
+        // first, for at most ALIAS_CHECK_TIMEOUT_MS (one HEAD, cached per id): a different file on
+        // the server means the right song is downloaded instead, so the wrong song is never heard.
+        // If the check cannot answer in time the copy plays and is re-checked in the background.
+        let usableStored = stored?.blob ? stored : null;
+        let aliasVerdict: 'match' | 'mismatch' | 'unknown' | 'timeout' | null = null;
+        if (usableStored && usableStored.fromMediaAlias && proj.mediaId) {
+          const aliasBlob = usableStored.blob;
+          const aliasMediaId = proj.mediaId;
+          const checked = await decideAliasCopy(
+            () => checkAliasCopyAgainstCloud(aliasMediaId, aliasBlob),
+            ALIAS_CHECK_TIMEOUT_MS
+          );
+          if (seq !== mediaLoadSeqRef.current) return false;
+          aliasVerdict = checked.verdict;
+          if (checked.decision === 'download') usableStored = null;
+        }
         if (usableStored) {
           const attached = await attachMediaBlob(
             proj.id,
@@ -1885,7 +1912,7 @@ export default function App() {
             proj.sourceFileName
           );
           if (seq !== mediaLoadSeqRef.current) return false;
-          if (usableStored.fromMediaAlias && proj.mediaId) {
+          if (usableStored.fromMediaAlias && proj.mediaId && aliasVerdict !== 'match') {
             void verifyAliasMediaInBackground(proj, usableStored.blob, seq, isVideoBackdrop, usableStored.mimeType);
           } else {
             void healServerMediaIfMissing(proj, usableStored.blob, usableStored.mimeType);
@@ -1898,9 +1925,15 @@ export default function App() {
           try {
             const fetched = await fetchPublicMediaBlob(proj.mediaId);
             if (seq !== mediaLoadSeqRef.current) return false;
-            await saveLocalMediaBlob(proj.id, fetched.blob, fetched.mimeType, proj.mediaId);
-            setStoredMediaIds((prev) => new Set(prev).add(proj.id));
-            return attachMediaBlob(proj.id, fetched.blob, isVideoBackdrop, fetched.mimeType, proj.sourceFileName);
+            // Attach first (Play is waiting on it), then keep the copy on this device. Attaching after
+            // the IndexedDB write let a song that finished downloading after the user had already
+            // switched videos take over the <audio> element.
+            const attached = await attachMediaBlob(proj.id, fetched.blob, isVideoBackdrop, fetched.mimeType, proj.sourceFileName);
+            const fetchedFor = proj.id;
+            void saveLocalMediaBlob(fetchedFor, fetched.blob, fetched.mimeType, proj.mediaId).then((ok) => {
+              if (ok) setStoredMediaIds((prev) => new Set(prev).add(fetchedFor));
+            });
+            return attached;
           } catch (err) {
             if (seq !== mediaLoadSeqRef.current) return false;
             const isMissing =
@@ -2228,7 +2261,9 @@ export default function App() {
   );
 
   const handleTogglePlay = useCallback(async () => {
-    if (isPlayingRef.current) {
+    if (isPlayingRef.current || playPendingRef.current) {
+      // a second tap while the song is still loading cancels that Play
+      playPendingRef.current = 0;
       audioElRef.current?.pause();
       backdropVideoRef.current?.pause();
       isPlayingRef.current = false;
@@ -2252,7 +2287,16 @@ export default function App() {
     if (activeProject && hasPossibleAudio && (audioBelongsToOtherProject || !hasUsableSrc)) {
       // Local audio attaches almost instantly; if a download is slow or stuck, Play must not hang on
       // it: after a short wait the timeline starts on the clock and the song joins when it lands.
+      // Unlock the <audio> element for playback while this tap is still a user gesture: Android
+      // WebViews (and strict autoplay settings) refuse a play() that comes after an await otherwise.
+      primeMediaInGesture(audioElRef.current);
       const load = loadProjectMedia(activeProject, true).catch(() => false);
+      // the button answers the tap at once (the timeline holds still until the song is ready, so the
+      // lyrics stay in step with it); a second tap meanwhile cancels
+      const pendingToken = ++playTokenRef.current;
+      const pendingProjectId = activeProject.id;
+      playPendingRef.current = pendingToken;
+      setIsPlaying(true);
       let finished = false;
       await Promise.race([
         load.then((ok) => {
@@ -2261,6 +2305,13 @@ export default function App() {
         }),
         new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 4000)),
       ]);
+      if (playPendingRef.current !== pendingToken || activeProjectIdRef.current !== pendingProjectId) {
+        // paused, or another video was opened, while this one loaded
+        if (playPendingRef.current === pendingToken) playPendingRef.current = 0;
+        if (!isPlayingRef.current) setIsPlaying(false);
+        return;
+      }
+      playPendingRef.current = 0;
       if (!finished) {
         const targetId = activeProject.id;
         void load.then((ok) => {

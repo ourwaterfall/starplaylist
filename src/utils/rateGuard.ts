@@ -241,6 +241,23 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
 
 const GUARDED_FETCHES = new WeakSet<Function>();
 
+/** Requests the user is waiting on right now (the song for the video they just opened or pressed Play on). */
+const INTERACTIVE_INITS = new WeakSet<object>();
+/** An interactive request waits at most this long for a "Rate exceeded." pause before it goes anyway. */
+export const INTERACTIVE_MAX_PAUSE_WAIT_MS = 1500;
+
+/**
+ * Marks a request as one the user is waiting on: it skips the background pacing (token bucket) and
+ * the in-flight cap, and waits at most INTERACTIVE_MAX_PAUSE_WAIT_MS for a proxy pause. It still
+ * counts as in flight, so background requests make room for it. Used for the song download/check
+ * when a video opens: queued behind preset polls, heal checks or transcription calls, the song
+ * arrived seconds late and Play sat on a silent clock.
+ */
+export function interactiveRequest<T extends RequestInit>(init: T): T {
+  INTERACTIVE_INITS.add(init);
+  return init;
+}
+
 export interface GuardFetchOptions {
   maxConcurrent?: number;
 }
@@ -286,20 +303,32 @@ export function guardFetch(
 
   const release = (): void => {
     inFlight = Math.max(0, inFlight - 1);
-    const next = waiters.shift();
-    if (next) next();
+    // interactive requests count as in flight without taking a queued slot, so only wake a waiter
+    // when there really is room
+    while (waiters.length > 0 && inFlight < maxConcurrent) {
+      const next = waiters.shift();
+      if (next) next();
+    }
   };
 
   const wrapped = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     if (!sameOriginApi(input, origin)) return baseFetch(input, init);
     const signal = init?.signal ?? (typeof Request !== 'undefined' && input instanceof Request ? input.signal : null);
-    await acquire(signal);
+    const interactive = Boolean(init && INTERACTIVE_INITS.has(init));
+    if (interactive) inFlight++;
+    else await acquire(signal);
     try {
       const pauseBeforeWait = guard.pausedUntil();
-      const wait = Math.min(MAX_REQUEST_WAIT_MS, Math.max(guard.pausedFor(), guard.takeSlot()));
-      if (wait > 0) await sleep(wait, signal);
+      if (interactive) {
+        guard.takeSlot(); // still counted, so background requests pace around it
+        const pauseWait = Math.min(INTERACTIVE_MAX_PAUSE_WAIT_MS, guard.pausedFor());
+        if (pauseWait > 0) await sleep(pauseWait, signal);
+      } else {
+        const wait = Math.min(MAX_REQUEST_WAIT_MS, Math.max(guard.pausedFor(), guard.takeSlot()));
+        if (wait > 0) await sleep(wait, signal);
+      }
       // If another in-flight request tripped a newer proxy pause while we waited, honour it too.
-      if (guard.pausedUntil() > pauseBeforeWait) {
+      if (!interactive && guard.pausedUntil() > pauseBeforeWait) {
         const extraPause = Math.min(MAX_REQUEST_WAIT_MS, guard.pausedFor());
         if (extraPause > 0) await sleep(extraPause, signal);
       }

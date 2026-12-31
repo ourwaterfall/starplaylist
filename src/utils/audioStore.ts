@@ -1,5 +1,6 @@
 import { ensurePlayableBlob, normalizePlaybackMime } from './audioMime';
-import { forgetSessionMedia, hasSessionProjectMedia, rememberSessionMedia, sessionMedia } from './sessionMedia';
+import { forgetSessionMedia, rememberSessionMedia, sessionAliasMedia, sessionProjectMedia } from './sessionMedia';
+import { resolveStoredMedia } from './mediaLookup';
 
 const DB_NAME = 'cadence_media_store_v1';
 const STORE_NAME = 'media_blobs';
@@ -76,44 +77,42 @@ export async function loadLocalMediaBlob(
   projectId: string,
   mediaId?: string
 ): Promise<{ blob: Blob; mimeType: string; fromMediaAlias: boolean } | null> {
-  const kept = sessionMedia(projectId, mediaId);
-  if (kept) {
-    const normalized = ensurePlayableBlob(kept, normalizePlaybackMime(kept.type));
-    // A copy found only under `media:<id>` (not under the project) is the shared cache of what was
-    // uploaded under that id, so the caller may need to check it still matches the server.
-    return { blob: normalized.blob, mimeType: normalized.mimeType, fromMediaAlias: !hasSessionProjectMedia(projectId) };
-  }
+  // The project's own copy (this visit, then IndexedDB) always wins over the shared `media:<id>`
+  // cache: several projects can carry one media id, and that cache only holds whichever song was
+  // last saved under it. See utils/mediaLookup.ts.
   let db: IDBDatabase | null = null;
-  try {
-    db = await openMediaDb();
-    const readKey = (key: string) =>
-      new Promise<StoredMediaRecord | null>((resolve, reject) => {
-        const tx = db!.transaction(STORE_NAME, 'readonly');
+  let dbFailed = false;
+  const readKey = async (key: string): Promise<StoredMediaRecord | null> => {
+    if (dbFailed) return null;
+    try {
+      if (!db) db = await openMediaDb();
+      const handle = db;
+      return await new Promise<StoredMediaRecord | null>((resolve, reject) => {
+        const tx = handle.transaction(STORE_NAME, 'readonly');
         const req = tx.objectStore(STORE_NAME).get(key);
         req.onsuccess = () => resolve((req.result as StoredMediaRecord | undefined) || null);
         req.onerror = () => reject(req.error);
       });
-
-    let record = await readKey(projectId);
-    let fromMediaAlias = false;
-    if ((!record || !record.blob || record.blob.size === 0) && mediaId) {
-      // Shared copy of the file for that media id. It is only a cache of what was uploaded under
-      // that id, so the caller may need to check it still matches the server before trusting it.
-      record = await readKey(mediaCacheKey(mediaId));
-      fromMediaAlias = Boolean(record);
-    }
-    if (!record || !record.blob || record.blob.size === 0) {
+    } catch (err) {
+      dbFailed = true;
+      console.warn('[audioStore] Failed to read local audio blob:', err);
       return null;
     }
-
-    const mimeType = normalizePlaybackMime(record.mimeType || record.blob.type);
-    const normalized = ensurePlayableBlob(record.blob, mimeType);
-    return { blob: normalized.blob, mimeType: normalized.mimeType, fromMediaAlias };
-  } catch (err) {
-    console.warn('[audioStore] Failed to read local audio blob:', err);
-    return null;
+  };
+  const fromSession = (blob: Blob | null) => (blob ? { blob, mimeType: normalizePlaybackMime(blob.type) } : null);
+  try {
+    const hit = await resolveStoredMedia({
+      sessionProject: () => fromSession(sessionProjectMedia(projectId)),
+      storedProject: () => readKey(projectId),
+      sessionAlias: () => fromSession(sessionAliasMedia(mediaId)),
+      storedAlias: () => (mediaId ? readKey(mediaCacheKey(mediaId)) : null),
+    });
+    if (!hit) return null;
+    const mimeType = normalizePlaybackMime(hit.mimeType || hit.blob.type);
+    const normalized = ensurePlayableBlob(hit.blob, mimeType);
+    return { blob: normalized.blob, mimeType: normalized.mimeType, fromMediaAlias: hit.fromMediaAlias };
   } finally {
-    db?.close();
+    (db as IDBDatabase | null)?.close();
   }
 }
 
