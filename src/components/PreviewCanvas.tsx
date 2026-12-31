@@ -13,7 +13,6 @@ import type { PreparedPhoto } from '../utils/photoBackdrop';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
 import { isPreviewSuspended, onPreviewResume } from '../utils/previewSuspend';
 import { governorAfterFrame, governorOnStyle, governorWantsSharperStill, initialGovernor } from '../utils/previewGovernor';
-import { PixiPreviewStage } from '../utils/pixiPreview';
 
 interface PreviewCanvasProps {
   project: LyricProject;
@@ -47,9 +46,6 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   compact = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  // Hosts the visible preview canvas: the PixiJS WebGPU/WebGL canvas once it is ready, otherwise
-  // the Canvas 2D fallback canvas below it.
-  const stageHostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const projectRef = useRef(project);
   const isPlayingRef = useRef(isPlaying);
@@ -113,9 +109,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
 
   // Measure actual rendered CSS size of the preview monitor so we don't oversample offscreen pixels
   useEffect(() => {
-    // Observe the stage host (always visible) rather than the Canvas 2D fallback canvas, which is
-    // hidden while the PixiJS GPU stage is showing.
-    const el = stageHostRef.current ?? canvasRef.current;
+    const el = canvasRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const updateSize = () => {
       // kenn v1 / natlusmd v1 are pure type on flat colour: render them at a higher device pixel
@@ -143,7 +137,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [project.style?.animationStyle, compact]);
+  }, [project.style?.animationStyle]);
 
   // Load only the fonts needed by the active animation style through the paced queue so opening
   // the editor or selecting all 50 random fonts never bursts simultaneous .woff2 requests.
@@ -165,12 +159,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
   }, [activeFontKey]);
 
   useEffect(() => {
+    canvasExportRef.current = canvasRef.current;
+  }, [canvasExportRef]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
-    const host = stageHostRef.current;
-    if (!canvas || !host) return;
+    if (!canvas) return;
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
-    canvasExportRef.current = canvas;
 
     let disposed = false;
     let rafId = 0;
@@ -185,67 +181,6 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
     // a lazily loaded player image (riri CD players) arrived: redraw even while paused
     window.addEventListener('cadence-art-ready', onRestored);
     let failures = 0;
-
-    // PixiJS v8 live preview stage (WebGPU preferred, automatic WebGL fallback). It owns the
-    // visible canvas and composites the frame rendered by renderLyricFrame on the GPU; until it is
-    // ready — or if it cannot start on this device — the Canvas 2D path below draws the preview.
-    let pixi: PixiPreviewStage | null = null;
-    let pixiStarting = false;
-    let pixiUnavailable = false;
-    let pixiVisible = false;
-
-    const detachPixi = (reason?: string) => {
-      const dead = pixi;
-      pixi = null;
-      pixiVisible = false;
-      pixiUnavailable = true;
-      if (dead) {
-        try {
-          dead.canvas.remove();
-        } catch {
-          /* already detached */
-        }
-        try {
-          dead.destroy();
-        } catch {
-          /* already destroyed */
-        }
-      }
-      canvas.style.display = '';
-      canvas.setAttribute('data-testid', 'lyric-preview-canvas');
-      canvasExportRef.current = canvas;
-      dirtyRef.current = true;
-      if (reason) console.warn('Pixi preview unavailable, using the Canvas 2D preview:', reason);
-    };
-
-    const startPixi = () => {
-      if (pixi || pixiStarting || pixiUnavailable || disposed) return;
-      pixiStarting = true;
-      void PixiPreviewStage.create({ width: 2, height: 2 })
-        .then((stage) => {
-          pixiStarting = false;
-          if (disposed) {
-            stage.destroy();
-            return;
-          }
-          stage.canvas.className = canvas.className;
-          stage.canvas.style.display = 'none';
-          stage.canvas.dataset.previewBackend = stage.backend;
-          stage.canvas.setAttribute('aria-label', canvas.getAttribute('aria-label') || 'Live lyric video preview');
-          host.appendChild(stage.canvas);
-          stage.onLost(() => {
-            if (!disposed && pixi === stage) detachPixi('GPU context lost');
-          });
-          pixi = stage;
-          dirtyRef.current = true;
-        })
-        .catch((err) => {
-          pixiStarting = false;
-          pixiUnavailable = true;
-          if (!disposed) console.warn('Pixi preview unavailable, using the Canvas 2D preview:', err);
-        });
-    };
-    startPixi();
 
     const draw = (now: number) => {
       try {
@@ -320,7 +255,32 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
           const targetW = Math.round((base.w * fitRatio * govScale) / 2) * 2;
           const targetH = Math.round((base.h * fitRatio * govScale) / 2) * 2;
 
-          const frame = {
+          if (canvas.width !== shownW || canvas.height !== shownH) {
+            canvas.width = shownW;
+            canvas.height = shownH;
+          }
+          let drawCtx = ctx;
+          if (targetW !== shownW || targetH !== shownH) {
+            let small = smallRef.current;
+            if (!small) {
+              const c = document.createElement('canvas');
+              const sctx = c.getContext('2d', { alpha: false });
+              small = smallRef.current = sctx ? { canvas: c, ctx: sctx } : null;
+            }
+            if (small) {
+              if (small.canvas.width !== targetW || small.canvas.height !== targetH) {
+                small.canvas.width = targetW;
+                small.canvas.height = targetH;
+              }
+              drawCtx = small.ctx;
+            }
+          }
+
+          const t0 = performance.now();
+          renderLyricFrame({
+            ctx: drawCtx,
+            width: drawCtx.canvas.width,
+            height: drawCtx.canvas.height,
             currentTimeSec: mediaTime,
             durationSec: computeEffectiveDurationSec(p.durationSec, p.lyrics) || p.durationSec || 1,
             title: p.title,
@@ -337,77 +297,16 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
             isPlaying: playing,
             bgHint: true,
             livePreview: true,
-          };
-
-          const t0 = performance.now();
-          let presentedOnGpu = false;
-          if (pixi) {
-            const stage = pixi;
-            try {
-              // Same renderer, same options: only the destination is the stage's off-screen source
-              // canvas, which the PixiJS GPU stage composites onto the visible canvas.
-              stage.setSourceSize(targetW, targetH);
-              renderLyricFrame({
-                ...frame,
-                ctx: stage.sourceCtx,
-                width: stage.sourceCanvas.width,
-                height: stage.sourceCanvas.height,
-              });
-              stage.present(shownW, shownH);
-              presentedOnGpu = true;
-              // Only switch canvases after the first successful frame, avoiding an empty stage
-              // while Pixi initializes or if its first texture upload fails.
-              if (!pixiVisible) {
-                stage.canvas.style.display = '';
-                stage.canvas.setAttribute('data-testid', 'lyric-preview-canvas');
-                canvas.removeAttribute('data-testid');
-                canvas.style.display = 'none';
-                canvasExportRef.current = stage.canvas;
-                pixiVisible = true;
-              }
-              stage.canvas.setAttribute('aria-label', `Live lyric video preview for ${p.title}`);
-            } catch (err) {
-              detachPixi(err instanceof Error ? err.message : String(err));
-            }
-          }
-          if (!presentedOnGpu) {
-            if (canvas.width !== shownW || canvas.height !== shownH) {
-              canvas.width = shownW;
-              canvas.height = shownH;
-            }
-            let drawCtx = ctx;
-            if (targetW !== shownW || targetH !== shownH) {
-              let small = smallRef.current;
-              if (!small) {
-                const c = document.createElement('canvas');
-                const sctx = c.getContext('2d', { alpha: false });
-                small = smallRef.current = sctx ? { canvas: c, ctx: sctx } : null;
-              }
-              if (small) {
-                if (small.canvas.width !== targetW || small.canvas.height !== targetH) {
-                  small.canvas.width = targetW;
-                  small.canvas.height = targetH;
-                }
-                drawCtx = small.ctx;
-              }
-            }
-
-            renderLyricFrame({
-              ...frame,
-              ctx: drawCtx,
-              width: drawCtx.canvas.width,
-              height: drawCtx.canvas.height,
-            });
-            if (drawCtx !== ctx) {
-              ctx.save();
-              ctx.setTransform(1, 0, 0, 1, 0, 0);
-              ctx.globalAlpha = 1;
-              ctx.globalCompositeOperation = 'copy';
-              ctx.imageSmoothingEnabled = true;
-              ctx.imageSmoothingQuality = 'medium';
-              ctx.drawImage(drawCtx.canvas, 0, 0, shownW, shownH);
-              ctx.restore();
-            }
+          });
+          if (drawCtx !== ctx) {
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = 'copy';
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'medium';
+            ctx.drawImage(drawCtx.canvas, 0, 0, shownW, shownH);
+            ctx.restore();
           }
           lastFrameCostMsRef.current = performance.now() - t0;
           governorRef.current = governorAfterFrame(governorRef.current, lastFrameCostMsRef.current, performance.now(), playing);
@@ -433,25 +332,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       cancelAnimationFrame(rafId);
       canvas.removeEventListener('contextrestored', onRestored);
       canvas.removeEventListener('contextlost', onRestored);
-      if (canvasExportRef.current === canvas || canvasExportRef.current === pixi?.canvas) canvasExportRef.current = null;
-      if (pixi) {
-        const stage = pixi;
-        pixi = null;
-        try {
-          stage.canvas.remove();
-        } catch {
-          /* already detached */
-        }
-        try {
-          stage.destroy();
-        } catch {
-          /* already destroyed */
-        }
-      }
-      canvas.style.display = '';
-      canvas.setAttribute('data-testid', 'lyric-preview-canvas');
     };
-  }, [currentTimeRef, backdropVideoRef, backdropPhotosRef, canvasExportRef, compact]);
+  }, [currentTimeRef, backdropVideoRef, backdropPhotosRef]);
 
   const aspectClass =
     project.aspectRatio === '9:16'
@@ -476,14 +358,12 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
         style={stageVars}
       >
         <div className="mobile-preview-box stage-frame stage-frame-compact">
-          <div ref={stageHostRef} className="relative w-full h-full">
-            <canvas
-              ref={canvasRef}
-              data-testid="lyric-preview-canvas"
-              className="w-full h-full block"
-              aria-label={`Live lyric video preview for ${project.title}`}
-            />
-          </div>
+          <canvas
+            ref={canvasRef}
+            data-testid="lyric-preview-canvas"
+            className="w-full h-full block"
+            aria-label={`Live lyric video preview for ${project.title}`}
+          />
         </div>
       </div>
     );
@@ -500,14 +380,12 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = React.memo(({
       <div className={`${aspectClass} relative`}>
         <div aria-hidden="true" className="stage-pool" />
         <div className="stage-frame absolute inset-0 flex items-center justify-center">
-          <div ref={stageHostRef} className="relative w-full h-full">
-            <canvas
-              ref={canvasRef}
-              data-testid="lyric-preview-canvas"
-              className="w-full h-full object-contain block"
-              aria-label={`Live lyric video preview for ${project.title}`}
-            />
-          </div>
+          <canvas
+            ref={canvasRef}
+            data-testid="lyric-preview-canvas"
+            className="w-full h-full object-contain block"
+            aria-label={`Live lyric video preview for ${project.title}`}
+          />
         </div>
       </div>
     </div>
