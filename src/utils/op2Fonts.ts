@@ -1,8 +1,14 @@
 /**
- * ourplaylist v2 Random font faces (v21, 2026-12-26: "make sure I can choose the random fonts, and
- * install 50 of the best, most popular and elegant fonts"). 50 Google Fonts faces, SIL OFL or Apache
- * 2.0, Latin subsets as woff2 in public/fonts (licence beside each; fetched by
- * scripts/fetch-op2-fonts.py, not package dependencies).
+ * ourplaylist v2 Font changer faces (v21, 2026-12-26: "make sure I can choose the random fonts, and
+ * install 50 of the best, most popular and elegant fonts"; v22: renamed Font changer, plus Mickten,
+ * Berkshire Swash and Coolvetica Rg). 50 Google Fonts faces, SIL OFL or Apache 2.0, Latin subsets as
+ * woff2 in public/fonts (licence beside each; fetched by scripts/fetch-op2-fonts.py, not package
+ * dependencies), and the three faces the app already had in src/index.css / the device:
+ *   - Mickten (Sronstudio, commercial): @font-face 'Mickten' (device copy or public/fonts/Mickten.woff2),
+ *   - Berkshire Swash (SIL OFL): @font-face 'Berkshire Swash', the free look-alike that draws when
+ *     Mickten is missing,
+ *   - Coolvetica Rg (Typodermic, commercial): the Normal words face; draws when the device has it or
+ *     the user uploaded their copy, else Onest (SIL OFL) draws.
  *
  * Loading is lazy: a face is registered (a FontFace on document.fonts) only when it is needed: the
  * faces the user selected (renderer, preview / export preloads) and, in the picker, the rows scrolled
@@ -43,10 +49,12 @@ export interface Op2ElegantFont {
 const SCRIPT_FALLBACK = '"Snell Roundhand", "Apple Chancery", cursive';
 const SERIF_FALLBACK = 'Georgia, "Times New Roman", serif';
 
-type Row = [id: string, label: string, group: Op2FontGroup, file: string, license: string, weight: number, connected: boolean, family?: string];
-// [id, label, group, woff2, licence, weight, joined script, CSS family when it is one of the v20 six]
+type Row = [id: string, label: string, group: Op2FontGroup, file: string, license: string, weight: number, connected: boolean, family?: string, stack?: string];
+// [id, label, group, woff2, licence, weight, joined script, CSS family (one already in src/index.css), own CSS stack]
 const ROWS: Row[] = [
   // ---- Script ----
+  ['mickten', 'Mickten', 'script', 'Mickten.woff2', '', 400, true, 'Mickten', '"Mickten", "Berkshire Swash", "Lobster Two", Georgia, cursive'],
+  ['berkshireswash', 'Berkshire Swash', 'script', 'BerkshireSwash-Regular.woff2', 'BerkshireSwash-OFL.txt', 400, true, 'Berkshire Swash', '"Berkshire Swash", "Lobster Two", Georgia, cursive'],
   ['greatvibes', 'Great Vibes', 'script', 'GreatVibes-Regular.woff2', 'GreatVibes-OFL.txt', 400, true, 'Op2 Great Vibes'],
   ['italianno', 'Italianno', 'script', 'Italianno-Regular.woff2', 'Italianno-OFL.txt', 400, true, 'Thunder Script'],
   ['allura', 'Allura', 'script', 'Allura-Regular.woff2', 'Allura-OFL.txt', 400, true, 'Op2 Allura'],
@@ -85,6 +93,7 @@ const ROWS: Row[] = [
   ['cardo', 'Cardo Italic', 'serif', 'Cardo-Italic.woff2', 'Cardo-OFL.txt', 400, false],
   ['sortsmillgoudy', 'Sorts Mill Goudy Italic', 'serif', 'SortsMillGoudy-Italic.woff2', 'SortsMillGoudy-OFL.txt', 400, false],
   // ---- Display ----
+  ['coolvetica', 'Coolvetica Rg', 'display', '', '', 400, false, 'Coolvetica Rg', '"Coolvetica Rg", "Coolvetica", "Onest", "Gilroy", "Poppins", "Montserrat", "Arial Black", sans-serif'],
   ['cinzel', 'Cinzel', 'display', 'Cinzel-SemiBold.woff2', 'Cinzel-OFL.txt', 600, false],
   ['cinzeldecorative', 'Cinzel Decorative', 'display', 'CinzelDecorative-Bold.woff2', 'CinzelDecorative-OFL.txt', 700, false],
   ['prata', 'Prata', 'display', 'Prata-Regular.woff2', 'Prata-OFL.txt', 400, false],
@@ -101,10 +110,10 @@ const ROWS: Row[] = [
   ['limelight', 'Limelight', 'display', 'Limelight-Regular.woff2', 'Limelight-OFL.txt', 400, false],
 ];
 
-export const OP2_ELEGANT_FONTS: readonly Op2ElegantFont[] = ROWS.map(([id, label, group, file, license, weight, connected, cssFamily]) => {
+export const OP2_ELEGANT_FONTS: readonly Op2ElegantFont[] = ROWS.map(([id, label, group, file, license, weight, connected, cssFamily, ownStack]) => {
   const family = cssFamily ?? `Op2F ${label}`;
   const fb = group === 'script' ? SCRIPT_FALLBACK : SERIF_FALLBACK;
-  return { id, label, group, family, file, license, weight, connected, css: !!cssFamily, stack: `"${family}", ${fb}`, load: `${weight} 96px "${family}"` };
+  return { id, label, group, family, file, license, weight, connected, css: !!cssFamily, stack: ownStack ?? `"${family}", ${fb}`, load: `${weight} 96px "${family}"` };
 });
 export const OP2_ELEGANT_IDS: readonly string[] = OP2_ELEGANT_FONTS.map((f) => f.id);
 const BY_ID = new Map(OP2_ELEGANT_FONTS.map((f) => [f.id, f]));

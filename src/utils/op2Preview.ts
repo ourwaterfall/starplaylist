@@ -50,9 +50,14 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
   switch (id) {
     case 'sweep':
     case 'spacing':
-    case 'font':
     case 'fade':
       return { patch: op2TextFxPreviewPatch(id) };
+    case 'font': {
+      // the Font changer preview shows the selected faces in turn, or the two alternating faces when
+      // 'Alternate two faces' is picked (so the preview matches what the export will draw)
+      const patch = op2TextFxPreviewPatch('font');
+      return { patch: s.fontRandPick === 'alternate' ? { ...patch, fontRandPick: 'alternate' } : patch };
+    }
     case 'big':
       return { patch: { bigRule: s.bigRule === 'none' ? 'alternate' : s.bigRule } };
     case 'script':

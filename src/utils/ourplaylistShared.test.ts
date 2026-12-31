@@ -216,7 +216,7 @@ test('v2 corner swap (every step): swaps on every syllable and word-finisher ste
 });
 
 test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-in, slow mirrored side symbols, gentle strobe off', () => {
-  assert.equal(OP2_VERSION, 21);
+  assert.equal(OP2_VERSION, 22);
   assert.equal(OP2_DEFAULTS.invertMode, 'smart', 'v15: every step inverts while sung, beats in the gaps');
   assert.equal(OP2_DEFAULTS.grunge, 0);
   assert.equal(OP2_DEFAULTS.lineCase, 'lower');

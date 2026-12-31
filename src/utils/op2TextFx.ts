@@ -12,9 +12,11 @@
  *  2. Text spacing (big words): each big word's letter spacing (tracking) animates smoothly, wide to
  *     normal or normal to wide, over the word's own sung length (a quick word settles fast, a held word
  *     opens up slowly). Sub-pixel glyph positions keep the font's own kerning.
- *  3. Random font (big words): elegant faces (v21: 50 script / serif italic / display faces the user
- *     picks from, op2Fonts.ts) on the first / last big word of a big screen or every Nth big word,
- *     picked per word deterministically (random or in turn), never the same face twice in a row.
+ *  3. Font changer (big words; named Random font until v22): elegant faces (v21: 50 script / serif
+ *     italic / display faces the user picks from, op2Fonts.ts; v22: + Mickten, Berkshire Swash and
+ *     Coolvetica Rg) on the first / last big word of a big screen or every Nth big word, picked per
+ *     word deterministically (random, in turn, or v22: two chosen faces alternating: Mickten,
+ *     Coolvetica Rg, Mickten, ...).
  *  4. Fade in text (normal lines): on every Nth normal line each word fades (and rises a touch) in as
  *     it is revealed.
  *
@@ -46,12 +48,39 @@ export type Op2SpacingDir = 'out' | 'in' | 'alternate';
 export const OP2_SPACING_DIRS: readonly Op2SpacingDir[] = ['out', 'in', 'alternate'];
 export type Op2FontApply = 'first' | 'last' | 'every';
 export const OP2_FONT_APPLY: readonly Op2FontApply[] = ['first', 'last', 'every'];
-/** 'random' = a random face among the selected ones; 'cycle' = the selected faces in turn. */
-export type Op2FontPick = 'random' | 'cycle';
-export const OP2_FONT_PICKS: readonly Op2FontPick[] = ['random', 'cycle'];
-/** Letter case of a word in an elegant face (script capitals in a row are hard to read). */
-export type Op2FontCase = 'lower' | 'title' | 'same';
-export const OP2_FONT_CASES: readonly Op2FontCase[] = ['lower', 'title', 'same'];
+/**
+ * 'random' = a random face among the selected ones; 'cycle' = the selected faces in turn;
+ * 'alternate' (v22) = two chosen faces taking turns (fontRandAltA, fontRandAltB), Mickten then
+ * Coolvetica Rg by default.
+ */
+export type Op2FontPick = 'random' | 'cycle' | 'alternate';
+export const OP2_FONT_PICKS: readonly Op2FontPick[] = ['random', 'cycle', 'alternate'];
+/** Which of the two alternating faces goes first. */
+export type Op2FontAltStart = 'a' | 'b';
+export const OP2_FONT_ALT_STARTS: readonly Op2FontAltStart[] = ['a', 'b'];
+/** The two alternating faces of a new Font changer (ids of OP2_ELEGANT_FONTS): Mickten, then Coolvetica Rg. */
+export const OP2_FONT_ALT_DEFAULT: readonly [string, string] = ['mickten', 'coolvetica'];
+
+/** Letter case choices of lyric words (v22: fully customizable). 'typed' = exactly as written in the lyrics. */
+export type Op2WordCase = 'upper' | 'lower' | 'title' | 'sentence' | 'typed';
+export const OP2_WORD_CASES: readonly Op2WordCase[] = ['upper', 'lower', 'title', 'sentence', 'typed'];
+export const OP2_WORD_CASE_LABELS: Record<Op2WordCase, string> = {
+  upper: 'ALL UPPERCASE',
+  lower: 'all lowercase',
+  title: 'Title Case',
+  sentence: 'Sentence case',
+  typed: 'As typed',
+};
+/**
+ * Letter case of a word in a changed face: one of OP2_WORD_CASES, or 'same' = as the big words show
+ * it (the pre-v22 behaviour, kept so old saves look the same).
+ */
+export type Op2FontCase = Op2WordCase | 'same';
+export const OP2_FONT_CASES: readonly Op2FontCase[] = ['lower', 'upper', 'title', 'sentence', 'typed', 'same'];
+export const OP2_FONT_CASE_LABELS: Record<Op2FontCase, string> = {
+  ...OP2_WORD_CASE_LABELS,
+  same: 'Same as big words',
+};
 
 export interface Op2TextFxSettings {
   /** 1. Line sweep. */
@@ -91,6 +120,12 @@ export interface Op2TextFxSettings {
   fontRandCase: Op2FontCase;
   /** Size, % (100 = as tall as a block big word). */
   fontRandSize: number;
+  /** Alternate pick: the face of the 1st, 3rd, ... changed word (OP2_FONT_ALT_DEFAULT: Mickten). */
+  fontRandAltA: string;
+  /** Alternate pick: the face of the 2nd, 4th, ... changed word (OP2_FONT_ALT_DEFAULT: Coolvetica Rg). */
+  fontRandAltB: string;
+  /** Which of the two alternating faces goes first. */
+  fontRandAltStart: Op2FontAltStart;
   /** 4. Fade in text (normal lines). */
   fadeOn: boolean;
   /** On every Nth normal line (1 = every line). */
@@ -148,6 +183,9 @@ export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   fontRandPick: 'random',
   fontRandCase: 'lower',
   fontRandSize: 100,
+  fontRandAltA: OP2_FONT_ALT_DEFAULT[0],
+  fontRandAltB: OP2_FONT_ALT_DEFAULT[1],
+  fontRandAltStart: 'a',
   fadeOn: false,
   fadeEvery: 1,
   fadeMs: 450,
@@ -179,6 +217,16 @@ export function sanitizeFontList(v: unknown, d: readonly string[]): string[] {
   return out.length ? out : [...d];
 }
 
+/** A single saved face id: known ids only, else the default. */
+export function sanitizeFontId(v: unknown, d: string): string {
+  return typeof v === 'string' && OP2_ELEGANT_IDS.includes(v) ? v : d;
+}
+
+/** The two faces of the alternating pick (valid ids; defaults Mickten / Coolvetica Rg). */
+export function op2FontAltFaces(r: { fontRandAltA?: unknown; fontRandAltB?: unknown }): [string, string] {
+  return [sanitizeFontId(r.fontRandAltA, OP2_FONT_ALT_DEFAULT[0]), sanitizeFontId(r.fontRandAltB, OP2_FONT_ALT_DEFAULT[1])];
+}
+
 export function sanitizeOp2TextFx(r: Record<string, unknown>, D: Op2TextFxSettings = OP2_TEXTFX_DEFAULTS): Op2TextFxSettings {
   const R = OP2_TEXTFX_RANGES;
   return {
@@ -205,6 +253,9 @@ export function sanitizeOp2TextFx(r: Record<string, unknown>, D: Op2TextFxSettin
     fontRandPick: pick(r.fontRandPick, OP2_FONT_PICKS, D.fontRandPick),
     fontRandCase: pick(r.fontRandCase, OP2_FONT_CASES, D.fontRandCase),
     fontRandSize: num(r.fontRandSize, R.fontRandSize[0], R.fontRandSize[1], D.fontRandSize),
+    fontRandAltA: sanitizeFontId(r.fontRandAltA, D.fontRandAltA),
+    fontRandAltB: sanitizeFontId(r.fontRandAltB, D.fontRandAltB),
+    fontRandAltStart: pick(r.fontRandAltStart, OP2_FONT_ALT_STARTS, D.fontRandAltStart),
     fadeOn: bool(r.fadeOn, D.fadeOn),
     fadeEvery: int(r.fadeEvery, R.fadeEvery, D.fadeEvery),
     fadeMs: int(r.fadeMs, R.fadeMs, D.fadeMs),
@@ -461,7 +512,7 @@ export function fxHash(a: number, b: number, c: number): number {
   return h / 4294967296;
 }
 
-/** Does big word `w` of big screen `line` take a random face? */
+/** Does big word `w` of big screen `line` get a changed face? */
 export function op2FontRandApplies(line: FxLine, w: number, s: Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery'>): boolean {
   if (!s.fontRandOn || !line.big || w < 0 || w >= line.words.length) return false;
   if (s.fontRandApply === 'first') return w === 0;
@@ -475,15 +526,23 @@ const fontCache = new WeakMap<object, { key: string; map: Map<string, string> }>
  * The face of every big word that takes one, in plan order, as `${line.index}:${w}` -> face id: a
  * hash of the seed and the word's count picks among the selected faces ('random') or they take turns
  * ('cycle'), and a face is never used for two picked words in a row (with two or more selected).
+ * v22 'alternate': the two chosen faces take turns (fontRandAltA first, or fontRandAltB when
+ * fontRandAltStart is 'b'), so the 1st, 3rd, ... changed word is one and the 2nd, 4th, ... the other.
  * Cached per plan and settings, so every frame (preview or export, any seek) gets the same faces.
  */
-export function op2FontChoices(plan: FxPlan, s: Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery' | 'fontRandList' | 'fontRandPick'>, seed: number): Map<string, string> {
-  const key = [s.fontRandOn, s.fontRandApply, s.fontRandEvery, s.fontRandList.join(','), s.fontRandPick, seed].join('|');
+export function op2FontChoices(
+  plan: FxPlan,
+  s: Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery' | 'fontRandList' | 'fontRandPick' | 'fontRandAltA' | 'fontRandAltB' | 'fontRandAltStart'>,
+  seed: number
+): Map<string, string> {
+  const key = [s.fontRandOn, s.fontRandApply, s.fontRandEvery, s.fontRandList.join(','), s.fontRandPick, s.fontRandAltA, s.fontRandAltB, s.fontRandAltStart, seed].join('|');
   const hit = fontCache.get(plan);
   if (hit && hit.key === key) return hit.map;
   const map = new Map<string, string>();
   const list = s.fontRandList.filter((id) => OP2_ELEGANT_IDS.includes(id));
-  if (s.fontRandOn && list.length) {
+  const alt = op2FontAltFaces(s);
+  const faces = s.fontRandPick === 'alternate' ? alt : list;
+  if (s.fontRandOn && faces.length) {
     let prev = -1;
     let n = 0;
     for (const line of plan.lines) {
@@ -491,14 +550,15 @@ export function op2FontChoices(plan: FxPlan, s: Pick<Op2TextFxSettings, 'fontRan
       for (let w = 0; w < line.words.length; w++) {
         if (!op2FontRandApplies(line, w, s)) continue;
         let i: number;
-        if (list.length === 1) i = 0;
-        else if (s.fontRandPick === 'cycle') i = n % list.length;
+        if (faces.length === 1) i = 0;
+        else if (s.fontRandPick === 'alternate') i = (n + (s.fontRandAltStart === 'b' ? 1 : 0)) % 2;
+        else if (s.fontRandPick === 'cycle') i = n % faces.length;
         else {
           // a random face among the others (never the previous one)
-          const r = Math.floor(fxHash(seed, 9173, line.bigWordBase + w) * (prev < 0 ? list.length : list.length - 1));
+          const r = Math.floor(fxHash(seed, 9173, line.bigWordBase + w) * (prev < 0 ? faces.length : faces.length - 1));
           i = prev < 0 || r < prev ? r : r + 1;
         }
-        map.set(`${line.index}:${w}`, list[i]);
+        map.set(`${line.index}:${w}`, faces[i]);
         prev = i;
         n++;
       }
@@ -508,13 +568,40 @@ export function op2FontChoices(plan: FxPlan, s: Pick<Op2TextFxSettings, 'fontRan
   return map;
 }
 
-/** A word in an elegant face, in the chosen letter case ('same' = as the big words show it). */
+/** First letter of every word upper case, the rest lower case (v22 Title Case; keeps apostrophes: "Don't"). */
+function op2TitleCase(text: string): string {
+  const lower = text.toLocaleLowerCase();
+  return lower.replace(/(^|[^\p{L}\p{N}'’])(\p{L})/gu, (_m, sep: string, ch: string) => sep + ch.toLocaleUpperCase());
+}
+/** First letter upper case, the rest lower case (v22 Sentence case). */
+function op2SentenceCase(text: string): string {
+  return text.toLocaleLowerCase().replace(/\p{L}/u, (ch) => ch.toLocaleUpperCase());
+}
+
+/**
+ * v22 letter case of a lyric word, shared by normal lines, big words and the changed faces:
+ * 'upper' = ALL UPPERCASE, 'lower' = all lowercase, 'title' = Title Case (every word),
+ * 'sentence' = Sentence case (first letter only), 'typed' (or 'none') = exactly as written.
+ */
+export function op2CaseText(text: string, mode: Op2WordCase | 'none'): string {
+  switch (mode) {
+    case 'upper':
+      return text.toLocaleUpperCase();
+    case 'lower':
+      return text.toLocaleLowerCase();
+    case 'title':
+      return op2TitleCase(text);
+    case 'sentence':
+      return op2SentenceCase(text);
+    default:
+      return text;
+  }
+}
+
+/** A word in a changed face, in the chosen letter case ('same' = as the big words show it). */
 export function op2FontCaseText(word: string, mode: Op2FontCase, asBig: string): string {
   if (mode === 'same') return asBig;
-  const lower = word.toLocaleLowerCase();
-  if (mode === 'lower') return lower;
-  const chars = Array.from(lower);
-  return chars.length ? chars[0].toLocaleUpperCase() + chars.slice(1).join('') : lower;
+  return op2CaseText(word, mode);
 }
 
 // ---- 4. Fade in text (normal lines) ---------------------------------------------------------------------

@@ -1,13 +1,15 @@
 /**
- * ourplaylist v2 Random font: the faces to pick from (v21, 50 faces). A searchable list grouped
- * Script / Serif italic / Display; each name is written in its own face, loaded only once its row
- * scrolls into view; a checkbox per face, Select all / None / Only this, a count, and Random / In turn.
- * At least one face always stays selected.
+ * ourplaylist v2 Font changer (Random font until v22): the faces to pick from (v22, 53 faces). A
+ * searchable list grouped Script / Serif italic / Display; each name is written in its own face,
+ * loaded only once its row scrolls into view; a checkbox per face, Select all / None / Only this, a
+ * count, and Random / In turn / Two faces. Two faces (v22) skips the list: Face A and Face B take
+ * turns (Mickten then Coolvetica Rg by default), and either can be any of the 53 faces. At least one
+ * face always stays selected.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { OP2_ELEGANT_FONTS, OP2_FONT_GROUPS, op2EnsureFont, type Op2ElegantFont } from '../utils/op2Fonts';
-import type { Op2FontPick } from '../utils/op2TextFx';
+import type { Op2FontAltStart, Op2FontPick } from '../utils/op2TextFx';
 import { PSeg, PickItem, panelHint, panelInput } from './styleControls';
 
 /** The selection after toggling `id` (catalogue order; the last face cannot be turned off). */
@@ -113,67 +115,115 @@ function FontRow(p: { f: Op2ElegantFont; checked: boolean; last: boolean; onTogg
   );
 }
 
-export function Op2FontPicker(p: { value: string[]; pick: Op2FontPick; onChange: (v: string[]) => void; onPick: (v: Op2FontPick) => void }) {
+export function Op2FontPicker(p: {
+  value: string[];
+  pick: Op2FontPick;
+  onChange: (v: string[]) => void;
+  onPick: (v: Op2FontPick) => void;
+  /** 'Two faces': the face of the 1st, 3rd, ... changed word, and of the 2nd, 4th, ... one. */
+  altA: string;
+  altB: string;
+  altStart: Op2FontAltStart;
+  onAltA: (v: string) => void;
+  onAltB: (v: string) => void;
+  onAltStart: (v: Op2FontAltStart) => void;
+}) {
   const [q, setQ] = useState('');
   const root = useRef<HTMLDivElement | null>(null);
   const shown = useMemo(() => op2FilterFonts(q), [q]);
   const on = new Set(p.value);
   const shownIds = shown.map((f) => f.id);
   const btn = 'min-h-8 px-2.5 rounded-md border border-[var(--border-subtle)] text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]';
+  const alt = p.pick === 'alternate';
+  const faceSelect = (which: 'a' | 'b', label: string, val: string, onVal: (v: string) => void) => (
+    <label className="block min-w-0 space-y-1">
+      <span className="block text-[11px] text-[var(--text-muted)]">{label}</span>
+      <select aria-label={label} data-testid={`op2-font-alt-${which}`} className={`${panelInput} w-full`} value={val} onChange={(e) => onVal(e.target.value)}>
+        {OP2_FONT_GROUPS.map(([g, name]) => (
+          <optgroup key={g} label={name}>
+            {OP2_ELEGANT_FONTS.filter((f) => f.group === g).map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  );
   return (
-    <PickItem label="Random font faces">
+    <PickItem label="Font changer faces">
       <div data-testid="op2-font-picker" className="space-y-2">
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden="true" />
-          <input type="search" aria-label="Search fonts" placeholder="Search 50 fonts" value={q} onChange={(e) => setQ(e.target.value)} className={`${panelInput} w-full pl-8`} />
-        </div>
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span data-testid="op2-font-count" className="text-[12px] font-medium text-[var(--text-primary)] mr-auto">
-            {p.value.length} selected
-          </span>
-          <button type="button" className={btn} onClick={() => p.onChange(op2SelectFonts(p.value, shownIds))}>
-            Select all
-          </button>
-          <button type="button" className={btn} onClick={() => p.onChange(op2ClearFonts(p.value, shownIds))} title="At least one face stays selected">
-            None
-          </button>
-        </div>
-        <div ref={root} role="group" aria-label="Random font faces" data-testid="op2-font-list" className="max-h-[340px] overflow-y-auto overscroll-contain pr-1 space-y-3">
-          {OP2_FONT_GROUPS.map(([g, name]) => {
-            const rows = shown.filter((f) => f.group === g);
-            if (!rows.length) return null;
-            const n = rows.filter((f) => on.has(f.id)).length;
-            return (
-              <div key={g} className="space-y-1.5">
-                <div className="sticky top-0 z-[1] flex items-center justify-between py-1 bg-[var(--surface-1,var(--bg-panel,#111))] text-[11px] uppercase tracking-wide text-[var(--text-muted)]">
-                  <span>{name}</span>
-                  <span>
-                    {n} / {rows.length}
-                  </span>
-                </div>
-                {rows.map((f) => (
-                  <FontRow
-                    key={f.id}
-                    f={f}
-                    root={root}
-                    checked={on.has(f.id)}
-                    last={on.has(f.id) && on.size <= 1}
-                    onToggle={() => p.onChange(op2ToggleFont(p.value, f.id))}
-                    onOnly={() => p.onChange([f.id])}
-                  />
-                ))}
-              </div>
-            );
-          })}
-          {!shown.length && <p className={panelHint}>No font matches “{q}”.</p>}
-        </div>
-        <span className="text-[11px] text-[var(--text-muted)]">Pick from the selected faces</span>
+        {alt ? (
+          <div data-testid="op2-font-alt" className="space-y-2">
+            <div className="grid grid-cols-2 gap-3">{faceSelect('a', 'Face A', p.altA, p.onAltA)}{faceSelect('b', 'Face B', p.altB, p.onAltB)}</div>
+            <PSeg<Op2FontAltStart>
+              label="Starts with"
+              value={p.altStart}
+              options={[
+                ['a', 'Face A'],
+                ['b', 'Face B'],
+              ]}
+              onChange={p.onAltStart}
+            />
+            <p className={panelHint}>Two faces: the changed big words take the two faces in turn, Face A then Face B then Face A… (Face B first when Starts with is Face B). Default: Mickten, then Coolvetica Rg. Works with First big word, Last big word and Every N (Every 2nd = the 2nd, 4th, … big word changes face, so those words alternate too).</p>
+          </div>
+        ) : (
+          <>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden="true" />
+              <input type="search" aria-label="Search fonts" placeholder={`Search ${OP2_ELEGANT_FONTS.length} fonts`} value={q} onChange={(e) => setQ(e.target.value)} className={`${panelInput} w-full pl-8`} />
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span data-testid="op2-font-count" className="text-[12px] font-medium text-[var(--text-primary)] mr-auto">
+                {p.value.length} selected
+              </span>
+              <button type="button" className={btn} onClick={() => p.onChange(op2SelectFonts(p.value, shownIds))}>
+                Select all
+              </button>
+              <button type="button" className={btn} onClick={() => p.onChange(op2ClearFonts(p.value, shownIds))} title="At least one face stays selected">
+                None
+              </button>
+            </div>
+            <div ref={root} role="group" aria-label="Font changer faces" data-testid="op2-font-list" className="max-h-[340px] overflow-y-auto overscroll-contain pr-1 space-y-3">
+              {OP2_FONT_GROUPS.map(([g, name]) => {
+                const rows = shown.filter((f) => f.group === g);
+                if (!rows.length) return null;
+                const n = rows.filter((f) => on.has(f.id)).length;
+                return (
+                  <div key={g} className="space-y-1.5">
+                    <div className="sticky top-0 z-[1] flex items-center justify-between py-1 bg-[var(--surface-1,var(--bg-panel,#111))] text-[11px] uppercase tracking-wide text-[var(--text-muted)]">
+                      <span>{name}</span>
+                      <span>
+                        {n} / {rows.length}
+                      </span>
+                    </div>
+                    {rows.map((f) => (
+                      <FontRow
+                        key={f.id}
+                        f={f}
+                        root={root}
+                        checked={on.has(f.id)}
+                        last={on.has(f.id) && on.size <= 1}
+                        onToggle={() => p.onChange(op2ToggleFont(p.value, f.id))}
+                        onOnly={() => p.onChange([f.id])}
+                      />
+                    ))}
+                  </div>
+                );
+              })}
+              {!shown.length && <p className={panelHint}>No font matches “{q}”.</p>}
+            </div>
+            <span className="text-[11px] text-[var(--text-muted)]">Pick from the selected faces</span>
+          </>
+        )}
         <PSeg<Op2FontPick>
           label="Pick"
           value={p.pick}
           options={[
             ['random', 'Random'],
             ['cycle', 'In turn'],
+            ['alternate', 'Two faces'],
           ]}
           onChange={p.onPick}
         />
