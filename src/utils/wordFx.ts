@@ -20,7 +20,12 @@
  *    words move them quickly (refs: a 0.17 s word moves them in ~0.15 s, a held word settles over
  *    ~1.3 s at 0.94 of the gap a frame), and the colours flip with each word. Closed form (no stepping): exactly the same at any frame rate, preview = export. 'Invert colours'
  *    (on by default, like the refs) swaps the screen's two colours inside the bars; off = solid bars.
- *  - HIDE SYMBOLS while either effect is on (on by default; the symbol settings are kept).
+ *  - HIDE SYMBOLS while either effect is on (OFF by default since v4; the symbol settings are kept).
+ *    v4 (2026-12-30, the user: "the side corner and bottoms symbols don't work at all"): it used to
+ *    default ON, so with Word explode or Closing bars on the star and the corner symbols were not
+ *    drawn anywhere (preview, export, row thumbnails) whatever their own switches said, and the only
+ *    way back was a switch inside the other effect's settings. It now defaults OFF, a save from before
+ *    v4 reads as OFF, and a v4 save keeps the user's choice.
  *
  * Settings: Primo v2 keeps them in `style.wordFx`, ourplaylist v2 in `style.ourplaylist2.wordFx`;
  * `v` is the settings version. v1 (shards + many vertical bars) saves keep on / frequency / words /
@@ -49,7 +54,7 @@ import { hash3 } from './textSpriteCache';
  * moments, its letters already far out. 'Once every N' is now exactly every N-th line. The video's last
  * line explodes before the clip ends. New field `room` has a default, so the settings version stays 3.
  */
-export const WORD_FX_VERSION = 3;
+export const WORD_FX_VERSION = 4;
 
 export type ExplodeFreq = 'every' | 'other' | 'everyN';
 export type ExplodeWords = 'one' | 'all';
@@ -161,7 +166,7 @@ export const BARS_DEFAULTS: BarsSettings = {
 };
 export const VBARS_DEFAULTS = BARS_DEFAULTS;
 
-export const WORD_FX_DEFAULTS: WordFxSettings = { v: WORD_FX_VERSION, explode: { ...WORD_EXPLODE_DEFAULTS }, bars: { ...BARS_DEFAULTS }, hideSymbols: true };
+export const WORD_FX_DEFAULTS: WordFxSettings = { v: WORD_FX_VERSION, explode: { ...WORD_EXPLODE_DEFAULTS }, bars: { ...BARS_DEFAULTS }, hideSymbols: false };
 
 /** [min, max, step] of every number setting (the controls and the sanitiser read these). */
 export const WORD_EXPLODE_RANGES = {
@@ -258,15 +263,31 @@ export function wordFxSettings(raw: unknown): WordFxSettings {
     v: WORD_FX_VERSION,
     explode: sanitizeWordExplode(r.explode, v1, v === 2),
     bars: sanitizeBars(r.bars, v1),
-    hideSymbols: typeof r.hideSymbols === 'boolean' ? r.hideSymbols : WORD_FX_DEFAULTS.hideSymbols,
+    // v4: a save from before v4 had 'Hide symbols' ON only because that was the default (it hid the
+    // star and the corner symbols behind Word explode / Closing bars); it reads as OFF so the symbols
+    // draw again. From v4 on the user's choice is kept as saved.
+    hideSymbols: v < 4 ? false : typeof r.hideSymbols === 'boolean' ? r.hideSymbols : WORD_FX_DEFAULTS.hideSymbols,
   };
 }
 
 export const wordFxAny = (fx: WordFxSettings) => fx.explode.on || fx.bars.on;
 
+/**
+ * Which effects hide the symbols right now ('Word explode', 'Closing bars', 'Word explode and Closing
+ * bars'), or '' when the symbols are not hidden: 'Hide symbols while these effects are on' and one of
+ * them on. The Style panel shows this on the symbol rows with a one-tap "Show symbols".
+ */
+export function wordFxHiddenBy(fx: WordFxSettings | null | undefined): string {
+  if (!fx || !fx.hideSymbols) return '';
+  const on: string[] = [];
+  if (fx.explode.on) on.push('Word explode');
+  if (fx.bars.on) on.push('Closing bars');
+  return on.join(' and ');
+}
+
 /** True when the symbols are hidden now: 'Hide symbols while these effects are on' and one of them on. */
 export function wordFxHidesSymbols(fx: WordFxSettings | null | undefined): boolean {
-  return Boolean(fx && fx.hideSymbols && wordFxAny(fx));
+  return wordFxHiddenBy(fx) !== '';
 }
 
 // ---- which lines / words explode ------------------------------------------------------------------
