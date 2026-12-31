@@ -60,6 +60,8 @@ interface ProjectsViewProps {
   onImportBundle: (file: File) => void;
   /** Batch queue progress line, while songs are in the queue. */
   batchLine?: string | null;
+  /** Forgets uploaded audio so the same files can be uploaded again. */
+  onClearAudioHistory?: () => void;
 }
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
@@ -81,6 +83,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onPublishBundle,
   onImportBundle,
   batchLine,
+  onClearAudioHistory,
 }) => {
   const [search, setSearch] = useState('');
   const [uploadScope, setUploadScope] = useState<UploadScope>('all');
@@ -189,6 +192,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           onImportBundle={onImportBundle}
           onNewImport={onNewImport}
           onOpenBatch={onOpenBatch}
+          onClearAudioHistory={onClearAudioHistory}
         />
 
         {/* Section 1: Live Audio Upload Monitor & Shared Library */}

@@ -102,6 +102,15 @@ import { disposePhoto, PHOTO_MAX_EDGE, preparePhoto, type PreparedPhoto } from '
 import { deleteLocalMediaBlob, listLocalMediaIds, loadLocalMediaBlob, saveLocalMediaBlob } from './utils/audioStore';
 import { audioKey } from './utils/audioKey';
 import { blobMatchesAudioKey, decideAudioBlob, normalizeAudioKey, withPreferredAudio } from './utils/audioIdentity';
+import {
+  clearAudioHistory,
+  describeDuplicateAudio,
+  findAudioDuplicates,
+  forgetAudioUploadsForProject,
+  loadAudioHistory,
+  rememberAudioUpload,
+  syncAudioHistoryWithProjects,
+} from './utils/audioHistory';
 import { decideAliasCopy } from './utils/mediaLookup';
 import { primeMediaInGesture } from './utils/mediaGesture';
 import { isTransientError, requestPersistentStorage, starOutbox } from './stardb';
@@ -609,6 +618,13 @@ export default function App() {
     () => projects.find((p) => p.id === activeProjectId) || projects[0],
     [projects, activeProjectId]
   );
+  // Fold existing projects' audio keys into the upload history once (and remember new ones), so
+  // the same audio cannot be uploaded twice until the user clears the audio history.
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid) return;
+    syncAudioHistoryWithProjects(uid, projects);
+  }, [projects, user?.uid]);
   // Detected beats of the active song for the timeline beat marks (worked out once per file and
   // shared with the styles' auto beat invert; updates when the analysis finishes or the style changes)
   const [timelineBeats, setTimelineBeats] = useState<number[] | null>(null);
@@ -3253,6 +3269,14 @@ export default function App() {
       // The imported file is this project's audio identity: its key is stored with the project and
       // published with its public song, so no device ever pairs it with another song's bytes.
       const storedKey = await audioKey(storedBlob).catch(() => '');
+      if (storedKey) {
+        rememberAudioUpload(user.uid, {
+          key: storedKey,
+          name: normalizedProject.sourceFileName || normalizedProject.title,
+          title: normalizedProject.title,
+          projectId: normalizedProject.id,
+        });
+      }
       const createEpoch = bumpAudioEpoch(normalizedProject.id);
       const savedLocally = await saveLocalMediaBlob(
         normalizedProject.id,
@@ -4823,6 +4847,9 @@ export default function App() {
   const handleDeleteProject = useCallback(
     async (id: string) => {
       if (!user) return;
+      const deleting = projects.find((p) => p.id === id);
+      // Deleting a project forgets its audio, so the same file can be uploaded again.
+      forgetAudioUploadsForProject(user.uid, id, deleting?.audioKey);
       const remaining = projects.filter((p) => p.id !== id);
       if (remaining.length === 0) {
         const fresh = createDemoProject(user.uid);
@@ -4872,6 +4899,14 @@ export default function App() {
         const media = ensurePlayableBlob(mediaBlob, mediaBlob.type || project.mediaMimeType, project.sourceFileName);
         storedBlob = media.blob;
         storedKey = await audioKey(storedBlob).catch(() => '');
+        if (storedKey) {
+          rememberAudioUpload(uid, {
+            key: storedKey,
+            name: project.sourceFileName || project.title,
+            title: project.title,
+            projectId: project.id,
+          });
+        }
         const epoch = bumpAudioEpoch(project.id);
         const savedLocally = await saveLocalMediaBlob(project.id, storedBlob, media.mimeType).catch(() => false);
         if (savedLocally) setStoredMediaIds((prev) => new Set(prev).add(project.id));
@@ -5148,8 +5183,22 @@ export default function App() {
       const uid = userRef.current?.uid;
       if (!uid) return;
       const project = bundleToProject(parsed.bundle, { id: createSafeId('proj'), ownerId: uid, now: Date.now(), fallbackStyle: prefsRef.current.defaultStyle });
+      const bundleAudio = bundleAudioBlob(parsed.bundle);
+      if (bundleAudio) {
+        const key = await audioKey(bundleAudio).catch(() => '');
+        if (key) {
+          const screened = findAudioDuplicates(
+            [{ name: file.name || project.title, key }],
+            loadAudioHistory(uid)
+          );
+          if (screened.duplicates.length) {
+            showToast(describeDuplicateAudio(screened.duplicates) || 'That audio is already in your audio history.', 'error');
+            return;
+          }
+        }
+      }
       try {
-        await saveProjectQuietly(project, bundleAudioBlob(parsed.bundle));
+        await saveProjectQuietly(project, bundleAudio);
         showToast(`Imported "${project.title}" with its timing${parsed.bundle.audio ? ' and audio' : ' (add its audio file when you open it)'}`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not import that file', 'error');
@@ -5160,10 +5209,20 @@ export default function App() {
 
   /** Files picked together in the Import window go to the batch queue. */
   const handleBatchFiles = useCallback(async (files: File[], opts: { syncEffort: SyncEffort; languageHint: string }) => {
-    const r = await addFilesToBatch(files, { syncEffort: opts.syncEffort, languageHint: opts.languageHint });
+    const r = await addFilesToBatch(
+      files,
+      { syncEffort: opts.syncEffort, languageHint: opts.languageHint },
+      userRef.current?.uid
+    );
     const note = describeSkippedFiles(r);
     if (note) showToast(note, r.added.length ? 'info' : 'error');
     setSection('batch');
+  }, [showToast]);
+
+  const handleClearAudioHistory = useCallback(() => {
+    const uid = userRef.current?.uid;
+    if (uid) clearAudioHistory(uid);
+    showToast('Audio history cleared — you can upload those audio files again');
   }, [showToast]);
 
   const batchState = useBatchState();
@@ -6874,6 +6933,7 @@ export default function App() {
           onPublishBundle={(id) => void handlePublishBundle(id)}
           onImportBundle={(file) => void handleImportBundle(file)}
           batchLine={batchLine}
+          onClearAudioHistory={handleClearAudioHistory}
         />
       )}
 
@@ -6895,6 +6955,7 @@ export default function App() {
           onCorrectSong={handleCorrectSong}
           onTranslateProjects={handleTranslateProjects}
           onPickSection={handlePickSection}
+          onClearAudioHistory={handleClearAudioHistory}
         />
       )}
 
@@ -6970,6 +7031,7 @@ export default function App() {
         songProviderPrefs={songProviderPrefs}
         onSongProviderPrefsChange={handleSongProviderPrefsChange}
         apiKeyStatus={apiKeyAvailable}
+        onClearAudioHistory={handleClearAudioHistory}
       />
         </>
       )}

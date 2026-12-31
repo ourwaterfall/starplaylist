@@ -9,11 +9,14 @@ import { createDemoProject } from '../data/presets';
 import { switchProjectStyle } from '../utils/styleSettings';
 import { BatchUploadView } from '../components/batch/BatchUploadView';
 import { RecentHistorySection } from '../components/RecentHistorySection';
+import { ImportModal } from '../components/ImportModal';
 import { attachBatchApp, batchQueue } from '../utils/batchImport/browserBatch';
 import { DEFAULT_SONG_PROVIDER_PREFS } from '../utils/songProviders';
 import type { BatchRunner } from '../utils/batchImport/batchQueue';
 import { PermanentBatchError } from '../utils/batchImport/queueModel';
 import { applyStyles, copySettings } from '../utils/settingsCopy';
+import { audioKey } from '../utils/audioKey';
+import { clearAudioHistory, rememberAudioUpload } from '../utils/audioHistory';
 
 const DAY = 86_400_000;
 
@@ -120,6 +123,29 @@ export const BatchHarness: React.FC = () => {
     batchQueue().setSettings({ concurrency: 3, baseDelayMs: 500, maxDelayMs: 2000 });
   }, [view]);
 
+  // view=dup-batch / view=dup-import: the audio history already holds "midnight rain (sped up).mp3"
+  // (2,400,000 zero bytes), so picking those same bytes again is rejected with a clear-history action.
+  useEffect(() => {
+    if (view !== 'dup-batch' && view !== 'dup-import') return;
+    const owner = view === 'dup-batch' ? 'local' : 'harness';
+    localStorage.removeItem('starplaylist.batchQueue.v1');
+    clearAudioHistory(owner, undefined, 0);
+    const seed = new File([new Uint8Array(2_400_000)], 'midnight rain (sped up).mp3', { type: 'audio/mpeg' });
+    void audioKey(seed).then((key) => {
+      rememberAudioUpload(owner, {
+        key,
+        name: seed.name,
+        title: 'Midnight Rain (Sped Up)',
+        projectId: 'p_a',
+      });
+      (window as unknown as { __audioDupSeed: { owner: string; key: string; size: number } }).__audioDupSeed = {
+        owner,
+        key,
+        size: seed.size,
+      };
+    });
+  }, [view]);
+
   useEffect(() => {
     if (view !== 'queue') return;
     localStorage.removeItem('starplaylist.batchQueue.v1');
@@ -177,6 +203,24 @@ export const BatchHarness: React.FC = () => {
           onImportBundle={() => undefined}
           onNewImport={() => undefined}
           onOpenBatch={() => undefined}
+          onClearAudioHistory={() => clearAudioHistory('harness')}
+        />
+      </div>
+    );
+  }
+  if (view === 'dup-import') {
+    return (
+      <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <ImportModal
+          open
+          onClose={() => undefined}
+          defaultStyle={projects[0].style}
+          defaultAspectRatio={projects[0].aspectRatio}
+          defaultTimingOffsetMs={0}
+          ownerId="harness"
+          onProjectCreated={async () => undefined}
+          onBatchFiles={() => undefined}
+          onClearAudioHistory={() => clearAudioHistory('harness')}
         />
       </div>
     );
@@ -197,6 +241,7 @@ export const BatchHarness: React.FC = () => {
         onExportProjects={() => undefined}
         onPublishBundle={() => undefined}
         onGoToProjects={() => undefined}
+        onClearAudioHistory={() => clearAudioHistory('local')}
       />
     </div>
   );

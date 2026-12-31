@@ -23,6 +23,7 @@ import { loadLocalProviderPrefs } from '../utils/providerClient';
 import { SongProviderPicker } from './SongProviderPicker';
 import { useVisualViewportBox } from '../hooks/useVisualViewportBox';
 import { ProviderBadge, QualityBadge } from './QualityBadge';
+import { describeDuplicateAudio, screenAudioUpload } from '../utils/audioHistory';
 import {
   INITIAL_WORD_PROGRESS,
   runImportPipeline,
@@ -46,6 +47,8 @@ interface ImportModalProps {
   songProviderPrefs?: SongProviderPrefs;
   onSongProviderPrefsChange?: (next: SongProviderPrefs) => void;
   apiKeyStatus?: Partial<Record<ApiKeyProvider, boolean>> | null;
+  /** Forgets the remembered audio so a duplicate file can be picked again. */
+  onClearAudioHistory?: () => void;
 }
 
 interface AgentStepState {
@@ -94,11 +97,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   songProviderPrefs,
   onSongProviderPrefsChange,
   apiKeyStatus = null,
+  onClearAudioHistory,
 }) => {
   const providerPrefs = songProviderPrefs || loadLocalProviderPrefs();
   const [showProviders, setShowProviders] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const allFilesInputRef = useRef<HTMLInputElement>(null);
+  const pickSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const thoughtsEndRef = useRef<HTMLDivElement>(null);
   const wordSyncEndRef = useRef<HTMLDivElement>(null);
@@ -127,6 +132,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [wordProgress, setWordProgress] = useState<WordProgressState>(INITIAL_WORD_PROGRESS);
   const [pendingResult, setPendingResult] = useState<PendingCompletedProject | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorIsDuplicate, setErrorIsDuplicate] = useState(false);
   const [songFoundLabel, setSongFoundLabel] = useState('');
   const [videoLyricsLabel, setVideoLyricsLabel] = useState('');
 
@@ -201,6 +207,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setWordProgress(INITIAL_WORD_PROGRESS);
     setPendingResult(null);
     setError(null);
+    setErrorIsDuplicate(false);
     setSongFoundLabel('');
     setVideoLyricsLabel('');
   };
@@ -252,21 +259,35 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       onClose();
       return;
     }
-    handleFilePick(files[0]);
+    void handleFilePick(files[0]);
   };
 
-  const handleFilePick = (file: File | undefined) => {
+  const handleFilePick = async (file: File | undefined) => {
     if (!file) return;
     const check = classifyMediaFile(file);
     if (!check.ok) {
       setSelectedFile(null);
+      setErrorIsDuplicate(false);
       setError(check.error || 'That file cannot be used.');
       return;
     }
+    const seq = ++pickSeqRef.current;
     setError(null);
-    setSelectedFile(file);
+    setErrorIsDuplicate(false);
+    setSelectedFile(null);
     setFileDurationSec(null);
-    void probeMediaDuration(file).then((d) => setFileDurationSec(d));
+    // Duplicate audio guard: the same audio cannot be imported again until the audio history is cleared.
+    const screened = await screenAudioUpload(ownerId, [file]);
+    if (seq !== pickSeqRef.current) return;
+    if (screened.duplicates.length) {
+      setError(describeDuplicateAudio(screened.duplicates) || 'That audio is already in your audio history.');
+      setErrorIsDuplicate(true);
+      return;
+    }
+    setSelectedFile(file);
+    void probeMediaDuration(file).then((d) => {
+      if (seq === pickSeqRef.current) setFileDurationSec(d);
+    });
   };
 
   const handleStart = async (e: React.FormEvent) => {
@@ -663,7 +684,23 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 role="alert"
                 className="p-3 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-xs text-[var(--danger)]"
               >
-                {error}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0">{error}</span>
+                  {errorIsDuplicate && onClearAudioHistory && (
+                    <button
+                      type="button"
+                      data-testid="import-clear-audio-history"
+                      onClick={() => {
+                        onClearAudioHistory();
+                        setError(null);
+                        setErrorIsDuplicate(false);
+                      }}
+                      className="px-2.5 py-1 rounded-md border border-[var(--danger)]/40 text-[var(--danger)] hover:bg-[var(--danger)]/10 font-medium whitespace-nowrap"
+                    >
+                      Clear audio history
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -870,7 +907,23 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 role="alert"
                 className="p-3 rounded-md border border-[var(--danger)]/40 bg-[var(--danger)]/10 text-xs text-[var(--danger)]"
               >
-                {error}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0">{error}</span>
+                  {errorIsDuplicate && onClearAudioHistory && (
+                    <button
+                      type="button"
+                      data-testid="import-clear-audio-history"
+                      onClick={() => {
+                        onClearAudioHistory();
+                        setError(null);
+                        setErrorIsDuplicate(false);
+                      }}
+                      className="px-2.5 py-1 rounded-md border border-[var(--danger)]/40 text-[var(--danger)] hover:bg-[var(--danger)]/10 font-medium whitespace-nowrap"
+                    >
+                      Clear audio history
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

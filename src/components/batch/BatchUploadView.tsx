@@ -68,6 +68,8 @@ export interface BatchUploadViewProps {
   onTranslateProjects?: (projectIds: string[], cfg: LyricsTranslateSettings) => Promise<string>;
   /** "Wrong section?": the lyrics of another place in the same song. */
   onPickSection?: (projectId: string, itemId: string, choice: { songSecAtClipStart: number; speed: number }) => Promise<void>;
+  /** Forgets the remembered audio so skipped duplicates can be uploaded again. */
+  onClearAudioHistory?: () => void;
 }
 
 const ALL_STYLE_OPTIONS = ANIMATION_STYLES.map((s) => ({ id: s.id, label: s.label, bg: s.swatchBg, fg: s.swatchFg }));
@@ -181,6 +183,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
   onCorrectSong,
   onTranslateProjects,
   onPickSection,
+  onClearAudioHistory,
 }) => {
   const state = useBatchState();
   const [trDefault, setTrDefault] = useState<LyricsTranslateSettings>(() => loadTranslateDefault());
@@ -197,6 +200,7 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [sheet, setSheet] = useState<null | 'style' | 'copy'>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeHasDuplicates, setNoticeHasDuplicates] = useState(false);
   const now = useNow(items.some((i) => i.status === 'retrying') || state.holdUntil > Date.now());
   const holdSec = state.holdUntil > now ? Math.ceil((state.holdUntil - now) / 1000) : 0;
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -212,9 +216,12 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
 
   useEffect(() => {
     if (!notice) return;
-    const t = window.setTimeout(() => setNotice(null), 4000);
+    const t = window.setTimeout(() => {
+      setNotice(null);
+      setNoticeHasDuplicates(false);
+    }, noticeHasDuplicates ? 15000 : 4000);
     return () => window.clearTimeout(t);
-  }, [notice]);
+  }, [notice, noticeHasDuplicates]);
 
   const addFiles = async (list: FileList | File[] | null | undefined) => {
     const files = Array.from(list || []);
@@ -222,6 +229,8 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
     const r = await addFilesToBatch(files, { syncEffort: newEffort, styleId: newStyle || null, languageHint: newLanguage.trim() });
     const n = r.added.length;
     const skippedNote = describeSkippedFiles(r);
+    // Clearing the history only helps files blocked by it; a same-pick repeat is simply dropped.
+    setNoticeHasDuplicates(r.duplicates.some((d) => d.reason === 'history'));
     setNotice(
       n
         ? `${n} ${n === 1 ? 'file' : 'files'} added. The AI works on ${state.settings.concurrency} at a time; the rest start by themselves.${skippedNote ? ` ${skippedNote}` : ''}`
@@ -430,8 +439,26 @@ export const BatchUploadView: React.FC<BatchUploadViewProps> = ({
         </section>
 
         {notice && (
-          <div role="status" className="text-xs rounded-lg px-3 py-2 bg-[var(--accent-soft)] text-[var(--text-primary)]">
-            {notice}
+          <div
+            role="status"
+            data-testid="batch-notice"
+            className="text-xs rounded-lg px-3 py-2 bg-[var(--accent-soft)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2"
+          >
+            <span className="min-w-0">{notice}</span>
+            {noticeHasDuplicates && onClearAudioHistory && (
+              <button
+                type="button"
+                data-testid="batch-clear-audio-history"
+                onClick={() => {
+                  onClearAudioHistory();
+                  setNoticeHasDuplicates(false);
+                  setNotice('Audio history cleared — you can upload those files again.');
+                }}
+                className="px-2.5 py-1 rounded-md border border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap"
+              >
+                Clear audio history
+              </button>
+            )}
           </div>
         )}
 
