@@ -43,6 +43,7 @@ import { TYPO_V2_DEFAULTS } from '../utils/typographyEditV2Style';
 import { TYPO_V3_DEFAULTS } from '../utils/typographyEditV3Style';
 import { TYPO_V4_DEFAULTS } from '../utils/typographyEditV4Style';
 import { TYPO_V5_DEFAULTS } from '../utils/typographyEditV5Style';
+import { FRACTAL_WARP_V2_DEFAULTS } from '../utils/fractalWarpV2';
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
 
@@ -87,6 +88,7 @@ const DEFAULTS: Record<string, object> = {
   tiktokWm: TIKTOK_WM_DEFAULTS,
   motionBlur: MOTION_BLUR_DEFAULTS,
   beatInvert: BEAT_INVERT_DEFAULTS,
+  fractalWarpV2: FRACTAL_WARP_V2_DEFAULTS,
 };
 
 function styleConfigKeys(): Set<string> {
@@ -181,6 +183,7 @@ const INTERFACES: Record<string, [string, string]> = {
   tiktokWm: ['src/utils/tiktokWatermark.ts', 'TikTokWmSettings'],
   motionBlur: ['src/utils/motionBlur.ts', 'MotionBlurSettings'],
   beatInvert: ['src/utils/beatInvert.ts', 'BeatInvertSettings'],
+  fractalWarpV2: ['src/utils/fractalWarpV2.ts', 'FractalWarpV2Settings'],
 };
 
 test('every key of each nested settings interface has a default (so Reset, presets and export carry it)', () => {

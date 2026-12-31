@@ -1,4 +1,5 @@
 import type { MotionBlurSettings } from '../utils/motionBlur';
+import type { FractalWarpV2Settings } from '../utils/fractalWarpV2';
 import type { FractalRidgesSettings } from '../utils/fractalRidges';
 import type { OurplaylistSettings } from '../utils/ourplaylistStyle';
 import type { KennSettings } from '../utils/kennStyle';
@@ -766,6 +767,8 @@ export interface LyricStyleConfig {
   fractalWarpLacunarity?: number; // 100 - 400 (displayed 1.00 - 4.00)
   fractalWarpOctaves?: number; // 1 - 9
   fractalWarpScreenSpace?: boolean;
+  /** Fractal warp v2 (nested in ONE field for the Firestore 80-key cap; see fractalWarpV2.ts). */
+  fractalWarpV2?: Partial<FractalWarpV2Settings>;
   /** riri v1 settings (nested on purpose, see RiriSettings). Missing fields use the defaults. */
   riri?: Partial<RiriSettings>;
   /** "Translate lyrics" (a project setting kept in the style map, one nested key; see lyricTranslate.ts). */

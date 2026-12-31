@@ -44,6 +44,7 @@ import { typographyEditV3Settings } from './typographyEditV3Style';
 import { typographyEditV4Settings } from './typographyEditV4Style';
 import { typographyEditV5Settings } from './typographyEditV5Style';
 import { tiktokWmSettings } from './tiktokWatermark';
+import { fractalWarpV2Settings } from './fractalWarpV2';
 import { ezretV1Settings } from './ezretV1Style';
 import { ourplaylist3Settings } from './ourplaylist3Style';
 import { ourplaylist4Settings } from './ourplaylist4Style';
@@ -83,6 +84,7 @@ const NESTED: Record<string, (s: Style) => Obj> = {
   raindrops: (s) => raindropSettings(s) as unknown as Obj,
   galaxy: (s) => galaxySettings(s) as unknown as Obj,
   tiktokWm: (s) => tiktokWmSettings(s) as unknown as Obj,
+  fractalWarpV2: (s) => fractalWarpV2Settings(s) as unknown as Obj,
 };
 
 export interface EffectPart {
@@ -172,6 +174,12 @@ const WARP: StyleEffect = {
   hint: 'Wavy, watery distortion over the whole video.',
   parts: [{ path: 'fractalWarpEnabled', off: false, on: true }],
 };
+const WARP_V2: StyleEffect = {
+  id: 'warpV2',
+  label: 'Fractal warp v2',
+  hint: 'Smoother, more organic fractal ripple that flows like water.',
+  parts: [{ path: 'fractalWarpV2.enabled', off: false, on: true }],
+};
 const SHARED_WM: StyleEffect = {
   id: 'watermark',
   label: 'Watermark',
@@ -210,6 +218,7 @@ const CLASSIC: StyleEffect[] = [
   SHARED_WM,
   SHARED_WM_TYPING,
   WARP,
+  WARP_V2,
   DEEP_GLOW,
   FINISHER,
 ];
@@ -246,6 +255,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     SHARED_WM,
     SHARED_WM_TYPING,
     WARP,
+    WARP_V2,
     DEEP_GLOW,
     FINISHER,
   ],
@@ -412,6 +422,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('clipFade', 'Fade from / to black', 'Exports fade in from black at the start and out to black at the end.', 'ilhamV3.clipFade'),
     toggle('watermark', 'Handle watermark', 'Your handle, small and grey, at the bottom centre.', 'ilhamV3.wmShow'),
     { ...WARP, hint: 'Liquid wobble on the lyrics only, tuned to the reference.' },
+    { ...WARP_V2, hint: 'Smooth flowing ripple on the lyrics only, tuned to the reference.' },
   ],
   'ilham-v5': [
     toggle('invert', 'Auto invert', 'Background, video and text swap light / dark on every word.', 'ilhamV5.autoInvert'),
@@ -466,6 +477,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('paw', 'Paw print', 'A small paw print at the bottom.', 'rainLyricsV1.pawShow'),
     toggle('watermark', 'Watermark', 'Your handle: v1 by the words, v2 through the letters, v3 TikTok stamp.', 'rainLyricsV1.wmShow'),
     { ...WARP, hint: 'Liquid wobble on the lyrics (or the whole video).' },
+    { ...WARP_V2, hint: 'Smooth flowing ripple on the lyrics (or the whole video).' },
   ],
   'rincvz-v1': [
     toggle('flip', 'Colour cut on every syllable', 'Navy and blue-grey swap on every word and syllable.', 'rincvzV1.flip'),
@@ -521,6 +533,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('spell', 'Letter fade', 'Bold words whose letters fade in one by one.', 'vibeyV1.wSpell', 50),
     toggle('watermark', 'Watermark', 'Shows your handle at the bottom.', 'vibeyV1.wmShow'),
     WARP,
+    WARP_V2,
   ],
   'riri-v3': [
     toggle('flipOnWords', 'Colour swap on words', 'Navy and mint swap on every word.', 'riri3.flipOnWords'),
@@ -565,6 +578,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('wordPop', 'Word pop', 'Big words spring in with one echo copy.', 'ourplaylist2.popOn'),
     toggle('liquidV2', 'Liquid text v2', 'The letters themselves drip: they stretch, pinch off and fall.', 'ourplaylist2.liq2On'),
     WARP,
+    WARP_V2,
   ],
   'ourplaylist-v3': [
     toggle('player', 'Player screen', 'The whole music-player screen (off: only the lyrics and handle).', 'ourplaylist3.playerOn'),
@@ -597,6 +611,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('cursor', 'Cursor bar', 'The bar that types the handle on.', 'ourplaylist4.wmCursor'),
     toggle('end', 'Last line fades out', 'The lyric fades out before the song ends.', 'ourplaylist4.endFade'),
     { ...WARP, hint: 'Gentle wobble on the lyrics only, tuned to the reference.' },
+    { ...WARP_V2, hint: 'Gentle flowing ripple on the lyrics only, tuned to the reference.' },
   ],
   'kenn-v1': [
     toggle('echo', 'Giant word echo', 'Giant words echo behind themselves.', 'kenn.echo'),
@@ -611,6 +626,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     amount('grain', 'Grain', 'Film grain.', 'kenn.grain', 12),
     toggle('watermark', 'Watermark', 'Shows your handle on the video.', 'kenn.wmMode', 'giant', 'off'),
     WARP,
+    WARP_V2,
     FINISHER,
   ],
   'natlusmd-v1': [

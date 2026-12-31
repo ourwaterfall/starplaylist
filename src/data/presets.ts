@@ -13,6 +13,7 @@ import type {
 import { generateDeterministicPeaks } from '../utils/audioExtract';
 import { nearestColorCombo } from '../utils/colorDedupe';
 import { OP2_VERSION } from '../utils/ourplaylist2Style';
+import { FRACTAL_WARP_V2_DEFAULTS } from '../utils/fractalWarpV2';
 import { OURPLAYLIST4_VERSION } from '../utils/ourplaylist4Style';
 
 // Every theme is Black Ice's black glass lit in another colour (src/theme/accentThemes.ts).
@@ -2004,6 +2005,7 @@ export const DEFAULT_STYLE_CONFIG: LyricStyleConfig = {
   fractalWarpLacunarity: 200,
   fractalWarpOctaves: 3,
   fractalWarpScreenSpace: false,
+  fractalWarpV2: { ...FRACTAL_WARP_V2_DEFAULTS },
   customFontFamily: '',
   backgroundPhotoIds: [],
 };

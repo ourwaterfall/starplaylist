@@ -74,6 +74,15 @@ import {
   normalizeDeepGlow,
 } from '../utils/deepGlow';
 import { FRACTAL_WARP_MAX_OCTAVES, FRACTAL_WARP_MIN_OCTAVES } from '../utils/fractalWarp';
+import {
+  FRACTAL_WARP_V2_DEFAULTS,
+  FRACTAL_WARP_V2_MAX_OCTAVES,
+  FRACTAL_WARP_V2_MIN_OCTAVES,
+  FRACTAL_WARP_V2_PRESETS,
+  findMatchingFractalWarpV2PresetId,
+  fractalWarpV2Settings,
+  type FractalWarpV2Settings,
+} from '../utils/fractalWarpV2';
 import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
 import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel, type SongRunOverride } from './SongAgentPanel';
@@ -1196,6 +1205,13 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
     for (const k of FRACTAL_WARP_KEYS) patch[k] = warpDefault(k);
     onUpdateStyle(patch as Partial<LyricStyleConfig>);
   };
+  // Fractal warp v2 (nested settings object; see fractalWarpV2.ts)
+  const fw2 = fractalWarpV2Settings(style);
+  const setFw2 = (patch: Partial<FractalWarpV2Settings>) => onUpdateStyle({ fractalWarpV2: { ...fw2, ...patch } });
+  const fw2Defaults = fractalWarpV2Settings(presetDefaults(style.animationStyle));
+  const fw2Dirty = !sameSettingValue(fw2, fw2Defaults);
+  const resetFw2ToDefault = () => onUpdateStyle({ fractalWarpV2: { ...fw2Defaults } });
+  const fw2PresetId = findMatchingFractalWarpV2PresetId(fw2);
   const deepGlow = getDeepGlowFromStyle(style);
   const updateDeepGlow = (patch: Partial<typeof deepGlow>) => {
     onUpdateStyle({ deepGlow: normalizeDeepGlow({ ...deepGlow, ...patch }) });
@@ -3567,6 +3583,277 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                       className="accent-[var(--accent)] w-4 h-4 rounded"
                     />
                   </label>
+                    </div>
+                  </div>
+                </div>
+              </ToggleSection>
+            </PSection>
+            {/* Fractal warp v2 (Alight Motion–style Simplex fBm distortion; separate from v1, both selectable) */}
+            <PSection
+              group="effects"
+              title="Fractal warp v2"
+              order={81}
+              testId="fractal-warp-v2-section"
+              keywords="distortion water ripple flow alight motion"
+              action={fw2Dirty ? <FeatureReset label="Fractal warp v2" testId="fractal-warp-v2-reset" onClick={resetFw2ToDefault} /> : undefined}
+            >
+              <ToggleSection
+                label="Fractal warp v2"
+                hint="Smoother, more organic fractal ripple that flows like water."
+                ariaLabel="Enable fractal warp v2"
+                checked={fw2.enabled}
+                onChange={(checked) => {
+                  if (checked) {
+                    setFw2({
+                      enabled: true,
+                      ...(Math.abs(fw2.magnitude) < 0.5 ? { magnitude: FRACTAL_WARP_V2_DEFAULTS.magnitude } : {}),
+                      ...(!fw2.parallaxXEnabled && !fw2.parallaxYEnabled && fw2.parallaxX === 0 && fw2.parallaxY === 0
+                        ? { parallaxXEnabled: true, parallaxYEnabled: true, parallaxX: FRACTAL_WARP_V2_DEFAULTS.parallaxX, parallaxY: FRACTAL_WARP_V2_DEFAULTS.parallaxY }
+                        : {}),
+                    });
+                  } else {
+                    setFw2({ enabled: false });
+                  }
+                }}
+              >
+                {/* Quick looks */}
+                <div className="grid grid-cols-4 gap-1 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]" role="group" aria-label="Fractal warp v2 presets">
+                  {FRACTAL_WARP_V2_PRESETS.map((preset) => {
+                    const isSelected = fw2PresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        title={preset.tagline}
+                        aria-pressed={isSelected}
+                        onClick={() => onUpdateStyle({ fractalWarpV2: { ...fw2, ...preset.patch, enabled: true } })}
+                        className={`h-7 text-[11px] font-medium rounded-[7px] transition-colors duration-200 ${
+                          isSelected
+                            ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] border border-transparent'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-3">
+                  {/* Magnitude (signed) & Detail */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Magnitude</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">{(fw2.magnitude / 100).toFixed(2)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Fractal warp v2 magnitude"
+                        min={-100}
+                        max={100}
+                        value={fw2.magnitude}
+                        onChange={(e) => setFw2({ magnitude: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-[var(--text-muted)]">Detail</span>
+                        <span className="font-mono-time text-[var(--text-secondary)]">{(fw2.detail / 100).toFixed(2)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Fractal warp v2 detail"
+                        min={10}
+                        max={400}
+                        value={fw2.detail}
+                        onChange={(e) => setFw2({ detail: Number(e.target.value) })}
+                        className="w-full studio-slider"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-xs leading-snug text-[var(--text-muted)]">
+                    Pick a look above, then fine-tune Magnitude and Detail. Magnitude 0.00 leaves the picture untouched; a negative value pushes the ripple the other way.
+                  </p>
+
+                  <div data-testid="fractal-warp-v2-advanced">
+                    <div className="space-y-3">
+                      {/* Position X/Y (static shift, optional drift) & Parallax X/Y (flowing over time) */}
+                      <div className="space-y-2">
+                        {[
+                          {
+                            key: 'posX',
+                            label: 'Position X',
+                            enabled: fw2.posXEnabled,
+                            value: fw2.posX,
+                            speed: fw2.posXSpeed,
+                            speedMin: -300,
+                            speedMax: 300,
+                            valueLabel: 'Offset',
+                            onToggle: (checked: boolean) => setFw2({ posXEnabled: checked }),
+                            onValue: (v: number) => setFw2({ posX: v }),
+                            onSpeed: (s: number) => setFw2({ posXSpeed: s }),
+                          },
+                          {
+                            key: 'posY',
+                            label: 'Position Y',
+                            enabled: fw2.posYEnabled,
+                            value: fw2.posY,
+                            speed: fw2.posYSpeed,
+                            speedMin: -300,
+                            speedMax: 300,
+                            valueLabel: 'Offset',
+                            onToggle: (checked: boolean) => setFw2({ posYEnabled: checked }),
+                            onValue: (v: number) => setFw2({ posY: v }),
+                            onSpeed: (s: number) => setFw2({ posYSpeed: s }),
+                          },
+                          {
+                            key: 'parallaxX',
+                            label: 'Parallax X',
+                            enabled: fw2.parallaxXEnabled,
+                            value: fw2.parallaxX,
+                            speed: fw2.parallaxXSpeed,
+                            speedMin: 0,
+                            speedMax: 300,
+                            valueLabel: 'Flow',
+                            onToggle: (checked: boolean) =>
+                              setFw2({ parallaxXEnabled: checked, ...(checked && fw2.parallaxX === 0 ? { parallaxX: FRACTAL_WARP_V2_DEFAULTS.parallaxX } : {}) }),
+                            onValue: (v: number) => setFw2({ parallaxX: v }),
+                            onSpeed: (s: number) => setFw2({ parallaxXSpeed: s }),
+                          },
+                          {
+                            key: 'parallaxY',
+                            label: 'Parallax Y',
+                            enabled: fw2.parallaxYEnabled,
+                            value: fw2.parallaxY,
+                            speed: fw2.parallaxYSpeed,
+                            speedMin: 0,
+                            speedMax: 300,
+                            valueLabel: 'Flow',
+                            onToggle: (checked: boolean) =>
+                              setFw2({ parallaxYEnabled: checked, ...(checked && fw2.parallaxY === 0 ? { parallaxY: FRACTAL_WARP_V2_DEFAULTS.parallaxY } : {}) }),
+                            onValue: (v: number) => setFw2({ parallaxY: v }),
+                            onSpeed: (s: number) => setFw2({ parallaxYSpeed: s }),
+                          },
+                        ].map((ch) => (
+                          <div
+                            key={ch.key}
+                            className={`p-2 rounded-md border transition-colors ${
+                              ch.enabled
+                                ? 'bg-[var(--bg-input)] border-[var(--border-strong)]'
+                                : 'bg-[var(--bg-input)]/50 border-[var(--border-subtle)]'
+                            }`}
+                          >
+                            <label className="flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer">
+                              <span className={ch.enabled ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}>{ch.label}</span>
+                              <input
+                                type="checkbox"
+                                aria-label={`Enable fractal warp v2 ${ch.label.toLowerCase()}`}
+                                checked={ch.enabled}
+                                onChange={(e) => ch.onToggle(e.target.checked)}
+                                className="accent-[var(--accent)] w-3.5 h-3.5 rounded"
+                              />
+                            </label>
+                            <Reveal open={ch.enabled} indent={false}>
+                              <div className="grid grid-cols-2 gap-2.5 mt-2">
+                                <div className="space-y-1">
+                                  <div className="flex justify-between text-xs">
+                                    <span className="text-[var(--text-muted)]">{ch.valueLabel}</span>
+                                    <span className="font-mono-time text-[var(--text-secondary)]">{ch.value}</span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    aria-label={`Fractal warp v2 ${ch.label.toLowerCase()}`}
+                                    min={-200}
+                                    max={200}
+                                    value={ch.value}
+                                    onChange={(e) => ch.onValue(Number(e.target.value))}
+                                    className="w-full studio-slider"
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <div className="flex justify-between text-xs">
+                                    <span className="text-[var(--text-muted)]">Speed</span>
+                                    <span className="font-mono-time text-[var(--text-secondary)]">{(ch.speed / 100).toFixed(1)}×</span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    aria-label={`Fractal warp v2 ${ch.label.toLowerCase()} speed`}
+                                    min={ch.speedMin}
+                                    max={ch.speedMax}
+                                    step={10}
+                                    value={ch.speed}
+                                    onChange={(e) => ch.onSpeed(Number(e.target.value))}
+                                    className="w-full studio-slider"
+                                  />
+                                </div>
+                              </div>
+                            </Reveal>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Lacunarity & Octaves (1–6) */}
+                      <div className="space-y-2.5">
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="text-[var(--text-muted)]">Lacunarity</span>
+                            <span className="font-mono-time text-[var(--text-secondary)]">{(fw2.lacunarity / 100).toFixed(2)}</span>
+                          </div>
+                          <input
+                            type="range"
+                            aria-label="Fractal warp v2 lacunarity"
+                            min={100}
+                            max={400}
+                            value={fw2.lacunarity}
+                            onChange={(e) => setFw2({ lacunarity: Number(e.target.value) })}
+                            className="w-full studio-slider"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="text-[var(--text-muted)]">Octaves</span>
+                            <span className="font-mono-time text-[var(--text-secondary)]">{fw2.octaves}</span>
+                          </div>
+                          <div
+                            className="grid grid-cols-6 gap-0.5 p-[3px] rounded-[10px] bg-[color-mix(in_srgb,var(--text-primary)_5%,var(--bg-input))] border border-[var(--border-subtle)]"
+                            role="group"
+                            aria-label="Fractal warp v2 octaves"
+                          >
+                            {Array.from({ length: FRACTAL_WARP_V2_MAX_OCTAVES - FRACTAL_WARP_V2_MIN_OCTAVES + 1 }, (_, i) => FRACTAL_WARP_V2_MIN_OCTAVES + i).map((oct) => {
+                              const active = fw2.octaves === oct;
+                              return (
+                                <button
+                                  key={oct}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => setFw2({ octaves: oct })}
+                                  className={`h-6 text-[11px] font-mono-time rounded transition-colors ${
+                                    active
+                                      ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] shadow-[var(--hl)]'
+                                      : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
+                                  }`}
+                                >
+                                  {oct}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Screen space */}
+                      <label className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-secondary)] cursor-pointer pt-0.5">
+                        <span>Screen space</span>
+                        <input
+                          type="checkbox"
+                          aria-label="Fractal warp v2 screen space"
+                          checked={fw2.screenSpace}
+                          onChange={(e) => setFw2({ screenSpace: e.target.checked })}
+                          className="accent-[var(--accent)] w-4 h-4 rounded"
+                        />
+                      </label>
                     </div>
                   </div>
                 </div>

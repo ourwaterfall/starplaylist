@@ -82,6 +82,7 @@ export function cloneStyle(style: LyricStyleConfig): LyricStyleConfig {
   delete copy.styleSettings;
   if (Array.isArray(style.backgroundPhotoIds)) copy.backgroundPhotoIds = [...style.backgroundPhotoIds];
   if (style.deepGlow) copy.deepGlow = { ...style.deepGlow };
+  if (style.fractalWarpV2) copy.fractalWarpV2 = { ...style.fractalWarpV2 };
   if (style.raindrops) copy.raindrops = { ...style.raindrops };
   if (style.galaxy) copy.galaxy = { ...style.galaxy };
   if (style.motionBlur) copy.motionBlur = { ...style.motionBlur };
