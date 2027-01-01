@@ -268,6 +268,23 @@ export interface LyricWord {
   backing?: boolean;
 }
 
+/**
+ * One song inside a multi-song audio file (2026-12-31): a medley / mashup such as Macarena then
+ * Heart Attack. `start` / `end` are audio seconds; the lines of this song carry `songSectionId`.
+ */
+export interface SongSectionInfo {
+  id: string;
+  start: number;
+  end: number;
+  title: string;
+  artist: string;
+  /** 0..1 consensus confidence (never shown as 100 % unless the user pinned the name). */
+  confidence: number;
+  /** Engines that agreed on this song (ids from utils/songEnsemble.ts). */
+  engines: string[];
+  coverArt?: string;
+  lyricsProvider?: string;
+}
 export interface LyricLine {
   id: string;
   text: string;
@@ -275,6 +292,10 @@ export interface LyricLine {
   start: number;
   end: number;
   words: LyricWord[];
+  /** Multi-song audio: which detected song this line belongs to (utils/multiSong.ts). */
+  songTitle?: string;
+  songArtist?: string;
+  songSectionId?: string;
   /** Checked by the user: AI Resync keeps its words and timing exactly. */
   locked?: boolean;
   /**
@@ -883,6 +904,8 @@ export interface LyricProject {
   aspectRatio: AspectRatio;
   timingOffsetMs: number;
   lyrics: LyricLine[];
+  /** Songs found in this audio when it holds more than one (utils/multiSong.ts). */
+  songSections?: SongSectionInfo[];
   waveformPeaks: number[];
   style: LyricStyleConfig;
   /**

@@ -187,6 +187,7 @@ import {
   saveSongMatch,
   type SongMatchInfo,
 } from './utils/songAgentClient';
+import { scanMultiSong, sectionsForProject, type SectionReport } from './utils/multiSongClient';
 import { describeIdentity, isDefaultArtist, isDefaultTitle, mergeOfficialIntoTimedLines, type IdConfidence } from './utils/songIdentify';
 import { classifyMediaFile, GALLERY_AUDIO_VIDEO_ACCEPT, MEDIA_FILE_ACCEPT } from './utils/uploadMedia';
 import { PreviewCanvas } from './components/PreviewCanvas';
@@ -4274,6 +4275,14 @@ export default function App() {
   const [songAgentBusy, setSongAgentBusy] = useState(false);
   const [songAgentStage, setSongAgentStage] = useState('');
   const [songMatch, setSongMatch] = useState<SongMatchInfo | null>(null);
+  // Multi-song audio (2026-12-31): the last scan of the whole file — which songs are inside it, where each
+  // one starts, and how the free engines voted on each part (utils/multiSongClient.ts).
+  const [multiSongBusy, setMultiSongBusy] = useState(false);
+  const [multiSongStage, setMultiSongStage] = useState('');
+  const [multiSongError, setMultiSongError] = useState<string | null>(null);
+  const [multiSongReport, setMultiSongReport] = useState<SectionReport[] | null>(null);
+  const [multiSongSingleSong, setMultiSongSingleSong] = useState(false);
+  const autoMultiSongScannedRef = useRef<Set<string>>(new Set());
   // Song / lyrics providers + transcription model (in preferences: Postgres when signed in, this device otherwise)
   const songProviderPrefs = useMemo(() => resolveProviderPrefs(preferences.songProviders), [preferences.songProviders]);
   const handleSongProviderPrefsChange = useCallback(
@@ -4317,6 +4326,9 @@ export default function App() {
 
   useEffect(() => {
     setSongMatch(activeProjectId ? loadSongMatch(activeProjectId) : null);
+    setMultiSongReport(null);
+    setMultiSongError(null);
+    setMultiSongSingleSong(false);
   }, [activeProjectId]);
 
   const loadActiveAudioForAgent = useCallback(async (): Promise<{ blob: Blob; energyHints?: string; durationSec: number; audioBuffer?: AudioBuffer }> => {
@@ -4354,6 +4366,70 @@ export default function App() {
     }
     return { blob, energyHints: JSON.stringify(extracted.energyHints), durationSec: extracted.durationSec, audioBuffer: extracted.audioBuffer };
   }, [activeProject]);
+
+  // ---------------------------------------------------------------------------------------------
+  // Multi-song audio (2026-12-31): one file can hold several songs (e.g. Macarena → Heart Attack).
+  // Listens across the whole file with the free recognition ensemble, finds where each song starts,
+  // fetches each song's lyrics and times them only inside its own part. Single-song audio is left
+  // exactly as it is (only the detected song list is saved).
+  // ---------------------------------------------------------------------------------------------
+  const handleDetectSongsInAudio = useCallback(async () => {
+    if (!activeProject || multiSongBusy) return;
+    const projectId = activeProject.id;
+    setMultiSongBusy(true);
+    setMultiSongError(null);
+    setMultiSongStage('Preparing audio…');
+    try {
+      const audio = await loadActiveAudioForAgent();
+      if (!audio.audioBuffer) throw new Error('The audio could not be decoded for song detection.');
+      const heardLines = activeProject.lyrics
+        .filter((l) => l.text && l.text.trim())
+        .map((l) => ({ start: Number(l.start) || 0, text: l.text.trim() }));
+      const result = await scanMultiSong({
+        audioBuffer: audio.audioBuffer,
+        fileName: activeProject.sourceFileName || undefined,
+        heardLines,
+        onStage: (label) => setMultiSongStage(label),
+      });
+      setMultiSongReport(result.sections);
+      setMultiSongSingleSong(result.singleSong);
+      const savedSections = sectionsForProject(result.sections);
+      // The user switched to another project while the scan ran: keep the report, touch nothing.
+      if (activeProjectIdRef.current !== projectId) return;
+      if (!result.singleSong && result.lyrics.length > 0) {
+        pushHistory();
+        const lines: LyricLine[] = result.lyrics.map((l) => ({
+          id: l.id,
+          text: l.text,
+          start: l.start,
+          end: l.end,
+          words: l.words.map((w) => ({ text: w.text, start: w.start, end: w.end })),
+          ...(l.songTitle ? { songTitle: l.songTitle } : {}),
+          ...(l.songArtist ? { songArtist: l.songArtist } : {}),
+          ...(l.songSectionId ? { songSectionId: l.songSectionId } : {}),
+        }));
+        updateActiveProject((p) => ({ ...p, lyrics: lines, songSections: savedSections }));
+      } else {
+        updateActiveProject((p) => ({ ...p, songSections: savedSections }));
+      }
+      const names = result.sections
+        .filter((s) => s.title)
+        .map((s) => s.title)
+        .join(' → ');
+      showToast(
+        result.singleSong
+          ? 'One song in this audio: your lyrics and timing are unchanged.'
+          : `${result.sections.length} songs in this audio${names ? `: ${names}` : ''} · each part now has its own timed lyrics`
+      );
+    } catch (err) {
+      const msg = formatFetchErrorMessage(err, 'song detection');
+      setMultiSongError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setMultiSongBusy(false);
+      setMultiSongStage('');
+    }
+  }, [activeProject, loadActiveAudioForAgent, multiSongBusy, pushHistory, showToast, updateActiveProject]);
 
   const handleAiFindAndSync = useCallback(
     async (override?: SongRunOverride) => {
@@ -4792,6 +4868,14 @@ export default function App() {
         };
         saveSongMatch(projectId, info);
         setSongMatch(info);
+        // Long audio with no song parts saved yet: listen across the whole file in the background
+        // to see whether it holds more than one song (never blocks or replaces the result above).
+        if (audio.durationSec >= 45 && !activeProject.songSections?.length && !autoMultiSongScannedRef.current.has(projectId)) {
+          autoMultiSongScannedRef.current.add(projectId);
+          window.setTimeout(() => {
+            void handleDetectSongsInAudio();
+          }, 1500);
+        }
         showToast(
           `${verificationLine}${verifiedTimed ? ' · official lyrics, timed to your audio' : correctedLines ? ` · ${correctedLines} words corrected from the official lyrics` : ''} · ${finalized.lines.length} lines${
             confirmed && finalized.report.lrcAnchoredLines ? ` · ${finalized.report.lrcAnchoredLines} on LRCLIB timing` : ''
@@ -4804,7 +4888,7 @@ export default function App() {
         setSongAgentStage('');
       }
     },
-    [activeProject, apiKeyAvailable, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, songProviderPrefs, updateActiveProject]
+    [activeProject, apiKeyAvailable, handleDetectSongsInAudio, loadActiveAudioForAgent, pushHistory, showToast, songAgentBusy, songProviderPrefs, updateActiveProject]
   );
 
   const handleDuplicateProject = useCallback(
@@ -6253,6 +6337,14 @@ export default function App() {
         songAgentBusy={songAgentBusy}
         songAgentStage={songAgentStage}
         onAiFindAndSync={(override) => void handleAiFindAndSync(override)}
+        songSections={activeProject.songSections ?? null}
+        multiSongReport={multiSongReport}
+        multiSongBusy={multiSongBusy}
+        multiSongStage={multiSongStage}
+        multiSongError={multiSongError}
+        multiSongSingleSong={multiSongSingleSong}
+        onDetectSongsInAudio={() => void handleDetectSongsInAudio()}
+        onJumpToSection={(sec) => handleSeek(sec)}
         onAddMissingWords={() => void handleAddMissingWords()}
         onLyricsReview={() => void handleLyricsReview()}
         onManualLyrics={() => setManualLyricsOpen(true)}

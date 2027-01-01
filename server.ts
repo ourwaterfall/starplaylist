@@ -128,6 +128,7 @@ import { createKeylessSttRouter } from './src/server/keylessSttRoutes.ts';
 import { createTranslateRouter } from './src/server/translateRoutes.ts';
 import { createMoreLyricsRouter } from './src/server/moreLyricsSources.ts';
 import { createLyricsDiagRouter } from './src/server/lyricsDiag.ts';
+import { createSongEnsembleRouter } from './src/server/songEnsemble.ts';
 import { resolveGeminiKeyFromEnv } from './src/server/geminiKey.ts';
 import type { ReviewDeps } from './src/server/lyricsReview.ts';
 import { buildCheckPrompt, buildListenPrompt, CHECK_SCHEMA, CHECK_SYSTEM, checkPieces, LISTEN_SCHEMA, LISTEN_SYSTEM, parseCheckAnswer, parseListenAnswer } from './src/server/lyricsReviewPrompts.ts';
@@ -1518,6 +1519,49 @@ async function geminiReadLyricsPage(url: string): Promise<string> {
       console.warn('Genius page via Gemini URL context failed:', msg.slice(0, 200));
     }
     return '';
+  }
+}
+
+/** Upload big audio once to the Gemini Files API (for gemini-transcribe-1 over 14 MB). */
+/**
+ * Free recognition ensemble — the Gemini "listen" voter (2026-12-31): hears one short window and
+ * names the song. Only offered when the server has a Gemini key; every other engine works without one.
+ */
+async function geminiListenSong(p: { wavBase64: string; mime: string }): Promise<{ title: string; artist: string; confidence?: number } | null> {
+  if (!process.env.GEMINI_API_KEY) return null;
+  try {
+    const resp = await withModelFallback(
+      HELIUM_MODELS,
+      (model) =>
+        runTimedOrThrow(
+          ai.models.generateContent({
+            model,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { inlineData: { mimeType: p.mime || 'audio/wav', data: p.wavBase64 } },
+                  {
+                    text: 'This is a short clip from one song. Name the song. Reply with JSON only: {"title": "...", "artist": "...", "confidence": 0.0-1.0}. If you do not recognise it, reply {"title": "", "artist": "", "confidence": 0}.',
+                  },
+                ],
+              },
+            ],
+            config: { temperature: 0, responseMimeType: 'application/json' },
+          }),
+          25_000,
+          `Song listen (${model})`
+        ),
+      'Song listen'
+    );
+    const parsed = safeJsonParse(String(resp.text || '')) as { title?: unknown; artist?: unknown; confidence?: unknown } | null;
+    const title = String(parsed?.title || '').trim().slice(0, 160);
+    if (!title) return null;
+    const conf = Number(parsed?.confidence);
+    return { title, artist: String(parsed?.artist || '').trim().slice(0, 160), ...(Number.isFinite(conf) ? { confidence: Math.max(0, Math.min(1, conf)) } : {}) };
+  } catch (err) {
+    console.warn('Song listen via Gemini failed:', err instanceof Error ? err.message.slice(0, 200) : String(err));
+    return null;
   }
 }
 
@@ -4012,6 +4056,21 @@ app.use(createMoreLyricsRouter({ fetchFn: (url, init) => fetch(url, init) }));
 app.use(createTranslateRouter({ fetchFn: (url, init) => fetch(url, init) }));
 // live check of every lyric / song source from THIS server (the deployed egress), for the user's browser
 app.use(createLyricsDiagRouter({ fetchFn: (url, init) => fetch(url, init), root: __dirname }));
+// Free recognition ensemble + multi-song audio (2026-12-31): 14 engines voting on one song
+// (songEnsemble.ts), the Shazam multi-window scan and the preview-audio proxy. Every engine is
+// free; only Gemini listen uses a server key (optional) and Genius uses the user's own key if saved.
+app.use(
+  createSongEnsembleRouter({
+    fetchFn: (url, init) => fetch(url, init),
+    hasGeminiKey: () => Boolean(process.env.GEMINI_API_KEY),
+    geminiListen: process.env.GEMINI_API_KEY ? geminiListenSong : undefined,
+    resolveGeniusToken: async (req) => {
+      const uid = await optionalUid(req).catch(() => null);
+      const own = await apiKeyStore.resolve('genius', uid).catch(() => undefined);
+      return own || process.env.GENIUS_TOKEN || undefined;
+    },
+  })
+);
 
 /** LRCLIB full-text search by a few heard lyric words: the best few tracks with lyrics. */
 async function searchLrclibByLyrics(q: string): Promise<LrclibTrack[]> {

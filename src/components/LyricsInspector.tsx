@@ -86,6 +86,9 @@ import {
 import { canEditStylePreset, isStylePresetDirty } from '../utils/presetMerge';
 import type { SongMatchInfo } from '../utils/songAgentClient';
 import { SongAgentPanel, type SongRunOverride } from './SongAgentPanel';
+import { SongsInAudioPanel } from './SongsInAudioPanel';
+import type { SectionReport } from '../utils/multiSongClient';
+import type { SongSectionInfo } from '../types/studio';
 import type { ApiKeyProvider, SongProviderPrefs } from '../utils/songProviders';
 import { OurplaylistPanel } from './OurplaylistPanel';
 import { KennPanel } from './KennPanel';
@@ -384,6 +387,19 @@ interface LyricsInspectorProps {
   songAgentBusy?: boolean;
   songAgentStage?: string;
   onAiFindAndSync?: (override?: SongRunOverride) => void;
+  /** Multi-song: songs saved on the project, the last scan report, and its live state. */
+  songSections?: SongSectionInfo[] | null;
+  multiSongReport?: SectionReport[] | null;
+  multiSongBusy?: boolean;
+  multiSongStage?: string;
+  multiSongError?: string | null;
+  multiSongSingleSong?: boolean;
+  /** Open one song's engine votes straight away (deep link / harness). */
+  multiSongOpenSectionId?: string;
+  /** Playhead time (seconds) so the panel can highlight the song playing now. */
+  activeTimeSec?: number;
+  onDetectSongsInAudio?: () => void;
+  onJumpToSection?: (sec: number) => void;
   /** Add missing words: singing with no words gets them from every model (2026-12-23). */
   onAddMissingWords?: () => void;
   /** AI Review & Fix: the Lyrics Review agent reviews the whole edit and fixes it live (Dec 2026). */
@@ -598,6 +614,16 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
   songAgentBusy = false,
   songAgentStage = '',
   onAiFindAndSync,
+  songSections = null,
+  multiSongReport = null,
+  multiSongBusy = false,
+  multiSongStage = '',
+  multiSongError = null,
+  multiSongSingleSong = false,
+  multiSongOpenSectionId,
+  activeTimeSec,
+  onDetectSongsInAudio,
+  onJumpToSection,
   onAddMissingWords,
   onLyricsReview,
   onManualLyrics,
@@ -1520,6 +1546,24 @@ export const LyricsInspector: React.FC<LyricsInspectorProps> = React.memo(({
                   onProviderPrefsChange={onSongProviderPrefsChange}
                   keyStatus={apiKeyStatus}
                 />
+                {onDetectSongsInAudio && (
+                  <div className="mt-2">
+                    <SongsInAudioPanel
+                      sections={songSections ?? project.songSections ?? null}
+                      report={multiSongReport}
+                      busy={multiSongBusy}
+                      stage={multiSongStage}
+                      hasAudio={hasLocalMedia}
+                      error={multiSongError}
+                      singleSong={multiSongSingleSong}
+                      defaultOpenSectionId={multiSongOpenSectionId}
+                      activeTimeSec={activeTimeSec}
+                      getActiveTimeSec={getCurrentTime}
+                      onDetect={onDetectSongsInAudio}
+                      onJump={onJumpToSection}
+                    />
+                  </div>
+                )}
                 {onLyricsReview && (
                   <div className="mt-2">
                     <button

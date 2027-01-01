@@ -74,7 +74,7 @@ for (let i = 0; i < HALF; i++) {
 }
 
 /** In-place iterative radix-2 complex FFT of length 2048. */
-function fft2048(re: Float64Array, im: Float64Array): void {
+export function fft2048(re: Float64Array, im: Float64Array): void {
   for (let i = 0; i < N; i++) {
     const j = BITREV[i];
     if (j > i) {
