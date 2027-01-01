@@ -5,8 +5,11 @@
  * the real voteSongEnsemble() from demo engine votes, so the tiers, weights and percentages are
  * exactly what the app would show. `?t=` picks the preview frame (e.g. 12 = Macarena part,
  * 100 = Heart Attack part); `?votes=sec-2` opens that song's engine vote list. Never in production.
+ * `?report=<url>` replaces the demo data with a real saved scan result
+ * ({ sections, lyrics, durationSec } as written by the multi-song scan), so the preview and the
+ * panel show exactly what the app produced for a real audio file.
  */
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { LyricAnimationStyle, LyricLine, LyricProject, SongSectionInfo } from '../types/studio';
 import { createDemoProject } from '../data/presets';
 import { normalizeProjectStyles, switchProjectStyle } from '../utils/styleSettings';
@@ -169,7 +172,44 @@ const SECTIONS: SongSectionInfo[] = REPORT.map((s) => ({
   lyricsProvider: s.lyricsProvider,
 }));
 
-function buildProject(style: LyricAnimationStyle): LyricProject {
+interface RealScan {
+  report: SectionReport[];
+  sections: SongSectionInfo[];
+  lyrics: LyricLine[];
+  durationSec: number;
+}
+
+function realScanFrom(raw: any): RealScan {
+  const report = (raw?.sections || []) as SectionReport[];
+  const sections: SongSectionInfo[] = report.map((s) => ({
+    id: s.id,
+    start: s.start,
+    end: s.end,
+    title: s.title,
+    artist: s.artist,
+    confidence: s.confidence,
+    engines: s.engines,
+    lyricsProvider: s.lyricsProvider,
+  }));
+  return { report, sections, lyrics: (raw?.lyrics || []) as LyricLine[], durationSec: Number(raw?.durationSec) || 0 };
+}
+
+function buildProject(style: LyricAnimationStyle, real?: RealScan | null): LyricProject {
+  if (real) {
+    let p = switchProjectStyle(createDemoProject(), style);
+    const first = real.sections[0];
+    const last = real.sections[real.sections.length - 1];
+    p = {
+      ...p,
+      title: real.sections.map((s) => s.title).join(' → ') || 'Real scan',
+      artist: real.sections.map((s) => s.artist).filter(Boolean).join(' · '),
+      aspectRatio: '9:16',
+      durationSec: real.durationSec || last?.end || 180,
+      lyrics: real.lyrics,
+      songSections: real.sections,
+    };
+    return normalizeProjectStyles(JSON.parse(JSON.stringify(p))) as LyricProject;
+  }
   let p = switchProjectStyle(createDemoProject(), style);
   p = {
     ...p,
@@ -188,12 +228,26 @@ export const MultiSongHarness: React.FC = () => {
   const t = Number(q.get('t') || 12);
   const votesFor = q.get('votes') || undefined;
   const style = (q.get('style') || 'ourplaylist-v3') as LyricAnimationStyle;
-  const [project] = useState<LyricProject>(() => buildProject(style));
+  const reportUrl = q.get('report') || '';
+  const [real, setReal] = useState<RealScan | null>(null);
+  const [loadError, setLoadError] = useState('');
+  useEffect(() => {
+    if (!reportUrl) return;
+    let alive = true;
+    fetch(reportUrl)
+      .then((r) => r.json())
+      .then((d) => { if (alive) setReal(realScanFrom(d)); })
+      .catch((e) => { if (alive) setLoadError(String(e)); });
+    return () => { alive = false; };
+  }, [reportUrl]);
+  const project = useMemo<LyricProject>(() => buildProject(style, real), [style, real]);
+  const sections = real ? real.sections : SECTIONS;
+  const report = real ? real.report : REPORT;
   const timeRef = useRef(t);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const exportRef = useRef<HTMLCanvasElement | null>(null);
   const active = project.lyrics.find((l) => t >= l.start && t < l.end) || project.lyrics[0];
-  const section = SECTIONS.find((s) => active && active.songSectionId === s.id);
+  const section = sections.find((s) => active && active.songSectionId === s.id);
   return (
     <div style={{ display: 'flex', gap: 18, padding: 16, background: '#0b0b0f', color: '#fff', minHeight: '100vh', alignItems: 'flex-start' }}>
       <div style={{ width: 400, flexShrink: 0 }} data-testid="harness-preview-column">
@@ -207,8 +261,8 @@ export const MultiSongHarness: React.FC = () => {
       <div style={{ width: 470, flexShrink: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, color: 'rgba(255,255,255,0.85)' }}>Studio · Lyrics inspector</div>
         <SongsInAudioPanel
-          sections={SECTIONS}
-          report={REPORT}
+          sections={sections}
+          report={report}
           hasAudio
           singleSong={false}
           activeTimeSec={t}
@@ -216,9 +270,19 @@ export const MultiSongHarness: React.FC = () => {
           onDetect={() => undefined}
         />
         <div style={{ marginTop: 10, fontSize: 11, color: 'rgba(255,255,255,0.55)', lineHeight: 1.5 }} data-testid="harness-note">
-          Demo project: {MAC_LINES.length} lines of Macarena (0:00–1:24) + {HEART_LINES.length} lines of Heart Attack (1:24–3:00) on one timeline. The preview picks the line by time, so
-          each part shows its own song&apos;s lyrics. Verdicts above are computed by the real voteSongEnsemble() from the engine votes shown under each song.
+          {real ? (
+            <>
+              Real scan result ({reportUrl}): {sections.map((s) => `${s.title} ${formatClock(s.start)}–${formatClock(s.end)}`).join(' · ')} · {real.lyrics.length} timed lyric lines on one timeline.
+              The preview picks the line by time, so each part shows its own song&apos;s lyrics.
+            </>
+          ) : (
+            <>
+              Demo project: {MAC_LINES.length} lines of Macarena (0:00–1:24) + {HEART_LINES.length} lines of Heart Attack (1:24–3:00) on one timeline. The preview picks the line by time, so
+              each part shows its own song&apos;s lyrics. Verdicts above are computed by the real voteSongEnsemble() from the engine votes shown under each song.
+            </>
+          )}
         </div>
+        {loadError ? <div data-testid="harness-error" style={{ marginTop: 6, fontSize: 11, color: '#ff8a8a' }}>Could not load {reportUrl}: {loadError}</div> : null}
       </div>
     </div>
   );
