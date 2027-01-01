@@ -23,7 +23,8 @@
  * Words and lines are never added, removed or renamed: only times change. Pure and deterministic.
  */
 import { tokenSimilarity, alignTokenSequences } from './lyricReconcile';
-import { estimateSyllables, tokenizeLine } from './syncCore';
+import { estimateSyllables, honestWordEnd, naturalWordSec, tokenizeLine } from './syncCore';
+export { honestWordEnd, naturalWordSec };
 
 /** One source's vote for one word: its start / end and how sure the text match is (q, 0..1). */
 export type Vote = { start: number; end: number; q?: number } | null;
@@ -548,12 +549,11 @@ export function improveSyncLines<T extends ImproveLine>(lines: T[], candidates: 
     const next = j + 1 < flat.length ? starts[j + 1] : dur;
     const sameLine = j + 1 < flat.length && flat[j + 1].line === w.line;
     const heard = cons[j].end !== null && anchorSet.has(j) ? cons[j].end! - cons[j].start! + starts[j] : null;
-    const guess = starts[j] + Math.min(0.9, 0.18 * Math.max(1, estimateSyllables(w.text)) + 0.1);
-    let e = heard !== null ? heard : guess;
-    e = Math.min(e, starts[j] + MAX_WORD_SEC);
-    if (sameLine) e = Math.min(Math.max(e, next), next); // inside a line a word lasts until the next one
-    else e = Math.min(e, next);
-    return Math.max(e, starts[j] + MIN_WORD_SEC);
+    // ends are estimated from the word itself, never stretched to a far-away next word / next line
+    // (2026-12-31: "ALL" hung for 6 s because its end ran to the next line's start; MAX_WORD_SEC
+    // still let a word stretch to 2.5 s)
+    const e = honestWordEnd(starts[j], heard, sameLine ? next : Number.POSITIVE_INFINITY, w.text, !sameLine);
+    return Math.min(e, starts[j] + MAX_WORD_SEC, Number.isFinite(next) ? Math.max(next, starts[j] + MIN_WORD_SEC) : e);
   });
 
   const outLines = lines.map((l, li) => {

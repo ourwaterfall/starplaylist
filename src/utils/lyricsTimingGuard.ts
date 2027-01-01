@@ -81,6 +81,10 @@ export function guardWordsMatch(a: string, b: string): boolean {
   const y = normToken(b);
   if (!x || !y) return false;
   if (x === y) return true;
+  // a hyphen-ended sung fragment ("ki-", "ta-", "abduct-") matches the word it starts
+  // (2026-12-31: the guard rejected them, so a line full of stutters kept its old timing)
+  const frag = (raw: string) => /^-|-$/.test(String(raw).trim()) && Math.min(x.length, y.length) >= 2 && (x.startsWith(y) || y.startsWith(x));
+  if (frag(a) || frag(b)) return true;
   const n = Math.max(x.length, y.length);
   if (n < 4) return false;
   if ((x.startsWith(y) || y.startsWith(x)) && Math.min(x.length, y.length) >= 3) return true;
@@ -181,17 +185,19 @@ export function retimeKeepingText<L extends GuardLine>(before: ReadonlyArray<L>,
   for (const [x, y] of pairs) timeOf.set(`${flat[x].li}:${flat[x].wi}`, cand[y]);
 
   let retimed = 0;
+  // the order guard looks at the previous line's last word START: a stretched end (a word held
+  // across a gap) must not reject a corrected line that now lands earlier (2026-12-31)
   let prevEnd = -Infinity;
   const out = before.map((line, li) => {
     const ws = oldWords[li];
     if (line.locked || !ws.length) {
-      if (ws.length) prevEnd = Math.max(prevEnd, ws[ws.length - 1].end);
+      if (ws.length) prevEnd = Math.max(prevEnd, ws[ws.length - 1].start);
       return line;
     }
     const got = ws.map((_, wi) => timeOf.get(`${li}:${wi}`) || null);
     const hits = got.filter(Boolean).length;
     if (hits / ws.length < minLineMatch || hits === 0) {
-      prevEnd = Math.max(prevEnd, ws[ws.length - 1].end);
+      prevEnd = Math.max(prevEnd, ws[ws.length - 1].start);
       return line;
     }
     // matched words take the heard times; the rest are spread between matched neighbours
@@ -224,13 +230,13 @@ export function retimeKeepingText<L extends GuardLine>(before: ReadonlyArray<L>,
       if (w.end > dur) w.end = dur;
       t = w.start;
     }
-    // a line that would jump before the previous line is not trusted: it keeps its timing
+    // a line that would jump before the previous line's last word is not trusted: it keeps its timing
     if (next[0].start < prevEnd - 0.5) {
-      prevEnd = Math.max(prevEnd, ws[ws.length - 1].end);
+      prevEnd = Math.max(prevEnd, ws[ws.length - 1].start);
       return line;
     }
     const moved = next.some((w, k) => Math.abs(w.start - ws[k].start) >= 0.01 || Math.abs(w.end - ws[k].end) >= 0.01);
-    prevEnd = next[next.length - 1].end;
+    prevEnd = next[next.length - 1].start;
     if (!moved) return line;
     retimed++;
     const words = next.map((w, k) => ({ ...(line.words?.[k] || {}), text: ws[k].text, start: r3(w.start), end: r3(w.end) }));

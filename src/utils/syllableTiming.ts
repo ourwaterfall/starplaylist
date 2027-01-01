@@ -262,17 +262,23 @@ export function syllableSteps(texts: string[], start: number, end: number, opts:
   const gap = Math.max(0, opts.minGap ?? SYLLABLE_MIN_STEP);
   const e = Number.isFinite(end) && end > start ? end : start + SYLLABLE_NO_END_STEP * n;
   const ws = stepWeights(texts, mode === 'vocals' ? 'length' : mode, opts.shares);
-  let b = weightedBoundaries(ws, start, e, mode !== 'even');
+  // A word whose end is stretched (held through a pause, or running to a far-away next word) still
+  // sings its syllables at a natural rate: the syllable slots and the onset snap never reach past
+  // that. 2026-12-31: with a stretched end the snap window ran to the word's far end, so "PROB-"
+  // showed and "PROBLEMS" arrived seconds later on an unrelated onset (same for "KI-", "ABDUCT-").
+  const totalW = ws.reduce((a, b) => a + b, 0) || 1;
+  const effE = mode === 'even' ? e : Math.min(e, start + SYLLABLE_MAX_UNIT_SEC * totalW + 0.12);
+  let b = weightedBoundaries(ws, start, effE, mode !== 'even');
   if (mode === 'vocals') {
     // explicit onsets (tests, measurements) with their offset; else the song being drawn, calibrated
     // against this project's word starts (null when they do not line up: syllable length stays)
     const snap = opts.onsets !== undefined ? (opts.onsets ? { onsets: opts.onsets, offsetSec: opts.leadSec ?? 0 } : null) : activeVocalSnap();
-    if (snap) b = snapBoundariesToOnsets([start, ...b, e], snap.onsets, snap.offsetSec).slice(1, -1);
+    if (snap) b = snapBoundariesToOnsets([start, ...b, effE], snap.onsets, snap.offsetSec).slice(1, -1);
   }
   if (offset) b = b.map((x) => x + offset);
   // inside the word: never before its start, the full word no later than end - gap
-  const hi = e - gap;
-  for (let k = 0; k < b.length; k++) b[k] = Math.max(start, Math.min(e, b[k]));
+  const hi = effE - gap;
+  for (let k = 0; k < b.length; k++) b[k] = Math.max(start, Math.min(effE, b[k]));
   for (let k = 1; k < b.length; k++) if (b[k] < b[k - 1]) b[k] = b[k - 1];
   const fit = fitSteps([start, ...b], start, hi, gap);
   return { idx: fit.keep, times: fit.times };

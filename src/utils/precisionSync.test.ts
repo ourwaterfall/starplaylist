@@ -59,7 +59,7 @@ test('Powerful and Ultra Max re-time every word onto the sung onsets (clearly be
     assert.equal(r.report.words, 20);
     assert.ok(r.report.moved >= 18, `${level} moved ${r.report.moved}`);
     assert.ok(r.report.audioTrust > 0);
-    assert.match(describePrecision(r.report), /^moved \d+ of 20 words, avg \d+ ms$/);
+    assert.match(describePrecision(r.report), /^moved \d+ of 20 words, avg \d+ ms(, \d+ lines re-anchored onto the voice)?$/);
     // nothing added or removed, the input is not mutated
     assert.deepEqual(r.lines.map((l) => l.words.map((w) => w.text)), ai.map((l) => l.words.map((w) => w.text)));
     assert.equal(ai[0].words[0].start, TRUTH[0][0] + jitter(0, 0));

@@ -105,6 +105,27 @@ export function estimateSyllables(rawWord: string): number {
   return Math.max(1, count + bonus);
 }
 
+/** A word's sung length from its syllables (s): ~0.24 s per syllable plus the consonant onset. */
+export function naturalWordSec(text: string): number {
+  return Math.max(0.16, Math.min(1.1, 0.1 + 0.24 * Math.max(1, estimateSyllables(text))));
+}
+/**
+ * A word's end from its start, the heard / old end and the next word's start:
+ *   - next word sung straight on (within `cap`): the word lasts until it starts, so a line stays one
+ *     continuous highlight,
+ *   - otherwise (a pause, a stretched end, the next line): the heard end, never past what the word
+ *     can be sung for (`cap`), so a word is never held across a gap.
+ * 2026-12-31: on the user's clip "ALL" was held 6 s because its end ran to the next line's start.
+ */
+export function honestWordEnd(start: number, heardEnd: number | null, nextStart: number, text: string, lastInLine = false): number {
+  const minSec = 0.06;
+  const nat = naturalWordSec(text);
+  const cap = lastInLine ? nat * 1.6 : nat * 1.35;
+  if (Number.isFinite(nextStart) && nextStart - start <= Math.max(cap, minSec * 2)) return Math.max(start + minSec, nextStart);
+  const e = heardEnd !== null && Number.isFinite(heardEnd) ? heardEnd : start + nat;
+  return Math.max(start + minSec, Math.min(e, start + cap));
+}
+
 /** Relative sung length of a word: syllables, a little for letters, more for stretched spellings. */
 export function wordWeight(word: string): number {
   const syl = estimateSyllables(word);
@@ -403,7 +424,7 @@ export function looksEvenlySpaced(starts: number[]): boolean {
 export function repairAlignedLines(
   rawLines: unknown,
   durationSec: number,
-  opts: { minWordSec?: number } = {}
+  opts: { minWordSec?: number; honestEnds?: boolean } = {}
 ): { lines: RepairedLine[]; report: RepairReport } {
   const list: RawLineIn[] = Array.isArray(rawLines) ? (rawLines as RawLineIn[]) : [];
   const dur = Math.max(1, Number.isFinite(durationSec) ? durationSec : 180);
@@ -518,9 +539,14 @@ export function repairAlignedLines(
       j = b;
     }
     const words: SyncWord[] = tokens.map((t, q) => {
-      const nextS = q < tokens.length - 1 ? starts[q + 1] : lineEnd;
-      const e = Number.isFinite(ends[q]) ? ends[q] : Math.max(starts[q] + 0.06, nextS);
-      return { text: t, start: starts[q], end: e };
+      const last = q >= tokens.length - 1;
+      const nextS = last ? Number.POSITIVE_INFINITY : starts[q + 1];
+      // missing ends are estimated from the word itself (never the line end / a far next word);
+      // honestEnds: false keeps the model's own word ends (the local energy fallback spreads words
+      // over a measured vocal phrase, where a held last word is real)
+      const heard = Number.isFinite(ends[q]) ? Math.min(ends[q], last ? Math.min(lineEnd, dur) : ends[q]) : null;
+      const e = opts.honestEnds === false && Number.isFinite(ends[q]) ? (ends[q] as number) : honestWordEnd(starts[q], heard, nextS, t, last);
+      return { text: t, start: starts[q], end: Math.min(dur, Math.max(e, starts[q] + 0.06)) };
     });
     const even = looksEvenlySpaced(words.map((w) => w.start));
     if (even) report.evenlySpacedLines++;

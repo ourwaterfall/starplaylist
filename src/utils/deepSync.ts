@@ -22,7 +22,7 @@ import { grewPastHeard } from './sungSection';
 import { dropHallucinatedWords, isHallucinationText } from './whisperHallucination';
 import { alignTokenSequences, tokenMatch } from './lyricReconcile';
 import { estimateSyllables, normToken, parseSyncedLrc, tokenizeLine } from './syncCore';
-import { cleanCandidateWords, improveSyncLines, flattenWords, type ImproveLine, type ImproveReport, type SyncCandidate } from './improveSync';
+import { cleanCandidateWords, improveSyncLines, flattenWords, honestWordEnd, type ImproveLine, type ImproveReport, type SyncCandidate } from './improveSync';
 import { forceAlignLyrics, relaxRushedOnVoice, repairTextFromTranscripts, type ForceAlignReport, type RefLyricLine, type TextRepairReport } from './lyricAlign';
 import type { VocalAnalysis } from './audioRefine';
 
@@ -531,8 +531,12 @@ function snapWeakWords<T extends ImproveLine>(lines: T[], weak: boolean[], onset
       flatStarts[j] = best;
       return { ...w, start: Math.round(best * 1000) / 1000, end: Math.max(w.end, best + 0.06) };
     });
-    // keep the line ordered: a word's end reaches the next word's start
-    for (let k = 0; k + 1 < words.length; k++) if (words[k].end > words[k + 1].start || words[k].end < words[k + 1].start) words[k] = { ...words[k], end: Math.max(words[k].start + 0.06, words[k + 1].start) };
+    // keep the line ordered and honest: a word reaches the next word's start when it is sung
+    // straight on, never stretched across a gap to a far-away next word (improveSync.honestWordEnd)
+    for (let k = 0; k + 1 < words.length; k++) {
+      const e = honestWordEnd(words[k].start, words[k].end, words[k + 1].start, words[k].text);
+      if (Math.abs(e - words[k].end) > 1e-9) words[k] = { ...words[k], end: e };
+    }
     return { ...l, words, start: words[0]?.start ?? l.start, end: Math.max(l.end, words[words.length - 1]?.end ?? l.end) };
   });
   return { lines: out, snapped };
@@ -709,8 +713,10 @@ function keepNear(aligned: ImproveLine[], voted: ImproveLine[], maxSec: number, 
       return { ...w, start: s, end: t.end };
     });
     for (let k = 0; k < words.length; k++) {
-      const next = k + 1 < words.length ? words[k + 1].start : Infinity;
-      words[k] = { ...words[k], end: Math.max(words[k].start + 0.06, k + 1 < words.length ? next : Math.min(words[k].end, durationSec)) };
+      const last = k + 1 >= words.length;
+      const next = last ? Infinity : words[k + 1].start;
+      const e = honestWordEnd(words[k].start, last ? Math.min(words[k].end, durationSec) : words[k].end, next, words[k].text, last);
+      words[k] = { ...words[k], end: Math.min(durationSec, e) };
     }
     return { ...l, words, start: words[0]?.start ?? l.start, end: Math.max(words[words.length - 1]?.end ?? l.end, Math.min(l.end, durationSec)) };
   });
