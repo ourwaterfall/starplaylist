@@ -139,3 +139,28 @@ test('v22c Two faces: every big word alternates, so Use on / Every Nth big word 
     assert.ok(!other.includes('data-testid="op2-font-alt"'), `alt block hidden for ${pick}`);
   }
 });
+
+test('v22d Two faces: Face A size and Face B size sliders beside each face (60 - 140 %, 100 % by default); the shared Font size is for Random / In turn', () => {
+  const alt = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate' });
+  const block = /data-testid="op2-font-alt"[\s\S]*?Two faces/.exec(alt)?.[0] ?? '';
+  for (const label of ['Face A size', 'Face B size']) {
+    assert.ok(block.includes(`aria-label="${label}"`), `${label} slider in the Two faces block`);
+  }
+  // both default to 100 %, range 60 - 140 %, step 5 %
+  for (const label of ['Face A size', 'Face B size']) {
+    const slider = new RegExp(`<input[^>]*aria-label="${label}"[^>]*>`).exec(block)?.[0] ?? '';
+    assert.ok(/min="60"/.test(slider) && /max="140"/.test(slider) && /step="5"/.test(slider), `${label} range: ${slider}`);
+    assert.ok(/value="100"/.test(slider), `${label} default: ${slider}`);
+  }
+  // each face's own size: a saved pair shows as chosen
+  const sized = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandAltASize: 130, fontRandAltBSize: 70 });
+  assert.match(sized, /<input[^>]*aria-label="Face A size"[^>]*value="130"/);
+  assert.match(sized, /<input[^>]*aria-label="Face B size"[^>]*value="70"/);
+  // the shared Font size slider (Advanced) is hidden in Two faces, and shown for Random / In turn
+  assert.ok(!alt.includes('aria-label="Font size"'), 'shared Font size hidden in Two faces');
+  for (const pick of ['random', 'cycle'] as const) {
+    const other = render({ v: 22, fontRandOn: true, fontRandPick: pick });
+    assert.ok(other.includes('aria-label="Font size"'), `shared Font size shown for ${pick}`);
+    assert.ok(!other.includes('aria-label="Face A size"') && !other.includes('aria-label="Face B size"'), `face sizes hidden for ${pick}`);
+  }
+});

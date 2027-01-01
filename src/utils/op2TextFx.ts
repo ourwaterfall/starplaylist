@@ -16,7 +16,8 @@
  *     italic / display faces the user picks from, op2Fonts.ts; v22: + Mickten, Berkshire Swash and
  *     Coolvetica Rg) on the first / last big word of a big screen or every Nth big word, picked per
  *     word deterministically (random, in turn, or v22: two chosen faces alternating: Mickten,
- *     Coolvetica Rg, Mickten, ...).
+ *     Coolvetica Rg, Mickten, ...; v22b: each of the two faces has its own letter case; v22d: each
+ *     of the two faces has its own size: fontRandAltASize / fontRandAltBSize, 60 - 140 %).
  *  4. Fade in text (normal lines): on every Nth normal line each word fades (and rises a touch) in as
  *     it is revealed.
  *
@@ -146,6 +147,10 @@ export interface Op2TextFxSettings {
   fontRandAltACase: Op2FaceCase;
   /** Two faces: letter case of Face B (the 2nd, 4th, ... changed word). Default: all lowercase. */
   fontRandAltBCase: Op2FaceCase;
+  /** Two faces: size of Face A (the 1st, 3rd, ... changed word), % (v22d; 100 = as tall as a block big word). */
+  fontRandAltASize: number;
+  /** Two faces: size of Face B (the 2nd, 4th, ... changed word), % (v22d; 100 = as tall as a block big word). */
+  fontRandAltBSize: number;
   /** 4. Fade in text (normal lines). */
   fadeOn: boolean;
   /** On every Nth normal line (1 = every line). */
@@ -167,6 +172,8 @@ export const OP2_TEXTFX_RANGES = {
   spacingPace: [40, 200],
   fontRandEvery: [1, 6],
   fontRandSize: [60, 140],
+  fontRandAltASize: [60, 140],
+  fontRandAltBSize: [60, 140],
   fadeEvery: [1, 5],
   fadeMs: [100, 1500],
   fadeRise: [0, 100],
@@ -208,6 +215,8 @@ export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   fontRandAltStart: 'a',
   fontRandAltACase: 'title',
   fontRandAltBCase: 'lower',
+  fontRandAltASize: 100,
+  fontRandAltBSize: 100,
   fadeOn: false,
   fadeEvery: 1,
   fadeMs: 450,
@@ -287,6 +296,8 @@ export function sanitizeOp2TextFx(r: Record<string, unknown>, D: Op2TextFxSettin
     fontRandAltStart: pick(r.fontRandAltStart, OP2_FONT_ALT_STARTS, D.fontRandAltStart),
     fontRandAltACase: pick(r.fontRandAltACase, OP2_FACE_CASES, D.fontRandAltACase),
     fontRandAltBCase: pick(r.fontRandAltBCase, OP2_FACE_CASES, D.fontRandAltBCase),
+    fontRandAltASize: num(r.fontRandAltASize, R.fontRandAltASize[0], R.fontRandAltASize[1], D.fontRandAltASize),
+    fontRandAltBSize: num(r.fontRandAltBSize, R.fontRandAltBSize[0], R.fontRandAltBSize[1], D.fontRandAltBSize),
     fadeOn: bool(r.fadeOn, D.fadeOn),
     fadeEvery: int(r.fadeEvery, R.fadeEvery, D.fadeEvery),
     fadeMs: int(r.fadeMs, R.fadeMs, D.fadeMs),
@@ -663,6 +674,21 @@ export function op2FaceWordText(
   asBig: string
 ): string {
   return op2FontCaseText(word, op2FaceCaseOf(faceId, s), asBig);
+}
+
+/**
+ * The Font size % a font-changed word draws at (v22d). Two faces: Face A's words take
+ * fontRandAltASize and Face B's take fontRandAltBSize, so each face has its own size (Face A bigger,
+ * Face B smaller, ...); any other pick (Random / In turn), or a word in neither face, uses the shared
+ * fontRandSize. (When both faces are the same face, Face A's size applies, as its letter case does.)
+ */
+export function op2FaceSizeOf(
+  faceId: string | undefined,
+  s: Pick<Op2TextFxSettings, 'fontRandPick' | 'fontRandSize' | 'fontRandAltA' | 'fontRandAltB' | 'fontRandAltASize' | 'fontRandAltBSize'>
+): number {
+  if (!faceId || s.fontRandPick !== 'alternate') return s.fontRandSize;
+  const [a, b] = op2FontAltFaces(s);
+  return faceId === a ? s.fontRandAltASize : faceId === b ? s.fontRandAltBSize : s.fontRandSize;
 }
 
 // ---- 4. Fade in text (normal lines) ---------------------------------------------------------------------

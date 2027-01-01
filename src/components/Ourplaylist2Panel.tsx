@@ -257,7 +257,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     font: {
       label: 'Font changer',
-      hint: 'Big words in the same font list every style uses (Primo v2\'s list: Coolvetica Rg, Arial, Arial Narrow, Plus Jakarta Sans, Fraunces, DM Sans, Syne, Oswald, JetBrains Mono, Playfair Display, Vogue, Mickten, Berkshire Swash, Bebas Neue, Victory Striker Sans, Might, Breaking, Marathon, Biscora), or Two faces — every big word alternates Mickten → Coolvetica Rg → repeat, each face with its own letter case. Picked per word (the same every time you play or export), never the same face twice in a row.',
+      hint: 'Big words in the same font list every style uses (Primo v2\'s list: Coolvetica Rg, Arial, Arial Narrow, Plus Jakarta Sans, Fraunces, DM Sans, Syne, Oswald, JetBrains Mono, Playfair Display, Vogue, Mickten, Berkshire Swash, Bebas Neue, Victory Striker Sans, Might, Breaking, Marathon, Biscora), or Two faces — every big word alternates Mickten → Coolvetica Rg → repeat, each face with its own letter case and its own size (Face A size / Face B size). Picked per word (the same every time you play or export), never the same face twice in a row.',
       on: s.fontRandOn,
       toggle: () => set({ fontRandOn: !s.fontRandOn }),
       settings: () => (
@@ -295,6 +295,10 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             altBCase={s.fontRandAltBCase}
             onAltACase={(v) => set({ fontRandAltACase: v })}
             onAltBCase={(v) => set({ fontRandAltBCase: v })}
+            altASize={s.fontRandAltASize}
+            altBSize={s.fontRandAltBSize}
+            onAltASize={(v) => set({ fontRandAltASize: v })}
+            onAltBSize={(v) => set({ fontRandAltBSize: v })}
           />
           <Advanced testId="op2-font-advanced">
             <CaseSelect<Op2FontCase>
@@ -304,7 +308,8 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
               onChange={(v) => set({ fontRandCase: v })}
               testId="op2-font-case"
             />
-            <PSlider label="Font size" value={s.fontRandSize} min={TR.fontRandSize[0]} max={TR.fontRandSize[1]} step={5} unit="%" onChange={(v) => set({ fontRandSize: v })} />
+            {/* Two faces: each face has its own size (Face A size / Face B size, above), so the shared Font size is for Random / In turn */}
+            {s.fontRandPick !== 'alternate' && <PSlider label="Font size" value={s.fontRandSize} min={TR.fontRandSize[0]} max={TR.fontRandSize[1]} step={5} unit="%" onChange={(v) => set({ fontRandSize: v })} />}
           </Advanced>
         </>
       ),
