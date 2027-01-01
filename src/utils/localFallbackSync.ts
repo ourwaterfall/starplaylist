@@ -114,7 +114,7 @@ function buildFromSyncedLrc(syncedLyrics: string, durationSec: number): LocalFal
   }
 
   if (rawLines.length === 0) return [];
-  const { lines } = repairAlignedLines(rawLines, durationSec);
+  const { lines } = repairAlignedLines(rawLines, durationSec, { honestEnds: false });
   return lines.map((l) => ({
     text: l.text,
     start: l.start,
@@ -175,7 +175,7 @@ function buildFromPlainLyrics(plainLyrics: string, durationSec: number, energyHi
     }
   }
 
-  const { lines } = repairAlignedLines(rawLines, durationSec);
+  const { lines } = repairAlignedLines(rawLines, durationSec, { honestEnds: false });
   return lines.map((l) => ({
     text: l.text,
     start: l.start,

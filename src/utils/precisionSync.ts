@@ -34,6 +34,7 @@
 
 import { mixToMono } from './audioRefine';
 import { vocalFocus } from './vocalFocus';
+import { REANCHOR_POWER, REANCHOR_ULTRA, reanchorLines } from './onsetReanchor';
 
 export type PrecisionLevel = 'power' | 'ultra';
 
@@ -151,6 +152,8 @@ export interface PrecisionReport {
   audioTrust: number;
   /** Share of words where every prior width agreed (0..1). */
   agreement: number;
+  /** Lines the wide onset search moved back onto the voice (see onsetReanchor.ts). */
+  reanchored: number;
   candidates: number;
   runtimeMs: number;
 }
@@ -684,26 +687,28 @@ export async function runPrecisionSync<T extends PrecisionLine>(input: Precision
   const plan = PRECISION_PLANS[input.level];
   const slicer = new Slicer(input.signal);
   const say = (label: string, p: number) => input.onProgress?.(label, Math.max(0, Math.min(1, p)));
-  const words = flatten(input.lines);
-  const report = (lines: T[], starts: number[], agreed: boolean[], trust: number): PrecisionResult<T> => {
-    const shifts = words.map((w, i) => Math.abs(starts[i] - w.start)).filter((d) => d >= 0.01);
+  const origWords = flatten(input.lines);
+  const origStarts = origWords.map((w) => w.start);
+  const report = (lines: T[], starts: number[], agreed: boolean[], trust: number, reanchored = 0): PrecisionResult<T> => {
+    const shifts = starts.map((t, i) => (i < origStarts.length ? Math.abs(t - origStarts[i]) : 0)).filter((d) => d >= 0.01);
     return {
       lines,
       report: {
         level: input.level,
-        words: words.length,
+        words: starts.length,
         moved: shifts.length,
         meanShiftMs: shifts.length ? Math.round((shifts.reduce((a, b) => a + b, 0) / shifts.length) * 1000) : 0,
         medianShiftMs: Math.round(median(shifts) * 1000),
         maxShiftMs: Math.round(Math.max(0, ...shifts) * 1000),
         audioTrust: Math.round(trust * 100) / 100,
-        agreement: words.length ? agreed.filter(Boolean).length / words.length : 0,
+        agreement: starts.length ? agreed.filter(Boolean).length / starts.length : 0,
+        reanchored,
         candidates: candidateCount(input.level),
         runtimeMs: Math.round(now() - t0),
       },
     };
   };
-  if (!words.length || !input.samples.length) return report(input.lines, words.map((w) => w.start), [], 0);
+  if (!origWords.length || !input.samples.length) return report(input.lines, origStarts, [], 0);
   say(`${plan.title}: listening to the voice…`, 0.02);
   const curves = await onsetCurves(input.samples, input.sampleRate, plan, input.signal, (f) => say(`${plan.title}: listening to the voice…`, 0.02 + f * 0.43));
   if (input.level === 'ultra' && input.focus?.samples?.length) {
@@ -711,32 +716,48 @@ export async function runPrecisionSync<T extends PrecisionLine>(input: Precision
     const fp: PrecisionPlan = { ...plan, stfts: [plan.stfts[1]], features: [F(0, 'superflux', 200, 4000, 2), F(0, 'superflux', 300, 3000, 1), F(0, 'energy', 200, 4000, 2)] };
     curves.push(...(await onsetCurves(input.focus.samples, input.focus.sampleRate, fp, input.signal)));
   }
+  // wide search first (onsetReanchor.ts): a line the AI put seconds away, or whose words were
+  // spaced evenly by guesswork, is moved onto the voice's syllable onsets before the fine pass
+  let work: T[] = input.lines;
+  let reanchored = 0;
+  if (curves.length) {
+    const dur = Math.max(input.samples.length / input.sampleRate, ...work.map((l) => (Number.isFinite(l.end) ? l.end : 0)));
+    const re = await reanchorLines(work, curves, { ...(input.level === 'ultra' ? REANCHOR_ULTRA : REANCHOR_POWER), durationSec: dur, signal: input.signal });
+    if (re.report.reanchored) {
+      work = re.lines;
+      reanchored = re.report.reanchored;
+      say(`${plan.title}: moved ${reanchored} ${reanchored === 1 ? 'line' : 'lines'} back onto the voice…`, 0.47);
+    }
+  }
+  const words = flatten(work);
   let prior = words.map((w) => w.start);
   let agreed: boolean[] = words.map(() => false);
   let trust = 0;
   for (let p = 0; p < plan.passes; p++) {
     // a later pass starts from the earlier result with narrower priors (a finer, second look)
     const sigmas = p === 0 ? plan.sigmas : plan.sigmas.map((sg) => sg * 0.7);
-    const span = 0.5 / plan.passes;
+    const span = 0.51 / plan.passes;
     const label = plan.passes > 1 ? `${plan.title}: aligning every word (pass ${p + 1} of ${plan.passes})…` : `${plan.title}: aligning every word…`;
-    const r = await precisionPass(curves, words, prior, sigmas, slicer, (f) => say(label, 0.45 + span * (p + f)));
+    const r = await precisionPass(curves, words, prior, sigmas, slicer, (f) => say(label, 0.47 + span * (p + f)));
     prior = r.starts;
     trust = Math.max(trust, r.kappa);
     agreed = agreed.map((a, i) => a || r.agreed[i]);
   }
   say(`${plan.title}: done`, 1);
-  return report(applyStarts(input.lines, words, prior), prior, agreed, trust);
+  return report(applyStarts(work, words, prior), prior, agreed, trust, reanchored);
 }
 
 /** "moved 143 of 160 words, avg 82 ms" (or why nothing moved). */
 export function describePrecision(r: PrecisionReport): string {
   if (!r.words) return 'no words to align';
   if (!r.moved) {
+    if (r.reanchored) return `re-anchored ${r.reanchored} ${r.reanchored === 1 ? 'line' : 'lines'} onto the voice`;
     return r.audioTrust > 0
       ? `checked all ${r.words} words against the vocals: every word already sits on its onset`
       : `checked all ${r.words} words against the vocals: the voice is too blended into this mix to beat the AI timing, so the AI times were kept`;
   }
-  return `moved ${r.moved} of ${r.words} words, avg ${r.meanShiftMs} ms`;
+  const re = r.reanchored ? `, ${r.reanchored} ${r.reanchored === 1 ? 'line' : 'lines'} re-anchored onto the voice` : '';
+  return `moved ${r.moved} of ${r.words} words, avg ${r.meanShiftMs} ms${re}`;
 }
 
 // ------------------------------------------------------------------------------------------------

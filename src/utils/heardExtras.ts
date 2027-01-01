@@ -16,6 +16,7 @@
  */
 import { lineTokens, syllableWeight, type TimedWordIn } from './excerptAlign';
 import { tokenMatch } from './lyricReconcile';
+import { honestWordEnd } from './syncCore';
 import type { VocalAnalysis } from './audioRefine';
 import { allowedScripts, textFitsScripts } from './lyricLanguage';
 
@@ -101,7 +102,13 @@ export function heardExtraLines(p: {
     // natural pace (no runs faster than ~0.15 s a word): keep the heard times, pushed apart when crammed
     const words = run.map((w) => ({ text: w.text, start: w.start, end: Math.max(w.end, w.start + 0.05) }));
     for (let k = 1; k < words.length; k++) if (words[k].start < words[k - 1].start + 0.16) words[k].start = words[k - 1].start + 0.16;
-    for (let k = 0; k < words.length; k++) words[k].end = Math.max(words[k].start + 0.05, Math.min(k + 1 < words.length ? words[k + 1].start : Math.max(words[k].end, words[k].start + 0.1 * syllableWeight(words[k].text) + 0.1), p.durationSec));
+    // a word lasts until the next one only when they are sung straight on (never stretched across a gap)
+    for (let k = 0; k < words.length; k++) {
+      const last = k + 1 >= words.length;
+      const nextS = last ? Number.POSITIVE_INFINITY : words[k + 1].start;
+      const heard = Math.min(p.durationSec, Math.max(words[k].end, words[k].start + 0.1 * syllableWeight(words[k].text) + 0.1));
+      words[k].end = Math.min(p.durationSec, Math.max(words[k].start + 0.05, honestWordEnd(words[k].start, heard, nextS, words[k].text, last)));
+    }
     if (words[words.length - 1].start >= p.durationSec) continue;
     out.push({ text, start: words[0].start, end: words[words.length - 1].end, words, heard: true });
     if (out.length >= (p.maxLines ?? 4)) break;
