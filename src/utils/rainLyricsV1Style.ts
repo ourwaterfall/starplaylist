@@ -27,6 +27,7 @@
  * weights and the seed, so the preview and the export match frame for frame.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { SHARED_FONTS } from './fontCatalogue';
 import { hash3 } from './textSpriteCache';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
@@ -143,13 +144,16 @@ export const RAIN_SERIF_FONTS = [
   { id: 'fraunces', label: 'Fraunces Soft Bold (closest to the reference)', family: '"VibeyV1 Fade", "Fraunces", Georgia, serif', weight: 700, load: '700 48px "VibeyV1 Fade"' },
   { id: 'playfair', label: 'Playfair Display', family: '"Playfair Display", Georgia, serif', weight: 700, load: '700 48px "Playfair Display"' },
   { id: 'cormorant', label: 'Cormorant Garamond Bold', family: '"Thunder Serif", Georgia, serif', weight: 700, load: '700 48px "Thunder Serif"' },
-] as const;
+  // 2026-12-31 the one shared font list (fontCatalogue.ts, Primo v2's 19 faces): every style offers it
+  ...SHARED_FONTS.filter((f) => !['fraunces', 'playfair'].includes(f.id)).map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, load: f.load })),
+];
 /** Script over caps: the handwritten word. */
 export const RAIN_SCRIPT_FONTS = [
   { id: 'allison', label: 'Allison', family: '"Allison", "Great Vibes", cursive', weight: 400, load: '400 96px "Allison"' },
   { id: 'italianno', label: 'Italianno (closest to the reference)', family: '"Thunder Script", cursive', weight: 400, load: '400 96px "Thunder Script"' },
   { id: 'sacramento', label: 'Sacramento', family: '"Thunder1 Hand", cursive', weight: 400, load: '400 64px "Thunder1 Hand"' },
-] as const;
+  ...SHARED_FONTS.map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, load: f.load })),
+];
 export type RainSerifFont = (typeof RAIN_SERIF_FONTS)[number]['id'];
 export type RainScriptFont = (typeof RAIN_SCRIPT_FONTS)[number]['id'];
 /** One word / Band: bold italic grotesk (Liberation Sans Bold, slanted). */
@@ -228,18 +232,22 @@ export const RAIN_RANDOM_FONTS = [
   { id: 'narrow', label: 'Arial Narrow (reference)', family: '"Arial Narrow", "ArialNarrow", "Liberation Sans Narrow", "Helvetica Neue Condensed", sans-serif', weight: 400, load: '400 64px "Liberation Sans Narrow"' },
   { id: 'arial', label: 'Arial / Liberation Sans', family: '"Cadence Arial", Arial, sans-serif', weight: 400, load: '400 64px "Cadence Arial"' },
   { id: 'onest', label: 'Onest', family: '"Onest", "Cadence Arial", sans-serif', weight: 500, load: '500 64px "Onest"' },
-] as const;
+  // 2026-12-31 the one shared font list (fontCatalogue.ts, Primo v2's 19 faces): every style offers it
+  ...SHARED_FONTS.filter((f) => f.id !== 'arial').map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, load: f.load })),
+];
 export const RAIN_BIG_FONTS = [
   { id: 'bebas', label: 'Bebas Neue', family: '"OPB Bebas Neue", "League Gothic", Impact, sans-serif', weight: 400, squeeze: 1, load: '400 96px "OPB Bebas Neue"' },
   { id: 'league', label: 'League Gothic', family: '"League Gothic", "OPB Bebas Neue", Impact, sans-serif', weight: 400, squeeze: 1, load: '400 96px "League Gothic"' },
   { id: 'anton', label: 'Anton (closest to the reference)', family: '"Op2 Big", "OPB Bebas Neue", Impact, sans-serif', weight: 400, squeeze: 0.95, load: '400 96px "Op2 Big"' },
   { id: 'oswald', label: 'Oswald', family: '"OPB Oswald", "OPB Bebas Neue", Impact, sans-serif', weight: 700, squeeze: 0.85, load: '700 96px "OPB Oswald"' },
-] as const;
+  ...SHARED_FONTS.filter((f) => f.id !== 'oswald').map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, squeeze: f.squeeze, load: f.load })),
+];
 export const RAIN_SMALL_FONTS = [
   { id: 'coolvetica', label: 'Coolvetica Rg (reference; Onest until uploaded)', family: '"Coolvetica", "Coolvetica Rg", "Onest", "Cadence Arial", sans-serif', weight: 700, load: '400 48px "Coolvetica"' },
   { id: 'onest', label: 'Onest', family: '"Onest", "Cadence Arial", sans-serif', weight: 600, load: '600 48px "Onest"' },
   { id: 'arial', label: 'Arial / Liberation Sans', family: '"Cadence Arial", Arial, sans-serif', weight: 700, load: '700 48px "Cadence Arial"' },
-] as const;
+  ...SHARED_FONTS.filter((f) => !['coolvetica', 'arial'].includes(f.id)).map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, load: f.load })),
+];
 const RANDOM_IDS = RAIN_RANDOM_FONTS.map((f) => f.id) as readonly string[];
 const BIG_IDS = RAIN_BIG_FONTS.map((f) => f.id) as readonly string[];
 const SMALL_IDS = RAIN_SMALL_FONTS.map((f) => f.id) as readonly string[];

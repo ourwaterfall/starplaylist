@@ -5,6 +5,7 @@
  * All timing comes from kennStyle.ts (pure, tested), so the preview and the export draw the same frames.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { sharedFont } from './fontCatalogue';
 import { applyTextCase } from './lyrics';
 import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typingSchedule, wordFinisherSettings, type TypingFinisher } from './wordFinisher';
 import { syllableTimingKey } from './syllableTiming';
@@ -126,8 +127,11 @@ export function kennLineFace(c: ScratchCtx, custom: string): LineFace {
   if (faceCache && faceCache.custom === custom && (faceCache.face.coolvetica || t - faceCache.checkedAt < 2000)) return faceCache.face;
   let face = ONEST_FACE;
   c.save();
-  const fam = custom ? `"${custom.replace(/"/g, '')}"` : '"Coolvetica Rg"';
-  const candidates = custom ? [fam] : ['"Coolvetica Rg"', '"Coolvetica"'];
+  // 2026-12-31 a face of the one shared list (fontCatalogue.ts) picked in StyleFontPicker resolves to its CSS family
+  const shared = sharedFont(custom);
+  const famName = shared ? shared.family : custom;
+  const fam = famName ? `"${famName.replace(/"/g, '')}"` : '"Coolvetica Rg"';
+  const candidates = famName ? [fam] : ['"Coolvetica Rg"', '"Coolvetica"'];
   const hit = candidates.find((f) => familyDrawn(c, f));
   if (hit) {
     const m = glyphMetrics(c, `400 100px ${hit}`);

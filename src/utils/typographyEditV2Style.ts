@@ -20,7 +20,7 @@
  *    line ("she", #D1080F).
  */
 import type { LyricStyleConfig } from '../types/studio';
-import { hash3, normaliseSettings, typoFace, typoFaceLoads, type NumSpec, type TypoFace, type TypoPalette } from './typoEditCommon';
+import { hash3, normaliseSettings, typoFace, typoFaceLoads, type NumSpec, type TypoFace, type TypoPalette, sharedTypoFaces } from './typoEditCommon';
 
 export const TYPO_V2_VERSION = 1;
 
@@ -40,12 +40,12 @@ export const TYPO_V2_PALETTES: TypoPalette[] = [
   { id: 'dawn', label: 'Dawn (light)', bg: '#9DA7AE', bg2: '#F2F5F7', text: '#11161A', accent: '#E0A100', accent2: '#C2120C' },
 ];
 
-export const TYPO_V2_FACES: TypoFace[] = [
+export const TYPO_V2_FACES: TypoFace[] = sharedTypoFaces([
   { id: 'oldstandard', label: 'Old Standard (closest free)', family: '"TypoEdit Old Standard", "Playfair Display", Georgia, serif', weight: 400, load: '400 64px "TypoEdit Old Standard"' },
   { id: 'oldstandardBold', label: 'Old Standard Bold', family: '"TypoEdit Old Standard", "Playfair Display", Georgia, serif', weight: 700, load: '700 64px "TypoEdit Old Standard"' },
   { id: 'playfair', label: 'Playfair Display', family: '"Playfair Display", Georgia, serif', weight: 400, load: '400 64px "Playfair Display"' },
   { id: 'bodoni', label: 'Bodoni Moda', family: '"Bodoni Moda", "Playfair Display", serif', weight: 500, load: '500 64px "Bodoni Moda"' },
-];
+]);
 export const TYPO_V2_FALLBACK = '"TypoEdit Old Standard", Georgia, serif';
 
 export interface TypographyEditV2Settings {

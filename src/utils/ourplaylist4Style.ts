@@ -24,6 +24,7 @@
  *    handle is one switch away.
 */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { SHARED_FONTS } from './fontCatalogue';
 
 /** v1: first release (2026-12-29). */
 export const OURPLAYLIST4_VERSION = 1;
@@ -38,7 +39,9 @@ export const OURPLAYLIST4_FONTS = [
   { id: 'inter', label: 'Inter (reference)', family: '"Inter", "Helvetica Neue", Helvetica, Arial, sans-serif', weight: 400, load: '400 64px "Inter"' },
   { id: 'arial', label: 'Arial / Liberation Sans', family: '"Cadence Arial", Arial, sans-serif', weight: 400, load: '400 64px "Cadence Arial"' },
   { id: 'narrow', label: 'Arial Narrow', family: '"Arial Narrow", "ArialNarrow", "Liberation Sans Narrow", "Helvetica Neue Condensed", sans-serif', weight: 400, load: '400 64px "Liberation Sans Narrow"' },
-] as const;
+  // 2026-12-31 the one shared font list (fontCatalogue.ts, Primo v2's 19 faces); the style's own default Inter stays first
+  ...SHARED_FONTS.filter((f) => f.id !== 'arial').map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, load: f.load })),
+];
 const FONT_IDS = OURPLAYLIST4_FONTS.map((f) => f.id) as readonly string[];
 
 export interface Ourplaylist4Face {

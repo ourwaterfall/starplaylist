@@ -4,7 +4,7 @@
  * for 20+ unrelated styles (or 50 random fonts at once) on initial mount.
  */
 import type { LyricStyleConfig } from '../types/studio';
-import { ourplaylistFontLoads } from './ourplaylistShared';
+import { ourplaylistFontLoads, ourplaylistRandomLoads } from './ourplaylistShared';
 import { primoFontLoads } from './primoFonts';
 import { vibeyV1FontLoads } from './vibeyV1Style';
 import { rincvzV1FontLoads } from './rincvzV1Style';
@@ -23,6 +23,7 @@ import { typographyEditV3FontLoads } from './typographyEditV3Style';
 import { typographyEditV4FontLoads } from './typographyEditV4Style';
 import { typographyEditV5FontLoads } from './typographyEditV5Style';
 import { editorialFontLoads } from './editorialFx';
+import { sharedFont, sharedFontLoadsInStyle } from './fontCatalogue';
 
 export type FontLoadMode = 'preview' | 'export';
 
@@ -126,24 +127,29 @@ export function fontsForAnimationStyle(
   const base = baseFontsForStyle(style.animationStyle);
   const custom: string[] = [];
   if (style.customFontFamily) {
-    custom.push(`400 48px "${style.customFontFamily}"`);
+    // 2026-12-31 the style's font override can be a face of the one shared list (stored by CSS family,
+    // e.g. "OPB Bebas Neue"): load it with its own weight / family descriptor
+    const overrideFace = sharedFont(style.customFontFamily);
+    custom.push(overrideFace ? overrideFace.load : `400 48px "${style.customFontFamily}"`);
   }
+  // 2026-12-31 every style draws from the one shared list (fontCatalogue.ts): load whichever shared face
+  // (or uploaded 'custom:<family>') the style currently names, whatever its field is called.
+  const sharedLoads = sharedFontLoadsInStyle(style);
   if (!style.animationStyle) {
-    return dedupe([...base, ...custom]);
+    return dedupe([...base, ...sharedLoads, ...custom]);
   }
   const typedStyle: LyricStyleConfig = style as LyricStyleConfig;
 
   let opLoads = ourplaylistFontLoads(typedStyle);
   if (mode === 'preview' && typedStyle.animationStyle === 'ourplaylist-v2' && opLoads.length > 0) {
-    // Non-random faces always load eagerly; random elegant faces are capped to avoid 50-font bursts.
-    // ourplaylistFontLoads returns: [Onest 800, Onest 700, Coolvetica Rg, bigFont?, Thunder Script?, ...elegant]
-    const raw = typedStyle.ourplaylist2 as { scriptOn?: unknown; fontRandOn?: unknown } | undefined;
-    if (raw?.fontRandOn === true) {
-      const fixedCount = 3 + 1 + (raw.scriptOn === true ? 1 : 0);
-      const maxTotal = fixedCount + OP2_PREVIEW_EAGER_CAP;
-      if (opLoads.length > maxTotal) {
-        opLoads = opLoads.slice(0, maxTotal);
-      }
+    // Non-random faces always load eagerly; random faces (the Font changer list) are capped to avoid bursts.
+    // 2026-12-31 the cap now applies to the random loads themselves, so a chosen normal-words / big-word
+    // face is never cut off when the random list is on.
+    const random = new Set(ourplaylistRandomLoads(typedStyle));
+    if (random.size > 0) {
+      const fixedPart = opLoads.filter((l) => !random.has(l));
+      const randomPart = opLoads.filter((l) => random.has(l));
+      opLoads = [...fixedPart, ...randomPart.slice(0, OP2_PREVIEW_EAGER_CAP)];
     }
   }
 
@@ -171,5 +177,5 @@ export function fontsForAnimationStyle(
     ...typographyEditV5FontLoads(typedStyle),
   ];
 
-  return dedupe([...base, ...perStyle, ...custom]);
+  return dedupe([...base, ...perStyle, ...sharedLoads, ...custom]);
 }

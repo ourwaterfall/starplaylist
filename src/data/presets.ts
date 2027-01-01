@@ -60,28 +60,10 @@ export const BACKDROP_PRESETS: BackdropPreset[] = [
   },
 ];
 
-export const FONT_OPTIONS: Array<{ value: LyricFontFamily; label: string; style: string }> = [
-  { value: 'Coolvetica', label: 'Coolvetica Rg', style: 'Tight Neo-Grotesk Display' },
-  { value: 'Arial', label: 'Arial', style: 'Regular Sans (bundled Liberation Sans, same metrics, where Arial is missing)' },
-  { value: 'Arial Narrow', label: 'Arial Narrow', style: 'Condensed Sans (Liberation Sans Narrow where missing)' },
-  { value: 'Plus Jakarta Sans', label: 'Plus Jakarta Sans', style: 'Modern Studio Sans' },
-  { value: 'Fraunces', label: 'Fraunces', style: 'Editorial Display Serif' },
-  { value: 'DM Sans', label: 'DM Sans', style: 'Clean Geometric Sans' },
-  { value: 'Syne', label: 'Syne', style: 'Avant-Garde Wide' },
-  { value: 'Oswald', label: 'Oswald', style: 'Tall Condensed Poster' },
-  { value: 'JetBrains Mono', label: 'JetBrains Mono', style: 'Monospace Timecode' },
-  { value: 'Playfair Display', label: 'Playfair Display', style: 'High-contrast Didone serif (ilham v1 glow)' },
-  { value: 'Vogue', label: 'Vogue', style: 'Didone display serif (riri v2, ilham v2). Upload your licensed copy; Playfair Display draws until then' },
-  { value: 'Mickten', label: 'Mickten', style: 'Display script (bundled; ilham v2)' },
-  { value: 'Berkshire Swash', label: 'Berkshire Swash', style: 'Bold calligraphic (free stand-in for Mickten)' },
-  // 2026-12-29 lyric font library (src/utils/lyricFontLibrary.ts, public/fonts/README-fonts.md)
-  { value: 'Bebas Neue', label: 'Bebas Neue', style: 'Tall condensed caps (Dharma Type, free for commercial use)' },
-  { value: 'Victory Striker Sans', label: 'Victory Striker Sans', style: 'Sporty condensed caps (Ahweproject demo, personal use)' },
-  { value: 'Might', label: 'Might', style: 'Heavy condensed caps (Funtype Co., personal use)' },
-  { value: 'Breaking', label: 'Breaking', style: 'Bold condensed caps (Funtype Co., personal use)' },
-  { value: 'Marathon', label: 'Marathon', style: 'Athletic condensed caps (Almairatype, personal use)' },
-  { value: 'Biscora', label: 'Biscora', style: 'Display condensed caps (Almairatype, personal use)' },
-];
+// 2026-12-31 one shared font list for every style: FONT_OPTIONS (Primo v2's list) is the catalogue in
+// src/utils/fontCatalogue.ts, the single source of truth every style's picker and renderer reads.
+export { SHARED_FONT_OPTIONS as FONT_OPTIONS } from '../utils/fontCatalogue';
+
 
 export interface StylePreset {
   id: LyricAnimationStyle;
