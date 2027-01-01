@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   planScanWindows,
   detectAcousticBoundaries,
+  detectAcousticChanges,
   segmentSongSections,
   placeSectionLyrics,
   mergeSectionLyrics,
   hasMultipleSongs,
+  mergeSameSongSections,
   sectionAt,
   splitWordsInSpan,
   formatClock,
@@ -222,4 +224,76 @@ test('helpers: sectionAt, splitWordsInSpan, formatClock', () => {
   assert.equal(formatClock(0), '0:00');
   assert.equal(formatClock(65.4), '1:05');
   assert.equal(formatClock(125), '2:05');
+});
+
+test('detectAcousticChanges: reports how strong each song change is', () => {
+  const hop = 0.25;
+  const frames: Float32Array[] = [];
+  for (let i = 0; i < 240; i++) {
+    const a = i < 120 ? [1, 0, 0, 0, 0.8, 0, 0, 0.7, 0, 0, 0, 0] : [0, 0, 1, 0, 0, 0, 0.9, 0, 0, 0.8, 0, 0];
+    frames.push(Float32Array.from(a));
+  }
+  const changes = detectAcousticChanges(frames, hop, { compareSec: 4, minGapSec: 10 });
+  assert.ok(changes.length >= 1);
+  assert.ok(Math.abs(changes[0].time - 30) <= 2, `change near 30 s, got ${changes[0].time}`);
+  assert.ok(changes[0].strength > 0.12 && changes[0].strength <= 1, `strength ${changes[0].strength}`);
+});
+
+test('segmentSongSections: a stretch of unheard windows between two songs is split at the audio change, not handed to one side', () => {
+  // Macarena windows 0-12 s, four windows Shazam could not name at all (18..36 s), Heart Attack from 42 s.
+  // The real change is at 40 s: the old filler gave the whole stretch to the nearer neighbour, so the
+  // first song ended at 24 s (the edge of its last window) or ran on to 42 s.
+  const windows = [
+    win(0, 0, mac),
+    win(1, 6, mac),
+    win(2, 12, mac),
+    win(3, 18, null),
+    win(4, 24, null),
+    win(5, 30, null),
+    win(6, 36, null),
+    win(7, 42, heart),
+    win(8, 48, heart),
+    win(9, 54, heart),
+  ];
+  // no acoustic hint: the middle of the stretch
+  const blind = segmentSongSections(windows, { durationSec: 66 });
+  assert.equal(blind.length, 2);
+  assert.equal(blind[0].title, 'Macarena');
+  assert.equal(blind[1].title, 'Heart Attack');
+  assert.ok(Math.abs(blind[0].end - 33) < 4, `blind boundary ${blind[0].end}`);
+
+  // with the audio's own change point: the boundary lands on it
+  const guided = segmentSongSections(windows, { durationSec: 66, acousticBoundaries: [40], acousticChanges: [{ time: 40, strength: 0.25 }] });
+  assert.equal(guided.length, 2);
+  assert.equal(guided[0].end, 40);
+  assert.equal(guided[1].start, 40);
+  assert.equal(guided[0].title, 'Macarena');
+  assert.equal(guided[1].title, 'Heart Attack');
+  assert.ok(guided[0].windows.includes(5), 'the window at 30 s stays with the first song');
+  assert.ok(guided[1].windows.includes(6), 'the window at 36 s (centre 42 s) goes to the second song');
+  // a weak change does not move the split
+  const weak = segmentSongSections(windows, { durationSec: 66, acousticChanges: [{ time: 40, strength: 0.02 }] });
+  assert.ok(Math.abs(weak[0].end - 33) < 4, `weak change ignored, boundary ${weak[0].end}`);
+});
+
+test('mergeSameSongSections: neighbouring parts the votes agree are one song are joined', () => {
+  const sections = [
+    { id: 'sec-1', start: 0, end: 60, title: 'Macarena', artist: 'Los del Río', confidence: 0.9, engines: ['shazam'], windows: [0, 1], songSecAtStart: 52, speed: 1 },
+    { id: 'sec-2', start: 60, end: 120, title: 'macarena', artist: 'Los del Rio', confidence: 0.95, engines: ['lrclib', 'shazam'], windows: [2, 3], songSecAtStart: 112, speed: 1.15, coverArt: 'art' },
+    { id: 'sec-3', start: 120, end: 180, title: 'Heart Attack', artist: 'Demi Lovato', confidence: 0.9, engines: ['shazam'], windows: [4] },
+  ];
+  const merged = mergeSameSongSections(sections);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].title, 'Macarena');
+  assert.equal(merged[0].start, 0);
+  assert.equal(merged[0].end, 120);
+  assert.deepEqual(merged[0].windows, [0, 1, 2, 3]);
+  assert.deepEqual(merged[0].engines, ['shazam', 'lrclib']);
+  assert.equal(merged[0].confidence, 0.95);
+  assert.equal(merged[0].coverArt, 'art');
+  assert.equal(merged[0].songSecAtStart, 52);
+  assert.equal(merged[1].id, 'sec-2');
+  assert.equal(merged[1].title, 'Heart Attack');
+  // different songs are never joined
+  assert.equal(mergeSameSongSections([sections[0], sections[2]]).length, 2);
 });

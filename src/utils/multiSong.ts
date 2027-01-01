@@ -136,13 +136,21 @@ export interface AcousticBoundaryOptions {
   threshold?: number;
 }
 
+/** One acoustic song-change candidate with how strongly the audio changes there (0..1). */
+export interface AcousticChange {
+  /** Audio time in seconds. */
+  time: number;
+  /** 1 − cosine(before, after): 0 = identical, 1 = completely different. */
+  strength: number;
+}
+
 /**
- * Song-change candidates from audio features (chroma frames, one per hop, e.g. 0.25 s): at each
- * point the mean chroma of the seconds before is compared with the seconds after; a drop in
- * similarity is a novelty peak. Peaks above the threshold (spaced at least minGapSec apart) are
- * returned as audio times in seconds.
+ * Song-change candidates from audio features (chroma frames, one per hop, e.g. 0.25 s) WITH their
+ * strength: at each point the mean chroma of the seconds before is compared with the seconds after;
+ * a drop in similarity is a novelty peak. Peaks above the threshold (spaced at least minGapSec
+ * apart) are returned as audio times in seconds.
  */
-export function detectAcousticBoundaries(frames: ArrayLike<number>[], hopSec: number, opts: AcousticBoundaryOptions = {}): number[] {
+export function detectAcousticChanges(frames: ArrayLike<number>[], hopSec: number, opts: AcousticBoundaryOptions = {}): AcousticChange[] {
   const n = frames.length;
   if (n < 8 || !(hopSec > 0)) return [];
   const compareFrames = Math.max(2, Math.round((opts.compareSec ?? 6) / hopSec));
@@ -170,12 +178,24 @@ export function detectAcousticBoundaries(frames: ArrayLike<number>[], hopSec: nu
     peaks.push({ i, v: novelty[i] });
   }
   peaks.sort((a, b) => b.v - a.v);
-  const picked: number[] = [];
+  const picked: Array<{ i: number; v: number }> = [];
   for (const p of peaks) {
-    if (picked.some((q) => Math.abs(q - p.i) < minGapFrames)) continue;
-    picked.push(p.i);
+    if (picked.some((q) => Math.abs(q.i - p.i) < minGapFrames)) continue;
+    picked.push(p);
   }
-  return picked.sort((a, b) => a - b).map((i) => Number((i * hopSec).toFixed(2)));
+  return picked
+    .sort((a, b) => a.i - b.i)
+    .map((p) => ({ time: Number((p.i * hopSec).toFixed(2)), strength: Number(p.v.toFixed(4)) }));
+}
+
+/**
+ * Song-change candidates from audio features (chroma frames, one per hop, e.g. 0.25 s): at each
+ * point the mean chroma of the seconds before is compared with the seconds after; a drop in
+ * similarity is a novelty peak. Peaks above the threshold (spaced at least minGapSec apart) are
+ * returned as audio times in seconds.
+ */
+export function detectAcousticBoundaries(frames: ArrayLike<number>[], hopSec: number, opts: AcousticBoundaryOptions = {}): number[] {
+  return detectAcousticChanges(frames, hopSec, opts).map((c) => c.time);
 }
 
 /* --------------------------------------- Segmentation -------------------------------------- */
@@ -214,10 +234,14 @@ export interface SegmentOptions {
   durationSec: number;
   /** Acoustic song-change candidates (detectAcousticBoundaries). */
   acousticBoundaries?: number[];
+  /** The same candidates with their strength (detectAcousticChanges); used to place the split inside a stretch of unheard windows. */
+  acousticChanges?: AcousticChange[];
   /** A section shorter than this is a stray window, not a song (default 12 s). */
   minSectionSec?: number;
   /** How far a boundary may move to sit on an acoustic change (default 6 s). */
   snapSec?: number;
+  /** Smallest acoustic change strength that may place a boundary between two songs inside unheard windows (default 0.1). */
+  splitThreshold?: number;
 }
 
 /** Where the change between two adjacent windows most likely is: the middle of their overlap. */
@@ -258,19 +282,36 @@ export function segmentSongSections(windows: WindowResult[], opts: SegmentOption
   const minSec = opts.minSectionSec ?? 12;
   const snap = opts.snapSec ?? 6;
   const boundaries = (opts.acousticBoundaries || []).filter((t) => Number.isFinite(t) && t > 0 && t < dur).sort((a, b) => a - b);
+  const changes = (opts.acousticChanges || []).filter((c) => c && Number.isFinite(c.time) && c.time > 0 && c.time < dur);
 
-  // 1 — fill windows with no match from their neighbours
+  // 1 — windows with no match take a neighbour's song, but never blindly across a song change: a
+  // stretch of unheard windows between two different songs is split where the audio changes (or,
+  // with no acoustic hint, in the middle of the stretch) so the boundary stays between the two
+  // windows that really heard each song instead of snapping to the edge of one window.
   const labels: Array<WindowRecognition | null> = sorted.map((w) => w.song && w.song.title ? w.song : null);
+  const splitStrength = opts.splitThreshold ?? 0.1;
   for (let i = 0; i < labels.length; i++) {
     if (labels[i]) continue;
-    let left: WindowRecognition | null = null;
-    let right: WindowRecognition | null = null;
-    for (let k = i - 1; k >= 0; k--) if (labels[k]) { left = labels[k]; break; }
-    for (let k = i + 1; k < labels.length; k++) if (labels[k]) { right = labels[k]; break; }
+    let j = i;
+    while (j < labels.length && !labels[j]) j++;
+    const left = i > 0 ? labels[i - 1] : null;
+    const right = j < labels.length ? labels[j] : null;
     if (left && right && !sameSectionSong(left, right)) {
-      // a gap between two different songs: closer to the left or the right window wins
-      labels[i] = i - 1 >= 0 && sorted[i].atSec - sorted[i - 1].atSec <= (sorted[Math.min(labels.length - 1, i + 1)]?.atSec ?? sorted[i].atSec) - sorted[i].atSec ? left : right;
-    } else labels[i] = left || right;
+      const lo = Math.min(sorted[i - 1].endSec ?? sorted[i - 1].atSec, sorted[j].atSec);
+      const hi = Math.max(sorted[i - 1].endSec ?? sorted[i - 1].atSec, sorted[j].atSec);
+      const middle = (lo + hi) / 2;
+      let split = middle;
+      const inSpan = changes.filter((c) => c.time >= lo - 2 && c.time <= hi + 2 && c.strength >= splitStrength).sort((a, b) => b.strength - a.strength);
+      if (inSpan.length) split = inSpan[0].time;
+      else {
+        const near = boundaries.filter((t) => t >= lo - 2 && t <= hi + 2);
+        if (near.length) split = near.reduce((best, t) => (Math.abs(t - middle) < Math.abs(best - middle) ? t : best), near[0]);
+      }
+      for (let k = i; k < j; k++) labels[k] = (sorted[k].atSec + sorted[k].endSec) / 2 < split ? left : right;
+    } else {
+      for (let k = i; k < j; k++) labels[k] = left || right;
+    }
+    i = j;
   }
   if (labels.every((l) => !l)) return [];
 
@@ -380,6 +421,36 @@ export function hasMultipleSongs(sections: ReadonlyArray<Pick<SongSection, 'titl
   if (named.length < 2) return false;
   for (let i = 1; i < named.length; i++) if (!sameSectionSong(named[0], named[i])) return true;
   return false;
+}
+
+/**
+ * Merge neighbouring sections that the ensemble (after voting) decided are the same song — e.g. a
+ * part Shazam first named differently but the lyric / catalogue engines then agreed on. The merged
+ * section spans both and keeps the first section's song position.
+ */
+export function mergeSameSongSections<T extends SongSection>(sections: T[]): T[] {
+  const out: T[] = [];
+  for (const s of sections) {
+    const last = out[out.length - 1];
+    if (last && last.title && s.title && sameSectionSong(last, s)) {
+      last.end = Math.max(last.end, s.end);
+      last.windows = [...new Set([...last.windows, ...s.windows])].sort((a, b) => a - b);
+      last.engines = [...new Set([...last.engines, ...s.engines])];
+      if (s.confidence > last.confidence) {
+        last.confidence = s.confidence;
+        last.coverArt = s.coverArt ?? last.coverArt;
+        last.lrclibId = s.lrclibId ?? last.lrclibId;
+        last.lyricsProvider = s.lyricsProvider ?? last.lyricsProvider;
+      }
+      if (last.songSecAtStart == null && s.songSecAtStart != null) {
+        // the second part started this song at its own position
+        last.songSecAtStart = s.songSecAtStart;
+        last.speed = s.speed ?? last.speed;
+      }
+    } else out.push({ ...s });
+  }
+  out.forEach((s, i) => (s.id = `sec-${i + 1}`));
+  return out;
 }
 
 /* ------------------------------------ Section lyrics -------------------------------------- */

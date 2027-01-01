@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scanMultiSong, type DecodedAudioLike, type EngineStatusLike } from './multiSongClient.ts';
+import { scanMultiSong, pickSpeedProbes, type DecodedAudioLike, type EngineStatusLike } from './multiSongClient.ts';
 
 const SR = 16000;
 
@@ -151,4 +151,204 @@ test('scanMultiSong: one song in the file → singleSong, no lyrics returned (ex
   assert.equal(res.sections[0].end, 60);
   assert.equal(res.lyrics.length, 0, 'single-song audio never replaces the project lyrics');
   assert.ok((res.sections[0].lyricLineCount ?? 0) > 0, 'its lyrics are still fetched for the report');
+});
+
+/**
+ * Shazam as it behaves on a sped-up (nightcore) two-song file: a sample only matches when its speed
+ * matches the file's own speed — the as-uploaded samples of the sped-up half match nothing (or, in
+ * `nightcore`, the sped-up re-upload of the second song by another channel: same title, artist
+ * "luvletter"). Everything else is the same fake network as above.
+ */
+function speedFetch(splitSec: number, fileSpeed: number, opts: { nightcore?: boolean } = {}) {
+  const log: Array<{ windows: Array<{ windowIndex: number; atSec: number; samples: Array<{ speed?: number }> }> }> = [];
+  const voteBodies: Array<Record<string, unknown>> = [];
+  const fn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (url === '/api/providers/shazam-scan') {
+      log.push(body);
+      return jsonResponse({
+        windows: (body.windows || []).map((w: { windowIndex: number; atSec: number; samples?: Array<{ speed?: number }> }) => {
+          const mac = w.atSec < splitSec;
+          const samples = w.samples || [];
+          const good = samples.find((s) => Math.abs((s.speed || 1) - fileSpeed) < 0.02);
+          if (!good) {
+            if (opts.nightcore && !mac && samples.some((s) => (s.speed || 1) === 1)) {
+              return { windowIndex: w.windowIndex, atSec: w.atSec, match: { title: 'Heart Attack', artist: 'luvletter' }, offsetSec: 12, speed: 1 };
+            }
+            return { windowIndex: w.windowIndex, atSec: w.atSec, match: null, error: 'no match' };
+          }
+          return {
+            windowIndex: w.windowIndex,
+            atSec: w.atSec,
+            match: mac ? { title: 'Macarena (Original Version)', artist: 'Los del Río' } : { title: 'Heart Attack', artist: 'Demi Lovato' },
+            offsetSec: mac ? 52 : 31,
+            speed: fileSpeed,
+          };
+        }),
+        backoffMs: 0,
+      });
+    }
+    if (url === '/api/song-ensemble/vote') {
+      voteBodies.push(body);
+      const title = String(body.title || '');
+      const votes: unknown[] = /macarena/i.test(title)
+        ? [
+            { engine: 'lrclib', title: 'Macarena (Original Version)', artist: 'Los del Río', confidence: 0.9, via: 'lyrics-search', lyricMatch: 0.82 },
+            { engine: 'itunes', title: 'Macarena (Original Version)', artist: 'Los del Río', confidence: 0.8, via: 'name-search' },
+          ]
+        : /heart attack/i.test(title)
+          ? [
+              { engine: 'lrclib', title: 'Heart Attack', artist: 'Demi Lovato', confidence: 0.9, via: 'lyrics-search', lyricMatch: 0.8 },
+              { engine: 'netease', title: 'Heart Attack', artist: 'Demi Lovato', confidence: 0.85, via: 'lyrics-search', lyricMatch: 0.76 },
+            ]
+          : [];
+      return jsonResponse({ votes, statuses: [] as EngineStatusLike[] });
+    }
+    if (url === '/api/song-ensemble/lyrics') {
+      const title = String(body.title || '');
+      const synced = Array.from({ length: 12 }, (_, i) => ({ time: i * 5, text: `${title} line ${i + 1}` }));
+      return jsonResponse({ lyrics: { provider: 'lrclib', title, artist: String(body.artist || ''), syncedLyrics: '', plainLyrics: synced.map((s) => s.text).join('\n'), synced, lyricMatch: 0.8, durationSec: 60 } });
+    }
+    return jsonResponse({ error: 'not found' }, false, 404);
+  }) as unknown as typeof fetch;
+  return { fn, log, voteBodies };
+}
+
+test('pickSpeedProbes: the middle of the longest run of missed windows, then the second-longest run', () => {
+  const w = (index: number) => ({ index, atSec: index * 10, sampleSec: 12 });
+  // windows 0-4 missed, 5 matched, 6-8 missed: two runs, one probe each (the middle of the run)
+  const probes = pickSpeedProbes([w(0), w(1), w(2), w(3), w(4), w(6), w(7), w(8)]);
+  assert.deepEqual(probes.map((p) => p.index), [2, 7]);
+  // one single run of missed windows → one probe
+  assert.deepEqual(pickSpeedProbes([w(0), w(1), w(2), w(3), w(4), w(5), w(6), w(7)]).map((p) => p.index), [3]);
+  assert.deepEqual(pickSpeedProbes([]), []);
+});
+
+test('scanMultiSong: sped-up two-song file → the speed is found once, every window is re-tagged, both songs are found', async () => {
+  // 1.15x nightcore medley: the as-uploaded samples match NOTHING (this is what used to leave a
+  // whole song unrecognised and the file reported as one song).
+  const net = speedFetch(84, 1.15);
+  const res = await scanMultiSong({ audioBuffer: fakeAudio(180, 84), fileName: 'nightcore mix.mp3', fetchFn: net.fn });
+  assert.equal(res.recognised, true);
+  assert.equal(res.singleSong, false);
+  assert.equal(res.sections.length, 2, `sections: ${res.sections.map((s) => `${s.title}/${s.artist} ${s.start}-${s.end}`).join(' | ')}`);
+  assert.equal(res.sections[0].title, 'Macarena (Original Version)');
+  assert.equal(res.sections[0].artist, 'Los del Río');
+  assert.equal(res.sections[1].title, 'Heart Attack');
+  assert.equal(res.sections[1].artist, 'Demi Lovato');
+  assert.equal(res.sections[0].start, 0);
+  assert.equal(res.sections[1].end, 180);
+  assert.equal(res.sections[0].end, res.sections[1].start);
+  assert.ok(Math.abs(res.sections[0].end - 84) < 10, `boundary ${res.sections[0].end}`);
+  // every window carries the speed-corrected tag
+  const tagged = res.windows.filter((w) => w.song);
+  assert.ok(tagged.length >= 12, `${tagged.length} windows named`);
+  assert.ok(tagged.every((w) => Math.abs((w.song!.speed ?? 1) - 1.15) < 0.03), 'all windows named at the file speed');
+  // the speed was discovered with ONE request trying every edit speed on one window, not window by window
+  const multiSpeed = net.log.filter((r) => r.windows.some((w) => new Set((w.samples || []).map((s) => s.speed)).size >= 3));
+  assert.equal(multiSpeed.length, 1, 'exactly one speed-discovery request');
+  assert.ok(net.log.length <= 6, `${net.log.length} Shazam requests`);
+  // each part has its own lyrics, inside its own time range
+  assert.ok(res.lyrics.some((l) => /^Macarena/.test(l.text) && l.songSectionId === 'sec-1'));
+  assert.ok(res.lyrics.some((l) => /^Heart Attack/.test(l.text) && l.songSectionId === 'sec-2'));
+  for (const l of res.lyrics) {
+    const sec = res.sections.find((s) => s.id === l.songSectionId)!;
+    assert.ok(l.start >= sec.start - 0.01 && l.end <= sec.end + 0.01, `line "${l.text}" outside ${sec.id}`);
+  }
+  // the medley's file name cannot vote on which song a part is
+  assert.ok(net.voteBodies.length === 2);
+  assert.ok(net.voteBodies.every((b) => Array.isArray(b.skip) && (b.skip as string[]).includes('filename')));
+});
+
+test('scanMultiSong: a part matched at its own speed to a re-upload of the song is re-tagged at the file speed (no third "song")', async () => {
+  const net = speedFetch(84, 1.15, { nightcore: true });
+  const res = await scanMultiSong({ audioBuffer: fakeAudio(180, 84), fileName: 'medley.mp3', fetchFn: net.fn });
+  assert.equal(res.sections.length, 2, `sections: ${res.sections.map((s) => `${s.title}/${s.artist} ${s.start}-${s.end}`).join(' | ')}`);
+  assert.equal(res.sections[0].title, 'Macarena (Original Version)');
+  assert.equal(res.sections[1].title, 'Heart Attack');
+  assert.equal(res.sections[1].artist, 'Demi Lovato', 'the corrected tag names the actual song, not the re-upload channel');
+  assert.ok(res.sections.every((s) => s.artist !== 'luvletter'));
+});
+
+test('scanMultiSong: nothing recognised at all → sections [], recognised false (the app must leave the project alone)', async () => {
+  const silent = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/providers/shazam-scan') {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      return jsonResponse({ windows: (body.windows || []).map((w: { windowIndex: number; atSec: number }) => ({ windowIndex: w.windowIndex, atSec: w.atSec, match: null, error: 'no match' })), backoffMs: 0 });
+    }
+    return jsonResponse({ error: 'not found' }, false, 404);
+  }) as unknown as typeof fetch;
+  const res = await scanMultiSong({ audioBuffer: fakeAudio(120, 60), fetchFn: silent });
+  assert.equal(res.sections.length, 0);
+  assert.equal(res.recognised, false);
+  assert.equal(res.singleSong, true);
+  assert.equal(res.lyrics.length, 0);
+  assert.ok(res.windows.length >= 8, 'the windows are still reported, with their errors');
+  assert.ok(res.windows.every((w) => !w.song && w.error));
+});
+
+test('scanMultiSong: normal-speed file whose second half Shazam rate-limited on the first pass → those windows are retried, both songs found', async () => {
+  // Shazam answers the first windows, then asks to slow down: the rest come back as errors. Before,
+  // those windows stayed unanswered and were handed to the first song, so the file was reported as
+  // ONE song (the normal-speed case the user hit). Now they are asked again after the wait.
+  const sleepMs: number[] = [];
+  const scanRequests: Array<Array<{ windowIndex: number; atSec: number }>> = [];
+  let firstScan = true;
+  const fn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (url === '/api/providers/shazam-scan') {
+      const windows = (body.windows || []) as Array<{ windowIndex: number; atSec: number }>;
+      scanRequests.push(windows);
+      if (firstScan) {
+        firstScan = false;
+        return jsonResponse({
+          windows: windows.map((w) =>
+            w.atSec < 84
+              ? { windowIndex: w.windowIndex, atSec: w.atSec, match: { title: 'Macarena', artist: 'Los del Río' }, offsetSec: 52, speed: 1 }
+              : { windowIndex: w.windowIndex, atSec: w.atSec, match: null, error: 'Shazam asked to slow down (4 s)' }
+          ),
+          backoffMs: 4000,
+        });
+      }
+      return jsonResponse({
+        windows: windows.map((w) => ({
+          windowIndex: w.windowIndex,
+          atSec: w.atSec,
+          match: w.atSec < 84 ? { title: 'Macarena', artist: 'Los del Río' } : { title: 'Heart Attack', artist: 'Demi Lovato' },
+          offsetSec: w.atSec < 84 ? 52 : 31,
+          speed: 1,
+        })),
+        backoffMs: 0,
+      });
+    }
+    if (url === '/api/song-ensemble/vote') {
+      const title = String(body.title || '');
+      const votes = /macarena/i.test(title)
+        ? [{ engine: 'lrclib', title: 'Macarena', artist: 'Los del Río', confidence: 0.9, via: 'lyrics-search', lyricMatch: 0.82 }]
+        : [{ engine: 'lrclib', title: 'Heart Attack', artist: 'Demi Lovato', confidence: 0.9, via: 'lyrics-search', lyricMatch: 0.8 }];
+      return jsonResponse({ votes, statuses: [] });
+    }
+    if (url === '/api/song-ensemble/lyrics') {
+      const title = String(body.title || '');
+      const synced = Array.from({ length: 12 }, (_, i) => ({ time: i * 5, text: `${title} line ${i + 1}` }));
+      return jsonResponse({ lyrics: { provider: 'lrclib', title, artist: String(body.artist || ''), syncedLyrics: '', plainLyrics: synced.map((s) => s.text).join('\n'), synced, lyricMatch: 0.8 } });
+    }
+    return jsonResponse({ error: 'not found' }, false, 404);
+  }) as unknown as typeof fetch;
+
+  const res = await scanMultiSong({ audioBuffer: fakeAudio(180, 84), fileName: 'two songs.mp3', fetchFn: fn, sleepFn: async (ms) => void sleepMs.push(ms) });
+  assert.equal(res.singleSong, false);
+  assert.equal(res.sections.length, 2, `sections: ${res.sections.map((s) => `${s.title} ${s.start}-${s.end}`).join(' | ')}`);
+  assert.equal(res.sections[0].title, 'Macarena');
+  assert.equal(res.sections[1].title, 'Heart Attack');
+  assert.ok(res.sections[0].end > 70 && res.sections[0].end < 95, `boundary ${res.sections[0].end}`);
+  // the failed windows were asked again in ONE follow-up request, after waiting for Shazam
+  assert.equal(scanRequests.length >= 2, true);
+  const retried = scanRequests[1];
+  assert.ok(retried.length >= 4 && retried.every((w) => w.atSec >= 84), `retried windows: ${retried.map((w) => w.atSec).join(',')}`);
+  assert.deepEqual(sleepMs, [4000], 'waited exactly what Shazam asked for');
+  assert.ok(res.windows.every((w) => Boolean(w.song)), 'every window ended up recognised');
 });

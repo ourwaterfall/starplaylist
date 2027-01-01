@@ -18,14 +18,17 @@
  * Single-song audio returns `singleSong: true` and no lyrics replacement: the app keeps its old
  * single-song behaviour exactly.
  */
-import { makeShazamSample, toMono16k } from './shazamSignature.ts';
+import { makeShazamSample, toMono16k, EDIT_SPEEDS } from './shazamSignature.ts';
 import {
   planScanWindows,
   detectAcousticBoundaries,
+  detectAcousticChanges,
   segmentSongSections,
   placeSectionLyrics,
   mergeSectionLyrics,
   hasMultipleSongs,
+  mergeSameSongSections,
+  sameSectionSong,
   type WindowResult,
   type SongSection,
   type MergedLyricLine,
@@ -86,6 +89,8 @@ export interface MultiSongScanResult {
   lyrics: MergedLyricLine[];
   /** True when only one song was heard: the app must leave its existing lyrics alone. */
   singleSong: boolean;
+  /** False when not a single window could be recognised (sections is then empty: nothing was changed). */
+  recognised?: boolean;
   windows: WindowResult[];
   durationSec: number;
   /** Engines that were tried but could not vote, with the reason. */
@@ -102,6 +107,8 @@ export interface MultiSongScanOptions {
   deadlineMs?: number;
   maxWindows?: number;
   fetchFn?: typeof fetch;
+  /** Waiting (tests pass an instant one). */
+  sleepFn?: (ms: number) => Promise<void>;
 }
 
 interface ShazamScanWindow {
@@ -122,6 +129,8 @@ interface PreviewResult {
 }
 
 const HOP = 0.25;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function postJson<T>(fetchFn: typeof fetch, url: string, body: unknown): Promise<T> {
   const auth = await providerAuthHeaders();
@@ -145,9 +154,19 @@ async function scanShazamWindows(
   windows: Array<{ windowIndex: number; atSec: number; samples: ReturnType<typeof makeShazamSample>[] }>,
   deadlineMs: number
 ): Promise<ShazamScanWindow[]> {
+  const out = await scanShazamBatch(fetchFn, windows, deadlineMs);
+  return out.windows;
+}
+
+/** One scan request, also returning how long Shazam asked this server to wait (rate limit). */
+async function scanShazamBatch(
+  fetchFn: typeof fetch,
+  windows: Array<{ windowIndex: number; atSec: number; samples: ReturnType<typeof makeShazamSample>[] }>,
+  deadlineMs: number
+): Promise<{ windows: ShazamScanWindow[]; backoffMs: number }> {
   const payload = { windows: windows.map((w) => ({ windowIndex: w.windowIndex, atSec: w.atSec, samples: w.samples.filter(Boolean) })), deadlineMs };
-  const out = await postJson<{ windows?: ShazamScanWindow[] }>(fetchFn, '/api/providers/shazam-scan', payload);
-  return Array.isArray(out.windows) ? out.windows : [];
+  const out = await postJson<{ windows?: ShazamScanWindow[]; backoffMs?: number }>(fetchFn, '/api/providers/shazam-scan', payload);
+  return { windows: Array.isArray(out.windows) ? out.windows : [], backoffMs: Math.max(0, Number(out.backoffMs) || 0) };
 }
 
 function shazamVote(engine: EnsembleEngineId, w: ShazamScanWindow): EngineVote | null {
@@ -241,58 +260,119 @@ export async function scanMultiSong(opts: MultiSongScanOptions): Promise<MultiSo
     }
   };
   const plan = planScanWindows(duration, { maxWindows: opts.maxWindows ?? 14 });
-  if (plan.length === 0) return { sections: [], lyrics: [], singleSong: true, windows: [], durationSec: duration, statuses: [] };
+  if (plan.length === 0) return { sections: [], lyrics: [], singleSong: true, recognised: false, windows: [], durationSec: duration, statuses: [] };
 
   // 1 — the audio's own chroma: song-change points + a fingerprint of every window
   stage('Listening for song changes…');
   const pcmAll = toMono16k(channels, buf.sampleRate, { speed: 1 });
   const chromaAll = duration <= 900 ? chromaFrames(pcmAll, 16000, { hopSec: HOP }) : [];
-  const acousticBoundaries = chromaAll.length > 8 ? detectAcousticBoundaries(chromaAll, HOP, { compareSec: 5, minGapSec: 12 }) : [];
+  const acousticChanges = chromaAll.length > 8 ? detectAcousticChanges(chromaAll, HOP, { compareSec: 5, minGapSec: 12 }) : [];
+  const acousticBoundaries = acousticChanges.map((c) => c.time);
   const chromaOfWindow = (atSec: number, sampleSec: number): Float32Array[] => {
     const from = Math.max(0, Math.round(atSec / HOP));
     const to = Math.min(chromaAll.length, Math.round((atSec + sampleSec) / HOP));
     return chromaAll.slice(from, Math.max(from, to));
   };
 
-  // 2 — Shazam on every window (as uploaded), then a speed-corrected pass for the ones it missed
+  // 2 — Shazam on every window at its uploaded speed
   stage(`Shazam is listening to ${plan.length} windows…`);
-  const firstPass = await scanShazamWindows(
+  const pass1 = await scanShazamBatch(
     fetchFn,
     plan.map((w) => ({ windowIndex: w.index, atSec: w.atSec, samples: [makeShazamSample(channels, buf.sampleRate, w.atSec, 1, w.sampleSec)] })),
     opts.deadlineMs ?? 60_000
-  ).catch(() => [] as ShazamScanWindow[]);
+  ).catch(() => ({ windows: [] as ShazamScanWindow[], backoffMs: 0 }));
   const byIndex = new Map<number, ShazamScanWindow>();
-  for (const r of firstPass) byIndex.set(r.windowIndex, r);
+  for (const r of pass1.windows) byIndex.set(r.windowIndex, r);
 
-  const unmatched = plan.filter((w) => !byIndex.get(w.index)?.match).slice(0, 3);
-  const speedResults = new Map<number, ShazamScanWindow>();
-  if (unmatched.length) {
-    stage('Shazam is re-checking sped-up / slowed audio…');
-    const secondPass = await scanShazamWindows(
+  // 2a — windows Shazam could not answer (it asked to slow down, or the time budget ran out):
+  // ask again for exactly those, after the wait Shazam asked for. A rate-limited second half used
+  // to stay unanswered and be handed to the first song, so a two-song file came back as one song.
+  const errored = plan.filter((w) => {
+    const r = byIndex.get(w.index);
+    return !r || (!r.match && Boolean(r.error));
+  });
+  if (errored.length) {
+    const waitMs = Math.min(9000, Math.max(2500, pass1.backoffMs));
+    stage(`Shazam asked to slow down — retrying ${errored.length} window${errored.length === 1 ? '' : 's'}…`);
+    await (opts.sleepFn || sleep)(waitMs);
+    const again = await scanShazamBatch(
       fetchFn,
-      unmatched.map((w) => ({
-        windowIndex: w.index,
-        atSec: w.atSec,
-        samples: [makeShazamSample(channels, buf.sampleRate, w.atSec, 1.25, w.sampleSec), makeShazamSample(channels, buf.sampleRate, w.atSec, 0.85, w.sampleSec)],
-      })),
-      25_000
-    ).catch(() => [] as ShazamScanWindow[]);
-    for (const r of secondPass) if (r.match) speedResults.set(r.windowIndex, r);
+      errored.map((w) => ({ windowIndex: w.index, atSec: w.atSec, samples: [makeShazamSample(channels, buf.sampleRate, w.atSec, 1, w.sampleSec)] })),
+      45_000
+    ).catch(() => ({ windows: [] as ShazamScanWindow[], backoffMs: 0 }));
+    for (const r of again.windows) {
+      const prev = byIndex.get(r.windowIndex);
+      if (r.match || !prev) byIndex.set(r.windowIndex, r);
+    }
+  }
+
+  // 2b — sped-up / slowed audio (nightcore, pitched edits): Shazam cannot tag these at their own
+  // speed, so work out the file's speed ONCE (one missed window tried at every edit speed in one
+  // request) and re-tag EVERY window that missed at that speed. Before, only the first three
+  // missed windows were retried and only at ×1.25 / ×0.85, so a ×1.15 two-song medley lost a
+  // whole song and was reported as one song (or as four copies of the other one).
+  const missed = plan.filter((w) => !byIndex.get(w.index)?.match);
+  const speedResults = new Map<number, ShazamScanWindow>();
+  let fileSpeed = 1;
+  if (missed.length) {
+    stage('Shazam is re-checking sped-up / slowed audio…');
+    for (const probe of pickSpeedProbes(missed)) {
+      const samples = EDIT_SPEEDS.map((sp) => makeShazamSample(channels, buf.sampleRate, probe.atSec, sp, probe.sampleSec));
+      if (!samples.some(Boolean)) continue;
+      const res = await scanShazamWindows(fetchFn, [{ windowIndex: probe.index, atSec: probe.atSec, samples }], 45_000).catch(() => [] as ShazamScanWindow[]);
+      const hit = res.find((r) => r.match && r.match.title);
+      if (!hit) continue;
+      fileSpeed = hit.speed && hit.speed > 0.5 ? hit.speed : 1;
+      speedResults.set(probe.index, hit);
+      break;
+    }
+    const rest = missed.filter((w) => !speedResults.has(w.index));
+    if (fileSpeed !== 1 && rest.length) {
+      const retry = await scanShazamWindows(
+        fetchFn,
+        rest.map((w) => ({ windowIndex: w.index, atSec: w.atSec, samples: [makeShazamSample(channels, buf.sampleRate, w.atSec, fileSpeed, w.sampleSec)] })),
+        60_000
+      ).catch(() => [] as ShazamScanWindow[]);
+      for (const r of retry) if (r.match && r.match.title) speedResults.set(r.windowIndex, r);
+    }
+    // the file is sped up, yet some windows were tagged at their own speed: Shazam was naming a
+    // nightcore re-upload of the song (same title, the channel as "artist") instead of the song.
+    // Re-tag those at the file's speed too, so every part of the file is named the same way.
+    if (fileSpeed !== 1) {
+      const plainMatched = plan.filter((w) => byIndex.get(w.index)?.match && !speedResults.has(w.index));
+      if (plainMatched.length) {
+        const retry = await scanShazamWindows(
+          fetchFn,
+          plainMatched.map((w) => ({ windowIndex: w.index, atSec: w.atSec, samples: [makeShazamSample(channels, buf.sampleRate, w.atSec, fileSpeed, w.sampleSec)] })),
+          60_000
+        ).catch(() => [] as ShazamScanWindow[]);
+        for (const r of retry) if (r.match && r.match.title) speedResults.set(r.windowIndex, r);
+      }
+    }
   }
 
   // on-device landmark database (no network): only when this device has songs stored
   const localDb = loadLocalFingerprintDb();
   const windowVotes = new Map<number, EngineVote[]>();
+  const windowSpeeds = new Map<number, number>();
   const windows: WindowResult[] = [];
-  for (const w of plan) {
+  const recordWindow = (
+    w: { index: number; atSec: number; sampleSec: number; endSec: number },
+    plain: ShazamScanWindow | undefined,
+    speedHit: ShazamScanWindow | undefined,
+    error?: string,
+    withLocal = true
+  ): WindowResult => {
     const votes: EngineVote[] = [];
-    const plain = byIndex.get(w.index);
     const v1 = plain ? shazamVote('shazam', plain) : null;
-    if (v1) votes.push(v1);
-    const fast = speedResults.get(w.index);
-    const v2 = fast ? shazamVote('shazam-speed', fast) : null;
+    const v2 = speedHit ? shazamVote('shazam-speed', speedHit) : null;
+    // when the corrected tag and the as-uploaded tag disagree (a sped-up re-upload by another
+    // channel), the corrected one names the actual song: keep only that vote
+    const correctedWins = Boolean(v2 && v1 && !sameSectionSong({ title: v1.title, artist: v1.artist || '' }, { title: v2.title, artist: v2.artist || '' }));
+    if (v1 && !correctedWins) votes.push(v1);
     if (v2) votes.push(v2);
-    if (localDb.length) {
+    windowSpeeds.set(w.index, v2 && speedHit ? (speedHit.speed > 0.5 ? speedHit.speed : fileSpeed) : 1);
+    if (withLocal && localDb.length) {
       try {
         const pcm = toMono16k(channels, buf.sampleRate, { startSec: w.atSec, durationSec: w.sampleSec, speed: 1 });
         const hit = matchLocalDatabase(landmarkHashes(pcm, 16000), localDb);
@@ -313,7 +393,7 @@ export async function scanMultiSong(opts: MultiSongScanOptions): Promise<MultiSo
     }
     windowVotes.set(w.index, votes);
     const verdict = voteSongEnsemble(votes);
-    const rec: WindowRecognition | null = verdict
+    const song: WindowRecognition | null = verdict
       ? {
           title: verdict.title,
           artist: verdict.artist,
@@ -323,28 +403,33 @@ export async function scanMultiSong(opts: MultiSongScanOptions): Promise<MultiSo
           ...(verdict.speed ? { speed: verdict.speed } : {}),
         }
       : null;
-    windows.push({
+    const rec: WindowResult = {
       windowIndex: w.index,
       atSec: w.atSec,
       sampleSec: w.sampleSec,
       endSec: w.endSec,
-      song: rec,
-      ...(plain?.error && !rec ? { error: plain.error } : {}),
-    });
+      song,
+      ...(error && !song ? { error } : {}),
+    };
+    windows.push(rec);
+    return rec;
+  };
+  for (const w of plan) {
+    const plain = byIndex.get(w.index);
+    recordWindow(w, plain, speedResults.get(w.index), plain?.error);
   }
 
   // 3 — group the windows into song sections
   stage('Grouping the songs…');
-  const sections = segmentSongSections(windows, { durationSec: duration, acousticBoundaries });
+  const sections = segmentSongSections(windows, { durationSec: duration, acousticBoundaries, acousticChanges });
   if (sections.length === 0) {
-    return { sections: [], lyrics: [], singleSong: true, windows, durationSec: duration, statuses: [] };
+    return { sections: [], lyrics: [], singleSong: true, recognised: false, windows, durationSec: duration, statuses: [] };
   }
 
   // 4 — full ensemble per section (server engines + audio votes + preview fingerprint)
   const reports: SectionReport[] = sections.map((s) => ({ ...s }));
   const allStatuses: EngineStatusLike[] = [];
-  const lyricsInputs: SectionLyricsInput[] = [];
-  const single = !hasMultipleSongs(sections);
+  const manySections = sections.length > 1;
 
   for (let i = 0; i < reports.length; i++) {
     const sec = reports[i];
@@ -353,10 +438,10 @@ export async function scanMultiSong(opts: MultiSongScanOptions): Promise<MultiSo
     const heard = heardInRange(opts.heardLines, sec.start, sec.end);
 
     // a second Shazam tag at a different point of this section confirms (or contradicts) its song
-    if (!single && sec.end - sec.start >= 20) {
+    if (manySections && sec.end - sec.start >= 20) {
       const sampleSec = 12;
       const altAt = Math.min(Math.max(0, duration - sampleSec), sec.start + Math.min(sampleSec + 6, Math.max(sampleSec, (sec.end - sec.start) * 0.55)));
-      const altSample = makeShazamSample(channels, buf.sampleRate, altAt, 1, sampleSec);
+      const altSample = makeShazamSample(channels, buf.sampleRate, altAt, fileSpeed, sampleSec);
       if (altSample) {
         try {
           const alt = await scanShazamWindows(fetchFn, [{ windowIndex: 100 + i, atSec: altAt, samples: [altSample] }], 15_000);
@@ -378,6 +463,9 @@ export async function scanMultiSong(opts: MultiSongScanOptions): Promise<MultiSo
       heard,
       durationSec: Number((sec.end - sec.start).toFixed(2)),
       fileName: opts.fileName || '',
+      // the file name of a medley ("Song A x Song B") names every song in it: it cannot tell the
+      // parts apart, so it must not vote on which song a single part is
+      ...(manySections ? { skip: ['filename'] } : {}),
     };
     let serverVotes: EngineVote[] = [];
     let statuses: EngineStatusLike[] = [];
@@ -392,7 +480,7 @@ export async function scanMultiSong(opts: MultiSongScanOptions): Promise<MultiSo
     let verdict = voteSongEnsemble(votes);
 
     // preview fingerprint: compare this section's audio with the winner's / alternatives' free previews
-    if (!single) {
+    if (manySections) {
       const anchorWindow = windows.find((w) => w.windowIndex === sec.windows[0]) || windows[0];
       const secChroma = anchorWindow ? chromaOfWindow(anchorWindow.atSec, anchorWindow.sampleSec) : [];
       if (secChroma.length >= 12 && verdict) {
@@ -445,47 +533,77 @@ export async function scanMultiSong(opts: MultiSongScanOptions): Promise<MultiSo
     }
     sec.statuses = statuses;
     allStatuses.push(...statuses);
+  }
 
-    // 5 — this song's lyrics, timed only inside this section
-    if (verdict && verdict.title && (!single || verdict.confidence !== 'low')) {
-      stage(`Fetching lyrics for ${verdict.title}…`);
-      try {
-        const res = await postJson<{ lyrics?: { provider: string; title: string; artist: string; syncedLyrics: string | null; plainLyrics: string | null; synced: Array<{ time: number; text: string }>; lyricMatch?: number | null; durationSec?: number } | null }>(
-          fetchFn,
-          '/api/song-ensemble/lyrics',
-          { title: verdict.title, artist: verdict.artist, heard, durationSec: Number((sec.end - sec.start).toFixed(2)) }
-        );
-        const lyr = res.lyrics;
-        if (lyr) {
-          const plain = lyr.plainLyrics ? lyr.plainLyrics.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
-          const lines = placeSectionLyrics(sec, { synced: lyr.synced && lyr.synced.length >= 2 ? lyr.synced : null, plain });
-          if (lines.length) {
-            lyricsInputs.push({ sectionId: sec.id, lines });
-            sec.lyricProvider = lyr.provider;
-            sec.lyricLineCount = lines.length;
-            sec.lyricMatch = lyr.lyricMatch ?? null;
-            if (lyr.provider === 'lrclib' || lyr.provider === 'netease' || lyr.provider === 'genius' || lyr.provider === 'lyricsovh') sec.lyricsProvider = lyr.provider;
-          }
+  // 4b — the votes can show that two neighbouring parts are the same song after all (Shazam first
+  // named one of them differently): join them before timing any lyrics, so a song is never
+  // listed twice with half its lyrics in each copy.
+  const finalReports = mergeSameSongSections(reports);
+  const single = !hasMultipleSongs(finalReports);
+
+  // 5 — every song's lyrics, timed only inside its own part
+  const lyricsInputs: SectionLyricsInput[] = [];
+  for (const sec of finalReports) {
+    const verdict = sec.verdict;
+    if (!verdict || !verdict.title || (single && verdict.confidence === 'low')) continue;
+    const heard = heardInRange(opts.heardLines, sec.start, sec.end);
+    stage(`Fetching lyrics for ${verdict.title}…`);
+    try {
+      const res = await postJson<{ lyrics?: { provider: string; title: string; artist: string; syncedLyrics: string | null; plainLyrics: string | null; synced: Array<{ time: number; text: string }>; lyricMatch?: number | null; durationSec?: number } | null }>(
+        fetchFn,
+        '/api/song-ensemble/lyrics',
+        { title: verdict.title, artist: verdict.artist, heard, durationSec: Number((sec.end - sec.start).toFixed(2)) }
+      );
+      const lyr = res.lyrics;
+      if (lyr) {
+        const plain = lyr.plainLyrics ? lyr.plainLyrics.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+        const lines = placeSectionLyrics(sec, { synced: lyr.synced && lyr.synced.length >= 2 ? lyr.synced : null, plain });
+        if (lines.length) {
+          lyricsInputs.push({ sectionId: sec.id, lines });
+          sec.lyricProvider = lyr.provider;
+          sec.lyricLineCount = lines.length;
+          sec.lyricMatch = lyr.lyricMatch ?? null;
+          if (lyr.provider === 'lrclib' || lyr.provider === 'netease' || lyr.provider === 'genius' || lyr.provider === 'lyricsovh') sec.lyricsProvider = lyr.provider;
         }
-      } catch {
-        /* no lyrics for this section: its part simply has no lines */
       }
-      // remember this song's landmarks on this device for offline recognition next time
-      try {
-        if (verdict.confidence !== 'low') {
-          const pcm = toMono16k(channels, buf.sampleRate, { startSec: sec.start, durationSec: Math.min(12, sec.end - sec.start), speed: 1 });
-          if (pcm.length > 16000 * 4) addLocalFingerprint({ title: verdict.title, artist: verdict.artist, durationSec: Math.round(sec.end - sec.start), hashes: landmarkHashes(pcm, 16000) });
-        }
-      } catch {
-        /* storage may be full / unavailable */
+    } catch {
+      /* no lyrics for this section: its part simply has no lines */
+    }
+    // remember this song's landmarks on this device for offline recognition next time
+    try {
+      if (verdict.confidence !== 'low') {
+        const pcm = toMono16k(channels, buf.sampleRate, { startSec: sec.start, durationSec: Math.min(12, sec.end - sec.start), speed: 1 });
+        if (pcm.length > 16000 * 4) addLocalFingerprint({ title: verdict.title, artist: verdict.artist, durationSec: Math.round(sec.end - sec.start), hashes: landmarkHashes(pcm, 16000) });
       }
+    } catch {
+      /* storage may be full / unavailable */
     }
   }
 
   // 6 — one timeline for the preview / export
-  const lyrics = single ? [] : mergeSectionLyrics(reports, lyricsInputs);
-  stage(single ? 'One song in this audio' : `${reports.length} songs found in this audio`);
-  return { sections: reports, lyrics, singleSong: single, windows, durationSec: duration, statuses: allStatuses };
+  const lyrics = single ? [] : mergeSectionLyrics(finalReports, lyricsInputs);
+  stage(single ? 'One song in this audio' : `${finalReports.length} songs found in this audio`);
+  return { sections: finalReports, lyrics, singleSong: single, recognised: true, windows, durationSec: duration, statuses: allStatuses };
+}
+
+/**
+ * Which missed windows to try at the edit speeds: the middle of the longest run of missed windows
+ * first (most likely to be music that Shazam simply could not tag at its own speed), then the
+ * middle of the second-longest run (e.g. the other half of a two-song medley, in case the first
+ * pick was a spoken intro or a gap).
+ */
+export function pickSpeedProbes<T extends { index: number; atSec: number; sampleSec: number }>(missed: T[]): T[] {
+  const runs: T[][] = [];
+  for (const w of [...missed].sort((a, b) => a.index - b.index)) {
+    const last = runs[runs.length - 1];
+    if (last && w.index === last[last.length - 1].index + 1) last.push(w);
+    else runs.push([w]);
+  }
+  return runs
+    .slice()
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 2)
+    .map((run) => run[Math.floor((run.length - 1) / 2)]);
 }
 
 /** Compact form saved on the project (no votes / statuses). */
