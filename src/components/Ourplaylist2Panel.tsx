@@ -257,7 +257,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     font: {
       label: 'Font changer',
-      hint: 'Big words in elegant faces: choose from 53 script, serif italic and display fonts (now with Mickten, Berkshire Swash and Coolvetica Rg), or Two faces — every big word alternates Mickten → Coolvetica Rg → repeat, each face with its own letter case. Picked per word (the same every time you play or export), never the same face twice in a row.',
+      hint: 'Big words in the same font list every style uses (Primo v2\'s list: Coolvetica Rg, Arial, Arial Narrow, Plus Jakarta Sans, Fraunces, DM Sans, Syne, Oswald, JetBrains Mono, Playfair Display, Vogue, Mickten, Berkshire Swash, Bebas Neue, Victory Striker Sans, Might, Breaking, Marathon, Biscora), or Two faces — every big word alternates Mickten → Coolvetica Rg → repeat, each face with its own letter case. Picked per word (the same every time you play or export), never the same face twice in a row.',
       on: s.fontRandOn,
       toggle: () => set({ fontRandOn: !s.fontRandOn }),
       settings: () => (
@@ -894,7 +894,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
-      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="moving line ribbon forcefield fluid neon pattern shuffle line sweep inside glow shine text spacing tracking random font font changer fonts mickten berkshire swash coolvetica rg script serif display italianno great vibes playfair cormorant allura parisienne pinyon bodoni cinzel fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning electric border fluid glass refraction lens metallic paint liquid metal chrome bolts speed-ups bursts">
+      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="moving line ribbon forcefield fluid neon pattern shuffle line sweep inside glow shine text spacing tracking random font font changer fonts mickten berkshire swash coolvetica rg script serif display playfair fraunces bebas neue oswald vogue fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning electric border fluid glass refraction lens metallic paint liquid metal chrome bolts speed-ups bursts">
         <span className="text-[11px] text-[var(--text-muted)]">Switch = on / off · gear = settings · tap a preview to play it (5 s, not saved)</span>
         <EffectPicker label="ourplaylist v2 effects" testId="op2-fx" mode="multi" thumb={thumb} rows={effectRows} onToggle={(id) => fx[id as Op2EffectId].toggle()} mountClosed={() => true} />
       </PSection>

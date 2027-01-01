@@ -10,6 +10,7 @@
  * per-frame shadow blur).
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { SHARED_FONTS } from './fontCatalogue';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import type { TextSprite } from './textSpriteCache';
@@ -876,6 +877,15 @@ export interface TypoFace {
   family: string;
   weight: number;
   load: string;
+}
+
+/**
+ * 2026-12-31 the one shared font list (fontCatalogue.ts, Primo v2's 19 faces) added after the style's
+ * own faces (its default first), so every typography-edit picker offers the same list.
+ */
+export function sharedTypoFaces(own: readonly TypoFace[]): TypoFace[] {
+  const ids = new Set(own.map((f) => f.id));
+  return [...own, ...SHARED_FONTS.filter((f) => !ids.has(f.id)).map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, load: f.load }))];
 }
 
 /** The family / weight for a face id ('custom:<family>' = an uploaded font). */

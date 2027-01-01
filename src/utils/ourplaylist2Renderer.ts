@@ -14,6 +14,7 @@ import type { LyricLine, LyricStyleConfig } from '../types/studio';
 import { applyTextCase } from './lyrics';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { ARIAL_STACK, canvasFontReady } from './fonts';
+import { sharedFont } from './fontCatalogue';
 import { drawGrain, newCanvas, scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import {
   OP2_BIG_CAP,
@@ -182,6 +183,13 @@ interface LineFont {
 
 function lineFont(ctx: CanvasRenderingContext2D, style: LyricStyleConfig, s: Ourplaylist2Settings): LineFont {
   const custom = (style.customFontFamily || '').replace(/"/g, '').trim();
+  // 2026-12-31 any face of the one shared list (fontCatalogue.ts) — Coolvetica Rg stays the style's
+  // own default face below, so its Onest fallback / heavy weight draw exactly as before
+  const shared = sharedFont(s.lineFont);
+  if (shared && shared.id !== 'coolvetica') {
+    const stack = custom ? `"${custom}", ${shared.stack}` : shared.stack;
+    return { stack, weight: shared.weight, cap: measuredCap(ctx, `${shared.weight} 100px ${stack}`, shared.capEm), squeeze: 1 };
+  }
   // 2026-12-29 Normal words font from the lyric font library (single-weight caps faces, drawn at 400)
   const lib = libFontById(s.lineFont);
   if (lib) {

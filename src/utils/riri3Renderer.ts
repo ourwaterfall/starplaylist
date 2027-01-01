@@ -14,6 +14,7 @@ import { finisherDrawText, finisherSymbol, finisherText, typingFinisherFor, typi
 import { syllableTimingKey } from './syllableTiming';
 import { maskCurseWord, shouldBlurLyricWord } from './profanity';
 import { ARIAL_NARROW_STACK, ARIAL_STACK, canvasFontReady } from './fonts';
+import { sharedFont } from './fontCatalogue';
 import { gifFrameAt, gifFramesFor, previewVideoFor } from './movingBackdrop';
 import type { PreparedPhoto } from './photoBackdrop';
 import {
@@ -92,6 +93,9 @@ function measure(ctx: CanvasRenderingContext2D, font: string, text: string): num
 
 function fontStack(s: Riri3Settings): string {
   if (s.font.startsWith('custom:')) return `"${s.font.slice(7).replace(/"/g, '')}", ${ARIAL_NARROW_STACK}`;
+  // 2026-12-31 any face of the one shared list (fontCatalogue.ts); 'narrow' / 'arial' keep their own stacks
+  const shared = sharedFont(s.font);
+  if (shared) return shared.stack;
   return s.font === 'arial' ? ARIAL_STACK : ARIAL_NARROW_STACK;
 }
 

@@ -3,6 +3,7 @@
  * a 360 px phone: two sliders per row at most, no fixed widths.
  */
 import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { SHARED_FONTS, sharedFont } from '../utils/fontCatalogue';
 import { ChevronDown, RotateCcw, Search, Upload, X } from 'lucide-react';
 import type { LyricStyleConfig } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
@@ -891,8 +892,9 @@ export function CensorToggle(p: { style: LyricStyleConfig; onUpdateStyle: (patch
 }
 
 /**
- * Font override for styles that draw in their own font (top-level `customFontFamily`): pick one of
- * the fonts uploaded on this device or upload one; "Style font" clears it.
+ * Font override for styles that draw in their own font (top-level `customFontFamily`): pick a face
+ * of the one shared list (fontCatalogue.ts, the same 19 Primo v2 offers), one of the fonts uploaded
+ * on this device, or upload one; "Style font" clears it.
  */
 export function StyleFontPicker(p: {
   style: LyricStyleConfig;
@@ -905,6 +907,9 @@ export function StyleFontPicker(p: {
 }) {
   const fonts = p.userFonts ?? [];
   const cur = p.style.customFontFamily || '';
+  // 2026-12-31 shared faces are stored by CSS family (e.g. "OPB Bebas Neue"), which every renderer resolves
+  const curShared = sharedFont(cur);
+  const curValue = curShared ? curShared.family : cur;
   const pick = usePick('Font');
   const reset = useSettingResetPath('Font', 'customFontFamily');
   if (pick.hidden) return null;
@@ -917,17 +922,28 @@ export function StyleFontPicker(p: {
         <select
           id={p.id}
           aria-label="Font"
-          value={cur}
+          value={curValue}
           onChange={(e) => p.onUpdateStyle({ customFontFamily: e.target.value })}
           className="flex-1 min-w-0 h-9 px-2 rounded-md bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
         >
           <option value="">{p.defaultLabel} (style font)</option>
-          {fonts.map((f) => (
-            <option key={f.id} value={f.family}>
-              {f.label} (uploaded)
-            </option>
-          ))}
-          {cur && !fonts.some((f) => f.family === cur) && <option value={cur}>Uploaded font (not on this device)</option>}
+          <optgroup label="Font list">
+            {SHARED_FONTS.map((f) => (
+              <option key={f.id} value={f.family}>
+                {f.label}
+              </option>
+            ))}
+          </optgroup>
+          {fonts.length > 0 && (
+            <optgroup label="Your fonts">
+              {fonts.map((f) => (
+                <option key={f.id} value={f.family}>
+                  {f.label} (uploaded)
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {curValue && !curShared && !fonts.some((f) => f.family === curValue) && <option value={curValue}>Uploaded font (not on this device)</option>}
         </select>
         {p.onUploadFont && (
           <label className={`${panelBtn} h-9 shrink-0 cursor-pointer`}>

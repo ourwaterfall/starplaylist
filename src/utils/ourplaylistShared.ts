@@ -11,6 +11,7 @@ import { OP_SYMBOL_PAINT_MODES, opSymbolWasOutline, sanitizeSymbol, type OpSymbo
 import { OP2_TEXTFX_DEFAULTS, op2FontAltFaces, sanitizeFontList } from './op2TextFx';
 import { OP2_FONTS_V20, op2FontLoadsFor } from './op2Fonts';
 import { libFontById, libFontLoad } from './lyricFontLibrary';
+import { sharedFont } from './fontCatalogue';
 
 // ---- Big-word fonts --------------------------------------------------------------------------------
 
@@ -59,9 +60,15 @@ export function opBigFontById(id: string): OpBigFont | null {
   return OP_BIG_FONTS.find((f) => f.id === id) ?? null;
 }
 
-/** Validates a saved big-font choice: a list id, an uploaded family, or `extra` (style-specific ids). */
+/**
+ * Validates a saved big-font choice: a shared-list face (the 19 faces every style now offers, old ids
+ * such as 'bebas' / 'oswald' / the library ids migrate to their shared id), a bundled style face
+ * that is not in the shared list (Anton, League Gothic, ...), an uploaded family, or `extra`.
+ */
 export function sanitizeBigFont(v: unknown, d: string, extra: readonly string[] = []): string {
   if (typeof v !== 'string') return d;
+  const shared = sharedFont(v);
+  if (shared) return shared.id;
   if (opBigFontById(v) || extra.includes(v)) return v;
   if (v.startsWith(OP_BIG_FONT_USER)) {
     const fam = v.slice(OP_BIG_FONT_USER.length).replace(/"/g, '').trim().slice(0, 80);
@@ -72,14 +79,16 @@ export function sanitizeBigFont(v: unknown, d: string, extra: readonly string[] 
 
 /** Every font load a style needs before its first exported frame (canvas font strings). */
 export function opBigFontLoads(id: string): string[] {
+  const shared = sharedFont(id);
+  if (shared) return [shared.load];
   const f = opBigFontById(id);
   if (f) return [`${f.weight} 96px "${f.family}"`];
   if (id.startsWith(OP_BIG_FONT_USER)) return [`400 96px "${id.slice(OP_BIG_FONT_USER.length)}"`];
   return [];
 }
 
-/** ourplaylist v2's big-word face: Bebas Neue since v7 (a save before v7 still on the old default Anton moves to it, as migrateOp2 does). */
-export const OP2_BIG_FONT_DEFAULT = 'bebas';
+/** ourplaylist v2's big-word face: Bebas Neue since v7 (a save before v7 still on the old default Anton moves to it, as migrateOp2 does). Shared-list id since 2026-12-31 ('bebas' migrates to it). */
+export const OP2_BIG_FONT_DEFAULT = 'bebas-neue';
 export function op2SavedBigFont(raw: { bigFont?: unknown; v?: unknown } | undefined): string {
   const f = raw?.bigFont;
   const v = typeof raw?.v === 'number' ? raw.v : 1;
@@ -91,6 +100,17 @@ export function op2SavedBigFont(raw: { bigFont?: unknown; v?: unknown } | undefi
  * Canvas font loads an ourplaylist v1 / v2 project needs before its first frame (the chosen big-word
  * face, the Onest line fallback and Coolvetica Rg when installed / uploaded). Empty for other styles.
  */
+/** 2026-12-31 the ourplaylist v2 Font changer random-face loads only (the ones the preview may cap). */
+export function ourplaylistRandomLoads(style: { animationStyle?: string; ourplaylist2?: unknown } | null | undefined): string[] {
+  if (style?.animationStyle !== 'ourplaylist-v2') return [];
+  const raw = style.ourplaylist2 as { v?: unknown; fontRandOn?: unknown; fontRandList?: unknown; fontRandPick?: unknown; fontRandAltA?: unknown; fontRandAltB?: unknown } | undefined;
+  if (raw?.fontRandOn !== true) return [];
+  const oldSave = typeof raw.v === 'number' && raw.v < 21;
+  const ids = sanitizeFontList(raw.fontRandList, oldSave ? OP2_FONTS_V20 : OP2_TEXTFX_DEFAULTS.fontRandList);
+  const alt = raw.fontRandPick === 'alternate' ? op2FontAltFaces(raw) : null;
+  return op2FontLoadsFor(alt ? [...alt.filter((x) => !ids.includes(x)), ...ids] : ids);
+}
+
 export function ourplaylistFontLoads(style: { animationStyle?: string; ourplaylist?: unknown; ourplaylist2?: unknown } | null | undefined): string[] {
   const id = style?.animationStyle;
   if (id !== 'ourplaylist-v1' && id !== 'ourplaylist-v2') return [];
@@ -111,9 +131,14 @@ export function ourplaylistFontLoads(style: { animationStyle?: string; ourplayli
     const alt = rf.fontRandPick === 'alternate' ? op2FontAltFaces(rf) : null;
     elegant = op2FontLoadsFor(alt ? [...alt.filter((x) => !ids.includes(x)), ...ids] : ids);
   }
+  // 2026-12-31 the random-face loads alone (styleFontLoads caps these in preview; fixed loads are never cut)
+  void elegant;
   // 2026-12-29 Normal words font from the lyric font library (ourplaylist v2 lineFont)
   const lf = id === 'ourplaylist-v2' ? libFontById((raw as { lineFont?: unknown } | undefined)?.lineFont) : null;
-  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...(lf ? [libFontLoad(lf)] : []), ...script, ...elegant];
+  // 2026-12-31 any shared-list face picked for the normal words (the whole 19 now, not only the six library faces)
+  const sharedLine = id === 'ourplaylist-v2' ? sharedFont((raw as { lineFont?: unknown } | undefined)?.lineFont) : null;
+  const lineLoads = [...(sharedLine ? [sharedLine.load] : []), ...(lf ? [libFontLoad(lf)] : [])];
+  return ['800 48px "Onest"', '700 48px "Onest"', '400 48px "Coolvetica Rg"', ...opBigFontLoads(big), ...lineLoads, ...script, ...elegant];
 }
 
 // ---- Corner decorations ------------------------------------------------------------------------------
