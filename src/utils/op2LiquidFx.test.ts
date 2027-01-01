@@ -5,15 +5,14 @@ import { OP2_DEFAULTS, OP2_VERSION, buildOp2Plan, migrateOp2, ourplaylist2Settin
 import { ourplaylistFontLoads } from './ourplaylistShared';
 import {
   OP2_FX_PRESETS,
-  OP2_LIQ2_FALL,
-  OP2_LIQ2_GROW,
   OP2_LIQ2_LEN_MAX,
   OP2_LIQ2_LEN_MIN,
+  OP2_LIQ2_MIN_LIFE,
+  OP2_LIQ2_PHASE,
   OP2_LIQUID_DEFAULTS,
   op2DripSites,
   OP2_EXTEND_REF,
   OP2_EXTEND_REF_SEC,
-  OP2_LIQ2_LEAD,
   op2ExtendHeld,
   op2ExtendIndex,
   op2ExtendProgress,
@@ -23,13 +22,12 @@ import {
   op2FxAny,
   op2FxTargets,
   op2Liq2AutoCount,
-  op2Liq2Depth,
-  op2Liq2Duration,
-  op2Liq2Fall,
-  op2Liq2GrowFrames,
+  op2Liq2Cover,
+  op2Liq2Geom,
   op2Liq2Length,
+  op2Liq2Life,
   op2Liq2Plan,
-  op2Liq2State,
+  op2Liq2SagAt,
   op2TableSmooth,
   op2TextHash,
   op2PopFrame,
@@ -185,22 +183,6 @@ test('word pop: springs in, exactly ONE echo copy scales out and fades; no parti
   assert.ok(!('p' in f), 'no particle burst');
 });
 
-test('Liquid text v2: the first drip is already running when the text lands (v22)', () => {
-  assert.ok(OP2_LIQ2_LEAD <= 0, 'starts no later than the landing');
-  const plan = op2Liq2Plan(sites(6), 3, 3.1, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed: 5 });
-  assert.equal(plan.length, 1, 'a drip by 0.1 s after landing');
-  const st = op2Liq2State(3, plan[0].start, plan[0].len, 1, 50)!;
-  assert.ok(st && st.depth > 0.05, `visible on the landing frame: ${st?.depth}`);
-  assert.ok(op2Liq2State(3.1, plan[0].start, plan[0].len, 1, 50)!.depth > 0.12, 'and clearly growing 0.1 s later');
-  // a growing line: a drip only picks letters already on screen when it starts, and later letters
-  // never change an earlier pick
-  const avail = (t: number) => (t < 3.5 ? 2 : t < 4.2 ? 5 : 9);
-  const a = op2Liq2Plan(sites(9), 3, 8, { count: 2, timing: 'overlap', pace: 1, lengthPct: 100, seed: 11, avail });
-  for (const p of a) assert.ok(p.site < avail(p.start), `site ${p.site} at ${p.start}`);
-  const early = op2Liq2Plan(sites(5), 3, 4.1, { count: 2, timing: 'overlap', pace: 1, lengthPct: 100, seed: 11, avail });
-  assert.deepEqual(early, a.slice(0, early.length), 'the plan does not change as letters come in');
-});
-
 test('drip sites: from the letters bottom profile (baseline runs, stroke, funnel, counters)', () => {
   // columns 0-9: an "I" stem; 20-39: a round bottom touching the baseline only in 28-31 with a counter
   const n = 50;
@@ -285,112 +267,229 @@ test('v21: Liquid drops and Liquid text v1 are gone; old saves migrate safely', 
   assert.equal(sanitizeOp2Liquid({ liq2Count: 2.6 }).liq2Count, 3);
 });
 
-test('Liquid text v2: the measured drip (reference 30 fps): growth curve, length by letter, fall, stub', () => {
-  // growth: the I's measured curve, smooth (C1) and accelerating; the inverse finds the frames back
-  assert.equal(op2Liq2Depth(0), 0);
-  assert.ok(Math.abs(op2Liq2Depth(31) - 4.133) < 1e-9, 'the I: 4.13 caps after 31 frames');
-  let prev = 0;
-  let prevStep = 0;
-  for (let n = 0.25; n < OP2_LIQ2_GROW.length + 10; n += 0.25) {
-    const d = op2Liq2Depth(n);
-    assert.ok(d >= prev - 1e-9, `monotonic at ${n}`);
-    const step = d - prev;
-    if (n > 4) assert.ok(step >= prevStep - 0.02, `accelerating, no jerk at ${n}`);
-    prev = d;
-    prevStep = step;
-  }
-  for (const len of [0.5, 2, 4.17, 5.35, 6.74]) assert.ok(Math.abs(op2Liq2Depth(op2Liq2GrowFrames(len)) - len) < 1e-6);
-  // wider letters hang longer (reference: I 4.17, D 5.35, U 6.74 caps)
-  assert.ok(Math.abs(op2Liq2Length(0.3) - OP2_LIQ2_LEN_MIN) < 1e-9);
-  assert.ok(Math.abs(op2Liq2Length(0.75) - OP2_LIQ2_LEN_MAX) < 1e-9);
-  assert.ok(op2Liq2Length(0.6) > op2Liq2Length(0.3));
-  // a drip's life: grow (pinch closes in the last frames), let go, fall (accelerating), gone
-  const len = 4.17;
-  const nd = op2Liq2GrowFrames(len);
-  assert.ok(Math.abs(nd - 31.1) < 0.6, `the I lets go after ~31 frames (${nd})`);
-  const at = (f: number) => op2Liq2State(f / 30, 0, len, 1, 50)!;
-  assert.equal(at(5).fall, false);
-  assert.equal(at(5).pinch, 0);
-  assert.ok(at(nd - 1).pinch > 0.5);
-  assert.equal(at(nd + 0.5).fall, true);
-  let last = -1;
-  let lastV = 0;
-  for (let m = 0.5; m < 14; m += 0.5) {
-    const st = at(nd + m);
-    const v = st.shift - last;
-    if (last >= 0 && m > 2) assert.ok(v >= lastV - 1e-6, 'the drop accelerates');
-    last = st.shift;
-    lastV = v;
-    assert.ok(st.stretch >= 1);
-  }
-  // the measured fall table, and scaled by the drip's length: the I's top 1.08 -> 4.59 caps in 10 frames
-  OP2_LIQ2_FALL.forEach((v, m) => assert.ok(Math.abs(op2Liq2Fall(m) - v) < 0.003, `frame ${m}`));
-  assert.ok(Math.abs(0.26 * len + op2Liq2Fall(10) * len - 4.59) < 0.2, "I and D averaged");
-  assert.equal(op2Liq2State(-0.1, 0, len, 1, 50), null, 'nothing before it starts');
-  assert.equal(op2Liq2State(5, 0, len, 1, 6), null, 'gone once the drop has left the screen');
-  // C1 table reading
-  assert.equal(op2TableSmooth([0, 1, 2], 1), 1);
-  assert.ok(Math.abs(op2TableSmooth([0, 1, 2, 3], 1.5) - 1.5) < 1e-9);
-});
+// ---- Liquid text v2 (v23): drips grow out of intact letters ------------------------------------------
 
 const sites = (n: number) => Array.from({ length: n }, (_, i) => ({ funnelCaps: 0.3 + (i % 3) * 0.25 }));
+const CAP = 100;
+/** A stem's bottom (an "l" / "h" stem 22 px wide), as op2DripSites measures it. */
+const STEM = { contact: 22, stroke: 22, wall: 60, cap: CAP };
+/** A round bottom (an "o" / "a" bowl): wide, thin bottom stroke. */
+const BOWL = { contact: 30, stroke: 34, wall: 14, cap: CAP };
+const LIFE = op2Liq2Life(1.02);
 
-test('Liquid text v2: letters picked at random over the whole line, never the same twice in a row, deterministic', () => {
+/** Coverage map of a drip (x -60..60, y -40..400 px, 1 px grid). */
+function coverMap(g: NonNullable<ReturnType<typeof op2Liq2Geom>>, letterA = 0) {
+  const out: number[] = [];
+  for (let y = -40; y <= 400; y++) for (let x = -60; x <= 60; x++) out.push(op2Liq2Cover(g, x + 0.5, y + 0.5, letterA));
+  return out;
+}
+const at = (m: number[], x: number, y: number) => m[(y + 40) * 121 + (x + 60)];
+
+test('Liquid text v2 (v23): the letter stays intact - the drip only adds below it, the sag is a few %', () => {
+  for (const site of [STEM, BOWL])
+    for (let u = 0.005; u < 1; u += 0.005) {
+      const g = op2Liq2Geom(u, site, 1.3 * CAP, LIFE)!;
+      assert.ok(g, `shape at ${u}`);
+      // the sag: at most ~2.5 % of a cap, nothing above the bottom 0.4 cap moves
+      assert.ok(g.sag >= 0 && g.sag <= 0.025 * CAP + 1e-9, `sag ${g.sag} at ${u}`);
+      assert.equal(op2Liq2SagAt(g, 0, -0.41 * CAP, CAP), 0);
+      // glyph integrity: the pixels of the letter (a stem x -11..11 up to 2 caps) that still show the
+      // letter after the sag (the source a pixel is read from is inside the letter too)
+      let mask = 0;
+      let kept = 0;
+      for (let y = -200; y < 0; y++)
+        for (let x = -11; x < 11; x++) {
+          mask++;
+          const src = y + 0.5 - op2Liq2SagAt(g, x + 0.5, y + 0.5, CAP);
+          if (src < 0) kept++;
+        }
+      assert.ok(kept / mask >= 0.99, `letter kept ${kept / mask} at ${u}`);
+      // above the bottom nothing of the drip shows beside the letter (no ledge, no whisker)
+      for (let y = -40; y < -1; y++) for (let x = -60; x <= 60; x += 3) assert.equal(op2Liq2Cover(g, x + 0.5, y + 0.5, 0), 0, `above the bottom at ${x},${y} u ${u}`);
+    }
+  assert.equal(op2Liq2Geom(0, STEM, 130, LIFE), null);
+  assert.equal(op2Liq2Geom(1, STEM, 130, LIFE), null);
+  assert.equal(op2Liq2Geom(1.2, STEM, 130, LIFE), null);
+});
+
+test('Liquid text v2 (v23): the whole life - bead forms, neck stretches and pinches, drop falls and fades, letter clean', () => {
+  const P = OP2_LIQ2_PHASE;
+  const len = 1.3 * CAP;
+  const tip = (u: number) => {
+    const m = coverMap(op2Liq2Geom(u, STEM, len, LIFE)!);
+    let low = -1;
+    for (let y = 0; y <= 400; y++) if (at(m, 0, y) > 0.5) low = y;
+    return { m, low };
+  };
+  // forming: a small bead right under the letter
+  const f = tip(P.form * 0.6);
+  assert.ok(f.low > 0 && f.low < 0.2 * CAP, `bead ${f.low}`);
+  // stretching: the tip goes down ever faster (accelerating), to about the drip's length
+  let last = 0;
+  let lastStep = 0;
+  for (let u = P.form; u < P.detach - 0.01; u += 0.04) {
+    const d = tip(u).low;
+    assert.ok(d >= last - 1, `monotonic at ${u}`);
+    if (u > P.form + 0.1) assert.ok(d - last >= lastStep - 2, `accelerating at ${u}`);
+    lastStep = d - last;
+    last = d;
+  }
+  const full = tip(P.detach - 0.002);
+  assert.ok(Math.abs(full.low - len) < 0.12 * CAP, `lets go at its length: ${full.low} vs ${len}`);
+  assert.ok(full.low < 1.7 * CAP, 'proportionate, not a column down the frame');
+  // just after it lets go: a gap on the axis between the stub and the drop
+  const g1 = tip(P.detach + 0.05);
+  let gap = 0;
+  for (let y = 5; y < g1.low; y++) if (at(g1.m, 0, y) < 0.05) gap++;
+  assert.ok(gap > 3, `the neck is broken (${gap} px)`);
+  // the stub springs back: by the end of the retraction nothing hangs under the letter
+  for (const u of [P.retract + 0.01, 0.95]) {
+    const m = tip(u).m;
+    for (let y = 1; y < 0.3 * CAP; y++) for (let x = -30; x <= 30; x += 2) assert.ok(at(m, x, y) < 0.02, `clean under the letter at ${u} (${x},${y})`);
+  }
+  // the drop falls on (accelerating) and fades out: at the end of its life it is all but gone
+  const late = op2Liq2Geom(0.995, STEM, len, LIFE)!;
+  assert.ok(late.alpha < 0.01, `faded: ${late.alpha}`);
+  assert.ok(late.sag < 1e-6, 'the sag has recovered');
+  const y1 = op2Liq2Geom(P.detach + 0.1, STEM, len, LIFE)!.b1;
+  const y2 = op2Liq2Geom(P.detach + 0.2, STEM, len, LIFE)!.b1;
+  const y3 = op2Liq2Geom(P.detach + 0.3, STEM, len, LIFE)!.b1;
+  assert.ok(y3 - y2 > y2 - y1 && y2 > y1, 'the drop accelerates');
+});
+
+test('Liquid text v2 (v23): smooth - no jump between neighbouring moments, anti-aliased edges', () => {
+  // ~0.8 ms apart (0.0005 of the life) no pixel may change by more than an edge moving ~3/4 px: a shape
+  // popping in or out, a step in the neck or a flicker would change some pixel by ~1
+  const grid = (g: NonNullable<ReturnType<typeof op2Liq2Geom>>) => {
+    const out: number[] = [];
+    for (let y = -10; y <= 360; y += 3) for (let x = -40; x <= 40; x += 2) out.push(op2Liq2Cover(g, x + 0.5, y + 0.5, 0));
+    return out;
+  };
+  for (const site of [STEM, BOWL]) {
+    let prev = grid(op2Liq2Geom(0.0005, site, 1.4 * CAP, LIFE)!);
+    for (let u = 0.001; u < 0.9995; u += 0.0005) {
+      const cur = grid(op2Liq2Geom(u, site, 1.4 * CAP, LIFE)!);
+      let worst = 0;
+      for (let i = 0; i < cur.length; i++) worst = Math.max(worst, Math.abs(cur[i] - prev[i]));
+      assert.ok(worst < 0.75, `${JSON.stringify(site)} jumps by ${worst.toFixed(3)} at ${u.toFixed(4)}`);
+      prev = cur;
+    }
+  }
+  // edges are anti-aliased: partial coverage along the bead's side
+  const m = coverMap(op2Liq2Geom(0.5, STEM, 130, LIFE)!);
+  assert.ok(m.some((c) => c > 0.1 && c < 0.9));
+});
+
+test('Liquid text v2 (v23): every drip completes before its text leaves (never cut mid-drip)', () => {
+  for (const timing of ['overlap', 'sequential'] as const)
+    for (const count of [1, 2, 3, 4])
+      for (let seed = 1; seed < 60; seed++) {
+        const t0 = 2;
+        const end = t0 + 0.6 + (seed % 9) * 0.45;
+        const plan = op2Liq2Plan(sites(10), t0, 100, { count, timing, pace: 1.02, lengthPct: 100, seed, end });
+        for (const p of plan) {
+          assert.ok(p.end <= end - 1 / 30 + 1e-9, `${timing} x${count} seed ${seed}: ends ${p.end} after the text leaves at ${end}`);
+          assert.ok(p.life >= OP2_LIQ2_MIN_LIFE * LIFE - 1e-9, 'never a stub of a drip');
+          assert.ok(p.start >= t0);
+          assert.ok(p.detach < p.end);
+        }
+      }
+  // a screen too short for a drip has none; a shorter one gets a shorter, smaller drip
+  assert.equal(op2Liq2Plan(sites(4), 0, 9, { count: 1, timing: 'overlap', pace: 1.02, lengthPct: 100, seed: 3, end: 0.5 }).length, 0);
+  const short = op2Liq2Plan(sites(4), 0, 9, { count: 1, timing: 'overlap', pace: 1.02, lengthPct: 100, seed: 3, end: 1.4 });
+  const long = op2Liq2Plan(sites(4), 0, 9, { count: 1, timing: 'overlap', pace: 1.02, lengthPct: 100, seed: 3, end: 9 });
+  assert.equal(short.length, 1);
+  assert.ok(short[0].life < long[0].life && short[0].len < long[0].len);
+  // the max length setting caps every drip
+  const capped = op2Liq2Plan(sites(9), 0, 30, { count: 2, timing: 'overlap', pace: 1, lengthPct: 200, maxLen: 0.8, seed: 4 });
+  assert.ok(capped.length > 5 && capped.every((p) => p.len <= 0.8 + 1e-9));
+});
+
+test('Liquid text v2 (v23): the first drip lands on a random word / letter - not always the first', () => {
+  for (const W of [2, 3, 5, 8]) {
+    // 3 letters a word; words land 0.3 s apart (a line revealed word by word)
+    const ss = Array.from({ length: W * 3 }, (_, i) => ({ funnelCaps: 0.3 + (i % 3) * 0.2, word: Math.floor(i / 3) }));
+    const words = Array.from({ length: W }, (_, i) => ({ id: i, land: 1 + i * 0.3 }));
+    const firstWord: number[] = new Array(W).fill(0);
+    const firstLetter = new Set<number>();
+    const N = 600;
+    for (let seed = 0; seed < N; seed++) {
+      const plan = op2Liq2Plan(ss, 1, 60, { count: 1, timing: 'overlap', pace: 1.02, lengthPct: 100, seed: (seed * 7919) % 1000003, words, end: 20 });
+      assert.ok(plan.length > 0);
+      const f = plan[0];
+      firstWord[ss[f.site].word]++;
+      firstLetter.add(f.site);
+      // it starts only once its word is in
+      assert.ok(f.start >= words[ss[f.site].word].land - 1e-9);
+    }
+    // roughly uniform over the words: word 0 is not favoured, every word gets its turn
+    for (let w = 0; w < W; w++) {
+      const share = firstWord[w] / N;
+      assert.ok(share > 0.5 / W && share < 1.6 / W, `W=${W}: word ${w} first in ${(share * 100).toFixed(1)} %`);
+    }
+    assert.ok(firstLetter.size >= Math.min(W * 3, 6), `${firstLetter.size} different first letters`);
+  }
+  // a word with nothing to drip from (all descenders) is skipped, never starting earlier than planned
+  const ss = [{ funnelCaps: 0.5, word: 0 }, { funnelCaps: 0.5, word: 2 }];
+  const words = [0, 1, 2].map((i) => ({ id: i, land: i }));
+  for (let seed = 0; seed < 50; seed++) {
+    const full = op2Liq2Plan(ss, 0, 30, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed, words, end: 30 });
+    for (let t = 0; t < 4; t += 0.05) {
+      const part = op2Liq2Plan(ss, 0, t, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed, words, end: 30 });
+      assert.deepEqual(part, full.slice(0, part.length), `seed ${seed} at ${t}: the plan never changes as time goes on`);
+    }
+  }
+});
+
+test('Liquid text v2 (v23): letters at random over the whole line, never the same twice in a row, deterministic', () => {
   for (const timing of ['overlap', 'sequential'] as const)
     for (const count of [1, 2, 3, 4]) {
       const opts = { count, timing, pace: 1, lengthPct: 100, seed: 1234 };
-      const plan = op2Liq2Plan(sites(12), 0, 30, opts);
+      const plan = op2Liq2Plan(sites(12), 0, 40, opts);
       assert.ok(plan.length > 10, `${timing} x${count}: drips keep coming`);
       for (let i = 1; i < plan.length; i++) {
         assert.notEqual(plan[i].site, plan[i - 1].site, `${timing} x${count}: same letter back to back at ${i}`);
         assert.ok(plan[i].start >= plan[i - 1].start, 'in start order');
-        // never a letter that is still hanging
-        for (let j = Math.max(0, i - 8); j < i; j++) if (plan[j].detach > plan[i].start) assert.notEqual(plan[i].site, plan[j].site);
+        // never a letter whose drip is still running
+        for (let j = Math.max(0, i - 8); j < i; j++) if (plan[j].end > plan[i].start) assert.notEqual(plan[i].site, plan[j].site);
       }
-      // over the whole line, not just its first letter
       const used = new Set(plan.map((p) => p.site));
       assert.ok(used.size >= 9, `${timing} x${count}: ${used.size} of 12 letters drip`);
-      assert.ok(!plan.every((p) => p.site === 0));
       // deterministic: the same plan from the same seed, whatever time it is asked at (preview == export, scrubbing)
-      assert.deepEqual(op2Liq2Plan(sites(12), 0, 30, opts), plan);
+      assert.deepEqual(op2Liq2Plan(sites(12), 0, 40, opts), plan);
       const early = op2Liq2Plan(sites(12), 0, 12, opts);
       assert.deepEqual(early, plan.slice(0, early.length));
     }
-  // another line (seed) picks other letters
   const a = op2Liq2Plan(sites(12), 0, 10, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed: op2TextHash('everyone thinks im crazy') });
   const b = op2Liq2Plan(sites(12), 0, 10, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed: op2TextHash('liquid') });
   assert.notDeepEqual(a.map((p) => p.site), b.map((p) => p.site));
   // a one-letter word still drips (the same letter, again and again)
-  const one = op2Liq2Plan(sites(1), 0, 5, { count: 2, timing: 'overlap', pace: 1, lengthPct: 100, seed: 1 });
+  const one = op2Liq2Plan(sites(1), 0, 8, { count: 2, timing: 'overlap', pace: 1, lengthPct: 100, seed: 1 });
   assert.ok(one.length >= 3 && one.every((p) => p.site === 0));
+  // the shape is a pure function of its inputs
+  assert.deepEqual(op2Liq2Geom(0.37, STEM, 120, LIFE), op2Liq2Geom(0.37, STEM, 120, LIFE));
 });
 
-test('Liquid text v2: drips at a time and the timing (one after another / overlap slightly)', () => {
-  const hanging = (plan: ReturnType<typeof op2Liq2Plan>, t: number) => plan.filter((p) => p.start <= t && p.detach > t).length;
+test('Liquid text v2 (v23): drips at a time and the timing (one after another / overlap slightly)', () => {
+  const running = (plan: ReturnType<typeof op2Liq2Plan>, t: number) => plan.filter((p) => p.start <= t && p.end > t).length;
   for (const count of [1, 2, 3, 4]) {
-    const seq = op2Liq2Plan(sites(20), 0, 20, { count, timing: 'sequential', pace: 1, lengthPct: 100, seed: 7 });
-    const ovl = op2Liq2Plan(sites(20), 0, 20, { count, timing: 'overlap', pace: 1, lengthPct: 100, seed: 7 });
+    const seq = op2Liq2Plan(sites(20), 0, 30, { count, timing: 'sequential', pace: 1, lengthPct: 100, seed: 7 });
     let maxSeq = 0;
-    let maxOvl = 0;
-    for (let t = 0; t < 20; t += 1 / 60) {
-      maxSeq = Math.max(maxSeq, hanging(seq, t));
-      maxOvl = Math.max(maxOvl, hanging(ovl, t));
-    }
-    assert.equal(maxSeq, count, `one after another: at most ${count} hanging`);
-    assert.ok(maxOvl > count && maxOvl <= count * 2, `overlap: briefly ${maxOvl} hanging`);
+    for (let t = 0; t < 30; t += 1 / 60) maxSeq = Math.max(maxSeq, running(seq, t));
+    assert.equal(maxSeq, count, `one after another: at most ${count} at once`);
   }
-  // overlap: in one lane the next starts 80 % through the one before (reference 83-94 %)
-  const one = op2Liq2Plan(sites(8), 0, 10, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed: 3 });
-  for (let i = 1; i < one.length; i++) {
-    const f = (one[i].start - one[i - 1].start) / (one[i - 1].detach - one[i - 1].start);
-    assert.ok(Math.abs(f - 0.8) < 1e-6, `${f}`);
-  }
-  // one after another: the next starts only once the one before has let go
-  const seq = op2Liq2Plan(sites(8), 0, 10, { count: 1, timing: 'sequential', pace: 1, lengthPct: 100, seed: 3 });
-  for (let i = 1; i < seq.length; i++) assert.ok(seq[i].start >= seq[i - 1].detach);
-  // a reference-length drip takes about a second at pace 1
-  const d = op2Liq2Duration(op2Liq2Length(0.6), 1);
-  assert.ok(d > 0.9 && d < 1.3, `${d}`);
+  // overlap: in one lane the next starts as the one before lets go; one after another: once it is gone
+  const one = op2Liq2Plan(sites(8), 0, 12, { count: 1, timing: 'overlap', pace: 1, lengthPct: 100, seed: 3 });
+  for (let i = 1; i < one.length; i++) assert.ok(Math.abs(one[i].start - one[i - 1].detach) < 1e-9);
+  assert.ok(one.some((p, i) => i > 0 && running(one, p.start + 0.01) === 2), 'overlap: two briefly at once');
+  const seq = op2Liq2Plan(sites(8), 0, 12, { count: 1, timing: 'sequential', pace: 1, lengthPct: 100, seed: 3 });
+  for (let i = 1; i < seq.length; i++) assert.ok(seq[i].start >= seq[i - 1].end);
+  // a drip lives ~1.6 s at the default pace, faster pace = shorter life
+  assert.ok(Math.abs(op2Liq2Life(1.02) - 1.632) < 1e-9);
+  assert.ok(op2Liq2Life(0.5) < op2Liq2Life(1.02));
+  // lengths: proportionate (about 1-1.7 caps at 100 %), wider bottoms a bit longer
+  assert.ok(op2Liq2Length(0.75, 1) <= OP2_LIQ2_LEN_MAX * 1.1 + 1e-9 && op2Liq2Length(0.3, 0) >= OP2_LIQ2_LEN_MIN * 0.9 - 1e-9);
+  assert.ok(op2Liq2Length(0.7) > op2Liq2Length(0.3));
   // Auto: one at a time on a word / short line, more on long or fast lines, never more than letters
   assert.equal(op2Liq2AutoCount(6, 1), 1);
   assert.equal(op2Liq2AutoCount(12, 1), 2);
@@ -399,4 +498,6 @@ test('Liquid text v2: drips at a time and the timing (one after another / overla
   assert.equal(op2Liq2AutoCount(12, 4), 3, 'a fast line gets one more');
   assert.equal(op2Liq2AutoCount(2, 9), 1, 'a short word stays at one');
   assert.equal(op2Liq2AutoCount(40, 9), 4);
+  assert.equal(op2TableSmooth([0, 1, 2], 1), 1);
 });
+

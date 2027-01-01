@@ -168,7 +168,7 @@ async function bench(req: FrameRequest, n = 60): Promise<{ median: number; p90: 
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false })!;
-  const lyrics = lyricSet(req.lyrics);
+  const lyrics = req.lyricLines ?? (req.lines ? req.lines.map((l) => line(l.text, l.start, l.per ?? 0.32)) : lyricSet(req.lyrics));
   const img = await bgImage(req.bg);
   const ms: number[] = [];
   for (let i = 0; i < n; i++) {
@@ -203,7 +203,7 @@ async function rainCheck(req: FrameRequest & { times: number[] }): Promise<Array
   canvas.width = req.w;
   canvas.height = req.h;
   const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true })!;
-  const lyrics = lyricSet(req.lyrics);
+  const lyrics = req.lyricLines ?? (req.lines ? req.lines.map((l) => line(l.text, l.start, l.per ?? 0.32)) : lyricSet(req.lyrics));
   const img = await bgImage(req.bg);
   const draw = (t: number, style: LyricStyleConfig) =>
     renderLyricFrame({

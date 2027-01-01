@@ -831,7 +831,7 @@ const OURPLAYLIST2: Record<string, EffectSetting[]> = {
     ]),
     pct('ourplaylist2.popSize', 'Burst size', 30, 250),
   ],
-  liquidV2: [sl('ourplaylist2.liq2Every', 'Drip pace', 0.4, 3, 's', 0.01, 2), pct('ourplaylist2.liq2Length', 'Drip length', 30, 200)],
+  liquidV2: [sl('ourplaylist2.liq2Every', 'Drip pace', 0.4, 3, 's', 0.01, 2), pct('ourplaylist2.liq2Length', 'Drip length', 30, 200), sl('ourplaylist2.liq2MaxLen', 'Max drip length', 0.5, 4, '×', 0.1, 1)],
   star: [
     pct('ourplaylist2.symbolSize', 'Size', 30, 800),
     sl('ourplaylist2.symbolPoints', 'Points', 4, 12),

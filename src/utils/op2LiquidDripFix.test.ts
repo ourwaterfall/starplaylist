@@ -61,11 +61,12 @@ test('drip fix: a hanging drip never reaches further below its letter than its o
   // the frame-level check: liq2Drips on a thin-stem site, every frame of 6 s at 30 fps, the hanging
   // drip's tip stays within the slenderness limit (the old code let it hang 4.4 caps)
   const cap = 107;
-  const site: Op2DripSite = { x: 500, stroke: THIN_STEM.stroke * cap, bottom: 593, counter: false, funnel: THIN_STEM.funnel * cap, cap, gapL: 20, gapR: 20, band: 0 };
+  const site: Op2DripSite = { x: 500, stroke: THIN_STEM.stroke * cap, contact: THIN_STEM.funnel * cap, wall: 0.25 * cap, word: 0, bottom: 593, counter: false, funnel: THIN_STEM.funnel * cap, cap, gapL: 20, gapR: 20, band: 0 };
   const lim = OP2_LIQ2_MAX_SLENDER * op2Liq2BodyCaps(THIN_STEM.stroke, THIN_STEM.funnel) * 1.06 * cap;
   let maxDepth = 0;
   for (let f = 0; f < 180; f++) {
-    for (const d of liq2Drips([site], f / 30, 0, OP2_LIQUID_DEFAULTS, 1080, 7, 2)) if (!d.fall) maxDepth = Math.max(maxDepth, d.depth);
+    // Liquid text v2 rebuild: the hanging shape's lowest point (thread + bead) while it still hangs
+    for (const d of liq2Drips([site], f / 30, 0, OP2_LIQUID_DEFAULTS, 1080, 7, 2)) if (!d.g.fallen) maxDepth = Math.max(maxDepth, d.g.reach);
   }
   assert.ok(maxDepth > 0.5 * cap, 'it does drip');
   assert.ok(maxDepth <= lim + 1e-6, `tip ${maxDepth.toFixed(1)} px <= ${lim.toFixed(1)} px`);
@@ -79,7 +80,7 @@ function canonStub(r: FxRun): Op2DripSite[] {
     const cap = r.cap;
     // the shared letters of "feel" and "feeling" read the same (one grid per word)
     const stroke = (ch === 'm' ? 0.203 : ch === 'e' ? 0.25 : 0.188) * cap;
-    out.push({ x: (i + 0.5) * cap * 0.5, stroke, bottom: 0, counter: ch === 'e', funnel: ch === 'e' ? 0.198 * cap : stroke, cap, gapL: Infinity, gapR: i < r.text.length - 1 ? 4 : Infinity, band: 0 });
+    out.push({ x: (i + 0.5) * cap * 0.5, stroke, contact: stroke, wall: 0.25 * cap, word: -1, bottom: 0, counter: ch === 'e', funnel: ch === 'e' ? 0.198 * cap : stroke, cap, gapL: Infinity, gapR: i < r.text.length - 1 ? 4 : Infinity, band: 0 });
   });
   return out;
 }

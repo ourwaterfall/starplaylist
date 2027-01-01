@@ -466,7 +466,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     },
     liq2: {
       label: 'Liquid text v2',
-      hint: "One drip at a time: the letter itself flows down into a long drip that falls away, while the letter springs back. The text's own pixels are warped (GPU); without GPU support the text stays clean.",
+      hint: "Liquid in the letter's own colour grows out of the bottom of a letter: a bead forms, its neck stretches and pinches off, the drop falls and fades, and the letter is clean again. The letters always stay whole and readable (they only sag a hair under the drip).",
       on: s.liq2On,
       toggle: () => set({ liq2On: !s.liq2On }),
       settings: () => (
@@ -479,6 +479,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             <PSlider label="Drip pace" value={s.liq2Every} min={R.liq2Every[0]} max={R.liq2Every[1]} step={0.01} digits={2} unit=" s" onChange={(v) => set({ liq2Every: v })} />
             <PSlider label="Drip length" value={s.liq2Length} min={R.liq2Length[0]} max={R.liq2Length[1]} step={5} unit="%" onChange={(v) => set({ liq2Length: v })} />
             <PSlider label="Drip width" value={s.liq2Width} min={R.liq2Width[0]} max={R.liq2Width[1]} step={5} unit="%" onChange={(v) => set({ liq2Width: v })} />
+            <PSlider label="Max drip length" value={s.liq2MaxLen} min={R.liq2MaxLen[0]} max={R.liq2MaxLen[1]} step={0.1} digits={1} unit=" × letter" onChange={(v) => set({ liq2MaxLen: v })} />
           </div>
           <PSeg<string>
             label="Drips at a time"
@@ -501,8 +502,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             ]}
             onChange={(v) => set({ liq2Timing: v })}
           />
-          <PToggle label="Hollow drips from round letters (the counter stretches)" checked={s.liq2Hollow} onChange={(v) => set({ liq2Hollow: v })} />
-          <p className={panelHint}>Letters are picked at random over the whole line (never the same one twice in a row). Auto = one drip at a time on a word or short line, more on long or fast lines. Overlap slightly = the next drip starts just before the last lets go (the reference). Big words drip from the moment they land; normal lines once complete. Pace 1.02 s and 100 % = the reference.</p>
+          <p className={panelHint}>The first drip lands on a random word and letter of the line (any word, any row), then letters are picked at random over the whole line (never the same one twice in a row). Every drip finishes before its words leave the screen: with little time left it is shorter, with too little there is none. Auto = one drip at a time on a word or short line, more on long or fast lines. Overlap slightly = the next drip starts as the last one lets go; One after another = once it is gone. Max drip length is in letter heights.</p>
         </>
       ),
     },

@@ -2,8 +2,8 @@
  * ourplaylist v2, v19+ effects drawn for real (needs @napi-rs/canvas; set CANVAS_MOD to run): every
  * effect changes the frame only while it acts, the preview and the export draw the same pixels, a
  * frame does not depend on the frames drawn before it, and a save with every effect off draws exactly
- * what it drew before v19. Liquid text v2 warps on WebGL2, which node has not: there it must draw the
- * clean text, pixel for pixel the same as with the effect off (layout and letter order untouched).
+ * what it drew before v19. Liquid text v2 draws on WebGL2, which node has not: there the Canvas 2D path
+ * draws the same drips (op2Liq2Cover) behind letters that stay as they are.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -123,22 +123,41 @@ test('where each effect draws: the trail right of the word', (t) => {
   });
 });
 
-test('Liquid text v2 without WebGL2: the clean text, exactly as with the effect off (layout and letter order untouched)', (t) => {
+test('Liquid text v2 without WebGL2 (Canvas 2D): the letters stay intact, drips appear below them, every frame on its own', (t) => {
   withNapi(t, (napi) => {
-    for (const patch of [{ liq2On: true }, { liq2On: true, liq2Count: 4, liq2Timing: 'sequential', liq2Length: 200 }]) {
-      for (const time of [1.0, 2.9, 3.5, 4.4, 5.9, 7.5]) {
-        const a = frame(napi, patch, time);
-        assert.equal(diff(frame(napi, {}, time), a), 0, `at ${time}`);
-        // no NaN / blank frame: the text is there
-        let ink = 0;
-        for (let i = 0; i < a.length; i += 4) if (a[i] + a[i + 1] + a[i + 2] > 0) ink++;
-        assert.ok(ink > 0);
+    let dripped = 0;
+    for (const patch of [{ liq2On: true }, { liq2On: true, liq2Count: 4, liq2Timing: 'sequential', liq2Length: 200, liq2MaxLen: 4 }]) {
+      for (let time = 0.5; time < 8.2; time += 0.1) {
+        const off = frame(napi, {}, time);
+        const on = frame(napi, patch, time);
+        // the text's pixels (far from the background in the clean frame) are all still there
+        const bg = [off[0], off[1], off[2]];
+        let mask = 0;
+        let kept = 0;
+        let added = 0;
+        for (let i = 0; i < off.length; i += 4) {
+          const dOff = Math.abs(off[i] - bg[0]) + Math.abs(off[i + 1] - bg[1]) + Math.abs(off[i + 2] - bg[2]);
+          const d = Math.abs(on[i] - off[i]) + Math.abs(on[i + 1] - off[i + 1]) + Math.abs(on[i + 2] - off[i + 2]);
+          if (dOff > 150) {
+            mask++;
+            if (d < 60) kept++;
+          } else if (d > 60) added++;
+        }
+        if (mask) assert.ok(kept / mask >= 0.95, `${JSON.stringify(patch)} at ${time.toFixed(1)}: letters kept ${(kept / mask).toFixed(3)}`);
+        if (added > 4) dripped++;
+        // preview == export, and a frame does not depend on the frames drawn before it
+        if (Math.round(time * 10) % 15 === 0) {
+          assert.equal(diff(on, frame(napi, patch, time, true)), 0, `preview == export at ${time}`);
+          frame(napi, patch, time + 1.3);
+          assert.equal(diff(on, frame(napi, patch, time)), 0, `history-free at ${time}`);
+        }
       }
     }
+    assert.ok(dripped > 10, `drips drawn on Canvas 2D in ${dripped} frames`);
   });
 });
 
-test('Liquid text v2: drip sites over the whole line, drips deterministic and finite', (t) => {
+test('Liquid text v2: drip sites over the whole line (no descender), drips deterministic and finite', (t) => {
   withNapi(t, (napi) => {
     const layer = napi.createCanvas(W * 2, H * 2);
     const c = layer.getContext('2d');
@@ -148,20 +167,27 @@ test('Liquid text v2: drip sites over the whole line, drips deterministic and fi
     const w = c.measureText('drip drop slowly').width;
     const runs = [{ text: 'drip drop slowly', x: 40, w, baseline: 200, cap: 29, font: c.font, sq: 1, ls: 0, word: 0 }];
     const pr = probeSites(layer as never, runs, W * 2, H * 2);
-    assert.ok(pr.sites.length >= 8, `${pr.sites.length} sites`);
+    assert.ok(pr.sites.length >= 6, `${pr.sites.length} sites`);
     const xs = pr.sites.map((st) => st.x);
     assert.ok(Math.min(...xs) < 40 + w * 0.2 && Math.max(...xs) > 40 + w * 0.8, 'sites span the line');
+    // no site in the middle of a descender (p, y): every site's bottom is at the baseline
+    for (const st of pr.sites) {
+      assert.ok(Math.abs(st.bottom - 200) < 29 * 0.12, `site at ${st.x} bottom ${st.bottom}`);
+      assert.equal(st.word, 0);
+      assert.ok(st.contact > 0 && st.wall > 0);
+    }
     const s = { ...OP2_LIQUID_DEFAULTS, liq2On: true };
     const used = new Set<number>();
     for (let tt = 0; tt < 8; tt += 1 / 30) {
-      const ds = liq2Drips(pr.sites, tt, 0, s, H * 2, 99, 2);
-      assert.deepEqual(ds, liq2Drips(pr.sites, tt, 0, s, H * 2, 99, 2), 'deterministic');
+      const ds = liq2Drips(pr.sites, tt, 0, s, H * 2, 99, 2, undefined, { end: 8 });
+      assert.deepEqual(ds, liq2Drips(pr.sites, tt, 0, s, H * 2, 99, 2, undefined, { end: 8 }), 'deterministic');
       for (const d of ds) {
-        for (const v of [d.x, d.y, d.depth, d.neck, d.shift, d.stretch, d.body, d.funnel]) assert.ok(Number.isFinite(v), 'finite');
+        for (const v of [d.x, d.y, d.g.b1, d.g.rb1, d.g.a1, d.g.sag, d.g.reach, d.g.halfW]) assert.ok(Number.isFinite(v), 'finite');
         used.add(Math.round(d.x));
       }
     }
-    assert.ok(used.size >= 5, `drips from ${used.size} letters`);
+    assert.ok(used.size >= 4, `drips from ${used.size} letters`);
+    assert.equal(liq2Drips(pr.sites, 7.99, 0, s, H * 2, 99, 2, undefined, { end: 8 }).length, 0, 'all over before the text leaves');
   });
 });
 

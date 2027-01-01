@@ -576,7 +576,7 @@ const OWN_EFFECTS: Partial<Record<LyricAnimationStyle, StyleEffect[]>> = {
     toggle('wmDashes', 'Watermark dashes', 'Dashes around the handle.', 'ourplaylist2.wmDashes'),
     toggle('wordExtend', 'Word extend', 'Really long-held words stretch into a scrolling row (MAAAAAN).', 'ourplaylist2.extendOn'),
     toggle('wordPop', 'Word pop', 'Big words spring in with one echo copy.', 'ourplaylist2.popOn'),
-    toggle('liquidV2', 'Liquid text v2', 'The letters themselves drip: they stretch, pinch off and fall.', 'ourplaylist2.liq2On'),
+    toggle('liquidV2', 'Liquid text v2', 'Drips grow out of the letters, pinch off and fall; the words stay readable.', 'ourplaylist2.liq2On'),
     WARP,
     WARP_V2,
   ],

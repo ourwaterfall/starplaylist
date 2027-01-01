@@ -2,8 +2,9 @@
  * ourplaylist v2 (v19+): drawing of the lyric effects (op2LiquidFx.ts has the timing and shapes). One
  * path for the live preview and the export: the renderer paints the line's text into a full-frame
  * layer, then composeOp2Fx builds the frame's text from it (word pop / reveal per word, the extend
- * trail, Liquid text v2) and lays it on the frame. Liquid text v2 warps the text's own pixels on
- * WebGL2 (op2LiquidGl.ts); without WebGL2 the text is simply drawn clean (no added shapes).
+ * trail, Liquid text v2) and lays it on the frame. Liquid text v2 (v23) keeps the letters as they are
+ * and grows drips out of their bottom edges: on WebGL2 (op2LiquidGl.ts, with a slight sag of the
+ * letter's bottom) or, without it, on Canvas 2D from the same distance field (op2Liq2Cover).
  */
 import { scratchCanvas, type ScratchCanvas, type ScratchCtx } from './scratchCanvas';
 import type { Op2Line } from './ourplaylist2Style';
@@ -17,14 +18,15 @@ import {
   op2FxTargets,
   op2Liq2AutoCount,
   op2Liq2BodyCaps,
+  op2Liq2Cover,
+  op2Liq2Geom,
   op2Liq2Plan,
-  op2Liq2State,
   op2TextHash,
   op2PopFrame,
   type Op2DripSite,
   type Op2LiquidSettings,
 } from './op2LiquidFx';
-import { OP2_GL_MAX_DRIPS, renderOp2Liquid, type LiqDrip } from './op2LiquidGl';
+import { OP2_GL_MAX_DRIPS, liqRegion, renderOp2Liquid, type LiqDrip } from './op2LiquidGl';
 
 export interface FxRun {
   text: string;
@@ -170,7 +172,13 @@ export function probeSites(layer: ScratchCanvas, runs: FxRun[], W: number, H: nu
     const baseline = Math.max(...row.map((r) => r.baseline));
     const b = unionBox(wordBoxes(row, W));
     if (!b) continue;
-    out.sites.push(...probeRow(layer, b.x0, b.x1, baseline - cap * 1.5, baseline + cap * 0.35, baseline, cap, W, H, Math.min(1, 64 / Math.max(1, cap))));
+    const found = probeRow(layer, b.x0, b.x1, baseline - cap * 1.5, baseline + cap * 0.35, baseline, cap, W, H, Math.min(1, 64 / Math.max(1, cap)));
+    // which word each letter is in (the first drip lands on a random word)
+    for (const st of found) {
+      const r = row.find((q) => st.x >= q.x - q.cap * 0.1 && st.x <= q.x + q.w + q.cap * 0.1);
+      st.word = r ? r.word : -1;
+    }
+    out.sites.push(...found);
   }
   return out;
 }
@@ -205,6 +213,13 @@ function probeRow(src: ScratchCanvas, bx0: number, bx1: number, by0: number, by1
   const capP = cap * f;
   // the baseline in probe rows: only ink above it (and a little below) counts for the profile
   const baseP = Math.min(ph - 1, Math.round((baseline - y0) * f + capP * 0.06));
+  // v23: a stroke that runs on below the baseline (the tail of a y, g, p, j) is no drip site: the
+  // drip would grow out of the middle of the stroke (v22: a "y" pulled into a dashed bar)
+  // (a column beside one is skipped too: the edge of a descender's stroke is no bottom either)
+  const below = Math.min(ph - 1, baseP + Math.max(1, Math.round(capP * 0.1)));
+  const descCol = new Uint8Array(pw);
+  for (let x = 0; x < pw; x++) for (let y = baseP + 1; y <= below; y++) if (a(x, y) > 110) descCol[x] = 1;
+  const near = Math.max(1, Math.round(capP * 0.1));
   for (let x = 0; x < pw; x++) {
     let yb = -1;
     for (let y = baseP; y >= 0; y--) {
@@ -215,6 +230,9 @@ function probeRow(src: ScratchCanvas, bx0: number, bx1: number, by0: number, by1
     }
     if (yb < 0) continue;
     inked[x] = 1;
+    let desc = false;
+    for (let q = Math.max(0, x - near); q <= Math.min(pw - 1, x + near); q++) if (descCol[q]) desc = true;
+    if (desc) continue;
     bottoms[x] = y0 + (yb + 1) / f;
     // a counter: ink (the bottom stroke), then a gap, then ink again within 0.75 caps
     let y = yb;
@@ -305,7 +323,7 @@ export function placedSites(runs: FxRun[], canonOf: (r: FxRun) => Op2DripSite[] 
       let gapR = c.gapR * sx;
       if (!Number.isFinite(gapL) && prev) gapL = Math.max(0, x - funnel / 2 - (prev.x + prev.w));
       if (!Number.isFinite(gapR) && next) gapR = Math.max(0, next.x - (x + funnel / 2));
-      sites.push({ ...c, x, bottom: Y(r.baseline + c.bottom), stroke: c.stroke * sx, funnel, gapL, gapR });
+      sites.push({ ...c, x, bottom: Y(r.baseline + c.bottom), stroke: c.stroke * sx, contact: c.contact * sx, wall: c.wall * (st ? st.sy : 1), funnel, gapL, gapR, word: r.word });
       owner.push(ri);
       rel.push(c.x);
       // the plan (how long it hangs) reads the letter as laid out, never as stretched on its way in
@@ -328,66 +346,131 @@ function siteMetrics(st: Op2DripSite): Op2Liq2SiteMetrics {
 }
 
 /**
- * Liquid text v2 at time t: the drips (warp parameters, px) planned for the line's letters
- * (op2Liq2Plan: seeded letters over the whole line, `liq2Count` at a time, overlapping or one after
- * another), each still hanging or falling.
+ * Liquid text v2 at time t: the drips (shapes, px) planned for the line's letters (op2Liq2Plan: the first
+ * on a random word, then seeded letters over the whole line, `liq2Count` at a time, overlapping or one
+ * after another, each finished before the text leaves), each somewhere in its life.
  */
 export function liq2Drips(
   sites: Op2DripSite[],
   t: number,
   t0: number,
-  s: Pick<Op2LiquidSettings, 'liq2Every' | 'liq2Length' | 'liq2Width' | 'liq2Hollow' | 'liq2Count' | 'liq2Timing'>,
+  s: Pick<Op2LiquidSettings, 'liq2Every' | 'liq2Length' | 'liq2MaxLen' | 'liq2Width' | 'liq2Count' | 'liq2Timing'>,
   H: number,
   seed: number,
   wordsPerSec = 2,
   /** v22: the text grows (word / syllable steps): letters it will have, and sites on screen at a time. */
   grow?: { letters: number; avail: (start: number) => number },
+  /** v23: when the text leaves (every drip is over by then) and when each word is fully in. */
+  timing?: { end?: number; words?: ReadonlyArray<{ id: number; land: number }> },
   /** What the plan reads of each site (default: the site as given). */
   metrics?: Op2Liq2SiteMetrics[]
 ): LiqDrip[] {
   const out: LiqDrip[] = [];
   if (!sites.length || !(t >= t0)) return out;
-  const pace = s.liq2Every / 1.02;
   const count = s.liq2Count > 0 ? s.liq2Count : op2Liq2AutoCount(grow ? grow.letters : sites.length, wordsPerSec);
   const plan = op2Liq2Plan(
-    metrics ?? sites.map(siteMetrics),
+    (metrics ?? sites.map(siteMetrics)).map((m, i) => ({ ...m, word: sites[i].word })),
     t0,
     t,
-    { count, timing: s.liq2Timing, pace, lengthPct: s.liq2Length, seed, avail: grow?.avail }
+    {
+      count,
+      timing: s.liq2Timing,
+      pace: s.liq2Every,
+      lengthPct: s.liq2Length,
+      maxLen: s.liq2MaxLen,
+      seed,
+      avail: grow?.avail,
+      end: timing?.end,
+      words: timing?.words,
+    }
   );
   const wk = s.liq2Width / 100;
   // only the last few can still be on screen
   for (const p of plan.slice(-24)) {
+    if (!(t > p.start && t < p.end)) continue;
     const site = sites[p.site];
+    if (!site) continue;
     const cap = site.cap;
-    const maxDepth = (H - site.bottom) / cap + 1;
-    const d = op2Liq2State(t, p.start, p.len, pace, maxDepth);
-    if (!d) continue;
-    if (!d.fall && d.depth * cap < 0.05) continue;
-    // the body (reference, side by side): an I's stem thins to ~0.62 of itself, a bowl (D, U, Q)
-    // narrows to a tube ~0.42 of its width
-    // (a foot's drip is cut at 0.8 of its drawn-in funnel, so its body is set 1/0.8 wider)
-    const body = Math.min(site.funnel, (Math.max(0.62 * site.stroke, 0.42 * site.funnel) * wk) / (site.band > 0 ? 0.8 : 1));
-    out.push({
-      x: site.x,
-      y: site.bottom,
-      funnel: site.funnel,
-      body,
-      gapL: site.gapL,
-      gapR: site.gapR,
-      cap,
-      hollow: s.liq2Hollow,
-      band: site.band,
-      fall: d.fall,
-      depth: d.depth * cap,
-      pinch: d.pinch,
-      neck: d.neck * cap,
-      shift: d.shift * cap,
-      stretch: d.stretch,
-      m: d.m,
-    });
+    const lenPx = Math.max(0, Math.min(p.len * cap, H - site.bottom - 2));
+    const g = op2Liq2Geom((t - p.start) / p.life, { contact: site.contact, stroke: site.stroke, wall: site.wall, cap }, lenPx, p.life, wk);
+    if (!g) continue;
+    out.push({ x: site.x, y: site.bottom, cap, g });
   }
   return out.slice(-OP2_GL_MAX_DRIPS);
+}
+
+/** The text's colour as 0-1 RGB (hex or rgb()), for the shader's fallback; black when unreadable. */
+export function inkRgb(ink: string): [number, number, number] {
+  const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(ink.trim());
+  if (h) {
+    const v = h[1].length === 3 ? h[1].split('').map((c) => c + c).join('') : h[1];
+    return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16) / 255) as [number, number, number];
+  }
+  const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(ink);
+  if (m) return [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255];
+  return [0, 0, 0];
+}
+
+/**
+ * Without WebGL2: the same drips on Canvas 2D, from the same distance field (op2Liq2Cover), in the
+ * text's colour, behind the letters (`text`: the frame's text, never changed; no sag - it is at most
+ * ~2 % of a cap on WebGL2). Above the letter's bottom a drip only shows where the letter has ink.
+ */
+export function drawDrips2d(tc: Ctx, text: ScratchCanvas, drips: LiqDrip[], ink: string, W: number, H: number): void {
+  for (const d of drips) {
+    const x0 = Math.max(0, Math.floor(d.x - d.g.halfW));
+    const x1 = Math.min(W, Math.ceil(d.x + d.g.halfW));
+    const y0 = Math.max(0, Math.floor(d.y - 0.3 * d.cap));
+    const y1 = Math.min(H, Math.ceil(d.y + d.g.reach));
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w <= 0 || h <= 0) continue;
+    const sc = scratchCanvas('op2-fx-drip', w, h);
+    if (!sc) return;
+    const c = sc.ctx;
+    clearCanvas(c, w, h);
+    const im = c.createImageData(w, h);
+    const px = im.data;
+    let any = false;
+    for (let y = 0; y < h; y++) {
+      const yy = y0 + y + 0.5 - d.y;
+      for (let x = 0; x < w; x++) {
+        // (above the bottom: as if the letter had ink everywhere, masked by its real ink below)
+        const cv = op2Liq2Cover(d.g, x0 + x + 0.5 - d.x, yy, yy < 0 ? 1 : 0);
+        if (cv <= 0) continue;
+        const i = (y * w + x) * 4;
+        px[i] = px[i + 1] = px[i + 2] = 255;
+        px[i + 3] = Math.round(cv * 255);
+        any = true;
+      }
+    }
+    if (!any) continue;
+    c.putImageData(im, 0, 0);
+    // above the bottom: only where the letter has ink (its coverage doubled, like the shader)
+    const top = Math.max(0, Math.min(h, Math.ceil(d.y - y0)));
+    if (top > 0) {
+      const mk = scratchCanvas('op2-fx-drip-mask', w, h);
+      if (mk) {
+        clearCanvas(mk.ctx, w, h);
+        mk.ctx.fillStyle = '#fff';
+        mk.ctx.fillRect(0, top, w, h - top);
+        mk.ctx.drawImage(img(text), x0, y0, w, top, 0, 0, w, top);
+        mk.ctx.drawImage(img(text), x0, y0, w, top, 0, 0, w, top);
+        c.globalCompositeOperation = 'destination-in';
+        c.drawImage(img(mk.canvas), 0, 0);
+      }
+    }
+    c.globalCompositeOperation = 'source-in';
+    c.fillStyle = ink;
+    c.fillRect(0, 0, w, h);
+    c.globalCompositeOperation = 'source-over';
+    tc.save();
+    tc.setTransform(1, 0, 0, 1, 0, 0);
+    tc.globalAlpha = 1;
+    tc.globalCompositeOperation = 'destination-over';
+    tc.drawImage(img(sc.canvas), 0, 0, w, h, x0, y0, w, h);
+    tc.restore();
+  }
 }
 
 function runAdvance(c: Ctx, r: FxRun, ch: string): number {
@@ -554,25 +637,24 @@ export function composeOp2Fx(inp: FxInput): void {
     }
   }
 
-  // -- 3. liquid text v2: the letters themselves drip (a warp of the text's own pixels, WebGL2);
-  // without WebGL2 the text stays clean and undistorted
+  // -- 3. liquid text v2 (v23): drips grow out of the letters' bottoms, the letters stay intact
   // (not while a held word's row scrolls: its letters are no longer where the drips were found)
   if (s.liq2On && !extending && op2FxTargets(s.liq2Target, big)) {
     // each word's sites read once from the word alone (canonSites), placed under it as drawn now
     const pr = placedSites(runs);
-    // v22 (the user: "it takes forever before dripping"): drips start the moment the text lands - a
-    // big word from when it lands, a normal line from its first word (no longer once it is complete);
-    // as the text grows each drip only picks letters already on screen when it starts
+    // a big word's screen from when it lands, a normal line from its first word; as the text grows
+    // each drip only picks letters already on screen (and settled, after a word pop) when it starts
     const t0 = big ? fxWordStart(line, inp.word) : line.start;
     // seeded by the line's text (and the screen's word on big screens): preview == export
     const seed = (s.seed + op2TextHash(line.words.join(' ')) + (big ? Math.round(t0 * 30) : 0)) % 1000003;
     const span = Math.max(0.3, line.doneAt - line.start);
     const letters = Array.from((big ? (line.words[inp.word] ?? '') : line.words.join('')).replace(/[^\p{L}\p{N}]/gu, '')).length;
+    const settle = s.popOn ? s.popMs / 1000 : 0;
     // letters on screen when a drip starts: whole words before that moment's word, and the part of
     // that word shown then - from the text and the word's own metrics only, never from where the line
     // happens to sit now, so a later word or a re-centring never changes an earlier pick
     const avail = (start: number) => {
-      const st = stepAt2(line, Math.max(start, t0));
+      const st = stepAt2(line, Math.max(start - settle, t0));
       if (!st) return pr.sites.length;
       let n = 0;
       for (let i = 0; i < pr.sites.length; i++) {
@@ -587,18 +669,32 @@ export function composeOp2Fx(inp: FxInput): void {
       }
       return n;
     };
-    const drips = liq2Drips(pr.sites, t, t0, s, H, seed, line.words.length / span, { letters: Math.max(1, letters), avail }, pr.metrics);
-    if (drips.length) {
-      let x0 = Infinity;
-      let x1 = -Infinity;
-      let y0 = Infinity;
-      for (const d of drips) {
-        const reach = d.funnel / 2 + Math.max(Number.isFinite(d.gapL) ? d.gapL : d.cap, Number.isFinite(d.gapR) ? d.gapR : d.cap, 0.08 * d.cap) + 4;
-        x0 = Math.min(x0, d.x - reach);
-        x1 = Math.max(x1, d.x + reach);
-        y0 = Math.min(y0, d.y - d.cap);
+    // when the text leaves: every drip has finished by then (never cut mid-drip)
+    let end = line.end;
+    if (big) {
+      for (const st of line.steps) if (st.t > t0 + 1e-6 && st.w !== inp.word) {
+        end = Math.min(end, st.t);
+        break;
       }
-      renderOp2Liquid(T.canvas, tc, { W, H, drips, region: { x0, y0, x1, y1: H } });
+    } else if (s.extendOn) {
+      // a word that extends later in the line takes the line over: the drips are done by then
+      line.words.forEach((_, i) => {
+        const wt = line.wordTimes[i];
+        const ws = fxWordStart(line, i);
+        if (wt && ws > t0 && op2ExtendHeld(s, wt.sungEnd - wt.start, line.wordMedian ?? 0)) end = Math.min(end, ws);
+      });
+    }
+    // when each word is fully in (its last reveal step): the first drip picks a random one
+    const landOf = (w: number) => {
+      let at = fxWordStart(line, w);
+      for (const st of line.steps) if (st.w === w) at = st.t;
+      return at + settle;
+    };
+    const words = big ? [{ id: inp.word, land: t0 + settle }] : line.words.map((_, i) => ({ id: i, land: landOf(i) }));
+    const drips = liq2Drips(pr.sites, t, t0, s, H, seed, line.words.length / span, { letters: Math.max(1, letters), avail }, { end, words }, pr.metrics);
+    if (drips.length) {
+      const region = liqRegion(drips)!;
+      if (!renderOp2Liquid(T.canvas, tc, { W, H, drips, region, ink: inkRgb(ink) })) drawDrips2d(tc, T.canvas, drips, ink, W, H);
     }
   }
 
