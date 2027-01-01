@@ -24,7 +24,7 @@
  * get Line sweep and Text spacing off; new projects get both on).
  */
 
-import { OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT } from './op2Fonts';
+import { OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT, migrateOp2FontId } from './op2Fonts';
 
 // ---- Settings ----------------------------------------------------------------------------------------
 
@@ -173,7 +173,7 @@ export const OP2_TEXTFX_RANGES = {
 } as const;
 
 // The elegant faces (v21: 50, lazy-loaded): src/utils/op2Fonts.ts
-export { OP2_ELEGANT_FONTS, OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT, OP2_FONTS_V20, OP2_FONT_GROUPS, op2ElegantFont, type Op2ElegantFont, type Op2FontGroup } from './op2Fonts';
+export { OP2_ELEGANT_FONTS, OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT, OP2_FONTS_V20, OP2_FONT_GROUPS, migrateOp2FontId, migrateOp2FontList, op2ElegantFont, type Op2ElegantFont, type Op2FontGroup } from './op2Fonts';
 
 export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   // on for NEW projects (migrateOp2 turns them off for saves made before v20)
@@ -233,15 +233,22 @@ function hex(v: unknown, d: string): string {
 
 /** The face list as saved: known ids (in the catalogue's order, no repeats); empty or missing = the default. */
 export function sanitizeFontList(v: unknown, d: readonly string[]): string[] {
-  if (!Array.isArray(v)) return [...d];
-  const set = new Set(v.filter((x): x is string => typeof x === 'string'));
+  // 2026-12-31 the shared list: an old Font changer id migrates to the shared face that replaces it
+  const fallback = d.map((x) => migrateOp2FontId(x) ?? x);
+  if (!Array.isArray(v)) return fallback;
+  const set = new Set<string>();
+  for (const x of v) {
+    const id = migrateOp2FontId(x);
+    if (id) set.add(id);
+  }
   const out = OP2_ELEGANT_IDS.filter((id) => set.has(id));
-  return out.length ? out : [...d];
+  return out.length ? out : fallback;
 }
 
 /** A single saved face id: known ids only, else the default. */
 export function sanitizeFontId(v: unknown, d: string): string {
-  return typeof v === 'string' && OP2_ELEGANT_IDS.includes(v) ? v : d;
+  const id = migrateOp2FontId(v);
+  return id && OP2_ELEGANT_IDS.includes(id) ? id : d;
 }
 
 /** The two faces of the alternating pick (valid ids; defaults Mickten / Coolvetica Rg). */

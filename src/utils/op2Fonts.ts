@@ -1,37 +1,34 @@
 /**
- * ourplaylist v2 Font changer faces (v21, 2026-12-26: "make sure I can choose the random fonts, and
- * install 50 of the best, most popular and elegant fonts"; v22: renamed Font changer, plus Mickten,
- * Berkshire Swash and Coolvetica Rg). 50 Google Fonts faces, SIL OFL or Apache 2.0, Latin subsets as
- * woff2 in public/fonts (licence beside each; fetched by scripts/fetch-op2-fonts.py, not package
- * dependencies), and the three faces the app already had in src/index.css / the device:
- *   - Mickten (Sronstudio, commercial): @font-face 'Mickten' (device copy or public/fonts/Mickten.woff2),
- *   - Berkshire Swash (SIL OFL): @font-face 'Berkshire Swash', the free look-alike that draws when
- *     Mickten is missing,
- *   - Coolvetica Rg (Typodermic, commercial): the Normal words face; draws when the device has it or
- *     the user uploaded their copy, else Onest (SIL OFL) draws.
+ * ourplaylist v2 Font changer faces.
  *
- * Loading is lazy: a face is registered (a FontFace on document.fonts) only when it is needed: the
- * faces the user selected (renderer, preview / export preloads) and, in the picker, the rows scrolled
- * into view. The first six (v20) keep their @font-face families in src/index.css (other styles use
- * "Thunder Script"), the browser fetches those only when they are used too.
+ * 2026-12-31 the user: "for all fonts remove all the fonts in font changer on ourplaylist v2 and add
+ * the font on primo v2 the whole list, add all those fonts across all styles ... and make sure all
+ * fonts are synced across all files". The old 53-face catalogue (50 Google faces fetched by
+ * scripts/fetch-op2-fonts.py + Mickten, Berkshire Swash, Coolvetica Rg) is gone: the Font changer now
+ * offers the one shared list, src/utils/fontCatalogue.ts (Primo v2's 19 faces), which every style's
+ * picker uses too. This module is the ourplaylist v2 adapter over it (the old id / field names are
+ * kept so the picker, renderer and saved projects keep working), plus the migration of old saves.
+ *
+ * Loading stays lazy: a face is loaded (document.fonts.load through a paced queue) only when it is
+ * selected (renderer, preview / export preloads) and, in the picker, when its row scrolls into view.
+ * Every shared face is registered by src/index.css or the Google Fonts link in index.html, so no
+ * FontFace is added by hand any more.
  */
 
+import { SHARED_FONTS, SHARED_FONT_GROUPS, SHARED_FONT_IDS, sharedFont, type SharedFontGroup } from './fontCatalogue';
 import { createFontLoadQueue, type FontLoadCallOptions, type FontLoadQueue } from './fontLoadQueue';
 
-export type Op2FontGroup = 'script' | 'serif' | 'display';
-export const OP2_FONT_GROUPS: ReadonlyArray<[Op2FontGroup, string]> = [
-  ['script', 'Script'],
-  ['serif', 'Serif italic'],
-  ['display', 'Display'],
-];
+export type Op2FontGroup = SharedFontGroup;
+/** Groups of the Font changer list (Sans / Serif / Script / Display / Mono), in catalogue order. */
+export const OP2_FONT_GROUPS: ReadonlyArray<[Op2FontGroup, string]> = SHARED_FONT_GROUPS;
 
 export interface Op2ElegantFont {
   id: string;
   label: string;
   group: Op2FontGroup;
-  /** CSS family name (its own family per file, so the canvas never synthesises a slant or weight). */
+  /** CSS family name. */
   family: string;
-  /** The woff2 in public/fonts. */
+  /** The bundled file in public/fonts ('' when the device, an upload or Google Fonts provides it). */
   file: string;
   /** The licence file beside it. */
   license: string;
@@ -42,87 +39,121 @@ export interface Op2ElegantFont {
   load: string;
   /** Joined script: letter spacing would break the joins, so Text spacing leaves it alone. */
   connected: boolean;
-  /** Registered by src/index.css (the v20 six), not on demand. */
+  /** Registered by src/index.css / index.html, not on demand. */
   css: boolean;
 }
 
-const SCRIPT_FALLBACK = '"Snell Roundhand", "Apple Chancery", cursive';
-const SERIF_FALLBACK = 'Georgia, "Times New Roman", serif';
-
-type Row = [id: string, label: string, group: Op2FontGroup, file: string, license: string, weight: number, connected: boolean, family?: string, stack?: string];
-// [id, label, group, woff2, licence, weight, joined script, CSS family (one already in src/index.css), own CSS stack]
-const ROWS: Row[] = [
-  // ---- Script ----
-  ['mickten', 'Mickten', 'script', 'Mickten.woff2', '', 400, true, 'Mickten', '"Mickten", "Berkshire Swash", "Lobster Two", Georgia, cursive'],
-  ['berkshireswash', 'Berkshire Swash', 'script', 'BerkshireSwash-Regular.woff2', 'BerkshireSwash-OFL.txt', 400, true, 'Berkshire Swash', '"Berkshire Swash", "Lobster Two", Georgia, cursive'],
-  ['greatvibes', 'Great Vibes', 'script', 'GreatVibes-Regular.woff2', 'GreatVibes-OFL.txt', 400, true, 'Op2 Great Vibes'],
-  ['italianno', 'Italianno', 'script', 'Italianno-Regular.woff2', 'Italianno-OFL.txt', 400, true, 'Thunder Script'],
-  ['allura', 'Allura', 'script', 'Allura-Regular.woff2', 'Allura-OFL.txt', 400, true, 'Op2 Allura'],
-  ['parisienne', 'Parisienne', 'script', 'Parisienne-Regular.woff2', 'Parisienne-OFL.txt', 400, true, 'Op2 Parisienne'],
-  ['alexbrush', 'Alex Brush', 'script', 'AlexBrush-Regular.woff2', 'AlexBrush-OFL.txt', 400, true],
-  ['pinyonscript', 'Pinyon Script', 'script', 'PinyonScript-Regular.woff2', 'PinyonScript-OFL.txt', 400, true],
-  ['tangerine', 'Tangerine', 'script', 'Tangerine-Bold.woff2', 'Tangerine-OFL.txt', 700, true],
-  ['sacramento', 'Sacramento', 'script', 'Sacramento-Regular.woff2', 'Sacramento-OFL.txt', 400, true],
-  ['dancingscript', 'Dancing Script', 'script', 'DancingScript-SemiBold.woff2', 'DancingScript-OFL.txt', 600, true],
-  ['satisfy', 'Satisfy', 'script', 'Satisfy-Regular.woff2', 'Satisfy-LICENSE.txt', 400, true],
-  ['kaushan', 'Kaushan Script', 'script', 'KaushanScript-Regular.woff2', 'KaushanScript-OFL.txt', 400, true],
-  ['mrssaintdelafield', 'Mrs Saint Delafield', 'script', 'MrsSaintDelafield-Regular.woff2', 'MrsSaintDelafield-OFL.txt', 400, true],
-  ['monsieurladoulaise', 'Monsieur La Doulaise', 'script', 'MonsieurLaDoulaise-Regular.woff2', 'MonsieurLaDoulaise-OFL.txt', 400, true],
-  ['rougescript', 'Rouge Script', 'script', 'RougeScript-Regular.woff2', 'RougeScript-OFL.txt', 400, true],
-  ['herrvonmuellerhoff', 'Herr Von Muellerhoff', 'script', 'HerrVonMuellerhoff-Regular.woff2', 'HerrVonMuellerhoff-OFL.txt', 400, true],
-  ['petitformal', 'Petit Formal Script', 'script', 'PetitFormalScript-Regular.woff2', 'PetitFormalScript-OFL.txt', 400, true],
-  ['euphoria', 'Euphoria Script', 'script', 'EuphoriaScript-Regular.woff2', 'EuphoriaScript-OFL.txt', 400, true],
-  ['arizonia', 'Arizonia', 'script', 'Arizonia-Regular.woff2', 'Arizonia-OFL.txt', 400, true],
-  ['pacifico', 'Pacifico', 'script', 'Pacifico-Regular.woff2', 'Pacifico-OFL.txt', 400, true],
-  ['yellowtail', 'Yellowtail', 'script', 'Yellowtail-Regular.woff2', 'Yellowtail-LICENSE.txt', 400, true],
-  ['cookie', 'Cookie', 'script', 'Cookie-Regular.woff2', 'Cookie-OFL.txt', 400, true],
-  ['homemadeapple', 'Homemade Apple', 'script', 'HomemadeApple-Regular.woff2', 'HomemadeApple-LICENSE.txt', 400, true],
-  // ---- Serif italic ----
-  ['playfair', 'Playfair Display Italic', 'serif', 'PlayfairDisplay-MediumItalic.woff2', 'PlayfairDisplay-OFL.txt', 500, false, 'Op2 Playfair Italic'],
-  ['cormorant', 'Cormorant Garamond Italic', 'serif', 'CormorantGaramond-MediumItalic.woff2', 'CormorantGaramond-OFL.txt', 500, false, 'Op2 Cormorant Italic'],
-  ['bodonimoda', 'Bodoni Moda Italic', 'serif', 'BodoniModa-MediumItalic.woff2', 'BodoniModa-OFL.txt', 500, false],
-  ['dmserif', 'DM Serif Display Italic', 'serif', 'DMSerifDisplay-Italic.woff2', 'DMSerifDisplay-OFL.txt', 400, false],
-  ['librebaskerville', 'Libre Baskerville Italic', 'serif', 'LibreBaskerville-Italic.woff2', 'LibreBaskerville-OFL.txt', 400, false],
-  ['lora', 'Lora Italic', 'serif', 'Lora-MediumItalic.woff2', 'Lora-OFL.txt', 500, false],
-  ['ebgaramond', 'EB Garamond Italic', 'serif', 'EBGaramond-MediumItalic.woff2', 'EBGaramond-OFL.txt', 500, false],
-  ['fraunces', 'Fraunces Italic', 'serif', 'Fraunces-SemiBoldItalic.woff2', 'Fraunces-OFL.txt', 600, false],
-  ['instrumentserif', 'Instrument Serif Italic', 'serif', 'InstrumentSerif-Italic.woff2', 'InstrumentSerif-OFL.txt', 400, false],
-  ['crimsonpro', 'Crimson Pro Italic', 'serif', 'CrimsonPro-MediumItalic.woff2', 'CrimsonPro-OFL.txt', 500, false],
-  ['spectral', 'Spectral Italic', 'serif', 'Spectral-MediumItalic.woff2', 'Spectral-OFL.txt', 500, false],
-  ['newsreader', 'Newsreader Italic', 'serif', 'Newsreader-MediumItalic.woff2', 'Newsreader-OFL.txt', 500, false],
-  ['cardo', 'Cardo Italic', 'serif', 'Cardo-Italic.woff2', 'Cardo-OFL.txt', 400, false],
-  ['sortsmillgoudy', 'Sorts Mill Goudy Italic', 'serif', 'SortsMillGoudy-Italic.woff2', 'SortsMillGoudy-OFL.txt', 400, false],
-  // ---- Display ----
-  ['coolvetica', 'Coolvetica Rg', 'display', '', '', 400, false, 'Coolvetica Rg', '"Coolvetica Rg", "Coolvetica", "Onest", "Gilroy", "Poppins", "Montserrat", "Arial Black", sans-serif'],
-  ['cinzel', 'Cinzel', 'display', 'Cinzel-SemiBold.woff2', 'Cinzel-OFL.txt', 600, false],
-  ['cinzeldecorative', 'Cinzel Decorative', 'display', 'CinzelDecorative-Bold.woff2', 'CinzelDecorative-OFL.txt', 700, false],
-  ['prata', 'Prata', 'display', 'Prata-Regular.woff2', 'Prata-OFL.txt', 400, false],
-  ['marcellus', 'Marcellus', 'display', 'Marcellus-Regular.woff2', 'Marcellus-OFL.txt', 400, false],
-  ['italiana', 'Italiana', 'display', 'Italiana-Regular.woff2', 'Italiana-OFL.txt', 400, false],
-  ['bellefair', 'Bellefair', 'display', 'Bellefair-Regular.woff2', 'Bellefair-OFL.txt', 400, false],
-  ['gildadisplay', 'Gilda Display', 'display', 'GildaDisplay-Regular.woff2', 'GildaDisplay-OFL.txt', 400, false],
-  ['abrilfatface', 'Abril Fatface', 'display', 'AbrilFatface-Regular.woff2', 'AbrilFatface-OFL.txt', 400, false],
-  ['yesevaone', 'Yeseva One', 'display', 'YesevaOne-Regular.woff2', 'YesevaOne-OFL.txt', 400, false],
-  ['rozhaone', 'Rozha One', 'display', 'RozhaOne-Regular.woff2', 'RozhaOne-OFL.txt', 400, false],
-  ['gloock', 'Gloock', 'display', 'Gloock-Regular.woff2', 'Gloock-OFL.txt', 400, false],
-  ['forum', 'Forum', 'display', 'Forum-Regular.woff2', 'Forum-OFL.txt', 400, false],
-  ['poiretone', 'Poiret One', 'display', 'PoiretOne-Regular.woff2', 'PoiretOne-OFL.txt', 400, false],
-  ['limelight', 'Limelight', 'display', 'Limelight-Regular.woff2', 'Limelight-OFL.txt', 400, false],
-];
-
-export const OP2_ELEGANT_FONTS: readonly Op2ElegantFont[] = ROWS.map(([id, label, group, file, license, weight, connected, cssFamily, ownStack]) => {
-  const family = cssFamily ?? `Op2F ${label}`;
-  const fb = group === 'script' ? SCRIPT_FALLBACK : SERIF_FALLBACK;
-  return { id, label, group, family, file, license, weight, connected, css: !!cssFamily, stack: ownStack ?? `"${family}", ${fb}`, load: `${weight} 96px "${family}"` };
-});
-export const OP2_ELEGANT_IDS: readonly string[] = OP2_ELEGANT_FONTS.map((f) => f.id);
+/** The shared 19 faces (Primo v2's list) in the shape the Font changer has always used. */
+export const OP2_ELEGANT_FONTS: readonly Op2ElegantFont[] = SHARED_FONTS.map((f) => ({
+  id: f.id,
+  label: f.label,
+  group: f.group,
+  family: f.family,
+  file: f.file,
+  license: f.license,
+  weight: f.weight,
+  stack: f.stack,
+  load: f.load,
+  connected: f.connected,
+  css: f.css,
+}));
+export const OP2_ELEGANT_IDS: readonly string[] = SHARED_FONT_IDS;
 const BY_ID = new Map(OP2_ELEGANT_FONTS.map((f) => [f.id, f]));
-export const op2ElegantFont = (id: string | null | undefined): Op2ElegantFont | undefined => (id ? BY_ID.get(id) : undefined);
+/** A face by shared id, saved family name or old id (null when it is not in the shared list). */
+export const op2ElegantFont = (id: string | null | undefined): Op2ElegantFont | undefined => {
+  // a shared id / family name first, then an old 53-face id (so an unmigrated save still draws)
+  const f = sharedFont(id) ?? sharedFont(migrateOp2FontId(id));
+  return f ? BY_ID.get(f.id) : undefined;
+};
 
-/** The v20 six (an old save that never chose keeps picking from these). */
-export const OP2_FONTS_V20: readonly string[] = ['italianno', 'greatvibes', 'playfair', 'cormorant', 'allura', 'parisienne'];
-/** The default selection for new projects: a curated eight. */
-export const OP2_FONTS_DEFAULT: readonly string[] = ['greatvibes', 'italianno', 'alexbrush', 'pinyonscript', 'playfair', 'cormorant', 'bodonimoda', 'dmserif'];
+/**
+ * Old Font changer ids (the 53-face list) → the shared face that replaces them in a saved project.
+ * Scripts map to Mickten (the shared script face), serif italics to Playfair Display, displays to
+ * Coolvetica Rg; the faces that are in the shared list keep their own id.
+ */
+const LEGACY_TO_SHARED: Record<string, string> = {
+  mickten: 'mickten',
+  berkshireswash: 'berkshireswash',
+  coolvetica: 'coolvetica',
+  playfair: 'playfair',
+  fraunces: 'fraunces',
+  // script
+  greatvibes: 'mickten',
+  italianno: 'mickten',
+  allura: 'mickten',
+  parisienne: 'mickten',
+  alexbrush: 'mickten',
+  pinyonscript: 'mickten',
+  tangerine: 'mickten',
+  sacramento: 'mickten',
+  dancingscript: 'mickten',
+  satisfy: 'mickten',
+  kaushan: 'mickten',
+  mrssaintdelafield: 'mickten',
+  monsieurladoulaise: 'mickten',
+  rougescript: 'mickten',
+  herrvonmuellerhoff: 'mickten',
+  petitformal: 'mickten',
+  euphoria: 'mickten',
+  arizonia: 'mickten',
+  pacifico: 'mickten',
+  yellowtail: 'mickten',
+  cookie: 'mickten',
+  homemadeapple: 'mickten',
+  // serif italic
+  cormorant: 'playfair',
+  bodonimoda: 'playfair',
+  dmserif: 'playfair',
+  librebaskerville: 'playfair',
+  lora: 'playfair',
+  ebgaramond: 'playfair',
+  instrumentserif: 'playfair',
+  crimsonpro: 'playfair',
+  spectral: 'playfair',
+  newsreader: 'playfair',
+  cardo: 'playfair',
+  sortsmillgoudy: 'playfair',
+  // display
+  cinzel: 'coolvetica',
+  cinzeldecorative: 'coolvetica',
+  prata: 'coolvetica',
+  marcellus: 'coolvetica',
+  italiana: 'coolvetica',
+  bellefair: 'coolvetica',
+  gildadisplay: 'coolvetica',
+  abrilfatface: 'coolvetica',
+  yesevaone: 'coolvetica',
+  rozhaone: 'coolvetica',
+  gloock: 'coolvetica',
+  forum: 'coolvetica',
+  poiretone: 'coolvetica',
+  limelight: 'coolvetica',
+};
+
+/** A saved Font changer id (old 53-face id, shared id, shared family name) → its shared id, else null. */
+export function migrateOp2FontId(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const direct = sharedFont(v);
+  if (direct) return direct.id;
+  const legacy = LEGACY_TO_SHARED[v.trim().toLowerCase().replace(/[^a-z0-9]/g, '')];
+  return legacy ?? null;
+}
+
+/** A saved face list: every id migrated to the shared list, in catalogue order, no repeats. */
+export function migrateOp2FontList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const on = new Set<string>();
+  for (const x of v) {
+    const id = migrateOp2FontId(x);
+    if (id) on.add(id);
+  }
+  return SHARED_FONT_IDS.filter((id) => on.has(id));
+}
+
+/** The v20 six (an old save that never chose keeps picking from these; mapped to the shared list). */
+export const OP2_FONTS_V20: readonly string[] = ['mickten', 'berkshireswash', 'playfair', 'fraunces', 'coolvetica', 'bebas-neue'];
+/** The default selection for new projects: the whole shared list (every font the style offers). */
+export const OP2_FONTS_DEFAULT: readonly string[] = [...SHARED_FONT_IDS];
 
 // ---- lazy loading -----------------------------------------------------------------------------------
 
@@ -169,19 +200,21 @@ export const op2RegisteredFonts = (): string[] => [...registered];
 
 /**
  * Registers face `id` on document.fonts (no download yet: the browser fetches it when it is first used
- * or loaded), so `document.fonts.load(face.load)` works for it. The v20 six are already in the CSS.
+ * or loaded), so `document.fonts.load(face.load)` works for it. Every shared face is already in the
+ * CSS (src/index.css or the Google Fonts link), so this only records it; a face that ever ships as a
+ * bare file still gets its FontFace here.
  */
 export function op2RegisterFont(id: string): Op2ElegantFont | undefined {
   const f = op2ElegantFont(id);
-  if (!f || registered.has(id)) return f;
+  if (!f || registered.has(f.id)) return f;
   const e = env();
   if (!e) return f;
-  registered.add(id);
-  if (!f.css) {
+  registered.add(f.id);
+  if (!f.css && f.file) {
     try {
       e.fonts.add(new e.FontFace(f.family, `url(/fonts/${f.file}) format('woff2')`, { weight: String(f.weight), style: 'normal', display: 'swap' }));
     } catch {
-      registered.delete(id);
+      registered.delete(f.id);
     }
   }
   return f;
@@ -189,18 +222,20 @@ export function op2RegisterFont(id: string): Op2ElegantFont | undefined {
 
 /** Registers and loads face `id` through a paced queue; resolves true once ready (evicts failures so retries recover). */
 export function op2EnsureFont(id: string, opts?: FontLoadCallOptions): Promise<boolean> {
-  const hit = loading.get(id);
+  const f = op2ElegantFont(id);
+  if (!f) return Promise.resolve(false);
+  const hit = loading.get(f.id);
   if (hit) return hit;
-  const f = op2RegisterFont(id);
+  op2RegisterFont(f.id);
   const e = env();
-  if (!f || !e) return Promise.resolve(false);
+  if (!e) return Promise.resolve(false);
   const p = getOp2Queue(e)
     .loadOne(f.load, opts)
     .then((ok) => {
-      if (!ok) loading.delete(id);
+      if (!ok) loading.delete(f.id);
       return ok;
     });
-  loading.set(id, p);
+  loading.set(f.id, p);
   return p;
 }
 

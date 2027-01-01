@@ -10,6 +10,7 @@ import type { ScratchCtx } from './scratchCanvas';
 import { opApplyPose, opFlipPose } from './opSymbolFlip';
 import { OP_BIG_FONT_USER, opBigFontById, opDecoCorners, opDecoNudge, opDecoPlaceFor, opDecoRadius, opDecoSpin, type OpDecoSettings, type OpRect } from './ourplaylistShared';
 import { drawOpSymbol } from './opSymbols';
+import { sharedFont } from './fontCatalogue';
 
 export type { LineFace };
 
@@ -67,6 +68,13 @@ export function opBigFace(c: ScratchCtx, choice: string, fallbackId = 'anton'): 
     const fam = choice.slice(OP_BIG_FONT_USER.length).replace(/"/g, '');
     const stack = `"${fam}", ${FALLBACK}`;
     return { stack, weight: 400, cap: measuredCap(c, `400 100px ${stack}`, 0.72), squeeze: 1 };
+  }
+  // 2026-12-31 any face of the shared list (fontCatalogue.ts) draws from its own catalogue entry
+  const sf = sharedFont(choice);
+  if (sf) {
+    const probe = `${sf.weight} 100px ${sf.stack}`;
+    if (!canvasFontReady(probe)) kick(sf.load);
+    return { stack: sf.stack, weight: sf.weight, cap: measuredCap(c, probe, sf.capEm), squeeze: sf.squeeze };
   }
   const f = opBigFontById(choice) ?? opBigFontById(fallbackId)!;
   const stack = `"${f.family}", ${FALLBACK}`;

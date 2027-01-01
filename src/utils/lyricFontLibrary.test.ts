@@ -9,6 +9,7 @@
  *    normal font the verse rows / normal lines; the same frame twice is identical.
  */
 import test from 'node:test';
+import { SHARED_FONTS, sharedFont } from './fontCatalogue';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync, existsSync } from 'node:fs';
@@ -81,10 +82,14 @@ test('ourplaylist v2 fonts: Normal words font (library faces) + Big words font (
   assert.equal(st({ lineFont: 'comic' }).lineFont, 'coolvetica');
   assert.equal(st({ bigFont: OP2_BIG_FONT_SAME }).bigFont, OP2_BIG_FONT_SAME);
   assert.equal(st({ bigFont: 'biscora' }).bigFont, 'biscora');
-  assert.equal(st({ bigFont: 'nope' }).bigFont, 'bebas', 'the reference big face stays the default');
-  for (const id of ['victory-striker', 'might', 'breaking', 'marathon', 'biscora', 'bebas']) assert.ok(OP_BIG_FONTS.some((f) => f.id === id), id);
+  // 2026-12-31 the big-word default is the shared list's Bebas Neue id ('bebas' still resolves to it)
+  assert.equal(st({ bigFont: 'nope' }).bigFont, 'bebas-neue', 'the reference big face stays the default');
+  assert.equal(st({ bigFont: 'bebas' }).bigFont, 'bebas-neue', 'the old id maps to the shared Bebas Neue');
+  for (const id of ['victory-striker', 'might', 'breaking', 'marathon', 'biscora']) assert.ok(OP_BIG_FONTS.some((f) => f.id === id), id);
+  // and the shared list itself is offered in the big-word picker
+  for (const f of SHARED_FONTS) assert.ok(sharedFont(f.id) !== null, f.id);
   const loads = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 30, lineFont: 'marathon', bigFont: 'breaking' } });
-  assert.ok(loads.includes('400 96px "Marathon"') && loads.includes('400 96px "Breaking"'), String(loads));
+  assert.ok(loads.includes('400 48px "Marathon"') && loads.includes('400 48px "Breaking"'), String(loads));
 });
 
 // ---- real frames ---------------------------------------------------------------------------------------

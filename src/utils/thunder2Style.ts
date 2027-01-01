@@ -32,6 +32,7 @@
  * so the preview and the export match frame for frame. "Re-roll" changes the seed.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { sharedFont } from './fontCatalogue';
 import { hash01 } from './kennStyle';
 import { wordChunks } from './wordChunks';
 import { syllableSteps } from './syllableTiming';
@@ -44,7 +45,9 @@ export type T2Sections = 'alternate' | 'random' | 'flip' | 'video';
 export type T2ColorMode = 'auto' | 'difference' | 'white' | 'black';
 export type T2WmSpot = 'both' | 'right' | 'left';
 export type T2WmWhen = 'complete' | 'line';
-export type T2Font = 'script' | 'serif-italic' | 'signature' | 'custom';
+// 2026-12-31 'script' / 'serif-italic' / 'signature' / 'custom' stay this style's own faces; every id of the
+// one shared list (fontCatalogue.ts) is accepted too.
+export type T2Font = string;
 
 export interface Thunder2Settings {
   v: number;
@@ -199,7 +202,7 @@ export function thunder2Settings(style: Pick<LyricStyleConfig, 'thunder2'> | nul
   return {
     v: THUNDER2_VERSION,
     seed: Math.round(num(r.seed, 0, 99999, D.seed)),
-    font: pick(r.font, ['script', 'serif-italic', 'signature', 'custom'] as const, D.font),
+    font: typeof r.font === 'string' && (['script', 'serif-italic', 'signature', 'custom'].includes(r.font) || sharedFont(r.font)) ? (sharedFont(r.font)?.id ?? r.font) : D.font,
     customFont: typeof r.customFont === 'string' ? r.customFont.replace(/["\\]/g, '').slice(0, 80) : D.customFont,
     textSize: num(r.textSize, 40, 220, D.textSize),
     maxWidth: num(r.maxWidth, 50, 100, D.maxWidth),
@@ -248,6 +251,9 @@ export const T2_SCRIPT_STACK = '"Thunder Script", "Italianno", "Great Vibes", "S
 export const T2_WM_STACK = '"Thunder Serif", "Cormorant Garamond", "EB Garamond", Garamond, "Palatino Linotype", Georgia, serif';
 
 export function t2FontStack(s: Pick<Thunder2Settings, 'font' | 'customFont'>): { family: string; italic: boolean; scale: number } {
+  // 2026-12-31 any face of the one shared list (fontCatalogue.ts)
+  const shared = sharedFont(s.font);
+  if (shared) return { family: shared.stack, italic: false, scale: 1 };
   if (s.font === 'serif-italic') return { family: '"Vibey Serif", "Instrument Serif", Georgia, serif', italic: true, scale: 0.62 };
   if (s.font === 'signature') return { family: '"Allison", "Great Vibes", cursive', italic: false, scale: 0.9 };
   if (s.font === 'custom' && s.customFont) return { family: `"${s.customFont}", ${T2_SCRIPT_STACK}`, italic: false, scale: 1 };

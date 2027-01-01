@@ -420,10 +420,10 @@ test('ourplaylist v2: word finisher symbols on the syllable steps (custom marks 
 test('v7 saves: the dark strobe at the old solid-black default goes to 30 %, Anton big words go to Bebas Neue, picks stay', () => {
   const old = ourplaylist2Settings({ ourplaylist2: { v: 6, blackIntensity: 100, bigFont: 'anton' } } as never);
   assert.equal(old.blackIntensity, 30);
-  assert.equal(old.bigFont, 'bebas');
+  assert.equal(old.bigFont, 'bebas-neue'); // 2026-12-31 the shared list's id
   const untouched = ourplaylist2Settings({ ourplaylist2: { v: 5 } } as never);
   assert.equal(untouched.blackIntensity, 30);
-  assert.equal(untouched.bigFont, 'bebas');
+  assert.equal(untouched.bigFont, 'bebas-neue');
   const picked = ourplaylist2Settings({ ourplaylist2: { v: 6, blackIntensity: 55, bigFont: 'teko' } } as never);
   assert.equal(picked.blackIntensity, 55, 'a changed strength is kept');
   assert.equal(picked.bigFont, 'teko', 'a changed font is kept');

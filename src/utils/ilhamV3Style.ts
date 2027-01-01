@@ -27,6 +27,7 @@
  * Everything is a function of the lyric clock, so the preview and the export draw the same frame.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { SHARED_FONTS } from './fontCatalogue';
 
 /** v1 (2026-12-29): first release. */
 export const ILHAM_V3_VERSION = 1;
@@ -39,7 +40,9 @@ export const ILHAM_V3_FONTS = [
   { id: 'narrowBold', label: 'Arial Narrow Bold', family: '"Arial Narrow", "ArialNarrow", "Liberation Sans Narrow", "Helvetica Neue Condensed", "Nimbus Sans Narrow", sans-serif', weight: 700, load: '700 64px "Liberation Sans Narrow"' },
   { id: 'arial', label: 'Arial / Liberation Sans', family: '"Cadence Arial", Arial, sans-serif', weight: 400, load: '400 64px "Cadence Arial"' },
   { id: 'onest', label: 'Onest', family: '"Onest", "Cadence Arial", sans-serif', weight: 500, load: '500 64px "Onest"' },
-] as const;
+  // 2026-12-31 the one shared font list (fontCatalogue.ts, Primo v2's 19 faces): every style offers it
+  ...SHARED_FONTS.filter((f) => !['narrow', 'narrowBold', 'arial', 'onest'].includes(f.id)).map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, load: f.load })),
+];
 const FONT_IDS = ILHAM_V3_FONTS.map((f) => f.id) as readonly string[];
 
 export interface IlhamV3Face {

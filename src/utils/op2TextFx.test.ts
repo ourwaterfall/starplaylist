@@ -109,7 +109,9 @@ test('sanitize: ranges clamp, unknown enums fall back, the face list keeps known
   assert.equal(r.fadeEvery, 1);
   assert.equal(r.spacingIntensity, 100);
   assert.equal(r.sweepTarget, OP2_TEXTFX_DEFAULTS.sweepTarget);
-  assert.deepEqual(r.fontRandList, ['italianno', 'parisienne']);
+  // 2026-12-31 old 53-face ids migrate onto the shared 19-face list (scripts → Mickten)
+  assert.deepEqual(r.fontRandList, ['mickten']);
+  assert.deepEqual(sanitizeFontList(['greatvibes', 'playfair', 'bodonimoda'], OP2_ELEGANT_IDS), ['playfair', 'mickten']);
   assert.equal(r.sweepColor, '#ABCDEF');
   assert.deepEqual(sanitizeFontList([], OP2_ELEGANT_IDS), [...OP2_ELEGANT_IDS]);
   assert.deepEqual(sanitizeFontList('x', OP2_ELEGANT_IDS), [...OP2_ELEGANT_IDS]);
@@ -143,7 +145,7 @@ test('sanitize: ranges clamp, unknown enums fall back, the face list keeps known
   assert.equal(OP2_FONT_CASE_LABELS.title, 'First letter capital');
   assert.ok(OP2_FACE_CASE_LABELS.upper === 'ALL UPPERCASE' && OP2_FACE_CASE_LABELS.lower === 'all lowercase');
   assert.deepEqual(op2FontAltFaces({}), [...OP2_FONT_ALT_DEFAULT]);
-  assert.deepEqual(op2FontAltFaces({ fontRandAltA: 'allura', fontRandAltB: 'bad' }), ['allura', 'coolvetica']);
+  assert.deepEqual(op2FontAltFaces({ fontRandAltA: 'allura', fontRandAltB: 'bad' }), ['mickten', 'coolvetica']);
   assert.deepEqual([...OP2_FONT_PICKS], ['random', 'cycle', 'alternate']);
   assert.deepEqual([...OP2_WORD_CASES], ['upper', 'lower', 'title', 'sentence', 'typed']);
   assert.ok(OP2_FONT_CASES.includes('same') && OP2_FONT_CASES.includes('sentence') && OP2_FONT_CASES.includes('typed'));
@@ -355,14 +357,14 @@ test('random font: deterministic per word, only selected faces, never the same f
   assert.ok(seq.length >= 40);
   for (let i = 1; i < seq.length; i++) assert.notEqual(seq[i], seq[i - 1], `no repeat at ${i}`);
   assert.ok(new Set(seq).size >= 4, 'spreads over the faces');
-  const two = { ...s, fontRandList: ['allura', 'playfair'] };
+  const two = { ...s, fontRandList: ['bebas-neue', 'playfair'] };
   const seq2 = [...op2FontChoices(plan, two, 7).values()];
-  assert.ok(seq2.every((f) => f === 'allura' || f === 'playfair'));
+  assert.ok(seq2.every((f) => f === 'bebas-neue' || f === 'playfair'));
   for (let i = 1; i < seq2.length; i++) assert.notEqual(seq2[i], seq2[i - 1]);
-  const one = [...op2FontChoices(plan, { ...s, fontRandList: ['parisienne'] }, 7).values()];
-  assert.ok(one.every((f) => f === 'parisienne'));
-  const cycle = [...op2FontChoices(plan, { ...s, fontRandPick: 'cycle', fontRandList: ['italianno', 'greatvibes', 'allura'] }, 7).values()];
-  assert.deepEqual(cycle.slice(0, 6), ['italianno', 'greatvibes', 'allura', 'italianno', 'greatvibes', 'allura']);
+  const one = [...op2FontChoices(plan, { ...s, fontRandList: ['mickten'] }, 7).values()];
+  assert.ok(one.every((f) => f === 'mickten'));
+  const cycle = [...op2FontChoices(plan, { ...s, fontRandPick: 'cycle', fontRandList: ['mickten', 'berkshireswash', 'playfair'] }, 7).values()];
+  assert.deepEqual(cycle.slice(0, 6), ['mickten', 'berkshireswash', 'playfair', 'mickten', 'berkshireswash', 'playfair']);
   assert.notDeepEqual(seq, [...op2FontChoices(plan, s, 8).values()], 'another seed, another pattern');
   assert.equal(op2FontChoices(plan, { ...s, fontRandOn: false }, 7).size, 0);
 });
@@ -376,24 +378,23 @@ test('random font: letter case of the elegant words; the export loads the select
   assert.equal(op2FontCaseText('tonight', 'sentence', 'tonight'), 'Tonight');
   assert.equal(op2FontCaseText('TONIGHT', 'typed', 'tonight'), 'TONIGHT');
   assert.equal(op2FontCaseText('TONIGHT', 'same', 'tonight'), 'tonight');
+  // 2026-12-31 the random faces are the shared 19 now (greatvibes → Mickten, playfair → Playfair Display)
   const loads = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 20, fontRandOn: true, fontRandList: ['greatvibes', 'playfair'] } });
-  assert.ok(loads.includes('400 96px "Op2 Great Vibes"') && loads.includes('500 96px "Op2 Playfair Italic"'));
-  assert.ok(!loads.includes('400 96px "Op2 Allura"'));
-  assert.ok(!ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 20 } }).some((f) => f.includes('Op2 Great Vibes')), 'off: nothing extra to load');
+  assert.ok(loads.includes('400 48px "Mickten"') && loads.includes('500 48px "Playfair Display"'));
+  assert.ok(!loads.includes('400 48px "Coolvetica"'));
+  assert.ok(!ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 20 } }).some((f) => f.includes('Mickten')), 'off: nothing extra to load');
   // v22 Two faces: the two alternating faces are loaded first (so the preview's eager cap keeps them)
   const alt = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandList: ['cinzel'] } });
-  const altAt = alt.indexOf('400 96px "Mickten"');
-  assert.ok(altAt >= 0 && alt[altAt + 1] === '400 96px "Coolvetica Rg"', 'Mickten then Coolvetica Rg, before the picked faces');
-  assert.ok(alt.indexOf('600 96px "Op2F Cinzel"') > altAt + 1, 'the picked list loads after them');
-  assert.ok(alt.includes('600 96px "Op2F Cinzel"'), 'the picked list stays loaded too');
+  const altAt = alt.indexOf('400 48px "Mickten"');
+  assert.ok(altAt >= 0 && alt[altAt + 1] === '400 48px "Coolvetica"', 'Mickten then Coolvetica Rg, before the picked faces');
+  assert.ok(alt.includes('400 48px "Coolvetica"'), 'the picked list (cinzel → Coolvetica Rg) stays loaded too');
   const custom = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandAltA: 'allura', fontRandAltB: 'playfair', fontRandList: ['cinzel'] } });
-  const cAt = custom.indexOf('400 96px "Op2 Allura"');
-  assert.ok(cAt >= 0 && custom[cAt + 1] === '500 96px "Op2 Playfair Italic"', 'the chosen faces take the two slots');
-  assert.ok(custom.indexOf('600 96px "Op2F Cinzel"') > cAt + 1);
-  assert.ok(!custom.includes('400 96px "Mickten"'));
+  const cAt = custom.indexOf('400 48px "Mickten"');
+  assert.ok(cAt >= 0 && custom[cAt + 1] === '500 48px "Playfair Display"', 'the chosen faces take the two slots');
+  assert.ok(custom.indexOf('400 48px "Coolvetica"') > cAt + 1);
   // alternate off (Random / In turn) does not add the two faces
   const rand = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 22, fontRandOn: true, fontRandPick: 'random', fontRandList: ['cinzel'] } });
-  assert.ok(!rand.includes('400 96px "Mickten"'));
+  assert.ok(!rand.includes('400 48px "Mickten"'));
 });
 
 test('v22c Font changer: Two faces alternates EVERY big word itself (Mickten, Coolvetica Rg, Mickten, ...), whatever Use on / Every N say', () => {
@@ -422,8 +423,8 @@ test('v22c Font changer: Two faces alternates EVERY big word itself (Mickten, Co
   assert.deepEqual([...op2FontChoices(plan, s, 12345).values()].slice(0, 4), ['mickten', 'coolvetica', 'mickten', 'coolvetica']);
   // Face B first
   assert.deepEqual([...op2FontChoices(plan, { ...s, fontRandAltStart: 'b' }, 7).values()].slice(0, 4), ['coolvetica', 'mickten', 'coolvetica', 'mickten']);
-  // the faces are customizable (any of the 53)
-  assert.deepEqual([...op2FontChoices(plan, { ...s, fontRandAltA: 'allura', fontRandAltB: 'cinzel' }, 7).values()].slice(0, 4), ['allura', 'cinzel', 'allura', 'cinzel']);
+  // the faces are customizable (any of the shared 19)
+  assert.deepEqual([...op2FontChoices(plan, { ...s, fontRandAltA: 'bebas-neue', fontRandAltB: 'playfair' }, 7).values()].slice(0, 4), ['bebas-neue', 'playfair', 'bebas-neue', 'playfair']);
   // Random and In turn still honor First big word / Last big word / Every N
   const mickten = { ...s, fontRandPick: 'random' as const, fontRandList: ['mickten'] };
   assert.deepEqual([...op2FontChoices(plan, { ...mickten, fontRandApply: 'first' as const }, 7).values()], ['mickten', 'mickten', 'mickten']);
@@ -473,9 +474,9 @@ test('v22b Two faces: each face has its own letter case (Mickten First letter ca
   assert.equal(op2FaceWordText('ToNiGhT', 'coolvetica', bothSame, 'AsBig'), 'AsBig', 'shared case same as big words');
   assert.equal(op2FaceWordText('ToNiGhT', 'coolvetica', same, 'AsBig'), 'ToNiGhT', 'typed keeps the lyric casing');
   // custom faces: the case follows which face the word got, not the slot
-  const custom = { ...s, fontRandAltA: 'allura', fontRandAltB: 'cinzel', fontRandAltACase: 'upper' as const, fontRandAltBCase: 'lower' as const };
-  assert.equal(op2FaceWordText('we', 'allura', custom, ''), 'WE');
-  assert.equal(op2FaceWordText('WE', 'cinzel', custom, ''), 'we');
+  const custom = { ...s, fontRandAltA: 'bebas-neue', fontRandAltB: 'playfair', fontRandAltACase: 'upper' as const, fontRandAltBCase: 'lower' as const };
+  assert.equal(op2FaceWordText('we', 'bebas-neue', custom, ''), 'WE');
+  assert.equal(op2FaceWordText('WE', 'playfair', custom, ''), 'we');
   assert.equal(op2FaceWordText('we', 'mickten', custom, ''), 'we', 'a face outside the pair uses the shared case');
   // Random / In turn: the shared Letter case (these faces) setting still applies
   const rnd = { ...s, fontRandPick: 'random' as const, fontRandCase: 'upper' as const };

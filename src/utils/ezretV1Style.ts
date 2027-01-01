@@ -24,6 +24,7 @@
  * chunker, the plan (states, cuts, timings) and the small motion curves. ezretV1Renderer.ts draws it.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { SHARED_FONTS } from './fontCatalogue';
 import { estimateSyllables } from './syncCore';
 import { syllableSteps, syllableTimingKey } from './syllableTiming';
 import type { GapSymbolPlace } from './beatInvert';
@@ -102,6 +103,8 @@ export const EZRET_LINE_FONTS: readonly EzretLineFont[] = [
   { id: 'garamond', label: 'EB Garamond Italic', family: '"Ezret Garamond", "Ezret Serif", Georgia, serif', weight: 500, load: '500 96px "Ezret Garamond"' },
   { id: 'fraunces', label: 'Fraunces Italic', family: '"Ezret Fraunces", "Ezret Serif", Georgia, serif', weight: 600, load: '600 96px "Ezret Fraunces"' },
   { id: 'cardo', label: 'Cardo Italic', family: '"Ezret Cardo", "Ezret Serif", Georgia, serif', weight: 400, load: '400 96px "Ezret Cardo"' },
+  // 2026-12-31 the one shared font list (fontCatalogue.ts, Primo v2's 19 faces): every style offers it
+  ...SHARED_FONTS.filter((f) => !['playfair', 'fraunces'].includes(f.id)).map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, load: f.load })),
 ];
 
 /** Giant condensed capital faces. All bundled (SIL OFL); squeeze tuned so each reads like the reference. */
@@ -114,6 +117,8 @@ export const EZRET_BIG_FONTS: readonly EzretBigFont[] = [
   { id: 'teko', label: 'Teko', family: '"OPB Teko", "Arial Narrow", Impact, sans-serif', weight: 700, squeeze: 0.58, load: '700 96px "OPB Teko"' },
   { id: 'archivo', label: 'Archivo Black', family: '"OPB Archivo Black", "Arial Narrow", Impact, sans-serif', weight: 400, squeeze: 0.62, load: '400 96px "OPB Archivo Black"' },
   { id: 'sixcaps', label: 'Six Caps', family: '"OPB Six Caps", "Arial Narrow", Impact, sans-serif', weight: 400, squeeze: 0.9, load: '400 96px "OPB Six Caps"' },
+  // 2026-12-31 the one shared font list (fontCatalogue.ts): the style's own Oswald Bold stays the reference / default
+  ...SHARED_FONTS.filter((f) => f.id !== 'oswald').map((f) => ({ id: f.id, label: f.label, family: f.stack, weight: f.weight, squeeze: f.squeeze, load: f.load })),
 ];
 
 const LINE_FONT_IDS = EZRET_LINE_FONTS.map((f) => f.id) as readonly string[];

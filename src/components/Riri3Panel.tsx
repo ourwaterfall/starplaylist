@@ -4,6 +4,7 @@
  * Laid out for a 360 px phone (two controls per row at most).
  */
 import React, { useState } from 'react';
+import { SHARED_FONTS } from '../utils/fontCatalogue';
 import { Shuffle, Upload, X } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { RIRI3_PALETTES, RIRI3_SPEC, riri3Colors, riri3Settings, type Riri3NumKey, type Riri3Settings, type Riri3VideoMode } from '../utils/riri3Style';
@@ -149,6 +150,11 @@ export const Riri3Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts = 
             <select id="riri3-font" value={s.font} onChange={(e) => set({ font: e.target.value })} className={`${selectCls} flex-1 min-w-0`}>
               <option value="narrow">Arial Narrow (reference)</option>
               <option value="arial">Arial</option>
+              {SHARED_FONTS.filter((f) => f.id !== 'arial').map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
               {userFonts.length > 0 && (
                 <optgroup label="Your fonts">
                   {userFonts.map((f) => (

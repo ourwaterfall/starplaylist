@@ -15,7 +15,7 @@
  *  - The ending rewinds: the last ~4 s play backwards at ~1.5x speed ("BACKSEAT" -> "AND").
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
-import { hash3, normaliseSettings, typoChunks, typoFace, typoFaceLoads, typoWords, easeOutCubic, easeOutBack, easeInCubic, easeInOutCubic, smooth, type NumSpec, type TypoFace, type TypoPalette, type TypoWord } from './typoEditCommon';
+import { hash3, normaliseSettings, typoChunks, typoFace, typoFaceLoads, typoWords, easeOutCubic, easeOutBack, easeInCubic, easeInOutCubic, smooth, type NumSpec, type TypoFace, type TypoPalette, type TypoWord, sharedTypoFaces } from './typoEditCommon';
 
 export const TYPO_V4_VERSION = 1;
 
@@ -34,13 +34,13 @@ export const TYPO_V4_PALETTES: TypoPalette[] = [
   { id: 'lime', label: 'Lime & Black', bg: '#D6F84C', bg2: '#D6F84C', text: '#0B0B0B', accent: '#7B8F2B', accent2: '#0B0B0B' },
 ];
 
-export const TYPO_V4_FACES: TypoFace[] = [
+export const TYPO_V4_FACES: TypoFace[] = sharedTypoFaces([
   { id: 'bebas', label: 'Bebas Neue (reference)', family: '"OPB Bebas Neue", "League Gothic", Impact, sans-serif', weight: 400, load: '400 64px "OPB Bebas Neue"' },
   { id: 'oswald', label: 'Oswald', family: '"TypoEdit Oswald", "OPB Oswald", sans-serif', weight: 600, load: '600 64px "TypoEdit Oswald"' },
   { id: 'league', label: 'League Gothic', family: '"League Gothic", "OPB Bebas Neue", Impact, sans-serif', weight: 400, load: '400 64px "League Gothic"' },
   { id: 'anton', label: 'Anton', family: '"Op2 Big", "OPB Bebas Neue", Impact, sans-serif', weight: 400, load: '400 64px "Op2 Big"' },
   { id: 'roboto', label: 'Roboto Black', family: '"TypoEdit Roboto", sans-serif', weight: 900, load: '900 64px "TypoEdit Roboto"' },
-];
+]);
 const FALLBACK = '"OPB Bebas Neue", Impact, sans-serif';
 
 export interface TypographyEditV4Settings {

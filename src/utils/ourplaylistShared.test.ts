@@ -64,15 +64,18 @@ test('17 big-word fonts: 12 SIL OFL + 5 personal-use library faces, each bundled
 });
 
 test('big-font choice: list ids and uploaded fonts survive, junk falls back', () => {
-  assert.equal(sanitizeBigFont('bebas', 'anton'), 'bebas');
+  assert.equal(sanitizeBigFont('bebas', 'anton'), 'bebas-neue'); // 2026-12-31 'bebas' is the shared Bebas Neue
   assert.equal(sanitizeBigFont('user:My Font (ab12)', 'anton'), 'user:My Font (ab12)');
   assert.equal(sanitizeBigFont('user:', 'anton'), 'anton');
   assert.equal(sanitizeBigFont('comic-sans', 'anton'), 'anton');
   assert.equal(sanitizeBigFont(42, 'anton'), 'anton');
   assert.equal(sanitizeBigFont('arial-narrow', 'anton', ['arial-narrow']), 'arial-narrow');
-  assert.deepEqual(opBigFontLoads('oswald'), ['700 96px "OPB Oswald"']);
+  // 2026-12-31 'oswald' is the shared list's Oswald (600); the style's own OPB Oswald Bold is reached by its other faces
+  assert.deepEqual(opBigFontLoads('oswald'), ['600 48px "Oswald"']);
+  assert.deepEqual(opBigFontLoads('teko'), ['700 96px "OPB Teko"']);
   assert.deepEqual(opBigFontLoads('user:Mine'), ['400 96px "Mine"']);
-  assert.deepEqual(opBigFontLoads('arial-narrow'), []);
+  // 2026-12-31 Arial Narrow is a shared face too, so the reference big face loads it explicitly
+  assert.deepEqual(opBigFontLoads('arial-narrow'), ['400 48px "Arial Narrow"']);
 });
 
 test('export / preview font loads cover the chosen big font, only for the ourplaylist styles', () => {
@@ -80,8 +83,8 @@ test('export / preview font loads cover the chosen big font, only for the ourpla
   const v2 = ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { bigFont: 'six-caps' } });
   assert.ok(v2.includes('400 96px "OPB Six Caps"'));
   assert.ok(v2.some((f) => f.includes('Onest')));
-  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2' }).includes('400 96px "OPB Bebas Neue"'), 'default Bebas Neue');
-  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 6, bigFont: 'anton' } }).includes('400 96px "OPB Bebas Neue"'), 'an old save on the old default loads Bebas Neue');
+  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2' }).includes('400 48px "OPB Bebas Neue"'), 'default Bebas Neue (the shared face descriptor)');
+  assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 6, bigFont: 'anton' } }).includes('400 48px "OPB Bebas Neue"'), 'an old save on the old default loads Bebas Neue');
   assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v2', ourplaylist2: { v: 7, bigFont: 'anton' } }).includes('400 96px "Op2 Big"'), 'Anton picked now');
   assert.ok(ourplaylistFontLoads({ animationStyle: 'ourplaylist-v1', ourplaylist: { bigFont: 'teko' } }).includes('700 96px "OPB Teko"'));
 });
@@ -225,7 +228,7 @@ test('v2 defaults: clean letters, lower-case Coolvetica lines, Bebas Neue, fill-
   assert.equal(OP2_DEFAULTS.blackOn, false, 'v11: strobe off by default');
   assert.equal(OP2_DEFAULTS.blackRate, 2, 'strobe speed, flashes per second (max 3)');
   assert.equal(OP2_DEFAULTS.lineFont, 'coolvetica');
-  assert.equal(OP2_DEFAULTS.bigFont, 'bebas');
+  assert.equal(OP2_DEFAULTS.bigFont, 'bebas-neue'); // 2026-12-31 the shared list's Bebas Neue id
   assert.equal(OP2_DEFAULTS.blackIntensity, 30);
   assert.equal(OP2_DEFAULTS.fillOn, true);
   assert.equal(OP2_DEFAULTS.decoOn, true);
@@ -260,7 +263,7 @@ test('v1: Coolvetica capitals, the reference big word, decorations and colour pr
   const s = ourplaylistSettings({ ourplaylist: { v: 3, invert: 100, letterWidth: 71, bigFont: 'bebas', smallCaps: false } as never });
   assert.equal(s.invert, 100, 'a v3 save is not run through the v2 -> v3 default swap again');
   assert.equal(s.letterWidth, 71);
-  assert.equal(s.bigFont, 'bebas');
+  assert.equal(s.bigFont, 'bebas-neue');
   assert.equal(s.textCase, 'lower', 'v3 with CAPITALS off kept the (missing) shared case -> lower');
   assert.equal(s.flashFollowsCase, true);
   assert.equal(s.v, OURPLAYLIST_VERSION);

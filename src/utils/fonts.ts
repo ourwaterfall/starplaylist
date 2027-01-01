@@ -12,16 +12,11 @@
  * Arial when installed, else the bundled Liberation Sans (SIL OFL, metric-identical to Arial).
  */
 import { libFontByName, libFontStack } from './lyricFontLibrary';
+import { ARIAL_NARROW_STACK, ARIAL_STACK, MICKTEN_STACK, VOGUE_STACK, sharedFont } from './fontCatalogue';
 
-export const ARIAL_STACK = '"Cadence Arial", "Arial", "Liberation Sans", "Arimo", "Helvetica Neue", Helvetica, sans-serif';
-
-export const ARIAL_NARROW_STACK =
-  '"Arial Narrow", "ArialNarrow", "Liberation Sans Narrow", "Helvetica Neue Condensed", "Nimbus Sans Narrow", sans-serif';
-
-export const MICKTEN_STACK = '"Mickten", "Berkshire Swash", "Lobster Two", Georgia, cursive';
-
-/** Vogue (the riri v2 face) is commercial and not bundled; Playfair Display (also a Didone) draws until it is uploaded. */
-export const VOGUE_STACK = '"Vogue", "Playfair Display", "Bodoni Moda", Georgia, serif';
+// The four classic stacks are defined in fontCatalogue.ts (the shared font list) and re-exported here
+// so every existing importer keeps working.
+export { ARIAL_NARROW_STACK, ARIAL_STACK, MICKTEN_STACK, VOGUE_STACK };
 
 /**
  * The weight the classic styles (Primo v1 / v2, Narrow Box) draw a family at: Coolvetica 400, Arial
@@ -29,6 +24,15 @@ export const VOGUE_STACK = '"Vogue", "Playfair Display", "Bodoni Moda", Georgia,
  * any other family at least 500.
  */
 export function classicFontWeight(fontFamily: string, styleWeight?: number): number {
+  // 2026-12-31 every style shares one font list (fontCatalogue.ts): a single-weight shared face
+  // (Coolvetica Rg, the six library faces, Vogue, Mickten, Berkshire Swash) is drawn at 400 so the
+  // browser never fakes a bold, Arial Narrow takes the style's weight, anything else at least 500.
+  const shared = sharedFont(fontFamily);
+  if (shared) {
+    if (shared.fixed) return 400;
+    if (shared.value === 'Arial Narrow') return styleWeight || 400;
+    return Math.max(500, styleWeight || 600);
+  }
   if (fontFamily === 'Coolvetica' || libFontByName(fontFamily)) return 400;
   if (fontFamily === 'Arial Narrow') return styleWeight || 400;
   return Math.max(500, styleWeight || 600);
@@ -36,8 +40,12 @@ export function classicFontWeight(fontFamily: string, styleWeight?: number): num
 
 export function formatCanvasFontStack(fontFamily: string, customFamily?: string): string {
   let stack: string;
+  // 2026-12-31 the shared catalogue (Primo v2's 19 faces) answers first, by family name, label or
+  // shared id; the classic branches below stay as the fallback for anything else.
+  const shared = sharedFont(fontFamily);
   const lib = libFontByName(fontFamily);
-  if (lib) stack = libFontStack(lib);
+  if (shared) stack = shared.stack;
+  else if (lib) stack = libFontStack(lib);
   else if (fontFamily === 'Arial') stack = ARIAL_STACK;
   else if (fontFamily === 'Arial Narrow') stack = ARIAL_NARROW_STACK;
   else if (fontFamily === 'Coolvetica') stack = '"Coolvetica", "Plus Jakarta Sans", sans-serif';
