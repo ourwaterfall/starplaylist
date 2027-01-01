@@ -95,6 +95,7 @@ import {
   op2FadeAt,
   op2FontChoices,
   op2SpacedOffsets,
+  op2FaceSizeOf,
   op2FaceWordText,
   op2SpacingEm,
   op2SpacingPeakEm,
@@ -1265,13 +1266,14 @@ function bigLayoutBase(ctx: CanvasRenderingContext2D, W: number, H: number, u: n
     const fontAt = (p: number) => `${ef.weight} ${p.toFixed(2)}px ${ef.stack}`;
     const f100 = fontAt(100);
     // x-height of the face (per px) sets the size: lower-case script letters as tall as 62 % of a block
-    // big word's capitals (x Random font size), then the word fits the width and height of the frame
+    // big word's capitals (x the face's size: Two faces give Face A / Face B their own, else Font size),
+    // then the word fits the width and height of the frame
     const xh = Math.max(0.15, inkEm(ctx, f100, 'x').asc);
     const ink = inkEm(ctx, f100, full);
     const capBlock = OP2_BIG_CAP * u * (s.bigSize / 100);
     const wEm = measure(ctx, f100, full) / 100 + emPeak * gaps;
     const hEm = Math.max(0.2, ink.asc + ink.desc);
-    const px = Math.min((capBlock * 0.62 * (s.fontRandSize / 100)) / xh, (maxW * 0.96) / Math.max(1e-3, wEm), (H * 0.8) / hEm);
+    const px = Math.min((capBlock * 0.62 * (op2FaceSizeOf(fid, s) / 100)) / xh, (maxW * 0.96) / Math.max(1e-3, wEm), (H * 0.8) / hEm);
     const baseline = H / 2 + ((ink.asc - ink.desc) / 2) * px;
     return { font: fontAt(px), sq: 1, px, cap: ink.asc * px, baseline, top: baseline - ink.asc * px - px * 0.06, bottom: baseline + ink.desc * px + px * 0.06, padX: px * 0.22, full, part, caseOf, ls: emNow * px, elegant: true };
   }

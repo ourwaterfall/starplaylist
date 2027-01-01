@@ -4,14 +4,15 @@
  * loaded only once its row scrolls into view; a checkbox per face, Select all / None / Only this, a
  * count, and Random / In turn / Two faces. Two faces (v22) skips the list: Face A and Face B take
  * turns (Mickten then Coolvetica Rg by default), either can be any of the 53 faces, and each face
- * has its own letter case (v22b: First letter capital / ALL UPPERCASE / all lowercase / As typed).
+ * has its own letter case (v22b: First letter capital / ALL UPPERCASE / all lowercase / As typed) and
+ * its own size (v22d: Face A size / Face B size, 60 - 140 %).
  * At least one face always stays selected.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { OP2_ELEGANT_FONTS, OP2_FONT_GROUPS, op2EnsureFont, type Op2ElegantFont } from '../utils/op2Fonts';
-import { OP2_FACE_CASES, OP2_FACE_CASE_LABELS, type Op2FaceCase, type Op2FontAltStart, type Op2FontPick } from '../utils/op2TextFx';
-import { PSeg, PickItem, panelHint, panelInput } from './styleControls';
+import { OP2_FACE_CASES, OP2_FACE_CASE_LABELS, OP2_TEXTFX_RANGES, type Op2FaceCase, type Op2FontAltStart, type Op2FontPick } from '../utils/op2TextFx';
+import { PSeg, PSlider, PickItem, panelHint, panelInput } from './styleControls';
 
 /** The selection after toggling `id` (catalogue order; the last face cannot be turned off). */
 export function op2ToggleFont(list: readonly string[], id: string): string[] {
@@ -133,6 +134,11 @@ export function Op2FontPicker(p: {
   altBCase: Op2FaceCase;
   onAltACase: (v: Op2FaceCase) => void;
   onAltBCase: (v: Op2FaceCase) => void;
+  /** 'Two faces': each face's own size, % (60 - 140; 100 = as tall as a block big word). */
+  altASize: number;
+  altBSize: number;
+  onAltASize: (v: number) => void;
+  onAltBSize: (v: number) => void;
 }) {
   const [q, setQ] = useState('');
   const root = useRef<HTMLDivElement | null>(null);
@@ -178,10 +184,12 @@ export function Op2FontPicker(p: {
               <div className="min-w-0 space-y-2">
                 {faceSelect('a', 'Face A', p.altA, p.onAltA)}
                 {caseSelect('a', 'Face A letter case', p.altACase, p.onAltACase)}
+                <PSlider label="Face A size" value={p.altASize} min={OP2_TEXTFX_RANGES.fontRandAltASize[0]} max={OP2_TEXTFX_RANGES.fontRandAltASize[1]} step={5} unit="%" onChange={p.onAltASize} />
               </div>
               <div className="min-w-0 space-y-2">
                 {faceSelect('b', 'Face B', p.altB, p.onAltB)}
                 {caseSelect('b', 'Face B letter case', p.altBCase, p.onAltBCase)}
+                <PSlider label="Face B size" value={p.altBSize} min={OP2_TEXTFX_RANGES.fontRandAltBSize[0]} max={OP2_TEXTFX_RANGES.fontRandAltBSize[1]} step={5} unit="%" onChange={p.onAltBSize} />
               </div>
             </div>
             <PSeg<Op2FontAltStart>
@@ -193,7 +201,7 @@ export function Op2FontPicker(p: {
               ]}
               onChange={p.onAltStart}
             />
-            <p className={panelHint}>Two faces: every big word alternates — Face A, Face B, Face A… (Face B first when Starts with is Face B). Default: Mickten (First letter capital), then Coolvetica Rg (all lowercase). Each face has its own letter case: First letter capital, ALL UPPERCASE, all lowercase, As typed, or Same as “Letter case (these faces)”. For only some big words alternating, pick In turn with these two faces selected and set Use on / Every N.</p>
+            <p className={panelHint}>Two faces: every big word alternates — Face A, Face B, Face A… (Face B first when Starts with is Face B). Default: Mickten (First letter capital, 100 %), then Coolvetica Rg (all lowercase, 100 %). Each face has its own letter case (First letter capital, ALL UPPERCASE, all lowercase, As typed, or Same as “Letter case (these faces)”) and its own size (Face A size / Face B size, 60 - 140 %; a face too wide or tall for the frame still fits it). For only some big words alternating, pick In turn with these two faces selected and set Use on / Every N.</p>
           </div>
         ) : (
           <>

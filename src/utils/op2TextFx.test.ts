@@ -14,9 +14,11 @@ import {
   OP2_FACE_CASE_LABELS,
   OP2_FONT_CASE_LABELS,
   op2FaceCaseOf,
+  op2FaceSizeOf,
   op2FaceWordText,
   OP2_FONT_PICKS,
   OP2_TEXTFX_DEFAULTS,
+  OP2_TEXTFX_RANGES,
   OP2_WORD_CASES,
   easeInOutCubic,
   op2EveryNth,
@@ -140,6 +142,17 @@ test('sanitize: ranges clamp, unknown enums fall back, the face list keeps known
   assert.equal(c.fontRandAltBCase, 'lower');
   const c2 = sanitizeOp2TextFx({ fontRandAltACase: 'title', fontRandAltBCase: 'title' });
   assert.deepEqual([c2.fontRandAltACase, c2.fontRandAltBCase], ['title', 'title']);
+  // v22d: each alternating face has its own size (60 - 140 %, default 100 %), clamped like Font size
+  assert.equal(d.fontRandAltASize, 100);
+  assert.equal(d.fontRandAltBSize, 100);
+  assert.deepEqual(OP2_TEXTFX_RANGES.fontRandAltASize, [60, 140]);
+  assert.deepEqual(OP2_TEXTFX_RANGES.fontRandAltBSize, [60, 140]);
+  const z = sanitizeOp2TextFx({ fontRandAltASize: 500, fontRandAltBSize: 10 });
+  assert.deepEqual([z.fontRandAltASize, z.fontRandAltBSize], [140, 60]);
+  const z2 = sanitizeOp2TextFx({ fontRandAltASize: 125, fontRandAltBSize: -3 });
+  assert.deepEqual([z2.fontRandAltASize, z2.fontRandAltBSize], [125, 60]);
+  const z3 = sanitizeOp2TextFx({ fontRandAltASize: 'big', fontRandAltBSize: Number.NaN });
+  assert.deepEqual([z3.fontRandAltASize, z3.fontRandAltBSize], [100, 100]);
   assert.deepEqual([...OP2_FACE_CASES], ['title', 'upper', 'lower', 'typed', 'same']);
   assert.equal(OP2_FACE_CASE_LABELS.title, 'First letter capital');
   assert.equal(OP2_FONT_CASE_LABELS.title, 'First letter capital');
@@ -484,6 +497,37 @@ test('v22b Two faces: each face has its own letter case (Mickten First letter ca
   assert.equal(op2FaceWordText('tonight', 'mickten', rnd, ''), 'TONIGHT');
   // no changed face: the big word's own case
   assert.equal(op2FaceCaseOf(undefined, s), s.fontRandCase);
+});
+
+test('v22d Two faces: Face A size / Face B size are independent (60 - 140 %); Random / In turn keep the shared Font size', () => {
+  const s = settings({ fontRandOn: true, fontRandPick: 'alternate', fontRandAltASize: 130, fontRandAltBSize: 70, fontRandSize: 95 });
+  // each face of the pair draws at its own size
+  assert.equal(op2FaceSizeOf('mickten', s), 130);
+  assert.equal(op2FaceSizeOf('coolvetica', s), 70);
+  // a word in neither face, or no face at all, uses the shared Font size
+  assert.equal(op2FaceSizeOf('playfair', s), 95);
+  assert.equal(op2FaceSizeOf(undefined, s), 95);
+  // Face B first only swaps the order: the faces keep their own sizes
+  const bFirst = { ...s, fontRandAltStart: 'b' as const };
+  assert.equal(op2FaceSizeOf('mickten', bFirst), 130);
+  assert.equal(op2FaceSizeOf('coolvetica', bFirst), 70);
+  // custom faces: the size follows which face the word got
+  const custom = { ...s, fontRandAltA: 'playfair', fontRandAltB: 'berkshireswash' };
+  assert.equal(op2FaceSizeOf('playfair', custom), 130);
+  assert.equal(op2FaceSizeOf('berkshireswash', custom), 70);
+  // Random / In turn: the shared Font size for every face (the per-face sizes do nothing there)
+  for (const pick of ['random', 'cycle'] as const) {
+    const o = { ...s, fontRandPick: pick };
+    assert.equal(op2FaceSizeOf('mickten', o), 95, pick);
+    assert.equal(op2FaceSizeOf('coolvetica', o), 95, pick);
+  }
+  // saved per style; a save from before v22d (no keys) reads 100 % for both faces
+  const saved = ourplaylist2Settings({ ourplaylist2: { v: OP2_VERSION, fontRandAltASize: 140, fontRandAltBSize: 60 } } as never);
+  assert.deepEqual([saved.fontRandAltASize, saved.fontRandAltBSize], [140, 60]);
+  const old = ourplaylist2Settings({ ourplaylist2: { v: 22, fontRandOn: true, fontRandPick: 'alternate' } } as never);
+  assert.deepEqual([old.fontRandAltASize, old.fontRandAltBSize], [100, 100]);
+  assert.equal(op2FaceSizeOf('mickten', old), 100);
+  assert.equal(op2FaceSizeOf('coolvetica', old), 100);
 });
 
 test('v22 letter case: ALL UPPERCASE, all lowercase, Title Case, Sentence case, As typed (apostrophes kept)', () => {
