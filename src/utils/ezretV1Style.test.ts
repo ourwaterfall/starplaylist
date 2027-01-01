@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { SHARED_FONTS } from './fontCatalogue';
 import assert from 'node:assert/strict';
 import type { LyricLine } from '../types/studio';
 import {
@@ -381,7 +382,17 @@ test('fonts: the reference serif / Oswald / Onest by default, other bundled or u
   assert.ok(EZRET_LINE_FONTS.length >= 5);
   assert.ok(EZRET_BIG_FONTS.length >= 5);
   // every font has a load descriptor
-  for (const f of [...EZRET_LINE_FONTS, ...EZRET_BIG_FONTS]) assert.match(f.load, /^\d{3} 96px ".+"$/);
+  // (the shared 19 faces carry their catalogue load descriptor: weight + 48px + CSS family)
+  for (const f of [...EZRET_LINE_FONTS, ...EZRET_BIG_FONTS]) assert.match(f.load, /^\d{3} (48|96)px ".+"$/);
+  // every shared face is offered for the line and the big words (the style's own ids win on a clash)
+  for (const sf of SHARED_FONTS) {
+    if (sf.id !== 'playfair' && sf.id !== 'fraunces') assert.ok(EZRET_LINE_FONTS.some((f) => f.id === sf.id), `line ${sf.id}`);
+    if (sf.id !== 'oswald') assert.ok(EZRET_BIG_FONTS.some((f) => f.id === sf.id), `big ${sf.id}`);
+  }
+  // the style keeps its own defaults
+  assert.equal(ezretV1Settings({ ezretV1: {} } as never).lineFont, 'instrument');
+  assert.equal(ezretV1Settings({ ezretV1: {} } as never).bigFont, 'oswald');
+  assert.equal(ezretLineFace('bebas-neue').family, SHARED_FONTS.find((f) => f.id === 'bebas-neue')!.stack);
 });
 
 test('the plan key changes with everything the plan depends on', () => {

@@ -19,7 +19,7 @@
  *  - Sticker images (a hand, earrings, a bed) in the reference are clip art, not text: not drawn.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
-import { hash3, normaliseSettings, typoFace, typoFaceLoads, typoWords, wordIndexAt, glide, angleDelta, easeOutCubic, easeInOutCubic, type NumSpec, type TypoFace, type TypoPalette, type TypoWord } from './typoEditCommon';
+import { hash3, normaliseSettings, typoFace, typoFaceLoads, typoWords, wordIndexAt, glide, angleDelta, easeOutCubic, easeInOutCubic, type NumSpec, type TypoFace, type TypoPalette, type TypoWord, sharedTypoFaces } from './typoEditCommon';
 
 export const TYPO_V1_VERSION = 1;
 
@@ -40,13 +40,13 @@ export const TYPO_V1_PALETTES: TypoPalette[] = [
   { id: 'orange', label: 'Orange & Black', bg: '#FF7A1A', bg2: '#200C00', text: '#0B0B0B', accent: '#A55418', accent2: '#0B0B0B' },
 ];
 
-export const TYPO_V1_FACES: TypoFace[] = [
+export const TYPO_V1_FACES: TypoFace[] = sharedTypoFaces([
   { id: 'roboto', label: 'Roboto Black (reference)', family: '"TypoEdit Roboto", Roboto, "Cadence Arial", Arial, sans-serif', weight: 900, load: '900 64px "TypoEdit Roboto"' },
   { id: 'robotoBold', label: 'Roboto Bold', family: '"TypoEdit Roboto", Roboto, "Cadence Arial", Arial, sans-serif', weight: 700, load: '700 64px "TypoEdit Roboto"' },
   { id: 'archivo', label: 'Archivo Black', family: '"OPB Archivo Black", "TypoEdit Roboto", sans-serif', weight: 400, load: '400 64px "OPB Archivo Black"' },
   { id: 'anton', label: 'Anton', family: '"Op2 Big", "OPB Bebas Neue", Impact, sans-serif', weight: 400, load: '400 64px "Op2 Big"' },
   { id: 'onest', label: 'Onest', family: '"Onest", "TypoEdit Roboto", sans-serif', weight: 800, load: '800 64px "Onest"' },
-];
+]);
 const FACE_FALLBACK = '"TypoEdit Roboto", Arial, sans-serif';
 
 export type TypoV1Underline = 'off' | 'first' | 'every';

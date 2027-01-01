@@ -49,16 +49,16 @@ test('new project: Line sweep and Text spacing on; an old save: off (keeps its l
   assert.match(rowOf(old, 'spacing'), /data-on="0"/);
 });
 
-test('settings: essentials + a closed Advanced group; Font changer (v22) lists its 53 faces as checkboxes', () => {
-  const html = render({ v: 20, fontRandOn: true, fontRandList: ['italianno', 'allura'] });
+test('settings: essentials + a closed Advanced group; Font changer (v22) lists the shared 19 faces (Primo v2) as checkboxes', () => {
+  // 2026-12-31 old ids migrate onto the shared list (italianno → Mickten, playfair stays)
+  const html = render({ v: 20, fontRandOn: true, fontRandList: ['italianno', 'playfair'] });
   for (const id of ['sweep', 'spacing', 'font', 'fade']) assert.ok(html.includes(`data-testid="op2-${id}-advanced"`), `${id} advanced`);
   assert.ok(html.includes('aria-label="Sweep on"') && html.includes('aria-label="How often (every N)"'));
-  // v21 / v22: a searchable list of 53 faces grouped Script / Serif italic / Display, a count, Select all / None, Only this
-  // (v22 adds Mickten, Berkshire Swash and Coolvetica Rg)
+  // the searchable list of the one shared 19 faces grouped Sans / Serif / Script / Display / Mono, a count, Select all / None, Only this
   const list = /data-testid="op2-font-list"[\s\S]*?Pick from the selected faces/.exec(html)?.[0] ?? '';
   assert.ok(html.includes('aria-label="Search fonts"'));
   assert.ok(/data-testid="op2-font-count"[^>]*>2<!-- --> selected/.test(html) || html.includes('>2 selected<'), 'count');
-  for (const g of ['Script', 'Serif italic', 'Display']) assert.ok(list.includes(`<span>${g}</span>`), g);
+  for (const g of ['Sans', 'Serif', 'Script', 'Display', 'Mono']) assert.ok(list.includes(`<span>${g}</span>`), g);
   assert.equal((list.match(/>Only this</g) ?? []).length, OP2_ELEGANT_FONTS.length);
   for (const f of OP2_ELEGANT_FONTS) assert.ok(list.includes(`aria-label="${f.label}"`), f.label);
   assert.equal((list.match(/type="checkbox"/g) ?? []).length, OP2_ELEGANT_FONTS.length);
@@ -101,7 +101,7 @@ test('v22 Two faces: Face A / Face B dropdowns (Mickten, Coolvetica Rg by defaul
   const html = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate' });
   const alt = /data-testid="op2-font-alt"[\s\S]*?Two faces/.exec(html)?.[0] ?? '';
   assert.ok(html.includes('data-testid="op2-font-alt"'));
-  assert.ok(!html.includes('data-testid="op2-font-list"'), 'the 53-face list is hidden while Two faces is picked');
+  assert.ok(!html.includes('data-testid="op2-font-list"'), 'the face list is hidden while Two faces is picked');
   assert.ok(html.includes('aria-label="Face A"') && html.includes('aria-label="Face B"'));
   assert.ok(html.includes('data-testid="op2-font-alt-a"') && html.includes('data-testid="op2-font-alt-b"'));
   for (const label of ['Mickten', 'Berkshire Swash', 'Coolvetica Rg']) assert.ok(alt.includes(`>${label}</option>`), label);
@@ -122,8 +122,8 @@ test('v22 Two faces: Face A / Face B dropdowns (Mickten, Coolvetica Rg by defaul
   assert.match(cased, /data-testid="op2-font-alt-a-case"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="upper" selected=""/);
   assert.match(cased, /data-testid="op2-font-alt-b-case"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="title" selected=""/);
   // a saved custom pair shows as chosen
-  const custom = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandAltA: 'allura', fontRandAltB: 'berkshireswash', fontRandAltStart: 'b' });
-  assert.match(custom, /data-testid="op2-font-alt-a"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="allura" selected=""/);
+  const custom = render({ v: 22, fontRandOn: true, fontRandPick: 'alternate', fontRandAltA: 'bebas-neue', fontRandAltB: 'berkshireswash', fontRandAltStart: 'b' });
+  assert.match(custom, /data-testid="op2-font-alt-a"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="bebas-neue" selected=""/);
   assert.match(custom, /data-testid="op2-font-alt-b"[^>]*>(?:(?!<\/select>)[\s\S])*?<option value="berkshireswash" selected=""/);
   assert.match(custom, /aria-label="Starts with"[\s\S]*?<button[^>]*aria-checked="true"[^>]*>Face B<\/button>/);
 });

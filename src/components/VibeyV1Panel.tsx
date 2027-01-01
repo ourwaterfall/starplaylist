@@ -12,6 +12,7 @@ import { heldDisplayLyrics } from '../utils/displayHold';
 import { activeBeatsFor } from '../utils/beatStore';
 import type { LyricLine } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
+import { SHARED_FONTS } from '../utils/fontCatalogue';
 import { PColor, PSeg, PSlider, PToggle, PaletteGrid, panelBtn, panelHint, WatermarkTextField, PAdvanced, PSection, CensorToggle, StyleFontPicker } from './styleControls';
 import { StyleFxSection } from './StyleFxSection';
 import { VIBEY_FX } from '../utils/styleFx/vibey';
@@ -359,6 +360,11 @@ export const VibeyV1Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts 
               <option value="italianno">Italianno (reference)</option>
               <option value="allison">Allison</option>
               <option value="sacramento">Sacramento</option>
+              {SHARED_FONTS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
               {userFonts.length > 0 && (
                 <optgroup label="Your fonts">
                   {userFonts.map((f) => (

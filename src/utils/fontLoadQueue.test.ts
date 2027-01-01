@@ -77,7 +77,7 @@ test('fontsForAnimationStyle scopes fonts to active style and caps ourplaylist-v
   const thunder = fontsForAnimationStyle({ animationStyle: 'thunderclouds-v2' }, 'preview');
   assert.deepEqual(thunder, ['400 96px "Thunder Script"', '700 32px "Thunder Serif"']);
 
-  const op2All50Style = {
+  const op2AllStyle = {
     animationStyle: 'ourplaylist-v2' as const,
     ourplaylist2: {
       v: 21,
@@ -85,20 +85,21 @@ test('fontsForAnimationStyle scopes fonts to active style and caps ourplaylist-v
       fontRandList: [...OP2_ELEGANT_IDS],
     },
   };
-  const previewFonts = fontsForAnimationStyle(op2All50Style, 'preview');
+  const previewFonts = fontsForAnimationStyle(op2AllStyle, 'preview');
   assert.ok(
     previewFonts.length <= 6 + OP2_PREVIEW_EAGER_CAP,
     `preview should cap random fonts to avoid 50-font bursts, got ${previewFonts.length}`
   );
 
-  const exportFonts = fontsForAnimationStyle(op2All50Style, 'export');
-  assert.ok(exportFonts.length >= 50, `export must include all 50 selected faces, got ${exportFonts.length}`);
+  const exportFonts = fontsForAnimationStyle(op2AllStyle, 'export');
+  // 2026-12-31 the Font changer is the shared 19-face list: every selected face loads on export
+  assert.ok(exportFonts.length >= OP2_ELEGANT_IDS.length, `export must include all ${OP2_ELEGANT_IDS.length} selected faces, got ${exportFonts.length}`);
 });
 
 test('op2EnsureFont bounds concurrency and recovers after transient load failure', async () => {
   let active = 0;
   let maxActive = 0;
-  let cinzelFails = 1;
+  let marathonFails = 1;
   class FakeFace {
     constructor(public family: string, public src: string) {}
     load() {
@@ -114,8 +115,8 @@ test('op2EnsureFont bounds concurrency and recovers after transient load failure
         if (active > maxActive) maxActive = active;
         await new Promise((r) => setTimeout(r, 2));
         active -= 1;
-        if (desc.includes('Cinzel"') && cinzelFails > 0) {
-          cinzelFails -= 1;
+        if (desc.includes('Marathon"') && marathonFails > 0) {
+          marathonFails -= 1;
           throw new Error('429');
         }
         return [];
@@ -126,9 +127,9 @@ test('op2EnsureFont bounds concurrency and recovers after transient load failure
     const batch = await Promise.all(OP2_ELEGANT_IDS.slice(0, 12).map((id) => op2EnsureFont(id)));
     assert.ok(batch.every(Boolean));
     assert.ok(maxActive <= 2, `op2EnsureFont concurrency exceeded 2: ${maxActive}`);
-    // Transient failure on cinzel retries cleanly
-    assert.equal(await op2EnsureFont('cinzel'), false);
-    assert.equal(await op2EnsureFont('cinzel'), true);
+    // Transient failure on marathon (a shared face beyond the first 12) retries cleanly
+    assert.equal(await op2EnsureFont('marathon'), false);
+    assert.equal(await op2EnsureFont('marathon'), true);
   } finally {
     setOp2FontEnv(undefined);
   }

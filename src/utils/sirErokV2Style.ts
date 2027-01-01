@@ -46,6 +46,7 @@
  *    own speed drives the optional "Glow on camera moves" (no glow on the clip itself).
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { SHARED_FONTS } from './fontCatalogue';
 import { hash3, strHash } from './textSpriteCache';
 import { RIRI_GLOW_RELEASE_SEC, RIRI_GLOW_STEP_SEC, RIRI_GLOW_TAPS, RIRI_MOTION_RADIUS, computeRiriCamera, ririGlowAmount, ririGlowEnvelope } from './ririStyle';
 import { beatInvertSettings, gapSymbolEmUnit, instrGapAt, instrGapPlan, lyricFlipAt, lyricFlipTimes, type GapSymbolPlace } from './beatInvert';
@@ -71,7 +72,9 @@ export const EROK2_FONTS = [
   { id: 'libnarrow', label: 'Liberation Sans Narrow (bundled Arial Narrow look-alike)', family: '"Liberation Sans Narrow", "Arial Narrow", Arial, sans-serif', load: '"Liberation Sans Narrow"' },
   { id: 'arial', label: 'Arial (wider)', family: '"Cadence Arial", Arial, Helvetica, sans-serif', load: '"Cadence Arial"' },
   { id: 'condensed', label: 'Roboto Condensed', family: '"Roboto Condensed", "Arial Narrow", Arial, sans-serif', load: '"Roboto Condensed"' },
-] as const;
+  // 2026-12-31 the one shared font list (fontCatalogue.ts, Primo v2's 19 faces): every style offers it
+  ...SHARED_FONTS.filter((f) => f.id !== 'arial').map((f) => ({ id: f.id, label: f.label, family: f.stack, load: f.load })),
+];
 const EROK2_FONT_IDS = EROK2_FONTS.map((f) => f.id) as readonly string[];
 /** The handle above the case: a heavy slab serif (Zilla Slab SemiBold, SIL OFL, bundled). */
 export const EROK2_HANDLE_FAMILY = '"Erok2 Slab", "Zilla Slab", Rockwell, "Roboto Slab", Georgia, serif';
@@ -1992,7 +1995,7 @@ export function sirErokV2FontLoads(style: Pick<LyricStyleConfig, 'animationStyle
   for (const [id, w] of [[s.font, s.fontWeight]] as const) {
     if (!id) continue;
     const f = EROK2_FONTS.find((x) => x.id === id);
-    if (f && f.load) out.add(`${w} 64px ${f.load}`);
+    if (f && f.load) out.add(/^\d/.test(f.load) ? f.load : `${w} 64px ${f.load}`);
     else if (id.startsWith('custom:')) out.add(`${w} 64px "${id.slice(7).replace(/"/g, '')}"`);
   }
   return [...out];

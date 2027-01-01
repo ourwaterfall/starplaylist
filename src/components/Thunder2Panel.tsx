@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Dices, Film, ImageIcon, RefreshCw, Trash2, Upload } from 'lucide-react';
 import type { LyricStyleConfig, TextCaseMode } from '../types/studio';
 import type { UserFont } from '../utils/fontStore';
+import { SHARED_FONTS } from '../utils/fontCatalogue';
 import { addClips, moveClip, removeClip, type OurClip } from '../utils/ourplaylistStyle';
 import { deleteClipAsset, ingestClipFile, registry } from '../utils/ourplaylistMedia';
 import { onMovingBackdropUpdate } from '../utils/movingBackdrop';
@@ -211,6 +212,11 @@ export const Thunder2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFonts
             <option value="script">Italianno script (reference)</option>
             <option value="serif-italic">Instrument Serif italic</option>
             <option value="signature">Allison signature</option>
+            {SHARED_FONTS.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
+              </option>
+            ))}
             {userFonts.map((f) => (
               <option key={f.id} value={`custom:${f.family}`}>
                 {f.label} (uploaded)

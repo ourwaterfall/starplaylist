@@ -34,6 +34,7 @@
  * weights and the seed, so the preview and the export match frame for frame.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { SHARED_FONTS } from './fontCatalogue';
 import { hash3, strHash } from './textSpriteCache';
 
 export const SIR_EROK_V1_VERSION = 3;
@@ -117,7 +118,9 @@ export const SIR_FONTS = [
   { id: 'cormorant', label: 'Cormorant Garamond', family: '"Thunder Serif", "Bodoni Moda", Georgia, serif', load: '"Thunder Serif"' },
   { id: 'fraunces', label: 'Fraunces Soft', family: '"VibeyV1 Fade", "Bodoni Moda", Georgia, serif', load: '"VibeyV1 Fade"' },
   { id: 'georgia', label: 'Georgia / system serif', family: 'Georgia, "Times New Roman", serif', load: '' },
-] as const;
+  // 2026-12-31 the one shared font list (fontCatalogue.ts, Primo v2's 19 faces): every style offers it
+  ...SHARED_FONTS.filter((f) => !['vogue', 'playfair', 'fraunces'].includes(f.id)).map((f) => ({ id: f.id, label: f.label, family: f.stack, load: f.load })),
+];
 const FONT_IDS = SIR_FONTS.map((f) => f.id) as readonly string[];
 /** The end handle: bold condensed caps (Bebas Neue, SIL OFL, bundled). */
 export const SIR_WM_FAMILY = '"OPB Bebas Neue", "League Gothic", Impact, sans-serif';
@@ -813,7 +816,8 @@ export function sirErokV1FontLoads(style: Pick<LyricStyleConfig, 'animationStyle
   const s = sirErokV1Settings(style);
   const out = new Set<string>(SIR_EROK_V1_FONT_LOADS);
   const f = SIR_FONTS.find((x) => x.id === s.font);
-  if (f && f.load) out.add(`${s.fontWeight} 64px ${f.load}`);
+  // shared-list rows carry a full load descriptor ('400 48px "..."'); the style's own rows only the family
+  if (f && f.load) out.add(/^\d/.test(f.load) ? f.load : `${s.fontWeight} 64px ${f.load}`);
   else if (s.font.startsWith('custom:')) out.add(`${s.fontWeight} 64px "${s.font.slice(7).replace(/"/g, '')}"`);
   return [...out];
 }

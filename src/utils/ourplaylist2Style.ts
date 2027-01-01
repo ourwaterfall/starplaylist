@@ -102,7 +102,8 @@ import {
 } from './ourplaylistShared';
 import { OP2_LIQUID_DEFAULTS, op2SongWordMedian, sanitizeOp2Liquid, type Op2LiquidSettings } from './op2LiquidFx';
 import { OP2_TEXTFX_DEFAULTS, migrateOp2TextFx, sanitizeOp2TextFx, type Op2TextFxSettings, type Op2WordCase } from './op2TextFx';
-import { OP2_FONTS_V20 } from './op2Fonts';
+import { OP2_FONTS_V20, migrateOp2FontId } from './op2Fonts';
+import { SHARED_FONT_IDS, sharedFont } from './fontCatalogue';
 
 // ---- Settings ----------------------------------------------------------------------------------
 
@@ -262,10 +263,13 @@ export type Op2Reveal = 'syllable' | 'word';
 export type Op2WmPlace = 'jump' | 'right' | 'centre' | 'left' | 'around';
 export const OP2_WM_PLACES: Op2WmPlace[] = ['jump', 'right', 'centre', 'left', 'around'];
 
-/** Face of the normal lines: Coolvetica Rg (Onest until it is installed / uploaded) or the reference condensed grotesk. */
-export type Op2LineFont = 'coolvetica' | 'condensed' | 'bebas-neue' | 'victory-striker' | 'might' | 'breaking' | 'marathon' | 'biscora';
-/** 2026-12-29 Normal words font choices: the two style faces + the lyric font library (lyricFontLibrary.ts). */
-export const OP2_LINE_FONTS: readonly Op2LineFont[] = ['coolvetica', 'condensed', 'bebas-neue', 'victory-striker', 'might', 'breaking', 'marathon', 'biscora'];
+/**
+ * Face of the normal lines: Coolvetica Rg (Onest until it is installed / uploaded), the reference
+ * condensed grotesk, or any face of the one shared list (fontCatalogue.ts, 2026-12-31).
+ */
+export type Op2LineFont = string;
+/** Normal words font choices: Coolvetica Rg, the style's condensed reference, then the whole shared list. */
+export const OP2_LINE_FONTS: readonly Op2LineFont[] = ['coolvetica', 'condensed', ...SHARED_FONT_IDS.filter((id) => id !== 'coolvetica')];
 /** Big words font 'same' (2026-12-29): the big words draw in the Normal words font. */
 export const OP2_BIG_FONT_SAME = 'same';
 /**
@@ -590,7 +594,7 @@ export const OP2_DEFAULTS: Ourplaylist2Settings = {
   wordSpace: 100,
   bigSize: 100,
   bigSqueeze: 100,
-  bigFont: 'bebas',
+  bigFont: 'bebas-neue',
   fillOn: true,
   fillMode: 'syllable',
   fillStyle: 'v1',
@@ -1022,7 +1026,8 @@ export function ourplaylist2Settings(style: Pick<LyricStyleConfig, 'ourplaylist2
     startDark: bool(r.startDark, D.startDark),
     lineSize: num(r.lineSize, 40, 250, D.lineSize),
     lineCase: pick(r.lineCase, OP2_LINE_CASES, D.lineCase),
-    lineFont: pick(r.lineFont, OP2_LINE_FONTS, D.lineFont),
+    // 2026-12-31 the whole shared list (old library ids keep working: they are shared ids; 'condensed' stays the style's own look)
+    lineFont: typeof r.lineFont === 'string' && (r.lineFont === 'condensed' || sharedFont(r.lineFont)) ? (r.lineFont === 'condensed' ? 'condensed' : (sharedFont(r.lineFont)?.id ?? D.lineFont)) : D.lineFont,
     lineSqueeze: num(r.lineSqueeze, 40, 200, D.lineSqueeze),
     wordSpace: num(r.wordSpace, 40, 300, D.wordSpace),
     bigSize: num(r.bigSize, 30, 150, D.bigSize),

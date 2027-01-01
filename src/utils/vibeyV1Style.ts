@@ -45,6 +45,7 @@
  * and the export match frame for frame.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { sharedFont } from './fontCatalogue';
 import { VIBEY_SYMBOL_IDS } from './vibeySymbols';
 import { VIBEY_ALL_EFFECTS, VIBEY_ORIG_EFFECTS, vibeyDirect, vibeyPartKey, vibeyTextHash, type VibeyPartInfo, type VibeyPin } from './vibeyDirector';
 
@@ -651,7 +652,8 @@ export function vibeyV1Settings(style: Pick<LyricStyleConfig, 'vibeyV1'> | null 
     ghostOpacity: num(r.ghostOpacity, 'ghostOpacity', D.ghostOpacity),
     ghostSize: num(r.ghostSize, 'ghostSize', D.ghostSize),
     scriptFont:
-      typeof r.scriptFont === 'string' && (['italianno', 'allison', 'sacramento'].includes(r.scriptFont) || /^custom:.{1,80}$/.test(r.scriptFont)) ? r.scriptFont : D.scriptFont,
+      // 2026-12-31 any face of the one shared list (fontCatalogue.ts) too; italianno / allison / sacramento stay this style's own faces
+      typeof r.scriptFont === 'string' && (['italianno', 'allison', 'sacramento'].includes(r.scriptFont) || sharedFont(r.scriptFont) !== null || /^custom:.{1,80}$/.test(r.scriptFont)) ? (sharedFont(r.scriptFont)?.id ?? r.scriptFont) : D.scriptFont,
     scriptSize: num(r.scriptSize, 'scriptSize', D.scriptSize),
     lineSize: num(r.lineSize, 'lineSize', D.lineSize),
     typeCps: num(r.typeCps, 'typeCps', D.typeCps),
@@ -1321,6 +1323,9 @@ export const VIBEY_FONT = {
 
 /** Script face for the setting. */
 export function vibeyScriptFamily(f: VibeyScriptFont): string {
+  // 2026-12-31 any face of the one shared list (fontCatalogue.ts)
+  const shared = sharedFont(f);
+  if (shared) return shared.stack;
   if (typeof f === 'string' && f.startsWith('custom:')) return `"${f.slice(7).replace(/"/g, '')}", "Thunder Script", cursive`;
   if (f === 'allison') return '"Allison", "Thunder Script", cursive';
   if (f === 'sacramento') return '"Thunder1 Hand", "Thunder Script", cursive';
@@ -1480,7 +1485,8 @@ export const VIBEY_V1_FONT_LOADS: readonly string[] = [
 export function vibeyV1FontLoads(style: Pick<LyricStyleConfig, 'animationStyle' | 'vibeyV1'> | null | undefined): string[] {
   if (style?.animationStyle !== 'vibey-v1') return [];
   const s = vibeyV1Settings(style);
-  const extra = s.scriptFont === 'allison' ? ['400 96px "Allison"'] : s.scriptFont === 'sacramento' ? ['400 96px "Thunder1 Hand"'] : s.scriptFont.startsWith('custom:') ? [`400 96px "${s.scriptFont.slice(7).replace(/"/g, '')}"`] : [];
+  const sharedFace = sharedFont(s.scriptFont);
+  const extra = sharedFace ? [sharedFace.load] : s.scriptFont === 'allison' ? ['400 96px "Allison"'] : s.scriptFont === 'sacramento' ? ['400 96px "Thunder1 Hand"'] : s.scriptFont.startsWith('custom:') ? [`400 96px "${s.scriptFont.slice(7).replace(/"/g, '')}"`] : [];
   return [...VIBEY_V1_FONT_LOADS, ...extra];
 }
 

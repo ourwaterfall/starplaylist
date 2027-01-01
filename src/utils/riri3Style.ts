@@ -32,6 +32,7 @@
  * Everything is a pure function of the lyrics + time, so the preview and the export match.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
+import { sharedFont } from './fontCatalogue';
 
 export const RIRI3_VERSION = 1;
 /** Reference frame rate: the glitch frames are stepped at this rate. */
@@ -262,7 +263,8 @@ export function riri3Settings(style: Pick<LyricStyleConfig, 'riri3'> | null | un
     bgMediaKind: r.bgMediaKind === 'video' || r.bgMediaKind === 'gif' ? r.bgMediaKind : '',
     bgMediaName: typeof r.bgMediaName === 'string' ? r.bgMediaName.slice(0, 120) : '',
     videoDim: num(r.videoDim, 'videoDim', D.videoDim),
-    font: typeof r.font === 'string' && (r.font === 'narrow' || r.font === 'arial' || /^custom:.{1,80}$/.test(r.font)) ? r.font : D.font,
+    // 2026-12-31 any face of the one shared list (fontCatalogue.ts) too; 'narrow' / 'arial' stay the style's own ids
+    font: typeof r.font === 'string' && (r.font === 'narrow' || r.font === 'arial' || sharedFont(r.font) !== null || /^custom:.{1,80}$/.test(r.font)) ? (r.font === 'narrow' || r.font === 'arial' ? r.font : (sharedFont(r.font)?.id ?? r.font)) : D.font,
     textSize: num(r.textSize, 'textSize', D.textSize),
     textWidth: num(r.textWidth, 'textWidth', D.textWidth),
     rowEm: num(r.rowEm, 'rowEm', D.rowEm),

@@ -8,6 +8,7 @@ import type { UserFont } from '../utils/fontStore';
 import { OP_BIG_FONTS, OP_BIG_FONT_USER, OP_DECO_OFFSET_MAX, OP_DECO_PEEK_INSET_MAX, OP_SYMBOL_MAX_SIZE, type OpDecoMode, type OpDecoPair, type OpDecoPlacement, type OpDecoSettings, type OpDecoSwitchOn, type OpColorMode } from '../utils/ourplaylistShared';
 import { OP_SYMBOLS, drawOpSymbol, opSymbolInfo, type OpSymbolPaintMode } from '../utils/opSymbols';
 import { LYRIC_LIB_FONTS, libFontById } from '../utils/lyricFontLibrary';
+import { SHARED_FONTS, sharedFont } from '../utils/fontCatalogue';
 import type { Op2LineFont } from '../utils/ourplaylist2Style';
 import { PColor, PSeg, PSlider, PToggle, panelBtn, panelHint, usePick } from './styleControls';
 
@@ -34,7 +35,12 @@ function UploadFontButton(p: { onUploadFont?: (file: File) => void; ariaLabel: s
   );
 }
 
-/** Big-word font: the 12 bundled faces, `extra` style-specific options first, then uploaded fonts. */
+/**
+ * Big-word font: 2026-12-31 the one shared list (fontCatalogue.ts, Primo v2's 19 faces) first, then
+ * `extra` style-specific options, the style's own bundled big-word faces that are not in the shared
+ * list (Anton, League Gothic, ...), and uploaded fonts. An old saved id ('bebas', 'oswald', a library
+ * id) shows as its shared face.
+ */
 export function BigFontPicker(p: {
   id: string;
   value: string;
@@ -46,6 +52,8 @@ export function BigFontPicker(p: {
 }) {
   const fonts = p.userFonts ?? [];
   const userVal = p.value.startsWith(OP_BIG_FONT_USER) ? p.value : '';
+  const value = sharedFont(p.value)?.id ?? p.value;
+  const styleFaces = OP_BIG_FONTS.filter((f) => !sharedFont(f.id));
   const pick = usePick(p.label ?? 'Big word font');
   if (pick.hidden) return null;
   return (
@@ -54,17 +62,26 @@ export function BigFontPicker(p: {
         {p.label ?? 'Big word font'}
       </label>
       <div className="flex gap-1.5">
-        <select id={p.id} aria-label={p.label ?? 'Big word font'} value={p.value} onChange={(e) => p.onChange(e.target.value)} className={selectCls}>
+        <select id={p.id} aria-label={p.label ?? 'Big word font'} value={value} onChange={(e) => p.onChange(e.target.value)} className={selectCls}>
           {(p.extra ?? []).map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>
           ))}
-          {OP_BIG_FONTS.map((f) => (
-            <option key={f.id} value={f.id} style={{ fontFamily: `"${f.family}"` }}>
+          {SHARED_FONTS.map((f) => (
+            <option key={f.id} value={f.id} style={{ fontFamily: f.stack }}>
               {f.label}
             </option>
           ))}
+          {styleFaces.length > 0 && (
+            <optgroup label="Style faces">
+              {styleFaces.map((f) => (
+                <option key={f.id} value={f.id} style={{ fontFamily: `"${f.family}"` }}>
+                  {f.label}
+                </option>
+              ))}
+            </optgroup>
+          )}
           {fonts.length > 0 && (
             <optgroup label="Your fonts">
               {fonts.map((f) => (
@@ -82,9 +99,12 @@ export function BigFontPicker(p: {
   );
 }
 
+/** Library faces that are free for personal use only (their hint shows in the picker). */
+const LIB_PERSONAL = new Set(LYRIC_LIB_FONTS.filter((f) => f.licence === 'Free for personal use').map((f) => f.id));
+
 /**
- * 2026-12-29 ourplaylist v2 "Normal words font": Coolvetica Rg (Onest until installed / uploaded), the
- * style's condensed face, or one of the lyric font library faces (lyricFontLibrary.ts).
+ * ourplaylist v2 "Normal words font": Coolvetica Rg (Onest until installed / uploaded), the style's
+ * condensed reference, or any face of the one shared list (fontCatalogue.ts, 2026-12-31).
  */
 export function NormalWordsFontPicker(p: { value: string; onChange: (v: Op2LineFont) => void; onUploadFont?: (file: File) => void }) {
   const pick = usePick('Normal words font');
@@ -95,13 +115,13 @@ export function NormalWordsFontPicker(p: { value: string; onChange: (v: Op2LineF
         Normal words font
       </label>
       <div className="flex gap-1.5 items-center">
-        <select id="op2-normal-font" aria-label="Normal words font" value={p.value} onChange={(e) => p.onChange(e.target.value as Op2LineFont)} className={selectCls}>
+        <select id="op2-normal-font" aria-label="Normal words font" value={sharedFont(p.value)?.id ?? p.value} onChange={(e) => p.onChange(e.target.value as Op2LineFont)} className={selectCls}>
           <option value="coolvetica">Coolvetica Rg</option>
           <option value="condensed">Condensed (reference)</option>
-          {LYRIC_LIB_FONTS.map((f) => (
-            <option key={f.id} value={f.id} style={{ fontFamily: `"${f.family}"` }}>
-              {f.name}
-              {f.licence === 'Free for personal use' ? ' (personal use)' : ''}
+          {SHARED_FONTS.filter((f) => f.id !== 'coolvetica').map((f) => (
+            <option key={f.id} value={f.id} style={{ fontFamily: f.stack }}>
+              {f.label}
+              {LIB_PERSONAL.has(f.id) ? ' (personal use)' : ''}
             </option>
           ))}
         </select>

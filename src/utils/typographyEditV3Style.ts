@@ -16,7 +16,7 @@
  *  - A handwritten signature ("Xlorix") fades in centred after the last line.
  */
 import type { LyricLine, LyricStyleConfig } from '../types/studio';
-import { hash3, normaliseSettings, typoChunks, typoFace, typoFaceLoads, typoWords, easeInCubic, easeOutCubic, easeInOutCubic, smooth, type NumSpec, type TypoFace, type TypoPalette, type TypoWord } from './typoEditCommon';
+import { hash3, normaliseSettings, typoChunks, typoFace, typoFaceLoads, typoWords, easeInCubic, easeOutCubic, easeInOutCubic, smooth, type NumSpec, type TypoFace, type TypoPalette, type TypoWord, sharedTypoFaces } from './typoEditCommon';
 
 export const TYPO_V3_VERSION = 1;
 
@@ -35,20 +35,20 @@ export const TYPO_V3_PALETTES: TypoPalette[] = [
   { id: 'cobalt', label: 'Cobalt & White', bg: '#0A1F8F', bg2: '#0E2AB0', text: '#FFFFFF', accent: '#7385D6', accent2: '#FFFFFF' },
 ];
 
-export const TYPO_V3_FACES: TypoFace[] = [
+export const TYPO_V3_FACES: TypoFace[] = sharedTypoFaces([
   { id: 'oswald', label: 'Oswald (reference)', family: '"TypoEdit Oswald", "OPB Oswald", "League Gothic", sans-serif', weight: 500, load: '500 64px "TypoEdit Oswald"' },
   { id: 'oswaldBold', label: 'Oswald Bold', family: '"TypoEdit Oswald", "OPB Oswald", "League Gothic", sans-serif', weight: 700, load: '700 64px "TypoEdit Oswald"' },
   { id: 'bebas', label: 'Bebas Neue', family: '"OPB Bebas Neue", "League Gothic", Impact, sans-serif', weight: 400, load: '400 64px "OPB Bebas Neue"' },
   { id: 'league', label: 'League Gothic', family: '"League Gothic", "OPB Bebas Neue", Impact, sans-serif', weight: 400, load: '400 64px "League Gothic"' },
   { id: 'anton', label: 'Anton', family: '"Op2 Big", "OPB Bebas Neue", Impact, sans-serif', weight: 400, load: '400 64px "Op2 Big"' },
-];
+]);
 const FALLBACK = '"TypoEdit Oswald", "League Gothic", sans-serif';
 
-export const TYPO_V3_SIG_FACES: TypoFace[] = [
+export const TYPO_V3_SIG_FACES: TypoFace[] = sharedTypoFaces([
   { id: 'allison', label: 'Allison (handwritten)', family: '"Allison", cursive', weight: 400, load: '400 64px "Allison"' },
   { id: 'sacramento', label: 'Sacramento', family: '"Thunder1 Hand", "Allison", cursive', weight: 400, load: '400 64px "Thunder1 Hand"' },
   { id: 'italianno', label: 'Italianno', family: '"Thunder Script", "Allison", cursive', weight: 400, load: '400 64px "Thunder Script"' },
-];
+]);
 
 export interface TypographyEditV3Settings {
   v: number;
