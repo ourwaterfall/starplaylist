@@ -41,6 +41,7 @@ import {
   erok2Kick,
   erok2KickStartScale,
   erok2Stretch,
+  erok2StretchSpan,
   erok2Layout,
   erok2Pages,
   erok2PageAt,
@@ -527,27 +528,27 @@ function drawWaveform(c: Ctx, s: SirErokV2Settings, geo: Erok2Geo, ink: string, 
  * Draws a layout at the block centre: every letter from its cached sprite at its 3D-turned place and size
  * (plus the turn's horizontal squeeze), at opacity `a` (the layout holds only the words on screen).
  */
-function drawLayout(c: Ctx, lay: Erok2Layout, face: Face, color: string, a = 1, wordStretch: { word: number; sx: number } | null = null) {
+function drawLayout(c: Ctx, lay: Erok2Layout, face: Face, color: string, a = 1, wordStretch: { word: number; sy: number } | null = null) {
   if (a <= 0.004) return;
-  // per-word stretch: only the word that just landed widens, about its own centre
-  let wc = 0;
-  if (wordStretch && wordStretch.sx !== 1) {
+  // per-word stretch: only the word that just landed grows taller (widths unchanged), about its own middle
+  let wy = 0;
+  if (wordStretch && wordStretch.sy !== 1) {
     let lo = Infinity;
     let hi = -Infinity;
-    for (const row of lay.rows) for (const L of row.letters) if (L.word === wordStretch.word) { lo = Math.min(lo, L.x - L.em * 0.3); hi = Math.max(hi, L.x + L.em * 0.3); }
-    wc = Number.isFinite(lo) ? (lo + hi) / 2 : 0;
+    for (const row of lay.rows) for (const L of row.letters) if (L.word === wordStretch.word) { lo = Math.min(lo, L.y - L.em * 0.34); hi = Math.max(hi, L.y + L.em * 0.34); }
+    wy = Number.isFinite(lo) ? (lo + hi) / 2 : 0;
   }
   for (const row of lay.rows) {
     for (const L of row.letters) {
       const sp = textSprite({ text: L.ch, family: face.fam, weight: face.wt, px: L.em, color, tight: true });
       if (!sp) continue;
       const kk = L.em / sp.px;
-      const ws = wordStretch && wordStretch.sx !== 1 && L.word === wordStretch.word ? wordStretch.sx : 1;
+      const ws = wordStretch && wordStretch.sy !== 1 && L.word === wordStretch.word ? wordStretch.sy : 1;
       c.save();
       c.globalAlpha = a;
-      c.translate(ws === 1 ? L.x : wc + (L.x - wc) * ws, L.y);
-      const sx = face.sq * L.sx * ws;
-      if (sx !== 1) c.scale(sx, 1);
+      c.translate(L.x, ws === 1 ? L.y : wy + (L.y - wy) * ws);
+      const sx = face.sq * L.sx;
+      if (sx !== 1 || ws !== 1) c.scale(sx, ws);
       c.drawImage(sp.canvas as unknown as CanvasImageSource, (-sp.adv * kk) / 2 - sp.ox * kk, (sp.cap * kk) / 2 - sp.oy * kk, sp.w * kk, sp.h * kk);
       c.restore();
     }
@@ -1044,9 +1045,6 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
       if (n > 0) {
         const bc = erok2BlockCenter(s, stage);
         const tm = erok2TextMove(t, s, stage.sw);
-        toFrame();
-        c.translate(bc.x + tm.dx, bc.y);
-        c.rotate((tm.rot * Math.PI) / 180);
         const lay = cachedLayout(words, s, stage, face, n);
         const wNew = seg.words[page[n - 1]];
         // default (word kick 0): one clean cut, the block already at its new size. A kick above 0 eases
@@ -1056,31 +1054,36 @@ export function renderSirErokV2Frame(o: SirErokV2FrameInput) {
         if (n > 1 && kick.fit < 1) {
           const prev = cachedLayout(words, s, stage, face, n - 1);
           const k0 = erok2KickStartScale(prev.em / Math.max(1e-6, lay.em), s.wordKick / 100);
-          const k = k0 + (1 - k0) * kick.fit;
-          if (k !== 1) {
-            c.scale(k, k);
-            fitK = k;
-          }
+          fitK = k0 + (1 - k0) * kick.fit;
         }
-        // auto text stretch (reference clip): on every word landing the text briefly widens and snaps back.
-        // Whole block: anchored at its right edge, so it grows leftward as in the clip; or only the new word.
-        let sxS = s.stretch ? erok2Stretch(t - wNew.start, s.stretchIntensity / 100, s.stretchSpeed / 100) : 1;
-        let wStretch: { word: number; sx: number } | null = null;
-        if (sxS > 1.0005) {
-          if (s.stretchScope === 'word') wStretch = { word: n - 1, sx: sxS };
+        // auto text stretch (reference clip 1000042461): the text is stretched vertically only and grows
+        // steadily TALLER while this word stays the newest one on screen, then snaps back to its normal
+        // height the instant the next word lands (erok2Stretch: 0 at the landing, the full amount at the
+        // next landing). Whole block: about its centre, top and bottom moving out equally, as in the clip;
+        // or only the word that just landed. A block whose grown height would leave the frame grows only
+        // as far as it fits and then slides just enough to stay inside it.
+        let syS = s.stretch ? erok2Stretch(t - wNew.start, erok2StretchSpan(seg, plan, page[n - 1]), s.stretchIntensity / 100, s.stretchSpeed / 100) : 1;
+        let wStretch: { word: number; sy: number } | null = null;
+        let slideY = 0;
+        if (syS > 1.0005) {
+          if (s.stretchScope === 'word') wStretch = { word: n - 1, sy: syS };
           else {
-            // the block widens leftward from its right edge; a wide block that already reaches the left
-            // edge of the frame stretches only as far as it fits (2 % margin + room for the swing's tilt)
-            const leftLimit = -(bc.x + tm.dx - (0.02 * stage.sw + 0.03 * lay.h)) / Math.max(1e-6, fitK);
-            const fit = lay.w > 1e-6 ? Math.max(0, (lay.right - leftLimit) / lay.w) : 0;
-            sxS = Math.max(1, Math.min(sxS, fit));
-            if (sxS > 1.0005) {
-              c.translate(lay.right * fitK, 0);
-              c.scale(sxS, 1);
-              c.translate(-lay.right * fitK, 0);
-            }
+            const rot = (tm.rot * Math.PI) / 180;
+            const halfW = (lay.w / 2) * Math.abs(Math.sin(rot)) * fitK;
+            const halfH = Math.max(1e-6, (lay.h / 2) * Math.abs(Math.cos(rot)) * fitK);
+            const edge = 0.012 * stage.sh;
+            const room = Math.min(bc.y - edge, stage.sh - edge - bc.y) - halfW;
+            if (room > 0) syS = Math.max(1, Math.min(syS, room / halfH));
+            const hv = syS * halfH + halfW;
+            if (bc.y - hv < edge) slideY = edge - (bc.y - hv);
+            else if (bc.y + hv > stage.sh - edge) slideY = stage.sh - edge - (bc.y + hv);
           }
         }
+        toFrame();
+        c.translate(bc.x + tm.dx, bc.y + slideY);
+        c.rotate((tm.rot * Math.PI) / 180);
+        if (fitK !== 1) c.scale(fitK, fitK);
+        if (syS > 1.0005 && !wStretch) c.scale(1, syS);
         if (kick.smear > 0.01) {
           // seeded direction per word: mostly vertical / horizontal like the reference's whip frames
           const h = hash3(seg.key, page[n - 1] + 1, 7);

@@ -32,7 +32,7 @@ export const SIR_EROK_V2_FX: StyleFxAdapter<SirErokV2Settings> = {
           main: [sl('wordKick', 'Blur', '%')],
         }),
         bool('stretch', 'Auto text stretch', 'stretch', {
-          hint: 'Your clip’s stretch: on every word landing the text briefly widens sideways and snaps back (35 % = 1.35× wider at the landing, back to normal in ~0.28 s). Intensity = how far it stretches; Speed = how fast it snaps back.',
+          hint: 'Your clip’s stretch: the text grows steadily taller (widths unchanged) while a word stays on screen and snaps back to its normal height when the next word lands. Intensity = how much taller it gets before the next landing (50 % = 1.5×, the clip’s peak); Speed = how quickly it gets there (100 % = full height at the next landing).',
           preview: () => ({ stretchIntensity: 70 }),
           main: [
             sl('stretchIntensity', 'Intensity', '%'),

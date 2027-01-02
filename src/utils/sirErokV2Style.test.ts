@@ -8,8 +8,8 @@ import {
   EROK2_V5_RETUNED,
   erok2Kick,
   erok2KickStartScale,
-  EROK2_STRETCH_SEC,
   erok2Stretch,
+  erok2StretchSpan,
   EROK2_KICK_MAX_OVER,
   EROK2_MOVE_KEYS,
   EROK2_CASE,
@@ -140,7 +140,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(old.maxEm1, SIR_EROK_V2_DEFAULTS.maxEm1);
   assert.equal(old.handleText, '@me');
   assert.equal(old.camAmount, 100); // v4: every old save takes the measured movement
-  assert.equal(old.v, 14);
+  assert.equal(old.v, 15);
   // v5: the extra lyric effects are gone from every old save (it lands on the one type-on animation)
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in old), k);
   const v2 = sirErokV2Settings({ sirErokV2: { v: 2, tilt: 3, wobble: 80, jitter: 1.5, camAmount: 100, camSpeed: 1, spin: 130, tiltSway: 0 } as never });
@@ -149,7 +149,7 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.deepEqual([v2own.camAmount, v2own.spin], [100, 200]);
   // v3 (the old 2.99 s camera at 180 % / 1.3x, sway 2.5): the movement becomes the measured one, the rest stays
   const v3 = sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 180, camSpeed: 1.3, tiltSway: 2.5, spin: 222, camOn: false, dust: 12 } as never });
-  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 14]);
+  assert.deepEqual([v3.camAmount, v3.camSpeed, v3.tiltSway, v3.spin, v3.camOn, v3.v], [100, 1, 0, 222, false, 15]);
   assert.ok(erok2IsReferenceMove(sirErokV2Settings({ sirErokV2: { v: 3, camAmount: 140, camSpeed: 2 } as never })));
   // a v4 save keeps every movement setting, drops the red line / syllables / extras and takes the v5
   // text block (the old greedy wrap's box could give five tall rows)
@@ -157,21 +157,21 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
     sirErokV2: { v: 4, camAmount: 140, camSpeed: 2, moveSlack: 30, shakeZ: 20, moveSeed: 7, accentMode: 'line', syllables: 'long', glitch: 50, morphSec: 0.1, boxWidth: 30, maxEm: 30, handleText: '@k', bgFlip: 'line' } as never,
   });
   assert.deepEqual([v4.camAmount, v4.camSpeed, v4.moveSlack, v4.shakeZ, v4.moveSeed], [140, 2, 30, 20, 7]);
-  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 14]);
+  assert.deepEqual([v4.boxWidth, v4.maxEm, v4.handleText, v4.bgFlip, v4.v], [SIR_EROK_V2_DEFAULTS.boxWidth, SIR_EROK_V2_DEFAULTS.maxEm, '@k', 'line', 15]);
   for (const k of EROK2_V5_DROPPED) assert.ok(!(k in v4), k);
   // a v5 save keeps its motion settings but takes the v6 text block (rows from the line, size from the
   // words on screen, up to 5 short rows); the camera glow comes on, the word kick stays off (v7)
   const v5 = sirErokV2Settings({ sirErokV2: { v: 5, boxWidth: 30, swing: 40, frameCam: false, frameCamStrength: 150, maxRows: 2, maxEm: 27, handleText: '@z' } as never });
-  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 14]);
+  assert.deepEqual([v5.swing, v5.frameCam, v5.frameCamStrength, v5.handleText, v5.v], [40, false, 150, '@z', 15]);
   for (const k of EROK2_V5_RETUNED) assert.equal(v5[k], SIR_EROK_V2_DEFAULTS[k], k);
   assert.deepEqual([v5.maxRows, v5.maxWords, v5.wordKick, v5.moveGlow, v5.moveGlowStrength], [3, 5, 0, true, 50]);
   // a v6 save keeps everything except its word kick (the v6 default 100 drew the white word glitch): words pop in clean
   const v6 = sirErokV2Settings({ sirErokV2: { v: 6, boxWidth: 30, maxRows: 2, rowLen: 6, wordKick: 100, moveGlow: false, moveGlowStrength: 80 } as never });
-  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength, v6.v], [30, 3, 6, 0, false, 80, 14]);
+  assert.deepEqual([v6.boxWidth, v6.maxRows, v6.rowLen, v6.wordKick, v6.moveGlow, v6.moveGlowStrength, v6.v], [30, 3, 6, 0, false, 80, 15]);
   // a v7 save keeps a word blur the user turned on; its "Most rows per line" (which squeezed a long line
   // into that many long rows) takes the v8 default 3, its row length stays (v8)
   const v7 = sirErokV2Settings({ sirErokV2: { v: 7, wordKick: 60, maxRows: 5, rowLen: 5 } as never });
-  assert.deepEqual([v7.wordKick, v7.maxRows, v7.maxWords, v7.rowLen, v7.v], [60, 3, 5, 5, 14]);
+  assert.deepEqual([v7.wordKick, v7.maxRows, v7.maxWords, v7.rowLen, v7.v], [60, 3, 5, 5, 15]);
   // a v8 save keeps its rows and words
   const v8 = sirErokV2Settings({ sirErokV2: { v: 8, maxRows: 2, maxWords: 3.6 } as never });
   assert.deepEqual([v8.maxRows, v8.maxWords], [2, 4]);
@@ -191,12 +191,18 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
   assert.equal(sirErokV2Settings({ sirErokV2: { v: 9, waitFirst: true } as never }).waitFirst, false);
   assert.equal(sirErokV2Settings({ sirErokV2: { v: 3, waitFirst: true } as never }).waitFirst, false);
   assert.equal(sirErokV2Settings({ sirErokV2: { v: 10, waitFirst: true } as never }).waitFirst, true);
-  // v10 auto text stretch is new: on, 35 % (1.35x, the clip), 100 % speed, whole block
+  // auto text stretch: on, 50 % (1.5x height, the clip's measured peak), 100 % speed, whole block
   const st = sirErokV2Settings({ sirErokV2: { v: 9 } as never });
-  assert.deepEqual([st.stretch, st.stretchIntensity, st.stretchSpeed, st.stretchScope], [true, 35, 100, 'block']);
+  assert.deepEqual([st.stretch, st.stretchIntensity, st.stretchSpeed, st.stretchScope], [true, 50, 100, 'block']);
+  // v15: the old sideways-pulse intensity (a width at the peak) means nothing for the vertical growth, so
+  // an older save drops it and takes the reference default; the on/off, speed and scope are kept
   const st2 = sirErokV2Settings({ sirErokV2: { v: 10, stretch: false, stretchIntensity: 80, stretchSpeed: 200, stretchScope: 'word' } as never });
-  assert.deepEqual([st2.stretch, st2.stretchIntensity, st2.stretchSpeed, st2.stretchScope], [false, 80, 200, 'word']);
-  const st3 = sirErokV2Settings({ sirErokV2: { stretchIntensity: 999, stretchSpeed: 1, stretchScope: 'nope' } as never });
+  assert.deepEqual([st2.stretch, st2.stretchIntensity, st2.stretchSpeed, st2.stretchScope], [false, 50, 200, 'word']);
+  const st2b = sirErokV2Settings({ sirErokV2: { v: 14, stretchIntensity: 80, stretchSpeed: 200 } as never });
+  assert.deepEqual([st2b.stretchIntensity, st2b.stretchSpeed], [50, 200]);
+  const st2c = sirErokV2Settings({ sirErokV2: { v: 15, stretchIntensity: 80, stretchSpeed: 200 } as never });
+  assert.deepEqual([st2c.stretchIntensity, st2c.stretchSpeed], [80, 200]);
+  const st3 = sirErokV2Settings({ sirErokV2: { v: 15, stretchIntensity: 999, stretchSpeed: 1, stretchScope: 'nope' } as never });
   assert.deepEqual([st3.stretchIntensity, st3.stretchSpeed, st3.stretchScope], [100, 25, 'block']);
   assert.equal(SIR_EROK_V2_DEFAULTS.wordKick, 0);
   // v11 CD style: new in every save (classic = the look so far), a chosen style survives, junk falls back
@@ -230,8 +236,9 @@ test('settings: defaults fill a blank save, ranges clamp, broken values fall bac
     assert.equal(sirErokV2Settings({ sirErokV2: { v: 13, cdStyle: gone } as never }).cdStyle, 'classic', `v13 ${gone}`);
     assert.equal(sirErokV2Settings({ sirErokV2: { v: 14, cdStyle: gone } as never }).cdStyle, 'classic', `v14 ${gone}`);
   }
-  assert.equal(sirErokV2Settings({ sirErokV2: { v: 13 } as never }).v, 14);
-  assert.equal(SIR_EROK_V2_VERSION, 14);
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 13 } as never }).v, 15);
+  assert.equal(sirErokV2Settings({ sirErokV2: { v: 14 } as never }).v, 15);
+  assert.equal(SIR_EROK_V2_VERSION, 15);
   assert.equal(new Set(EROK2_CD_STYLES.map((c) => c.id)).size, 16);
   // black and white CD: off by default, survives a round trip, junk falls back to false
   assert.equal(SIR_EROK_V2_DEFAULTS.cdMono, false);
@@ -594,34 +601,48 @@ test('word kick: a hard cut with a one-frame smear and a quick re-fit; 0 = plain
   assert.equal(erok2KickStartScale(0.9, 1), 1);
 });
 
-test('auto text stretch: jumps to 1 + intensity at the landing, eases back to 1 in ~0.28 s / speed', () => {
-  assert.equal(EROK2_STRETCH_SEC, 0.28);
-  // the clip's first word ("I'm"): 1.35x wide at the landing, height unchanged, back to normal in ~0.28 s
-  assert.ok(Math.abs(erok2Stretch(0, 0.35) - 1.35) < 1e-12);
-  assert.ok(Math.abs(erok2Stretch(0.05, 0.35) - (1 + 0.35 * Math.pow(1 - 0.05 / 0.28, 2))) < 1e-12);
-  // measured on the clip: the stretch eases off quickly (about 2/3 left at 0.05 s, under 1/3 at 0.15 s)
-  const frac = (dt: number) => (erok2Stretch(dt, 0.35) - 1) / 0.35;
-  assert.ok(Math.abs(frac(0.05) - 0.674) < 0.05);
-  assert.ok(Math.abs(frac(0.1) - 0.413) < 0.1);
-  assert.ok(frac(0.15) < 0.3 && frac(0.2) < 0.1 && frac(0.25) < 0.02);
-  assert.equal(erok2Stretch(0.28, 0.35), 1);
-  assert.equal(erok2Stretch(0.5, 0.35), 1);
-  // never stretches before the word lands, or with intensity 0
-  assert.equal(erok2Stretch(-0.01, 0.35), 1);
-  assert.equal(erok2Stretch(0, 0), 1);
-  // speed: 200 % snaps back in half the time; 50 % in twice the time
-  assert.equal(erok2Stretch(0.14, 0.35, 2), 1);
-  assert.ok(Math.abs(erok2Stretch(0.14, 0.35, 1) - (1 + 0.35 * 0.25)) < 1e-12);
-  assert.ok(erok2Stretch(0.4, 0.35, 0.5) > 1);
-  assert.equal(erok2Stretch(0.56, 0.35, 0.5), 1);
-  // defaults: 35 % intensity, 100 % speed = the clip
+test('auto text stretch: grows taller steadily while the word stays on screen, resets at the next landing', () => {
+  // measured on the clip (letter height / camera zoom): the stretch is vertical only, linear in time
+  // through each word, and peaks at 1.42-1.52x the height it had when that word landed
+  //   "I'm" 0.50 s 1.42x | "I'm the" 0.47 s 1.43x | "Cut" 1.20 s 1.52x | "I'm the/prize" 1.90 s 1.51x
+  const k = 0.5;
+  assert.ok(Math.abs(erok2Stretch(0, 1.2, k) - 1) < 1e-12);
+  assert.ok(Math.abs(erok2Stretch(0.6, 1.2, k) - 1.25) < 1e-12);
+  assert.ok(Math.abs(erok2Stretch(1.2, 1.2, k) - 1.5) < 1e-12);
+  // linear all the way: equal time steps give equal height steps (the clip: no ease-out, no snap-back pulse)
+  const step = (dt: number) => erok2Stretch(dt, 1.2, k) - 1;
+  assert.ok(Math.abs(step(0.3) - step(0.6) / 2) < 1e-12);
+  assert.ok(Math.abs(step(0.9) - step(0.3) * 3) < 1e-12);
+  // never past the peak, never below 1, never before the landing
+  assert.ok(Math.abs(erok2Stretch(1.2, 1.2, k) - 1.5) < 1e-12);
+  assert.ok(Math.abs(erok2Stretch(1.5, 1.2, k) - 1.5) < 1e-12);
+  assert.equal(erok2Stretch(-0.01, 1.2, k), 1);
+  assert.equal(erok2Stretch(0.3, 1.2, 0), 1);
+  // intensity scales the peak linearly (0.5 = 1.5x, the clip; 1 = 2x)
+  assert.ok(Math.abs(erok2Stretch(1.2, 1.2, 1) - 2) < 1e-12);
+  assert.ok(Math.abs(erok2Stretch(1.2, 1.2, 0.2) - 1.2) < 1e-12);
+  // speed: 200 % reaches the peak in half the word, 50 % in twice the word
+  assert.ok(Math.abs(erok2Stretch(0.3, 1.2, k, 2) - 1.25) < 1e-12);
+  assert.ok(Math.abs(erok2Stretch(0.6, 1.2, k, 2) - 1.5) < 1e-12);
+  assert.ok(Math.abs(erok2Stretch(1.2, 1.2, k, 0.5) - 1.25) < 1e-12);
+  // a word with no next landing (the last word of the clip) is at its peak
+  assert.ok(Math.abs(erok2Stretch(0.4, 0, k) - 1.5) < 1e-12);
+  // defaults: 50 % intensity, 100 % speed = the clip's measured peak
   const D = SIR_EROK_V2_DEFAULTS;
-  assert.ok(Math.abs(erok2Stretch(0, D.stretchIntensity / 100, D.stretchSpeed / 100) - 1.35) < 1e-12);
-  // intensity scales the peak linearly
-  assert.ok(Math.abs(erok2Stretch(0, 1) - 2) < 1e-12);
-  // a stretched layout keeps its right edge: the stretch pivots on lay.right (the clip widens leftward)
-  const lay = erok2Layout(["I'm"], S(), EROK2_LAND, measure);
-  assert.ok(lay.right > 0 && lay.right <= lay.w / 2 + 1);
+  assert.equal(D.stretchIntensity, 50);
+  assert.equal(D.stretchSpeed, 100);
+  assert.ok(Math.abs(erok2Stretch(1, 1, D.stretchIntensity / 100, D.stretchSpeed / 100) - 1.5) < 1e-12);
+  // the stretch spans one word: from its landing to the next word's landing (or the next line's)
+  const plan = planErok2([L([["I'm", 1.2], ['the', 1.567]], 1.9), L([['prize', 1.933]], 2.4)], 4, 0.4);
+  assert.equal(plan.length, 2);
+  assert.ok(Math.abs(erok2StretchSpan(plan[0], plan, 0) - (1.567 - 1.2)) < 1e-9);
+  // the line's last word keeps growing through the gap until the next line replaces it
+  assert.ok(Math.abs(erok2StretchSpan(plan[0], plan, 1) - (1.933 - 1.567)) < 1e-9);
+  assert.ok(erok2StretchSpan(plan[1], plan, 0) > 0);
+  // a stretch that resets: at the next landing the span starts over at 1 and grows again
+  const s1 = erok2Stretch(0.366, 0.366, 0.5);
+  assert.ok(Math.abs(s1 - 1.5) < 1e-9);
+  assert.equal(erok2Stretch(0, 0.4, 0.5), 1);
 });
 
 test('layout: the text plane is turned in 3D, left side toward you, as measured (letters ~0.8x across 0.38 W)', () => {
