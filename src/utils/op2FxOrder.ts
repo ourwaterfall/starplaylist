@@ -26,13 +26,18 @@
  *    effects' own Patterns instead of replacing them.
  *  - At most OP2_FX_ORDER_RANGES.stepsMax (6) steps; a saved style with more is cut to 6.
  *  - Default off: an old save (and every save until it is switched on) looks exactly as before.
+ *  - Picker (2027-01-02 v3, the user: "I want even normal words or big words to be in here and
+ *    also where it's easier to put them in and also where I can remove effects and add"): every
+ *    effect offers its own targets (Normal words / Big words / Both where it runs on either) as one
+ *    tap in the picker (op2FxOrderAddStep); an effect that only runs on one kind keeps that rule
+ *    (op2FxOrderCanTarget / op2FxOrderTargetNote), and every step's target can be switched inline.
  *
  * Pure, DOM-free, unit-tested in op2FxOrder.test.ts. The settings are flat keys of
  * Op2TextFxSettings (op2TextFx.ts) and are sanitized by sanitizeOp2FxOrder (called from
  * sanitizeOp2TextFx).
  */
 
-import { op2FxKindMatch, type Op2FxKind, type Op2FxPattern, type Op2FxPick } from './op2FxPattern';
+import { OP2_FX_KIND_LABELS, op2FxKindMatch, type Op2FxKind, type Op2FxPattern, type Op2FxPick } from './op2FxPattern';
 
 /** The effects a step can run (the text effects that have a Pattern), plus Plain = no effect. */
 export type Op2FxOrderEffect = 'none' | 'sweep' | 'spacing' | 'font' | 'fade' | 'ghost' | 'iris' | 'zoom' | 'band';
@@ -307,6 +312,40 @@ export function op2FxOrderNewStep(steps: readonly Op2FxOrderStep[], choices: rea
   const effect = choices.find((fx) => fx !== 'none' && !used.has(fx)) ?? 'none';
   const allowed = OP2_FX_ORDER_EFFECT_KINDS[effect];
   return { effect, target: allowed.includes('normal') ? 'normal' : allowed[0], count: 1 };
+}
+
+/**
+ * The targets a step can pick for an effect, in the order the picker shows them: Normal words, Big
+ * words, and Both when the effect runs on either kind. The rule is the one the renderer follows:
+ * Font changer and Big-word zoom burst only run on big words, Fade in text and Ghost big word only
+ * on normal words, Line sweep / Text spacing / Circle iris / Band backdrop / Plain on either.
+ */
+export function op2FxOrderTargets(fx: Op2FxOrderEffect): Op2FxKind[] {
+  return [...OP2_FX_ORDER_EFFECT_KINDS[fx]];
+}
+
+/** Can effect `fx` be a step for `target`? ('Both' only when the effect runs on either kind.) */
+export function op2FxOrderCanTarget(fx: Op2FxOrderEffect, target: Op2FxKind): boolean {
+  return (OP2_FX_ORDER_EFFECT_KINDS[fx] as readonly string[]).includes(target);
+}
+
+/** The one-kind rule the picker shows for an effect that only runs on one kind ("Big words only"), else null. */
+export function op2FxOrderTargetNote(fx: Op2FxOrderEffect): string | null {
+  const kinds = OP2_FX_ORDER_EFFECT_KINDS[fx];
+  return kinds.length === 1 ? `${OP2_FX_KIND_LABELS[kinds[0]]} only` : null;
+}
+
+/**
+ * One tap in the effect picker: a new step for `effect` on `target`, lasting `count` lines (1),
+ * appended to the list. Returns `steps` itself (no change) when the list is already at the 6-step
+ * limit or the effect cannot run on that target (Font changer cannot be Normal words, Ghost big word
+ * cannot be Big words), so the picker never makes an invalid step.
+ */
+export function op2FxOrderAddStep(steps: readonly Op2FxOrderStep[], effect: Op2FxOrderEffect, target: Op2FxKind, count = 1): Op2FxOrderStep[] {
+  if (steps.length >= OP2_FX_ORDER_RANGES.stepsMax) return steps as Op2FxOrderStep[];
+  if (!op2FxOrderCanTarget(effect, target)) return steps as Op2FxOrderStep[];
+  const c = Math.min(OP2_FX_ORDER_RANGES.count[1], Math.max(OP2_FX_ORDER_RANGES.count[0], Math.round(Number.isFinite(count) ? count : 1)));
+  return [...steps, { effect, target, count: c }];
 }
 
 /**
