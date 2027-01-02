@@ -5,7 +5,7 @@
  * "Show all settings" / "Choose settings" (top of the Style tab) can hide the settings she does not
  * use; every control here is picked by its label (shared controls) or a PickItem (custom ones).
  */
-import React, { useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, Shuffle } from 'lucide-react';
 import type { AspectRatio, LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2BigCase, OP2_BIG_CASES, OP2_BIG_CASE_LABELS, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, OP2_BIG_FONT_SAME, type Op2ScriptLines, type Op2ScriptWords, type Op2ScriptColorMode, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
@@ -19,7 +19,42 @@ import type { AutoInvertMode } from '../utils/smartInvert';
 import { TikTokWatermarkControls } from './TikTokWatermarkSection';
 import { tiktokWmSettings } from '../utils/tiktokWatermark';
 import { OP2_FX_PRESETS, OP2_FX_RANGES, type Op2ExtendLetter, type Op2FxTarget, type Op2Liq2Timing, type Op2PopTarget } from '../utils/op2LiquidFx';
-import { OP2_FONT_CASES, OP2_FONT_CASE_LABELS, OP2_TEXTFX_RANGES, OP2_WORD_CASES, OP2_WORD_CASE_LABELS, type Op2FontApply, type Op2FontCase, type Op2SpacingDir, type Op2SweepColorMode, type Op2SweepTarget, type Op2WordCase } from '../utils/op2TextFx';
+import {
+  OP2_BAND_INS,
+  OP2_BAND_IN_LABELS,
+  OP2_BAND_OUTS,
+  OP2_BAND_OUT_LABELS,
+  OP2_FONT_CASES,
+  OP2_FONT_CASE_LABELS,
+  OP2_TEXTFX_RANGES,
+  OP2_WORD_CASES,
+  OP2_WORD_CASE_LABELS,
+  OP2_ZOOM_EASES,
+  OP2_ZOOM_EASE_LABELS,
+  op2FadePattern,
+  op2SpacingPattern,
+  type Op2BandIn,
+  type Op2BandOut,
+  type Op2FontApply,
+  type Op2FontCase,
+  type Op2SpacingDir,
+  type Op2SweepColorMode,
+  type Op2WordCase,
+  type Op2ZoomEase,
+} from '../utils/op2TextFx';
+import {
+  OP2_FX_KINDS,
+  OP2_FX_KIND_LABELS,
+  OP2_FX_PATTERN_RANGES,
+  OP2_FX_PICKS,
+  OP2_FX_PICK_LABELS,
+  OP2_FX_PICK_LABELS_LINE,
+  formatOp2PickedWords,
+  parseOp2PickedWords,
+  type Op2FxKind,
+  type Op2FxPattern,
+  type Op2FxPick,
+} from '../utils/op2FxPattern';
 import { OP2_PREVIEW_SCOPE, op2EffectPreview, type Op2EffectId } from '../utils/op2Preview';
 import { op2ThumbRenderer, type Op2ThumbRender } from '../utils/op2PreviewThumb';
 import { getLivePreview, startLivePreview, stopLivePreview, subscribeLivePreview } from '../utils/livePreview';
@@ -41,14 +76,9 @@ const FX_TARGETS: Array<[Op2FxTarget, string]> = [
 const R = OP2_FX_RANGES;
 const TR = OP2_TEXTFX_RANGES;
 const capCls = 'text-[11px] text-[var(--text-muted)]';
-const SWEEP_TARGETS: Array<[Op2SweepTarget, string]> = [
-  ['normal', 'Normal lines'],
-  ['big', 'Big words'],
-  ['both', 'Both'],
-];
 
 /** The effect rows, top to bottom (the four v20 type effects first). */
-export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'sizeAlt', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'movingLine', 'explode', 'vbars', 'deco', 'symbol'];
+export const OP2_EFFECT_ORDER: readonly Op2EffectId[] = ['sweep', 'spacing', 'font', 'fade', 'ghost', 'iris', 'zoom', 'band', 'big', 'fill', 'stretch', 'script', 'extend', 'pop', 'sizeAlt', 'liq2', 'strobe', 'shadow', 'starBorder', 'electric', 'fire', 'electricBorder', 'fluidGlass', 'lightning', 'metallic', 'movingLine', 'explode', 'vbars', 'deco', 'symbol'];
 
 /** A closed-by-default group of the finer settings (always mounted, so search still finds them). */
 function Advanced(p: { children: React.ReactNode; label?: string; testId?: string }) {
@@ -119,6 +149,86 @@ function RerollRow(p: { onReroll: () => void }) {
         <button type="button" className={panelBtn} onClick={p.onReroll}>
           <Shuffle className="w-3 h-3" /> Re-roll
         </button>
+      </div>
+    </PickItem>
+  );
+}
+
+/**
+ * v23 Pattern picker (the user: "for ourplaylist v2 add a pattern for the effects for example normal
+ * words, big words, etc."): which lines / words an effect takes - Normal words / Big words / Both,
+ * then Every word / First word / Last word / Every Nth word / Picked words (line-level effects say
+ * line instead of word). One component shared by every text effect's settings.
+ */
+function PatternPicker(p: { label: string; pattern: Op2FxPattern; onChange: (v: Op2FxPattern) => void; unit: 'word' | 'line'; kinds?: readonly Op2FxKind[]; testId?: string; countLabels?: { every: string; picked: string }; hint?: string }) {
+  const kinds = p.kinds ?? OP2_FX_KINDS;
+  const pickLabels = p.unit === 'line' ? OP2_FX_PICK_LABELS_LINE : OP2_FX_PICK_LABELS;
+  const set = (patch: Partial<Op2FxPattern>) => p.onChange({ ...p.pattern, ...patch });
+  const cur = p.pattern.picked.join(',');
+  const [text, setText] = useState(() => formatOp2PickedWords(p.pattern.picked));
+  useEffect(() => {
+    // keep the box in step with the saved list, without rewriting what is being typed
+    if (parseOp2PickedWords(text).join(',') !== cur) setText(formatOp2PickedWords(p.pattern.picked));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cur]);
+  return (
+    <PickItem label={p.label}>
+      <div className="space-y-2" data-testid={p.testId}>
+        <div className="grid grid-cols-2 gap-2 items-end">
+          {kinds.length > 1 ? (
+            <label className="block min-w-0 space-y-1">
+              <span className="block text-[11px] text-[var(--text-muted)]">Applies to</span>
+              <select aria-label={`${p.label}: applies to`} data-testid={p.testId ? `${p.testId}-kind` : undefined} className={`${panelInput} w-full`} value={p.pattern.kind} onChange={(e) => set({ kind: e.target.value as Op2FxKind })}>
+                {kinds.map((k) => (
+                  <option key={k} value={k}>
+                    {OP2_FX_KIND_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <span className="block min-w-0 pb-2 text-[11px] text-[var(--text-muted)]">{OP2_FX_KIND_LABELS[kinds[0]]}</span>
+          )}
+          <label className="block min-w-0 space-y-1">
+            <span className="block text-[11px] text-[var(--text-muted)]">Pattern</span>
+            <select aria-label={`${p.label}: pattern`} data-testid={p.testId ? `${p.testId}-pick` : undefined} className={`${panelInput} w-full`} value={p.pattern.pick} onChange={(e) => set({ pick: e.target.value as Op2FxPick })}>
+              {OP2_FX_PICKS.map((k) => (
+                <option key={k} value={k}>
+                  {pickLabels[k]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {p.pattern.pick === 'every' && (
+          <PSlider
+            label={p.countLabels?.every ?? (p.unit === 'line' ? 'Every Nth line' : 'Every Nth word')}
+            value={p.pattern.every}
+            min={OP2_FX_PATTERN_RANGES.every[0]}
+            max={OP2_FX_PATTERN_RANGES.every[1]}
+            unit={p.pattern.every === 1 ? ' = every one' : ''}
+            onChange={(v) => set({ every: v })}
+          />
+        )}
+        {p.pattern.pick === 'picked' && (
+          <label className="block min-w-0 space-y-1">
+            <span className="block text-[11px] text-[var(--text-muted)]">{p.countLabels?.picked ?? (p.unit === 'line' ? 'Lines, counted over the song (1, 3, 5-7)' : 'Words in the line (1, 3, 5-7)')}</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label={`${p.label}: picked ${p.unit === 'line' ? 'lines' : 'words'}`}
+              data-testid={p.testId ? `${p.testId}-list` : undefined}
+              className={`${panelInput} w-full`}
+              value={text}
+              placeholder="1, 3, 5-7"
+              onChange={(e) => {
+                setText(e.target.value);
+                set({ picked: parseOp2PickedWords(e.target.value) });
+              }}
+            />
+          </label>
+        )}
+        {p.hint && <p className={panelHint}>{p.hint}</p>}
       </div>
     </PickItem>
   );
@@ -200,8 +310,15 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       toggle: () => set({ sweepOn: !s.sweepOn }),
       settings: () => (
         <>
-          <span className={capCls}>Sweep on</span>
-          <PSeg<Op2SweepTarget> label="Sweep on" value={s.sweepTarget} options={SWEEP_TARGETS} onChange={(v) => set({ sweepTarget: v })} />
+          <PatternPicker
+            label="Sweep pattern"
+            testId="op2-sweep-pattern"
+            unit={s.sweepTarget === 'normal' ? 'line' : 'word'}
+            countLabels={{ every: 'Every Nth line / big word', picked: 'Normal lines, then big words, counted over the song (1, 3, 5-7)' }}
+            hint={s.sweepTarget === 'both' ? 'Both: normal lines are counted among the normal lines, big words among the big words, each over the whole song.' : undefined}
+            pattern={{ kind: s.sweepTarget, pick: s.sweepPick, every: s.sweepEvery, picked: s.sweepPicked }}
+            onChange={(v) => set({ sweepTarget: v.kind, sweepPick: v.pick, sweepEvery: v.every, sweepPicked: v.picked })}
+          />
           <span className={capCls}>Sweep colour</span>
           <PSeg<Op2SweepColorMode>
             label="Sweep colour"
@@ -212,7 +329,6 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             ]}
             onChange={(v) => set({ sweepColorMode: v })}
           />
-          <PSlider label="How often (every N)" value={s.sweepEvery} min={TR.sweepEvery[0]} max={TR.sweepEvery[1]} unit={s.sweepEvery === 1 ? ' = every one' : s.sweepTarget === 'big' ? ' words' : s.sweepTarget === 'normal' ? ' lines' : ' lines / words'} onChange={(v) => set({ sweepEvery: v })} />
           <PSlider label="Sweep length" value={s.sweepMs} min={TR.sweepMs[0]} max={TR.sweepMs[1]} step={50} unit=" ms" onChange={(v) => set({ sweepMs: v })} />
           <Advanced testId="op2-sweep-advanced">
             <div className="grid grid-cols-2 gap-3">
@@ -236,6 +352,13 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       toggle: () => set({ spacingOn: !s.spacingOn }),
       settings: () => (
         <>
+          <PatternPicker
+            label="Spacing pattern"
+            testId="op2-spacing-pattern"
+            unit="word"
+            pattern={op2SpacingPattern(s)}
+            onChange={(v) => set({ spacingKind: v.kind, spacingPick: v.pick, spacingEvery: v.every, spacingPicked: v.picked })}
+          />
           <span className={capCls}>Spacing moves</span>
           <PSeg<Op2SpacingDir>
             label="Spacing moves"
@@ -321,12 +444,95 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       toggle: () => set({ fadeOn: !s.fadeOn }),
       settings: () => (
         <>
-          <div className="grid grid-cols-2 gap-3">
-            <PSlider label="On every Nth line" value={s.fadeEvery} min={TR.fadeEvery[0]} max={TR.fadeEvery[1]} unit={s.fadeEvery === 1 ? ' (all)' : ''} onChange={(v) => set({ fadeEvery: v })} />
-            <PSlider label="Fade length" value={s.fadeMs} min={TR.fadeMs[0]} max={TR.fadeMs[1]} step={50} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
-          </div>
+          <PatternPicker
+            label="Fade pattern"
+            testId="op2-fade-pattern"
+            unit="line"
+            kinds={['normal']}
+            pattern={op2FadePattern(s)}
+            onChange={(v) => set({ fadeKind: v.kind, fadePick: v.pick, fadeEvery: v.every, fadePicked: v.picked })}
+          />
+          <PSlider label="Fade length" value={s.fadeMs} min={TR.fadeMs[0]} max={TR.fadeMs[1]} step={50} unit=" ms" onChange={(v) => set({ fadeMs: v })} />
           <Advanced testId="op2-fade-advanced">
             <PSlider label="Rise while fading" value={s.fadeRise} min={TR.fadeRise[0]} max={TR.fadeRise[1]} unit="%" onChange={(v) => set({ fadeRise: v })} />
+          </Advanced>
+        </>
+      ),
+    },
+    // ---- v23 (reference clips 1000043260 / 1000043261) ----
+    ghost: {
+      label: 'Ghost big word',
+      hint: 'The word being typed shows again in huge, dim block letters behind the line (reference clip 1000043260). Choose which words take it, its size, opacity and letter case.',
+      on: s.ghostOn,
+      toggle: () => set({ ghostOn: !s.ghostOn }),
+      settings: () => (
+        <>
+          <PatternPicker label="Ghost pattern" testId="op2-ghost-pattern" unit="word" kinds={['normal']} pattern={s.ghostPattern} onChange={(v) => set({ ghostPattern: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Ghost size" value={s.ghostSize} min={TR.ghostSize[0]} max={TR.ghostSize[1]} unit="% of height" onChange={(v) => set({ ghostSize: v })} />
+            <PSlider label="Ghost opacity" value={s.ghostOpacity} min={TR.ghostOpacity[0]} max={TR.ghostOpacity[1]} unit="%" onChange={(v) => set({ ghostOpacity: v })} />
+          </div>
+          <CaseSelect<Op2WordCase> label="Ghost letter case" value={s.ghostCase} options={OP2_WORD_CASES.map((c) => [c, OP2_WORD_CASE_LABELS[c]] as const)} onChange={(v) => set({ ghostCase: v })} testId="op2-ghost-case" />
+          <p className={panelHint}>The whole word in the big-word face, centred behind the line, in the text colour at the opacity above (fitted to the frame width when it would be wider). It sits behind the line and the normal words stay on top.</p>
+        </>
+      ),
+    },
+    iris: {
+      label: 'Circle iris',
+      hint: 'A circle of the current colours grows over the inverted ones across the line (reference clip 1000043260): outside it the screen and the text are the other colour of the pair, inside the current colours.',
+      on: s.irisOn,
+      toggle: () => set({ irisOn: !s.irisOn }),
+      settings: () => (
+        <>
+          <PatternPicker label="Iris pattern" testId="op2-iris-pattern" unit="line" pattern={s.irisPattern} onChange={(v) => set({ irisPattern: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Start size" value={s.irisFrom} min={TR.irisFrom[0]} max={TR.irisFrom[1]} unit="%" onChange={(v) => set({ irisFrom: v })} />
+            <PSlider label="End size" value={s.irisTo} min={TR.irisTo[0]} max={TR.irisTo[1]} unit="%" onChange={(v) => set({ irisTo: v })} />
+          </div>
+          <Advanced testId="op2-iris-advanced">
+            <PSlider label="Pace" value={s.irisPace} min={TR.irisPace[0]} max={TR.irisPace[1]} step={5} unit="% of the line" onChange={(v) => set({ irisPace: v })} />
+            <PSlider label="Soft edge" value={s.irisSoft} min={TR.irisSoft[0]} max={TR.irisSoft[1]} unit="% of radius" onChange={(v) => set({ irisSoft: v })} />
+            <PToggle label="Shrink instead of grow" checked={s.irisReverse} onChange={(v) => set({ irisReverse: v })} />
+            <p className={panelHint}>Sizes are % of the radius that reaches the frame&apos;s corner: 0 % is a point in the middle, 100 % fills the frame. Pace is how much of the line&apos;s time on screen the circle takes to grow (100 % = all of it).</p>
+          </Advanced>
+        </>
+      ),
+    },
+    zoom: {
+      label: 'Big-word zoom burst',
+      hint: 'A big word comes in huge and snaps down to its own size (reference clip 1000043261). Choose which big words take it, how big they start, how long the burst lasts and how it settles.',
+      on: s.zoomOn,
+      toggle: () => set({ zoomOn: !s.zoomOn }),
+      settings: () => (
+        <>
+          <PatternPicker label="Zoom pattern" testId="op2-zoom-pattern" unit="word" kinds={['big']} pattern={s.zoomPattern} onChange={(v) => set({ zoomPattern: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Starts at" value={s.zoomFrom} min={TR.zoomFrom[0]} max={TR.zoomFrom[1]} step={10} unit="%" onChange={(v) => set({ zoomFrom: v })} />
+            <PSlider label="Burst length" value={s.zoomMs} min={TR.zoomMs[0]} max={TR.zoomMs[1]} step={10} unit=" ms" onChange={(v) => set({ zoomMs: v })} />
+          </div>
+          <CaseSelect<Op2ZoomEase> label="Settle" value={s.zoomEase} options={OP2_ZOOM_EASES.map((e) => [e, OP2_ZOOM_EASE_LABELS[e]] as const)} onChange={(v) => set({ zoomEase: v })} testId="op2-zoom-ease" />
+          <p className={panelHint}>The word is scaled about the middle of the frame from &ldquo;Starts at&rdquo; (100 % = its normal size) down to its own size over the burst length, from the moment the word first shows. Fast settle is the reference&apos;s quick landing.</p>
+        </>
+      ),
+    },
+    band: {
+      label: 'Band backdrop',
+      hint: 'A full-width band of the current screen colour crosses the frame while the line is on (reference clip 1000043261). The frame outside it is the other colour of the pair and the text swaps with the band, so it stays readable.',
+      on: s.bandOn,
+      toggle: () => set({ bandOn: !s.bandOn }),
+      settings: () => (
+        <>
+          <PatternPicker label="Band pattern" testId="op2-band-pattern" unit="line" pattern={s.bandPattern} onChange={(v) => set({ bandPattern: v })} />
+          <div className="grid grid-cols-2 gap-3">
+            <PSlider label="Band height" value={s.bandHeight} min={TR.bandHeight[0]} max={TR.bandHeight[1]} unit="%" onChange={(v) => set({ bandHeight: v })} />
+            <PSlider label="Band position" value={s.bandY} min={TR.bandY[0]} max={TR.bandY[1]} unit="%" onChange={(v) => set({ bandY: v })} />
+          </div>
+          <CaseSelect<Op2BandIn> label="Comes in" value={s.bandIn} options={OP2_BAND_INS.map((e) => [e, OP2_BAND_IN_LABELS[e]] as const)} onChange={(v) => set({ bandIn: v })} testId="op2-band-in" />
+          <CaseSelect<Op2BandOut> label="Goes out" value={s.bandOut} options={OP2_BAND_OUTS.map((e) => [e, OP2_BAND_OUT_LABELS[e]] as const)} onChange={(v) => set({ bandOut: v })} testId="op2-band-out" />
+          <Advanced testId="op2-band-advanced">
+            <PSlider label="Wavy edges" value={s.bandWave} min={TR.bandWave[0]} max={TR.bandWave[1]} unit="%" onChange={(v) => set({ bandWave: v })} />
+            <PSlider label="In / out length" value={s.bandMs} min={TR.bandMs[0]} max={TR.bandMs[1]} step={20} unit=" ms" onChange={(v) => set({ bandMs: v })} />
+            <p className={panelHint}>Band height and position are % of the frame height (position 0 = the middle, negative = higher). Wavy edges 100 % = 3 % of the frame height.</p>
           </Advanced>
         </>
       ),
@@ -899,7 +1105,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
         <CensorToggle style={style} onUpdateStyle={onUpdateStyle} />
       </PSection>
 
-      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="moving line ribbon forcefield fluid neon pattern shuffle line sweep inside glow shine text spacing tracking random font font changer fonts mickten berkshire swash coolvetica rg script serif display playfair fraunces bebas neue oswald vogue fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning electric border fluid glass refraction lens metallic paint liquid metal chrome bolts speed-ups bursts">
+      <PSection group="effects" title="Effects" order={10} testId="op2-effects" keywords="moving line ribbon forcefield fluid neon pattern shuffle line sweep inside glow shine text spacing tracking random font font changer ghost big word circle iris zoom burst band backdrop normal words big words picked words first word last word every nth word fonts mickten berkshire swash coolvetica rg script serif display playfair fraunces bebas neue oswald vogue fade in big words script overlay word extend word pop liquid drip stretch fill strobe shadow symbols star border comet trail electric lightning arcs fire flames embers burning electric border fluid glass refraction lens metallic paint liquid metal chrome bolts speed-ups bursts">
         <span className="text-[11px] text-[var(--text-muted)]">Switch = on / off · gear = settings · tap a preview to play it (5 s, not saved)</span>
         <EffectPicker label="ourplaylist v2 effects" testId="op2-fx" mode="multi" thumb={thumb} rows={effectRows} onToggle={(id) => fx[id as Op2EffectId].toggle()} mountClosed={() => true} />
       </PSection>

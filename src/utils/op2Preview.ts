@@ -22,6 +22,10 @@ export type Op2EffectId =
   | 'spacing'
   | 'font'
   | 'fade'
+  | 'ghost'
+  | 'iris'
+  | 'zoom'
+  | 'band'
   | 'big'
   | 'script'
   | 'extend'
@@ -51,6 +55,10 @@ export function op2EffectPreview(id: Op2EffectId, s: Ourplaylist2Settings): Op2P
     case 'sweep':
     case 'spacing':
     case 'fade':
+    case 'ghost':
+    case 'iris':
+    case 'zoom':
+    case 'band':
       return { patch: op2TextFxPreviewPatch(id) };
     case 'font': {
       // the Font changer preview shows the selected faces in turn, or the two alternating faces when
@@ -124,9 +132,14 @@ export function op2ThumbFocus(id: Op2EffectId): Partial<Ourplaylist2Settings> {
     case 'extend':
       return { bigRule: 'all' };
     case 'fade':
+    case 'ghost':
+    case 'band':
     case 'stretch':
     case 'explode':
       return { bigRule: 'none' };
+    // v23: the zoom burst is a big-word effect
+    case 'zoom':
+      return { bigRule: 'all' };
     default:
       return {};
   }
