@@ -17,8 +17,13 @@ import {
   OP2_FX_ORDER_MODE_LABELS,
   OP2_FX_ORDER_RANGES,
   op2FxOrderAssignments,
+  op2FxOrderChoices,
+  op2FxOrderEffectEnabled,
+  op2FxOrderEnablePatch,
   op2FxOrderLineSettings,
   op2FxOrderMentioned,
+  op2FxOrderNewStep,
+  op2FxOrderOffInSteps,
   op2FxOrderStepAt,
   op2FxOrderStepIndex,
   op2FxOrderTakes,
@@ -39,6 +44,8 @@ const ord = (patch: Partial<Op2FxOrderSettings> = {}): Op2FxOrderSettings => ({ 
 const plan = (bigs: boolean[]): Op2FxOrderPlan => ({ lines: bigs.map((big, index): Op2FxOrderLine => ({ index, big, words: ['a', 'b'] })) });
 const alternating = (n: number) => Array.from({ length: n }, (_, i) => i % 2 === 1);
 const seq = (p: Op2FxOrderPlan, o: Op2FxOrderSettings) => [...op2FxOrderAssignments(p, o)];
+// every effect switched off (the text effects' defaults have Line sweep and Text spacing on)
+const FX_OFF = { sweepOn: false, spacingOn: false, fontRandOn: false, fadeOn: false, ghostOn: false, irisOn: false, zoomOn: false, bandOn: false };
 const lyricLine = (ws: Array<[string, number, number]>, end?: number): LyricLine =>
   ({ id: `${ws[0][0]}${ws[0][1]}`, start: ws[0][1], end: end ?? ws[ws.length - 1][2], text: ws.map((w) => w[0]).join(' '), words: ws.map(([text, start, e]) => ({ text, start, end: e, sungEnd: e })) }) as unknown as LyricLine;
 // 7 lines, big words alternate: 0 normal, 1 big, 2 normal, 3 big, 4 normal, 5 big, 6 normal
@@ -73,7 +80,7 @@ test('defaults: off, In order, start at step 1, three example steps, own pattern
   assert.deepEqual(OP2_FX_ORDER_MODES, ['order', 'random']);
   assert.equal(OP2_FX_ORDER_MODE_LABELS.order, 'In order');
   assert.equal(OP2_FX_ORDER_MODE_LABELS.random, 'Random order');
-  assert.equal(OP2_FX_ORDER_RANGES.stepsMax, 12);
+  assert.equal(OP2_FX_ORDER_RANGES.stepsMax, 6, 'at most 6 steps');
   assert.deepEqual([...OP2_FX_ORDER_RANGES.count], [1, 8]);
   // every effect has a label and at least one target; Font changer and zoom burst only on big words
   for (const fx of OP2_FX_ORDER_EFFECTS) {
@@ -102,11 +109,15 @@ test('sanitize: missing or wrong types give the defaults; a bad step is repaired
   assert.equal(sanitizeOp2FxOrderStep({ effect: 'sweep', target: 'both', count: 0 }).count, 1);
   assert.equal(sanitizeOp2FxOrderStep({ effect: 'sweep', target: 'both', count: 99 }).count, 8);
   assert.equal(sanitizeOp2FxOrderStep({ effect: 'sweep', target: 'both', count: 2.6 }).count, 3);
-  // the list: not an array -> defaults; empty stays empty; at most 12 steps
+  // the list: not an array -> defaults; empty stays empty; at most 6 steps (an older save with more is cut to 6)
   assert.deepEqual(sanitizeOp2FxOrderSteps(undefined), OP2_FX_ORDER_DEFAULTS.fxOrderSteps);
   assert.deepEqual(sanitizeOp2FxOrderSteps([]), []);
   const many = Array.from({ length: 30 }, () => st('sweep', 'both', 2));
-  assert.equal(sanitizeOp2FxOrderSteps(many).length, 12);
+  assert.equal(sanitizeOp2FxOrderSteps(many).length, 6);
+  // a style saved before the 6-step limit (e.g. 8 steps) keeps its first 6, in order
+  const saved8 = [st('sweep', 'normal'), st('fade', 'normal'), st('ghost', 'normal'), st('iris', 'both'), st('zoom', 'big'), st('band', 'both'), st('font', 'big'), st('spacing', 'both')];
+  assert.deepEqual(sanitizeOp2FxOrderSteps(saved8), saved8.slice(0, 6), 'cut to the first 6');
+  assert.equal(sanitizeOp2FxOrder({ fxOrderOn: true, fxOrderStart: 8, fxOrderSteps: saved8 }).fxOrderStart, 6, 'Start step clamps to the 6 kept steps');
 });
 test('sanitize: Start step clamps to the list; Random order, Also keep and seed round-trip', () => {
   const steps = [st('sweep', 'normal'), st('fade', 'normal', 2)];
@@ -253,13 +264,51 @@ test('takes: true on the step that lands on the line, false on the other lines, 
   assert.equal(op2FxOrderTakes(p, p.lines[1], 'sweep', also), null, 'not this line\'s step, but the own Pattern may still apply');
 });
 
+// ---- 5b. Only the effects switched on in the Effects list can be a step (2027-01-02) ---------------------
+test('choices: Plain, then only the effects switched on in the Effects list (in the Effects list order)', () => {
+  const s = { ...OP2_TEXTFX_DEFAULTS, ...FX_OFF };
+  assert.deepEqual(op2FxOrderChoices(s), ['none'], 'nothing switched on: only Plain');
+  for (const fx of OP2_FX_ORDER_EFFECTS) if (fx !== 'none') assert.equal(op2FxOrderEffectEnabled(s, fx), false, fx);
+  assert.equal(op2FxOrderEffectEnabled(s, 'none'), false, 'Plain is no effect');
+  const some = { ...s, sweepOn: true, zoomOn: true, bandOn: true };
+  assert.deepEqual(op2FxOrderChoices(some), ['none', 'sweep', 'zoom', 'band'], 'the order is the Effects list order');
+  assert.equal(op2FxOrderEffectEnabled(some, 'sweep'), true);
+  assert.equal(op2FxOrderEffectEnabled(some, 'ghost'), false);
+  // every effect's switch is the one the Effects list uses
+  const all = { ...s, sweepOn: true, spacingOn: true, fontRandOn: true, fadeOn: true, ghostOn: true, irisOn: true, zoomOn: true, bandOn: true };
+  assert.deepEqual(op2FxOrderChoices(all), [...OP2_FX_ORDER_EFFECTS]);
+});
+test('steps whose effect is switched off: listed once each (so the panel can say so), and one patch switches them back on', () => {
+  const s = { ...OP2_TEXTFX_DEFAULTS, ...FX_OFF, sweepOn: true, fxOrderSteps: [st('sweep', 'normal'), st('zoom', 'big'), st('ghost', 'normal'), st('zoom', 'big', 2), st('none', 'both')] };
+  assert.deepEqual(op2FxOrderOffInSteps(s), ['zoom', 'ghost'], 'each effect once, Plain is never off');
+  assert.deepEqual(op2FxOrderEnablePatch(['zoom', 'ghost']), { zoomOn: true, ghostOn: true });
+  assert.deepEqual(op2FxOrderEnablePatch(['none']), {}, 'Plain switches nothing on');
+  const fixed = { ...s, ...op2FxOrderEnablePatch(op2FxOrderOffInSteps(s)) };
+  assert.deepEqual(op2FxOrderOffInSteps(fixed), []);
+  assert.deepEqual(op2FxOrderChoices(fixed), ['none', 'sweep', 'ghost', 'zoom']);
+});
+test('Add step: the first effect switched on that no step uses yet (Plain when none is left), on the lines it works on', () => {
+  const s = { ...OP2_TEXTFX_DEFAULTS, ...FX_OFF, sweepOn: true, fontRandOn: true, fadeOn: true, ghostOn: true };
+  const choices = op2FxOrderChoices(s);
+  assert.deepEqual(op2FxOrderNewStep([], choices), st('sweep', 'normal', 1));
+  assert.deepEqual(op2FxOrderNewStep([st('sweep', 'normal')], choices), st('font', 'big', 1), 'Font changer only works on big words');
+  assert.deepEqual(op2FxOrderNewStep([st('sweep', 'normal'), st('font', 'big')], choices), st('fade', 'normal', 1));
+  assert.deepEqual(op2FxOrderNewStep([st('sweep', 'normal'), st('font', 'big'), st('fade', 'normal')], choices), st('ghost', 'normal', 1));
+  assert.deepEqual(
+    op2FxOrderNewStep([st('sweep', 'normal'), st('font', 'big'), st('fade', 'normal'), st('ghost', 'normal')], choices),
+    st('none', 'normal', 1),
+    'every switched-on effect is in a step: Plain'
+  );
+  assert.deepEqual(op2FxOrderNewStep([], op2FxOrderChoices({ ...OP2_TEXTFX_DEFAULTS, ...FX_OFF })), st('none', 'normal', 1), 'nothing switched on: Plain');
+});
+
 // ---- 6. Driving the effects' settings ---------------------------------------------------------------------
 test('line settings: off returns the very same object; on forces the step\'s effect and switches the other stepped effects off', () => {
   const p = plan(alternating(4)); // normal, big, normal, big
   const base = { ...OP2_TEXTFX_DEFAULTS, fxOrderSteps: [st('sweep', 'normal', 1), st('zoom', 'big', 1)] };
   const off = { ...base, fxOrderOn: false };
   assert.equal(op2FxOrderLineSettings(off, p, p.lines[0]), off);
-  const on = { ...base, sweepOn: false, fxOrderOn: true, zoomOn: true, ghostOn: true };
+  const on = { ...base, sweepOn: true, fxOrderOn: true, zoomOn: true, ghostOn: true };
   // line 0 (normal): sweep's step -> sweep on for both kinds, all lines/words; zoom off; ghost (not in a step) untouched
   const l0 = op2FxOrderLineSettings(on, p, p.lines[0]);
   assert.equal(l0.sweepOn, true);
@@ -274,13 +323,31 @@ test('line settings: off returns the very same object; on forces the step\'s eff
   assert.deepEqual(l1.zoomPattern, { kind: 'both', pick: 'all', every: 1, picked: [] });
   assert.equal(l1.sweepOn, false);
   // the original settings are not changed
-  assert.equal(on.sweepOn, false);
+  assert.equal(on.sweepOn, true);
   assert.equal(on.zoomOn, true);
+});
+test('line settings: a step whose effect is switched off in the Effects list runs nothing, like Plain', () => {
+  const p = plan([false, true, false, true]);
+  // sweep is switched off: its step (line 0) runs nothing; zoom is on and still runs on line 1
+  const s = { ...OP2_TEXTFX_DEFAULTS, fxOrderOn: true, fxOrderSteps: [st('sweep', 'normal', 1), st('zoom', 'big', 1)], sweepOn: false, zoomOn: true };
+  const l0 = op2FxOrderLineSettings(s, p, p.lines[0]);
+  assert.equal(l0.sweepOn, false, 'the pattern never switches on an effect that is off in the mix');
+  assert.equal(l0.zoomOn, false);
+  const l1 = op2FxOrderLineSettings(s, p, p.lines[1]);
+  assert.equal(l1.zoomOn, true, 'the switched-on step still runs');
+  assert.equal(l1.sweepOn, false);
+  // switching it on in the Effects list makes the step run again
+  const on = op2FxOrderLineSettings({ ...s, sweepOn: true }, p, p.lines[0]);
+  assert.equal(on.sweepOn, true);
+  // with "Also keep" a switched-off step adds nothing and leaves the effects' own settings alone
+  const also = op2FxOrderLineSettings({ ...s, fxOrderAlso: true, ghostOn: true }, p, p.lines[0]);
+  assert.equal(also.sweepOn, false);
+  assert.equal(also.ghostOn, true);
 });
 test('line settings: every stepped effect is driven; Plain switches them all off; Also keep leaves the own Patterns alone', () => {
   const p = plan([false, false, false]);
   const steps = [st('sweep', 'both'), st('fade', 'both'), st('none', 'both'), st('font', 'big'), st('spacing', 'both'), st('iris', 'both')];
-  const s = { ...OP2_TEXTFX_DEFAULTS, fxOrderOn: true, fxOrderSteps: steps, fontRandOn: true, fontRandApply: 'first' as const, ghostOn: true };
+  const s = { ...OP2_TEXTFX_DEFAULTS, fxOrderOn: true, fxOrderSteps: steps, sweepOn: true, fadeOn: true, spacingOn: true, irisOn: true, fontRandOn: true, fontRandApply: 'first' as const, ghostOn: true };
   // lines 0, 1, 2 -> sweep, fade, Plain
   const a = p.lines.map((l) => op2FxOrderLineSettings(s, p, l));
   assert.equal(a[0].sweepOn, true);
@@ -297,7 +364,7 @@ test('line settings: every stepped effect is driven; Plain switches them all off
   assert.equal(a[2].irisOn, false);
   // a big line whose step is Font changer: forced on for every word
   const pb = plan([true]);
-  const fontStep = { ...OP2_TEXTFX_DEFAULTS, fxOrderOn: true, fxOrderSteps: [st('font', 'big')] };
+  const fontStep = { ...OP2_TEXTFX_DEFAULTS, fontRandOn: true, fxOrderOn: true, fxOrderSteps: [st('font', 'big')] };
   const fb = op2FxOrderLineSettings(fontStep, pb, pb.lines[0]);
   assert.equal(fb.fontRandOn, true);
   assert.equal(fb.fontRandApply, 'every');
@@ -321,7 +388,7 @@ test('font choices follow the pattern: Font changer runs only on the big lines w
   const steps = [st('sweep', 'big'), st('font', 'big')];
   const s = settings({
     bigRule: 'alternate',
-    fontRandOn: false,
+    fontRandOn: true,
     fontRandPick: 'cycle',
     fontRandList: ['mickten', 'berkshireswash', 'playfair'],
     fxOrderOn: true,
@@ -338,8 +405,9 @@ test('font choices follow the pattern: Font changer runs only on the big lines w
   assert.ok(withOrder.size > 0, 'the font step ran');
   for (const key of withOrder.keys()) assert.equal(a[Number(key.split(':')[0])], 1, `word ${key} is on a Font changer line`);
   assert.ok([...withOrder.keys()].every((k) => k.startsWith('3:')), 'only line 3 (step 2) takes the font');
-  // the pattern off (the default): Font changer is off too, so no faces
-  const off = op2FontChoices(p, { ...s, fxOrderOn: false }, 7, (l) => op2FxOrderLineSettings({ ...s, fxOrderOn: false }, p, l));
+  // the pattern off and Font changer switched off: no faces
+  const offS = { ...s, fxOrderOn: false, fontRandOn: false };
+  const off = op2FontChoices(p, offS, 7, (l) => op2FxOrderLineSettings(offS, p, l));
   assert.equal(off.size, 0);
 });
 test('with the pattern off the frame settings are unchanged, so an existing style renders exactly as before', () => {

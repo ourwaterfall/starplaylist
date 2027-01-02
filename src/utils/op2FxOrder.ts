@@ -14,11 +14,17 @@
  *  - Order mode: 'order' = the steps in the list order from the Start step; 'random' = every pass
  *    through the steps is shuffled (a seeded shuffle: the same every play / export), starting the
  *    first pass on the Start step and never putting the same step twice in a row across passes.
+ *  - Only the effects switched on in the Effects list can be put in a step (op2FxOrderChoices: Plain
+ *    plus the effects whose own switch is on) — the pattern orders the effects that are in the mix,
+ *    it never switches one on by itself. A step whose effect is switched off stays in the list (so
+ *    nothing the user set up is lost) but runs nothing, like a Plain step (op2FxOrderOffInSteps
+ *    lists them so the panel can say so and offer to switch them on).
  *  - While it is on, an effect named in any step is driven by the pattern: it applies only on the
- *    lines whose step is that effect (and the step turns it on there, so its own switch does not
- *    have to be on). Effects that are not in any step keep their own Pattern. "Also keep the
- *    effects' own patterns" (fxOrderAlso) adds the step's effect on top of the effects' own Patterns
- *    instead of replacing them.
+ *    lines whose step is that effect (and the step turns it on for every word of those lines, so its
+ *    own targeting does not limit it there). Effects that are not in any step keep their own Pattern.
+ *    "Also keep the effects' own patterns" (fxOrderAlso) adds the step's effect on top of the
+ *    effects' own Patterns instead of replacing them.
+ *  - At most OP2_FX_ORDER_RANGES.stepsMax (6) steps; a saved style with more is cut to 6.
  *  - Default off: an old save (and every save until it is switched on) looks exactly as before.
  *
  * Pure, DOM-free, unit-tested in op2FxOrder.test.ts. The settings are flat keys of
@@ -57,6 +63,18 @@ export const OP2_FX_ORDER_EFFECT_KINDS: Record<Op2FxOrderEffect, readonly Op2FxK
   zoom: ['big'],
   band: ['normal', 'big', 'both'],
 };
+/** The settings switch that turns each effect on in the Effects list (Plain has none). */
+export const OP2_FX_ORDER_EFFECT_SWITCH = {
+  sweep: 'sweepOn',
+  spacing: 'spacingOn',
+  font: 'fontRandOn',
+  fade: 'fadeOn',
+  ghost: 'ghostOn',
+  iris: 'irisOn',
+  zoom: 'zoomOn',
+  band: 'bandOn',
+} as const;
+export type Op2FxOrderEffectSwitch = (typeof OP2_FX_ORDER_EFFECT_SWITCH)[Exclude<Op2FxOrderEffect, 'none'>];
 
 export type Op2FxOrderMode = 'order' | 'random';
 export const OP2_FX_ORDER_MODES: readonly Op2FxOrderMode[] = ['order', 'random'];
@@ -80,7 +98,7 @@ export interface Op2FxOrderSettings {
   /** Seed of the random order (a new seed = another shuffle). */
   fxOrderSeed: number;
 }
-export const OP2_FX_ORDER_RANGES = { stepsMax: 12, count: [1, 8] as readonly [number, number] };
+export const OP2_FX_ORDER_RANGES = { stepsMax: 6, count: [1, 8] as readonly [number, number] };
 export const OP2_FX_ORDER_DEFAULT_STEPS: readonly Op2FxOrderStep[] = [
   { effect: 'sweep', target: 'normal', count: 1 },
   { effect: 'zoom', target: 'big', count: 1 },
@@ -253,6 +271,44 @@ export function op2FxOrderMentioned(o: Pick<Op2FxOrderSettings, 'fxOrderSteps'>)
   return set;
 }
 
+// ---- Which effects a step can pick (only the ones switched on in the Effects list) -----------------------
+
+/** Is effect `fx` switched on in the Effects list? (Plain is no effect: always false.) */
+export function op2FxOrderEffectEnabled(s: Op2FxOrderEffectKeys, fx: Op2FxOrderEffect): boolean {
+  return fx !== 'none' && s[OP2_FX_ORDER_EFFECT_SWITCH[fx]] === true;
+}
+
+/** What a step's effect picker offers: Plain, then the effects switched on in the Effects list. */
+export function op2FxOrderChoices(s: Op2FxOrderEffectKeys): Op2FxOrderEffect[] {
+  return OP2_FX_ORDER_EFFECTS.filter((fx) => fx === 'none' || op2FxOrderEffectEnabled(s, fx));
+}
+
+/** The effects the steps use that are switched off in the Effects list (they stay in the list but run nothing). */
+export function op2FxOrderOffInSteps(s: Op2FxOrderEffectKeys & Pick<Op2FxOrderSettings, 'fxOrderSteps'>): Array<Exclude<Op2FxOrderEffect, 'none'>> {
+  const out: Array<Exclude<Op2FxOrderEffect, 'none'>> = [];
+  for (const st of s.fxOrderSteps) if (st.effect !== 'none' && !op2FxOrderEffectEnabled(s, st.effect) && !out.includes(st.effect)) out.push(st.effect);
+  return out;
+}
+
+/** The settings patch that switches these effects on in the Effects list. */
+export function op2FxOrderEnablePatch(fx: readonly Op2FxOrderEffect[]): Partial<Record<Op2FxOrderEffectSwitch, true>> {
+  const out: Partial<Record<Op2FxOrderEffectSwitch, true>> = {};
+  for (const e of fx) if (e !== 'none') out[OP2_FX_ORDER_EFFECT_SWITCH[e]] = true;
+  return out;
+}
+
+/**
+ * A new step for the end of the list: the first choice (Plain, then the effects switched on in the
+ * Effects list) that no step uses yet, else Plain — on the lines it works on (normal lines where it
+ * can, else its only kind), lasting 1 line.
+ */
+export function op2FxOrderNewStep(steps: readonly Op2FxOrderStep[], choices: readonly Op2FxOrderEffect[]): Op2FxOrderStep {
+  const used = new Set(steps.map((st) => st.effect));
+  const effect = choices.find((fx) => fx !== 'none' && !used.has(fx)) ?? 'none';
+  const allowed = OP2_FX_ORDER_EFFECT_KINDS[effect];
+  return { effect, target: allowed.includes('normal') ? 'normal' : allowed[0], count: 1 };
+}
+
 /**
  * Does effect `fx` apply to `line` under the Effects pattern?
  *  - true: the step that lands on this line is `fx` (the step turns it on here);
@@ -377,14 +433,17 @@ const disable = (out: Op2FxOrderEffectKeys, fx: Exclude<Op2FxOrderEffect, 'none'
 /**
  * The settings for one line with the Effects pattern applied: the active step's effect is forced on
  * for every word of this line, and every other effect named in the steps is switched off for it
- * (unless fxOrderAlso: then they keep their own Patterns and the step's effect is added). Returns
- * `s` itself when the pattern is off (or names no effect), so nothing changes for saves without it.
+ * (unless fxOrderAlso: then they keep their own Patterns and the step's effect is added). A step
+ * whose effect is switched off in the Effects list runs nothing: it behaves like a Plain step (so
+ * the pattern never turns on an effect that is off in the mix). Returns `s` itself when the pattern
+ * is off (or names no effect), so nothing changes for saves without it.
  */
 export function op2FxOrderLineSettings<T extends Op2FxOrderSettings & Op2FxOrderEffectKeys>(s: T, plan: Op2FxOrderPlan, line: Op2FxOrderLine): T {
   if (!s.fxOrderOn) return s;
   const mentioned = op2FxOrderMentioned(s);
   if (!mentioned.size) return s;
-  const active = op2FxOrderStepAt(plan, line, s)?.effect ?? null;
+  const step = op2FxOrderStepAt(plan, line, s);
+  const active = step && step.effect !== 'none' && op2FxOrderEffectEnabled(s, step.effect) ? step.effect : null;
   const out: T = { ...s };
   for (const fx of mentioned) {
     if (fx === active) force(out, fx);
