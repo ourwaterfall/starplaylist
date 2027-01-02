@@ -21,7 +21,7 @@
  * the X-ray ink go through the same tone curve, so every frame just draws bitmaps.
  */
 import { newCanvas, type ScratchCanvas } from './scratchCanvas';
-import { EROK2_CASE, erok2Project, type Erok2CdStyle } from './sirErokV2Style';
+import { EROK2_CASE, erok2Project, erok2Unproject, type Erok2CdStyle } from './sirErokV2Style';
 
 type C2 = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type Drawable = CanvasImageSource & { width: number; height: number };
@@ -601,15 +601,13 @@ function drawXray(c: C2, sc0: Scene) {
 /** Design box of every case artwork bitmap (design px; the bitmaps are 750 x 720 or 1500 x 1440 px). */
 const ART_W = 750;
 const ART_H = 720;
-/** Width of the case body in disc radii: the classic jewel case front spans x -1.2 .. 0.98. */
-const CASE_SPAN = 2.18;
 /** Extra radius around the print radius (design px) so the print tucks under the tray rim. */
 const CASE_DISC_PAD = 1.5;
-
 /**
  * One painted case artwork, measured on its 750 x 720 design bitmap: disc centre, print radius (the
  * outer edge of the transparent tray opening) and hub radius in design px, and `k`, the plane units
- * per design px (chosen so the case body is CASE_SPAN wide, the same footprint as the classic case).
+ * per design px (chosen so the case body is ~2.18 disc radii wide, the same footprint as the classic
+ * jewel case front, which spans x -1.2 .. 0.98).
  */
 interface CaseArt {
   cx: number;
@@ -732,24 +730,468 @@ function caseMonoBitmap(url: string, img: HTMLImageElement): CanvasImageSource |
   monoCases.set(url, cv);
   return cv as unknown as CanvasImageSource;
 }
-/** Draws the painted case: the spinning disc print, then the case front bitmap over it. */
+// ---- true perspective of the painted case fronts -----------------------------------------------------
+//
+// A flat artwork in the tilted case plane does not project affinely: the near side of the case is
+// taller and wider than the far side (at the default 15 degree yaw the right edge is ~18 % wider and
+// ~9 % taller than the left one). The painted fronts are therefore resampled through the real 3D view
+// (erok2Project / erok2Unproject) into a device-resolution bitmap that is then drawn in the stage, so
+// every painted case tilts exactly like the classic line art and the X-ray glass case. The disc print
+// is clipped to the perspective projection of the tray opening.
+
+/** Premultiplied RGBA copy of an RGBA buffer: filtering then never drags colour out of transparent pixels. */
+function premul(src: Uint8ClampedArray): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src.length);
+  for (let i = 0; i < src.length; i += 4) {
+    const a = src[i + 3];
+    if (a === 255) {
+      out[i] = src[i];
+      out[i + 1] = src[i + 1];
+      out[i + 2] = src[i + 2];
+      out[i + 3] = 255;
+    } else if (a !== 0) {
+      out[i] = (src[i] * a) / 255;
+      out[i + 1] = (src[i + 1] * a) / 255;
+      out[i + 2] = (src[i + 2] * a) / 255;
+      out[i + 3] = a;
+    }
+  }
+  return out;
+}
+
+interface TexLevel {
+  w: number;
+  h: number;
+  /** Premultiplied RGBA. */
+  d: Uint8ClampedArray;
+  /** Design px per texel. */
+  du: number;
+  dv: number;
+  /** Visible (alpha > 0) rectangle in design px. */
+  tx0: number;
+  ty0: number;
+  tx1: number;
+  ty1: number;
+}
+interface CaseTex {
+  levels: TexLevel[];
+}
+
+/** Bounding box of the non-transparent pixels of a premultiplied RGBA level. */
+function trimOf(w: number, h: number, d: Uint8ClampedArray): [number, number, number, number] {
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w * 4;
+    let first = -1;
+    let last = -1;
+    for (let x = 0; x < w; x++) {
+      if (d[row + x * 4 + 3] !== 0) {
+        if (first < 0) first = x;
+        last = x;
+      }
+    }
+    if (first >= 0) {
+      if (first < x0) x0 = first;
+      if (last > x1) x1 = last;
+      if (y < y0) y0 = y;
+      y1 = y;
+    }
+  }
+  if (x1 < 0) return [0, 0, w, h];
+  return [x0, y0, x1 + 1, y1 + 1];
+}
+
+/** Reads a case front (colour or black-and-white copy) into premultiplied pixels; null when unreadable. */
+function readCasePixels(url: string, img: HTMLImageElement, mono: boolean): { w: number; h: number; d: Uint8ClampedArray } | null {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return null;
+  const cv = newCanvas(iw, ih);
+  const c = cv ? ctxOf(cv) : null;
+  if (!cv || !c) return null;
+  const src = mono ? caseMonoBitmap(url, img) : (img as unknown as CanvasImageSource);
+  if (!src) return null;
+  c.drawImage(src as CanvasImageSource, 0, 0, iw, ih);
+  try {
+    const im = c.getImageData(0, 0, iw, ih);
+    return { w: iw, h: ih, d: premul(im.data) };
+  } catch {
+    return null; // tainted bitmap: the caller keeps the affine draw
+  }
+}
+
+/** Next mip level: 2 x 2 box filter of the premultiplied pixels. */
+function halveLevel(l: TexLevel): TexLevel {
+  const w = Math.max(1, Math.ceil(l.w / 2));
+  const h = Math.max(1, Math.ceil(l.h / 2));
+  const d = new Uint8ClampedArray(w * h * 4);
+  const sw = l.w;
+  const sd = l.d;
+  for (let y = 0; y < h; y++) {
+    const r0 = Math.min(l.h - 1, y * 2) * sw * 4;
+    const r1 = Math.min(l.h - 1, y * 2 + 1) * sw * 4;
+    let o = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      const a = Math.min(sw - 1, x * 2) * 4;
+      const b = Math.min(sw - 1, x * 2 + 1) * 4;
+      d[o] = (sd[r0 + a] + sd[r0 + b] + sd[r1 + a] + sd[r1 + b]) / 4;
+      d[o + 1] = (sd[r0 + a + 1] + sd[r0 + b + 1] + sd[r1 + a + 1] + sd[r1 + b + 1]) / 4;
+      d[o + 2] = (sd[r0 + a + 2] + sd[r0 + b + 2] + sd[r1 + a + 2] + sd[r1 + b + 2]) / 4;
+      d[o + 3] = (sd[r0 + a + 3] + sd[r0 + b + 3] + sd[r1 + a + 3] + sd[r1 + b + 3]) / 4;
+      o += 4;
+    }
+  }
+  return { w, h, d, du: l.du * 2, dv: l.dv * 2, tx0: l.tx0, ty0: l.ty0, tx1: l.tx1, ty1: l.ty1 };
+}
+
+/** Full-resolution source (all mip levels) of a case front, for the large preview / export. */
+function buildBigTex(url: string, img: HTMLImageElement, mono: boolean): CaseTex | null {
+  const px = readCasePixels(url, img, mono);
+  if (!px) return null;
+  const du = ART_W / px.w;
+  const dv = ART_H / px.h;
+  const tr = trimOf(px.w, px.h, px.d);
+  const l0: TexLevel = { w: px.w, h: px.h, d: px.d, du, dv, tx0: tr[0] * du, ty0: tr[1] * dv, tx1: tr[2] * du, ty1: tr[3] * dv };
+  const levels: TexLevel[] = [l0];
+  while (levels[levels.length - 1].w > 24 && levels.length < 6) levels.push(halveLevel(levels[levels.length - 1]));
+  return { levels };
+}
+
+/** One small level (picker tiles / tiny previews), straight from the bitmap through the canvas filter. */
+function buildSmallTex(url: string, img: HTMLImageElement, mono: boolean, lv: number): TexLevel | null {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return null;
+  const w = Math.max(1, Math.round(iw / Math.pow(2, lv)));
+  const h = Math.max(1, Math.round(ih / Math.pow(2, lv)));
+  const cv = newCanvas(w, h);
+  const c = cv ? ctxOf(cv) : null;
+  if (!cv || !c) return null;
+  const src = mono ? caseMonoBitmap(url, img) : (img as unknown as CanvasImageSource);
+  if (!src) return null;
+  c.imageSmoothingEnabled = true;
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(src as CanvasImageSource, 0, 0, w, h);
+  let im: ImageData;
+  try {
+    im = c.getImageData(0, 0, w, h);
+  } catch {
+    return null;
+  }
+  const d = premul(im.data);
+  const du = ART_W / w;
+  const dv = ART_H / h;
+  const tr = trimOf(w, h, d);
+  return { w, h, d, du, dv, tx0: tr[0] * du, ty0: tr[1] * dv, tx1: tr[2] * du, ty1: tr[3] * dv };
+}
+
+const texBig = new Map<string, CaseTex | null>();
+const texSmall = new Map<string, TexLevel | null>();
+const TEX_BIG_CAP = 3;
+const TEX_SMALL_CAP = 64;
+
+/** Mip level whose texel is just smaller than one output pixel. */
+function pickLevel(du0: number, k: number, pxR: number, n: number): number {
+  const t = 1 / (k * pxR * du0);
+  if (t <= 1) return 0;
+  return Math.max(0, Math.min(n - 1, Math.floor(Math.log2(t))));
+}
+
+interface CaseWarp {
+  cv: ScratchCanvas;
+  /** Destination rectangle in plane units (disc radii) around the disc centre. */
+  x0: number;
+  y0: number;
+  w: number;
+  h: number;
+  /** The tilt this bitmap was resampled for. */
+  yaw: number;
+  pitch: number;
+}
+const warps = new Map<string, CaseWarp | null>();
+let warpPx = 0;
+const WARP_BUDGET = 14_000_000;
+
+function warpGet(key: string): CaseWarp | null | undefined {
+  if (!warps.has(key)) return undefined;
+  const v = warps.get(key) as CaseWarp | null;
+  warps.delete(key);
+  warps.set(key, v);
+  return v;
+}
+function warpPut(key: string, v: CaseWarp | null): CaseWarp | null {
+  if (v) warpPx += v.cv.width * v.cv.height;
+  warps.set(key, v);
+  while (warpPx > WARP_BUDGET && warps.size > 1) {
+    const k0 = warps.keys().next().value as string;
+    const old = warps.get(k0);
+    warps.delete(k0);
+    if (old) warpPx -= old.cv.width * old.cv.height;
+  }
+  return v;
+}
+
+/**
+ * Resamples the visible part of a case front through the real 3D view: every output pixel (device
+ * resolution `pxR` per disc radius) is unprojected back into the artwork and bilinearly sampled from
+ * the mip level that matches the pixel size.
+ */
+function buildCaseWarp(art: CaseArt, lvl: TexLevel, yaw: number, pitch: number, pxR: number): CaseWarp | null {
+  const P = (dx: number, dy: number) => erok2Project((dx - art.cx) * art.k, (dy - art.cy) * art.k, yaw, pitch);
+  const c0 = P(lvl.tx0, lvl.ty0);
+  const c1 = P(lvl.tx1, lvl.ty0);
+  const c2 = P(lvl.tx1, lvl.ty1);
+  const c3 = P(lvl.tx0, lvl.ty1);
+  const xmin = Math.min(c0.x, c1.x, c2.x, c3.x);
+  const xmax = Math.max(c0.x, c1.x, c2.x, c3.x);
+  const ymin = Math.min(c0.y, c1.y, c2.y, c3.y);
+  const ymax = Math.max(c0.y, c1.y, c2.y, c3.y);
+  if (!(xmax > xmin) || !(ymax > ymin)) return null;
+  const ox = Math.floor(xmin * pxR) - 1;
+  const oy = Math.floor(ymin * pxR) - 1;
+  const ow = Math.ceil(xmax * pxR) + 1 - ox;
+  const oh = Math.ceil(ymax * pxR) + 1 - oy;
+  if (ow < 2 || oh < 2 || ow > 8192 || oh > 8192) return null;
+  const cv = newCanvas(ow, oh);
+  const c = cv ? ctxOf(cv) : null;
+  if (!cv || !c) return null;
+  const img = c.createImageData(ow, oh);
+  const out = img.data;
+  const ry = (yaw * PI) / 180;
+  const rp = (pitch * PI) / 180;
+  const sa = Math.sin(ry);
+  const ca = Math.cos(ry);
+  const sp = Math.sin(rp);
+  const cp = Math.cos(rp);
+  const f = EROK2_CASE.focal;
+  // X = f x ca / den, Y = f y cp / den, den = f - x sa - y sp  (erok2Project)
+  // => x = X f cp / den2, y = Y f ca / den2, den2 = f ca cp + X sa cp + Y sp ca  (erok2Unproject)
+  const D0 = f * ca * cp;
+  const D1 = sa * cp;
+  const D2 = sp * ca;
+  const Axu = (f * cp) / art.k / lvl.du;
+  const cxu = art.cx / lvl.du;
+  const Ayv = (f * ca) / art.k / lvl.dv;
+  const cyv = art.cy / lvl.dv;
+  const w = lvl.w;
+  const h = lvl.h;
+  const d = lvl.d;
+  const inv = 1 / pxR;
+  // 32-bit writes for fully opaque pixels (little-endian: 0xAABBGGRR)
+  const le = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+  const o32 = le ? new Uint32Array(out.buffer, out.byteOffset, ow * oh) : null;
+  for (let py = 0; py < oh; py++) {
+    const Y = (oy + py + 0.5) * inv;
+    const rowD = D0 + Y * D2;
+    const Yv = Y * Ayv;
+    let q = py * ow * 4;
+    let qi = py * ow;
+    for (let px = 0; px < ow; px++, q += 4, qi++) {
+      const X = (ox + px + 0.5) * inv;
+      const di = 1 / (rowD + X * D1);
+      const tu = X * Axu * di + cxu - 0.5;
+      const tv = Yv * di + cyv - 0.5;
+      if (tu <= -1 || tv <= -1 || tu >= w || tv >= h) continue;
+      const i0 = Math.floor(tu);
+      const j0 = Math.floor(tv);
+      const fx = tu - i0;
+      const fy = tv - j0;
+      const ia = i0 < 0 ? 0 : i0;
+      const ib = i0 + 1 >= w ? w - 1 : i0 + 1;
+      const ja = j0 < 0 ? 0 : j0;
+      const jb = j0 + 1 >= h ? h - 1 : j0 + 1;
+      const r0 = ja * w * 4;
+      const r1 = jb * w * 4;
+      const a00 = r0 + ia * 4;
+      const a10 = r0 + ib * 4;
+      const a01 = r1 + ia * 4;
+      const a11 = r1 + ib * 4;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+      const A0 = d[a00 + 3];
+      const A1 = d[a10 + 3];
+      const A2 = d[a01 + 3];
+      const A3 = d[a11 + 3];
+      if (o32 && A0 === 255 && A1 === 255 && A2 === 255 && A3 === 255) {
+        const rr = (d[a00] * w00 + d[a10] * w10 + d[a01] * w01 + d[a11] * w11 + 0.5) | 0;
+        const gg = (d[a00 + 1] * w00 + d[a10 + 1] * w10 + d[a01 + 1] * w01 + d[a11 + 1] * w11 + 0.5) | 0;
+        const bb = (d[a00 + 2] * w00 + d[a10 + 2] * w10 + d[a01 + 2] * w01 + d[a11 + 2] * w11 + 0.5) | 0;
+        o32[qi] = 0xff000000 | (bb << 16) | (gg << 8) | rr;
+        continue;
+      }
+      const al = A0 * w00 + A1 * w10 + A2 * w01 + A3 * w11;
+      if (al < 0.6) continue;
+      const s = 255 / al;
+      out[q] = (d[a00] * w00 + d[a10] * w10 + d[a01] * w01 + d[a11] * w11) * s;
+      out[q + 1] = (d[a00 + 1] * w00 + d[a10 + 1] * w10 + d[a01 + 1] * w01 + d[a11 + 1] * w11) * s;
+      out[q + 2] = (d[a00 + 2] * w00 + d[a10 + 2] * w10 + d[a01 + 2] * w01 + d[a11 + 2] * w11) * s;
+      out[q + 3] = al;
+    }
+  }
+  c.putImageData(img, 0, 0);
+  return { cv, x0: ox * inv, y0: oy * inv, w: ow * inv, h: oh * inv, yaw, pitch };
+}
+
+/** The tilted case front bitmap for this frame (cached by artwork, tilt and resolution bucket). */
+function caseWarp(sc: Scene, art: CaseArt, img: HTMLImageElement, mono: boolean): CaseWarp | null {
+  // the tilt is quantised to whole degrees and the resolution to 4 % steps so a still frame (or a
+  // slow sway) reuses the bitmap; the small tilt difference is applied as an exact affine correction
+  // when the bitmap is drawn (see warpResidual), so a still tilt is pixel exact and a swaying one
+  // stays within a fraction of a degree of the true perspective
+  const yawQ = Math.round(sc.yaw);
+  const pitchQ = Math.round(sc.pitch);
+  const resQ = Math.round(Math.log2(Math.max(4, sc.pxR)) * 16);
+  const key = `${art.url}|${mono ? 1 : 0}|${yawQ}|${pitchQ}|${resQ}`;
+  const hit = warpGet(key);
+  if (hit !== undefined) return hit;
+  const pxR = Math.pow(2, resQ / 16);
+  const tkey = `${art.url}|${mono ? 1 : 0}`;
+  let lvl: TexLevel | null;
+  if (pxR >= 96) {
+    let tex = texBig.get(tkey);
+    if (tex === undefined) {
+      tex = buildBigTex(art.url, img, mono);
+      cachePut(texBig, tkey, tex, TEX_BIG_CAP);
+    }
+    lvl = tex ? tex.levels[pickLevel(tex.levels[0].du, art.k, pxR, tex.levels.length)] : null;
+  } else {
+    const skey = `${tkey}|${pickLevel(ART_W / (img.naturalWidth || img.width), art.k, pxR, 6)}`;
+    if (!texSmall.has(skey)) {
+      const lv = Number(skey.slice(skey.lastIndexOf('|') + 1));
+      cachePut(texSmall, skey, buildSmallTex(art.url, img, mono, lv), TEX_SMALL_CAP);
+    }
+    lvl = texSmall.get(skey) ?? null;
+  }
+  if (!lvl) return warpPut(key, null);
+  return warpPut(key, buildCaseWarp(art, lvl, yawQ, pitchQ, pxR));
+}
+
+/**
+ * Scale that makes the affine disc (the fitted tilted plane) cover the true perspective projection of
+ * the same circle, so the disc print fills the tray opening exactly after the conic clip.
+ */
+function planeCover(sc: Scene, half: number): number {
+  const b = sc.basis;
+  const det = b.exx * b.eyy - b.eyx * b.exy;
+  if (!(Math.abs(det) > 1e-9)) return 1.1;
+  let m = 1;
+  for (let i = 0; i < 96; i++) {
+    const th = (i / 96) * TAU;
+    const p = erok2Project(half * Math.cos(th), half * Math.sin(th), sc.yaw, sc.pitch);
+    const dx = p.x - b.cx0;
+    const dy = p.y - b.cy0;
+    const qx = (b.eyy * dx - b.eyx * dy) / det / half;
+    const qy = (b.exx * dy - b.exy * dx) / det / half;
+    const q = Math.sqrt(qx * qx + qy * qy);
+    if (q > m) m = q;
+  }
+  return m * 1.012;
+}
+
+/**
+ * Affine correction from the tilt a warp bitmap was built for to the current tilt: it maps the bitmap's
+ * plane coordinates (at `wp.yaw / wp.pitch`) onto the stage (in disc radii). It is the identity when the
+ * tilts match, and for the sub-degree differences of the quantised tilt it is all but exact (the
+ * leftover perspective error is second order: well under a pixel).
+ */
+function warpResidual(wp: CaseWarp, sc: Scene): { a: number; b: number; c: number; d: number; e: number; f: number } | null {
+  if (wp.yaw === sc.yaw && wp.pitch === sc.pitch) return null;
+  const B = basisOf(wp.yaw, wp.pitch);
+  const A = sc.basis;
+  const det = B.exx * B.eyy - B.eyx * B.exy;
+  if (!(Math.abs(det) > 1e-9)) return null;
+  const b00 = B.eyy / det;
+  const b01 = -B.eyx / det;
+  const b10 = -B.exy / det;
+  const b11 = B.exx / det;
+  const k00 = A.exx * b00 + A.eyx * b10;
+  const k01 = A.exx * b01 + A.eyx * b11;
+  const k10 = A.exy * b00 + A.eyy * b10;
+  const k11 = A.exy * b01 + A.eyy * b11;
+  return {
+    a: k00,
+    b: k10,
+    c: k01,
+    d: k11,
+    e: A.cx0 - (k00 * B.cx0 + k01 * B.cy0),
+    f: A.cy0 - (k10 * B.cx0 + k11 * B.cy0),
+  };
+}
+
+/** Bounding box (in disc radii around the disc centre) of a painted case at a tilt. */
+function caseArtBounds(art: CaseArt, yaw: number, pitch: number): { x0: number; y0: number; x1: number; y1: number } {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const dx of [0, ART_W]) {
+    for (const dy of [0, ART_H]) {
+      const p = erok2Project((dx - art.cx) * art.k, (dy - art.cy) * art.k, yaw, pitch);
+      if (p.x < x0) x0 = p.x;
+      if (p.x > x1) x1 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.y > y1) y1 = p.y;
+    }
+  }
+  return { x0, y0, x1, y1 };
+}
+
+/** Draws the painted case: the spinning disc print in the projected tray opening, then the perspective case front. */
 function drawCaseArt(c: C2, sc: Scene) {
   const art = CASE_ART[sc.style];
   if (!art) return;
   const st = loadCaseImage(art.url);
   if (!st.ready || !st.img) return; // the redraw comes with 'cadence-art-ready' when the bitmap arrives
-  const front = sc.cdMono ? caseMonoBitmap(art.url, st.img) : (st.img as unknown as CanvasImageSource);
-  if (!front) return;
+  const mono = sc.cdMono;
   const half = (art.r + CASE_DISC_PAD) * art.k;
   const disc = caseDiscSprite(sc, art);
-  c.save();
-  applyPlane(c, sc);
   if (disc) {
+    // the print, clipped to the true projection of the tray opening (a conic) and cover-scaled so the
+    // affine disc leaves no gap against that rim
+    const fit = planeCover(sc, half);
     c.save();
+    c.beginPath();
+    for (let i = 0; i <= 72; i++) {
+      const th = (i / 72) * TAU;
+      const p = erok2Project(half * Math.cos(th), half * Math.sin(th), sc.yaw, sc.pitch);
+      const sx = sc.discX + p.x * sc.R;
+      const sy = sc.discY + p.y * sc.R;
+      if (i === 0) c.moveTo(sx, sy);
+      else c.lineTo(sx, sy);
+    }
+    c.closePath();
+    c.clip();
+    applyPlane(c, sc, 0, 0, fit);
     c.rotate(sc.spin);
     c.drawImage(disc as unknown as CanvasImageSource, -half, -half, half * 2, half * 2);
     c.restore();
   }
+  const wp = caseWarp(sc, art, st.img, mono);
+  if (wp) {
+    c.save();
+    c.imageSmoothingEnabled = true;
+    const m = warpResidual(wp, sc);
+    if (m) {
+      // plane coordinates of the bitmap (its own tilt) -> the current tilt's stage position
+      c.translate(sc.discX, sc.discY);
+      c.transform(m.a * sc.R, m.b * sc.R, m.c * sc.R, m.d * sc.R, m.e * sc.R, m.f * sc.R);
+      c.drawImage(wp.cv as unknown as CanvasImageSource, wp.x0, wp.y0, wp.w, wp.h);
+    } else {
+      c.drawImage(wp.cv as unknown as CanvasImageSource, sc.discX + wp.x0 * sc.R, sc.discY + wp.y0 * sc.R, wp.w * sc.R, wp.h * sc.R);
+    }
+    c.restore();
+    return;
+  }
+  // no readable bitmap (tainted canvas): the fitted-plane draw
+  const front = mono ? caseMonoBitmap(art.url, st.img) : (st.img as unknown as CanvasImageSource);
+  if (!front) return;
+  c.save();
+  applyPlane(c, sc);
   // design (0, 0) lands at plane (-cx * k, -cy * k), so the artwork's disc centre sits on the plane origin
   c.imageSmoothingEnabled = true;
   c.imageSmoothingQuality = 'high';
@@ -970,8 +1412,14 @@ export function cdStyleThumb(style: Erok2CdStyle, size: number, ink = '#FFFFFF')
       c.drawImage(cb.cv as unknown as CanvasImageSource, discX - cb.ox * sc2, discY - cb.oy * sc2, cb.cv.width * sc2, cb.cv.height * sc2);
     }
   } else if (CASE_ART[style]) {
-    const R = (S * 0.86) / CASE_SPAN;
-    drawErok2CdArt(c, { style, discX: S * 0.52, discY: S * 0.5, R, pxR: R * 1.25, yaw, pitch, spin: 0.5, t: 0.4, ink, light: false, src: printPicture(), print: true, mono: false, cdMono: false });
+    // the painted case tilts in true perspective: fit its projected box (it is taller than the flat
+    // footprint) into the tile, centred
+    const art = CASE_ART[style] as CaseArt;
+    const bb = caseArtBounds(art, yaw, pitch);
+    const R = Math.min((S * 0.92) / (bb.x1 - bb.x0), (S * 0.92) / (bb.y1 - bb.y0));
+    const discX = S * 0.5 - ((bb.x0 + bb.x1) / 2) * R;
+    const discY = S * 0.5 - ((bb.y0 + bb.y1) / 2) * R;
+    drawErok2CdArt(c, { style, discX, discY, R, pxR: R * 1.25, yaw, pitch, spin: 0.5, t: 0.4, ink, light: false, src: printPicture(), print: true, mono: false, cdMono: false });
   } else {
     const R = S * 0.29;
     drawErok2CdArt(c, { style, discX: S * 0.56, discY: S * 0.5, R, pxR: R * 1.25, yaw, pitch, spin: 0.5, t: 0.4, ink, light: false, src: printPicture(), print: true, mono: false, cdMono: false });

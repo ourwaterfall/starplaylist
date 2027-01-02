@@ -157,10 +157,10 @@ export const SirErokV2Panel: React.FC<Props> = ({ style, onUpdateStyle, userFont
       </PSection>
 
       {/* ---------------- text block ---------------- */}
-      <PSection group="layout" title="Text block & motion" testId="sirerokv2-layout" keywords="box size width height centre fit rows balanced short lines phrases pages max words on screen tilt 3d perspective roll swing rotate sway stretch stretchy widen snap back intensity speed">
+      <PSection group="layout" title="Text block & motion" testId="sirerokv2-layout" keywords="box size width height centre fit rows balanced short lines phrases pages max words on screen tilt 3d perspective roll swing rotate sway stretch stretchy taller grow reset snap back intensity speed">
         <p className={panelHint}>One lyric animation: the words appear one by one as they are sung (no fade). A long line is shown a short phrase at a time (at most “Max words on screen”, in at most “Max rows” rows of one or two words); each phrase clears the screen and starts big. The first word shows big and the block re-fits smaller as each word arrives, each with one clean cut (Word blur adds an optional soft blur). The text sits on a plane turned toward you on the left and swings and sways like your clip.</p>
         <PToggle label="Auto text stretch" checked={s.stretch} onChange={(v) => set({ stretch: v })} featureReset={featureReset('stretch')}>
-          <p className={panelHint} data-testid="sirerokv2-stretch">Your clip’s stretch: on every word landing the text briefly widens sideways and snaps back. <b>Intensity</b> is how far it stretches (35 % = 1.35× wider at the landing, the clip); <b>Speed</b> is how fast it snaps back (100 % = the clip’s ~0.28 s).</p>
+          <p className={panelHint} data-testid="sirerokv2-stretch">Your clip’s stretch: a word lands at its normal height and then the text keeps growing taller (widths unchanged) for as long as that word is the newest one on screen; the moment the next word lands it snaps back to its normal height and starts growing again. <b>Intensity</b> is how much taller it gets before the next word lands (50 % = 1.5× taller, the clip’s measured peak); <b>Speed</b> is how quickly it gets there (100 % = full height exactly at the next landing).</p>
           <Grid>
             {sl('stretchIntensity', 'Intensity', '%')}
             {sl('stretchSpeed', 'Speed', '%')}

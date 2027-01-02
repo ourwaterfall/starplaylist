@@ -53,7 +53,7 @@ import { beatInvertSettings, gapSymbolEmUnit, instrGapAt, instrGapPlan, lyricFli
 import { RIRI_CAM_DX, RIRI_CAM_DY, RIRI_CAM_SCALE } from '../data/ririCamera';
 import { EROK2_CAM_V2_FPS, EROK2_CAM_V2_PERIOD_SEC, EROK2_CAM_V2_T0 } from '../data/erok2CameraV2';
 import { EROK2_WOBBLE_V2_DX, EROK2_WOBBLE_V2_DY, EROK2_WOBBLE_V2_EASE_SEC, EROK2_WOBBLE_V2_ROT_DEG, EROK2_WOBBLE_V2_SCALE } from '../data/erok2WobbleV2';
-export const SIR_EROK_V2_VERSION = 14;
+export const SIR_EROK_V2_VERSION = 15;
 // ---- fonts -------------------------------------------------------------------------------------------------
 
 export const EROK2_FONTS = [
@@ -248,13 +248,14 @@ export interface SirErokV2Settings {
   /** Scene (CD, handle, bars) stays black after the intro until the first lyric (off by default: it left the preview black). */
   waitFirst: boolean;
   /**
-   * Auto text stretch (reference clip 1000042461): on every word landing the text briefly stretches
-   * sideways and snaps back. On by default.
+   * Auto text stretch (reference clip 1000042461): a word lands at its normal height, then the text
+   * grows steadily TALLER (widths unchanged) for as long as that word is the newest on screen, and
+   * snaps back to its normal height when the next word lands. On by default.
    */
   stretch: boolean;
-  /** How far it stretches at the landing, % (35 = 1.35x width; the reference peak). */
+  /** How much taller the text grows before the next word lands, % (50 = 1.5x height; the reference's peak). */
   stretchIntensity: number;
-  /** Snap-back speed, % of the reference timing (100 = ~0.28 s back to rest; 200 = twice as fast). */
+  /** Stretch speed, % of the reference timing (100 = full height at the next landing; 200 = twice as fast). */
   stretchSpeed: number;
   /** What stretches: the whole text block (reference) or only the word that just landed. */
   stretchScope: Erok2StretchScope;
@@ -335,7 +336,7 @@ export const SIR_EROK_V2_DEFAULTS: SirErokV2Settings = {
   cdSize: 100,
   waitFirst: false,
   stretch: true,
-  stretchIntensity: 35,
+  stretchIntensity: 50,
   stretchSpeed: 100,
   stretchScope: 'block',
   handleShow: true,
@@ -567,6 +568,19 @@ function migrateV13(r: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/**
+ * v15 (2027-01-01): the auto text stretch was a brief sideways pulse (a width multiplier that snapped
+ * back in 0.28 s). It is now the reference's real motion: the text grows steadily taller while a word
+ * stays on screen and snaps back when the next one lands. The stored intensity meant "width at the
+ * pulse's peak", which no longer means anything, so a v14 save drops it and takes the new reference
+ * default (50 % = 1.5x height, the clip's measured peak); the on/off, speed and scope stay.
+ */
+function migrateV14(r: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...r };
+  delete out.stretchIntensity;
+  return out;
+}
+
 /** The style's settings with every missing / broken field filled from the defaults. */
 export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | null | undefined): SirErokV2Settings {
   const raw = (style?.sirErokV2 && typeof style.sirErokV2 === 'object' ? style.sirErokV2 : {}) as Record<string, unknown>;
@@ -583,26 +597,27 @@ export function sirErokV2Settings(style: Pick<LyricStyleConfig, 'sirErokV2'> | n
   const r11 = typeof raw.v === 'number' && raw.v < 12 ? migrateV11(r10) : r10;
   const r12 = typeof raw.v === 'number' && raw.v < 13 ? migrateV12(r11) : r11;
   const r13 = typeof raw.v === 'number' && raw.v < 14 ? migrateV13(r12) : r12;
+  const r14 = typeof raw.v === 'number' && raw.v < 15 ? migrateV14(r13) : r13;
   const D = SIR_EROK_V2_DEFAULTS;
   const out = { ...D } as SirErokV2Settings;
   const o = out as unknown as Record<string, unknown>;
-  for (const k of Object.keys(SIR_EROK_V2_SPEC) as Erok2NumKey[]) o[k] = num(r10[k], k, D[k] as number);
-  for (const k of ['bg', 'bgAlt', 'ink', 'inkAlt'] as const) out[k] = hex(r10[k], D[k]);
-  for (const k of ['camOn', 'frameCam', 'moveGlow', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'cdMono', 'waitFirst', 'stretch', 'curly'] as const) out[k] = bool(r10[k], D[k]);
+  for (const k of Object.keys(SIR_EROK_V2_SPEC) as Erok2NumKey[]) o[k] = num(r14[k], k, D[k] as number);
+  for (const k of ['bg', 'bgAlt', 'ink', 'inkAlt'] as const) out[k] = hex(r14[k], D[k]);
+  for (const k of ['camOn', 'frameCam', 'moveGlow', 'handleShow', 'handleHideAt', 'waveShow', 'discMono', 'cdMono', 'waitFirst', 'stretch', 'curly'] as const) out[k] = bool(r14[k], D[k]);
   out.fontWeight = Math.round(out.fontWeight / 100) * 100;
   out.maxRows = Math.round(out.maxRows);
   out.maxWords = Math.round(out.maxWords);
-  out.font = typeof r10.font === 'string' && (EROK2_FONT_IDS.includes(r10.font) || /^custom:.{1,80}$/.test(r10.font)) ? r10.font : D.font;
-  out.textCase = oneOf(r10.textCase, ['asis', 'upper'] as const, D.textCase);
-  out.bgFlip = oneOf(r10.bgFlip, ['off', 'line', 'word', 'beat'] as const, D.bgFlip);
-  out.align = oneOf(r10.align, ['left', 'center'] as const, D.align);
-  out.frameCamVersion = oneOf(r10.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
-  out.discSource = oneOf(r10.discSource, ['cover', 'print'] as const, D.discSource);
-  out.cdStyle = oneOf(r13.cdStyle, EROK2_CD_STYLE_IDS, D.cdStyle);
-  out.stretchScope = oneOf(r10.stretchScope, ['block', 'word'] as const, D.stretchScope);
-  out.handleText = typeof r10.handleText === 'string' ? r10.handleText.slice(0, 64) : D.handleText;
-  out.cdImageId = typeof r10.cdImageId === 'string' ? r10.cdImageId.slice(0, 120) : D.cdImageId;
-  out.seed = typeof r10.seed === 'number' && Number.isFinite(r10.seed) ? Math.round(Math.min(99999, Math.max(0, r10.seed))) : D.seed;
+  out.font = typeof r14.font === 'string' && (EROK2_FONT_IDS.includes(r14.font) || /^custom:.{1,80}$/.test(r14.font)) ? r14.font : D.font;
+  out.textCase = oneOf(r14.textCase, ['asis', 'upper'] as const, D.textCase);
+  out.bgFlip = oneOf(r14.bgFlip, ['off', 'line', 'word', 'beat'] as const, D.bgFlip);
+  out.align = oneOf(r14.align, ['left', 'center'] as const, D.align);
+  out.frameCamVersion = oneOf(r14.frameCamVersion, ['v1', 'v2'] as const, D.frameCamVersion);
+  out.discSource = oneOf(r14.discSource, ['cover', 'print'] as const, D.discSource);
+  out.cdStyle = oneOf(r14.cdStyle, EROK2_CD_STYLE_IDS, D.cdStyle);
+  out.stretchScope = oneOf(r14.stretchScope, ['block', 'word'] as const, D.stretchScope);
+  out.handleText = typeof r14.handleText === 'string' ? r14.handleText.slice(0, 64) : D.handleText;
+  out.cdImageId = typeof r14.cdImageId === 'string' ? r14.cdImageId.slice(0, 120) : D.cdImageId;
+  out.seed = typeof r14.seed === 'number' && Number.isFinite(r14.seed) ? Math.round(Math.min(99999, Math.max(0, r14.seed))) : D.seed;
   out.moveSeed = Math.round(out.moveSeed);
   out.v = SIR_EROK_V2_VERSION;
   return out;
@@ -755,6 +770,26 @@ export function erok2Project(x: number, y: number, yawDeg: number, pitchDeg: num
   const z2 = z1 - y * Math.sin(pa);
   const k = focal / Math.max(0.2, focal + z2);
   return { x: x1 * k, y: y2 * k, k };
+}
+
+/**
+ * The exact inverse of erok2Project: the case-plane point (disc radii) that lands on screen point
+ * (X, Y) (disc radii from the disc centre) at this yaw / pitch. A circle of radius r on the plane comes
+ * out as a conic on screen, so drawing a case front flat (an affine fit of the turn) leaves it ~8 %
+ * short at the near edge and ~6 % long at the far one; warping the artwork through this inverse puts
+ * every pixel of the painted case where the 3D turn actually puts it. Pure; round-trips erok2Project.
+ */
+export function erok2Unproject(X: number, Y: number, yawDeg: number, pitchDeg: number, focal: number = EROK2_CASE.focal): { x: number; y: number } {
+  const ya = (yawDeg * Math.PI) / 180;
+  const pa = (pitchDeg * Math.PI) / 180;
+  const sa = Math.sin(ya);
+  const ca = Math.cos(ya);
+  const sp = Math.sin(pa);
+  const cp = Math.cos(pa);
+  // screen (X, Y) = f (x ca, y cp) / (f - x sa - y sp): solve for the depth term first
+  const den = ca * cp * (focal + (X * sa) / ca + (Y * sp) / cp);
+  if (Math.abs(den) < 1e-9) return { x: 0, y: 0 };
+  return { x: (X * focal * cp) / den, y: (Y * focal * ca) / den };
 }
 
 /** The CD tilt at a time: the base yaw / pitch plus the optional slow sway (pure). */
@@ -1562,19 +1597,43 @@ export function erok2KickStartScale(prevOverNew: number, amount: number): number
 // ---- auto text stretch (reference clip 1000042461) --------------------------------------------------------
 
 /**
- * Auto text stretch (pure). Measured on the clip: when a word lands the text suddenly widens 1.35x in
- * place (height unchanged) and eases back to its normal width in ~0.28 s:
- *   sx = 1 + k (1 - u)^2,  u = dt / (0.28 s / speed)
- * `intensity` is k (0.35 = the clip's 1.35x), `speed` 1 = the clip's timing (2 = twice as fast).
- * Returns the horizontal scale: 1 at rest, the peak right at the landing, never below 1.
+ * Auto text stretch (pure), measured on the clip: the text is stretched VERTICALLY only (letter widths
+ * and word spacing stay exactly as laid out) and it grows continuously for as long as the word stays
+ * the newest on screen, then snaps back to its normal height the instant the next word lands.
+ *
+ * Every page of the clip was measured frame by frame (letter height / camera zoom, so the camera's own
+ * ±3 % zoom is removed): the height rises steadily, in a straight line with time, and reaches 1.42-1.52x
+ * of the height it had when the word landed, at the very frame before the next landing:
+ *   "I'm"            0.50 s  1.42x      "I'm the"        0.47 s  1.43x
+ *   "Cut"            1.20 s  1.52x      "I'm the/prize"  1.90 s  1.51x
+ * So the stretch is driven by the word's own progress: 0 at its landing, 1 at the next landing, and
+ * `intensity` is how much taller the text is at that peak (0.5 = 1.5x, the clip's measured peak).
+ * `speed` scales how fast it gets there (1 = full height exactly at the next landing, 2 = twice as fast).
+ * Returns the vertical scale: 1 at the landing, growing to 1 + intensity, never below 1.
  */
-export const EROK2_STRETCH_SEC = 0.28;
-export function erok2Stretch(dt: number, intensity: number, speed = 1): number {
+export function erok2Stretch(dt: number, span: number, intensity: number, speed = 1): number {
   const k = Math.max(0, intensity);
   if (!(dt >= 0) || k <= 0.0005) return 1;
-  const u = dt / (EROK2_STRETCH_SEC / Math.max(0.05, speed));
-  if (u >= 1) return 1;
-  return 1 + k * (1 - u) * (1 - u);
+  if (!(span > 1e-4)) return 1 + k;
+  const u = Math.min(1, (dt * Math.max(0.05, speed)) / span);
+  return 1 + k * u;
+}
+
+/**
+ * How long the word at `wordIdx` of `seg` stays the newest one on screen: from its landing to the next
+ * landing, i.e. the next word of the line, or the next line's first word (the gap between lines is
+ * included, as in the clip: the last page of a line keeps growing until the next line replaces it), or
+ * the moment the line leaves. `plan` is the whole line plan (planErok2), in time order.
+ */
+export function erok2StretchSpan(seg: Pick<Erok2Seg, 'index' | 'until' | 'words'>, plan: ReadonlyArray<Pick<Erok2Seg, 'index' | 'start'>>, wordIdx: number): number {
+  const cur = seg.words[wordIdx];
+  if (!cur) return 0;
+  let next = wordIdx + 1 < seg.words.length ? seg.words[wordIdx + 1].start : NaN;
+  if (!(next > cur.start + 1e-4)) {
+    const ns = plan.find((p) => p.index > seg.index);
+    next = ns && ns.start > cur.start + 1e-4 ? ns.start : seg.until;
+  }
+  return Math.max(0, next - cur.start);
 }
 
 // ---- text motion: the reference's rotate-swing and sideways sway ------------------------------------------
