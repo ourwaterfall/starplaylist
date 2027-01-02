@@ -89,9 +89,15 @@ import { ShadowSpriteCache, buildShadowSprite, drawShadowSprite, resolveTextShad
 import { op2FxAny } from './op2LiquidFx';
 import { composeOp2Fx, type FxRun } from './op2LiquidFxRender';
 import {
+  op2BandAt,
   op2ElegantFont,
   op2CaseText,
   op2FadeApplies,
+  op2GhostApplies,
+  op2IrisAt,
+  op2SpacingApplies,
+  op2ZoomAt,
+  type BandRect,
   op2FadeAt,
   op2FontChoices,
   op2SpacedOffsets,
@@ -266,6 +272,31 @@ function op2BigShown(text: string, s: Ourplaylist2Settings, style: LyricStyleCon
 function hexRgb(h: string): [number, number, number] {
   const v = parseInt(h.slice(1), 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+/**
+ * v23 Band backdrop (reference clip 1000043261): the band's outline - a full-width strip with gently
+ * wavy top and bottom edges (so it reads hand-cut), from op2BandAt.
+ */
+function op2BandPath(ctx: CanvasRenderingContext2D, W: number, H: number, b: BandRect): void {
+  const n = 64;
+  const wl = Math.max(120, W / 3.2);
+  const top = (x: number) => b.y0 + b.wave * Math.sin((x / wl) * Math.PI * 2 + 0.7);
+  const bot = (x: number) => b.y1 + b.wave * Math.sin((x / wl) * Math.PI * 2 + 1.9);
+  ctx.beginPath();
+  for (let i = 0; i <= n; i++) {
+    const x = b.x0 + ((b.x1 - b.x0) * i) / n;
+    if (i === 0) ctx.moveTo(x, top(x));
+    else ctx.lineTo(x, top(x));
+  }
+  for (let i = n; i >= 0; i--) {
+    const x = b.x0 + ((b.x1 - b.x0) * i) / n;
+    ctx.lineTo(x, bot(x));
+  }
+  ctx.closePath();
+}
+function op2BandFill(ctx: CanvasRenderingContext2D, W: number, H: number, b: BandRect): void {
+  op2BandPath(ctx, W, H, b);
+  ctx.fill();
 }
 
 // ---- grunge texture ----------------------------------------------------------------------------------
@@ -528,13 +559,54 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   ctx.globalCompositeOperation = 'source-over';
   ctx.filter = 'none';
   const bg = op2DipColor(toned.bg, dipF);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
   const ink = op2DipColor(toned.ink, dipF);
   frameBg = bg;
   frameInk = ink;
-
   const line = op2LineAt(plan, t);
+  // v23 Circle iris (reference clip 1000043260): a circle of the current colours grows over the
+  // inverted ones across the line. Band backdrop (1000043261): a full-width band of the text colour
+  // across the frame. Both change the screen the line sits on: the inverted colours (the other colour
+  // of the pair) are laid first, then the circle / band in the current colours, and the line is
+  // painted once per region, clipped to it, so the text swaps exactly where the screen does.
+  const other = op2ToneColors(col, tone === 'light' ? 'dark' : 'light');
+  const otherBg = op2DipColor(other.bg, dipF);
+  const otherInk = op2DipColor(other.ink, dipF);
+  const iris = line && s.irisOn ? op2IrisAt(plan, line, t, s, W, H) : null;
+  const irisCut = iris && !iris.cover ? iris : null;
+  const band = line && s.bandOn ? op2BandAt(plan, line, t, s, W, H) : null;
+  const cutBg = Boolean(irisCut || band);
+  ctx.fillStyle = cutBg ? otherBg : bg;
+  ctx.fillRect(0, 0, W, H);
+  if (irisCut) {
+    // the circle in the current colours (a feathered edge when irisSoft > 0)
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(irisCut.cx, irisCut.cy, Math.max(0, irisCut.r), 0, Math.PI * 2);
+    ctx.closePath();
+    if (irisCut.soft > 0.5) {
+      const [br, bgc, bb] = hexRgb(bg);
+      const g = ctx.createRadialGradient(irisCut.cx, irisCut.cy, Math.max(0, irisCut.r - irisCut.soft), irisCut.cx, irisCut.cy, Math.max(0.01, irisCut.r));
+      g.addColorStop(0, `rgba(${br},${bgc},${bb},1)`);
+      g.addColorStop(1, `rgba(${br},${bgc},${bb},0)`);
+      ctx.fillStyle = g;
+    } else ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.restore();
+  }
+  if (band) {
+    // the band is the current screen colour laid over the inverted one (the circle iris's twin)
+    ctx.save();
+    ctx.fillStyle = bg;
+    op2BandFill(ctx, W, H, band);
+    ctx.restore();
+  }
+  // the colour of text / symbols at a point on the frame (the circle / band swap it inside)
+  const regionInk = (x: number, y: number): string => {
+    if (!cutBg) return ink;
+    if (band && x >= band.x0 && x <= band.x1 && y >= band.y0 - band.wave && y <= band.y1 + band.wave) return ink;
+    if (irisCut && Math.hypot(x - irisCut.cx, y - irisCut.cy) <= irisCut.r) return ink;
+    return otherInk;
+  };
   // inverted = an odd number of colour swaps so far (strobe flash included): the same flag the script
   // overlay's 'Follow invert' and the edge effects' "Custom, inverted with screen" colours use
   let inverted = (op2FlipCount(plan.flips, t) % 2 === 1) !== swapped;
@@ -579,6 +651,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   // or fly to random spots / a word ring) at the END of the line, gone exactly when the next screen
   // appears (explodeWindow); while the line is still on, its exploding words are not drawn (explodeHide)
   const explodeHide: Array<[number, number, number, number]> = [];
+  // v23 fix (the user: "fix the liquid drops it keeps going when words are exploded"): the words of
+  // the line on screen that are being exploded: Liquid text v2 / word pop / word extend skip them
+  const explodeWords: number[] = [];
   const explodeItems: ExplodeWordItem[] = [];
   // the effects' colour modes (Match / Custom / Custom inverted with screen), as the edge effects
   const fxScreen = { ink, inverted };
@@ -593,7 +668,10 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
       for (const li of new Set(hits.map((h) => h.line))) {
         const hs = hits.filter((h) => h.line === li);
         const its = op2NormalWordItems(ctx, W, H, u, normal.src[li], s, style, hs.map((h) => h.word), hs[0].age, hs.map((h) => h.seed), hs[0].dur);
-        if (hs[0].lineOn && line && line.index === normal.src[li].index) for (const it of its) explodeHide.push(explodeHideRect(it));
+        if (hs[0].lineOn && line && line.index === normal.src[li].index) {
+          for (const it of its) explodeHide.push(explodeHideRect(it));
+          for (const h of hs) if (h.word >= 0 && !explodeWords.includes(h.word)) explodeWords.push(h.word);
+        }
         items.push(...its);
       }
       explodeItems.push(...items);
@@ -603,12 +681,36 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   const { avoid, decoIdx } = decoState(ctx, W, H, u, plan, s, style, t);
   if (line) {
     // v16 Script overlay colour: the text colour, or the own colour (inverting only with 'Follow invert')
-    if (explodeHide.length) {
-      ctx.save();
-      clipOutRects(ctx, W, H, explodeHide);
-    }
-    drawLine(ctx, W, H, u, k, t, line, s, style, ink, op2ScriptColor(s, ink, inverted));
-    if (explodeHide.length) ctx.restore();
+    const paintLine = (c: CanvasRenderingContext2D, col: string, inv: boolean) => {
+      if (explodeHide.length) {
+        c.save();
+        clipOutRects(c, W, H, explodeHide);
+      }
+      drawLine(c, W, H, u, k, t, line, s, style, col, op2ScriptColor(s, col, inv), explodeWords);
+      if (explodeHide.length) c.restore();
+    };
+    if (cutBg) {
+      // inverted colours outside, current ones inside the circle / band: the line is painted for each
+      // region clipped to it
+      paintLine(ctx, otherInk, !inverted);
+      if (irisCut) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(irisCut.cx, irisCut.cy, Math.max(0, irisCut.r - irisCut.soft * 0.5), 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
+        paintLine(ctx, ink, inverted);
+        ctx.restore();
+      }
+      if (band) {
+        ctx.save();
+        ctx.beginPath();
+        op2BandPath(ctx, W, H, band);
+        ctx.clip();
+        paintLine(ctx, ink, inverted);
+        ctx.restore();
+      }
+    } else paintLine(ctx, ink, inverted);
     drawWatermarks(ctx, W, H, u, t, plan, line, s, style, ink, bg);
     if (op2Visible(line, t).text) {
       // TikTok watermark: under the line (big screens: under the big word), on its left edge
@@ -636,7 +738,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   // v16 'Mirror symbols on each step': the star AND the corner symbols mirror once on every reveal
   // step (and on every Smart beat invert), visibly (opSymbolFlip.ts)
   const flipTimes = op2SymbolFlipTimes(plan, s.mirrorOnSteps);
-  if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : ink, flipTimes);
+  const symInk = cutBg ? regionInk(starGeom(W, H, u, s, 1).cx, starGeom(W, H, u, s, 1).cy) : ink;
+  if (s.symbol) drawStar(ctx, W, H, u, t, s, s.symbolColorMode === 'custom' ? op2DipColor(s.symbolColor, dipF) : symInk, flipTimes);
   if (s.decoOn) drawCornerDecos(ctx, W, H, u, t, s, s.decoColorMode === 'custom' ? op2DipColor(s.decoColor, dipF) : ink, decoIdx, 1, bg, avoid, flipTimes);
   // Closing bars (wordFx.ts): one bar at the top + one at the bottom (or left + right) closing in on the
   // text: one lyric line in every N, smoothly closing / opening on a seeded track (v3). Both bars are solid in the bar colour (colour mode; Match =
@@ -660,7 +763,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
             c.save();
             clipOutRects(c, W, H, explodeHide);
           }
-          drawLine(c, W, H, u, k, t, line, s, style, bg, op2ScriptColor(s, bg, !inverted));
+          drawLine(c, W, H, u, k, t, line, s, style, bg, op2ScriptColor(s, bg, !inverted), explodeWords);
           if (explodeHide.length) c.restore();
           drawWatermarks(c, W, H, u, t, plan, line, s, style, bg, bar);
         }
@@ -957,12 +1060,13 @@ function drawLine(
   s: Ourplaylist2Settings,
   style: LyricStyleConfig,
   ink: string,
-  scriptCol: string = ink
+  scriptCol: string = ink,
+  hideWords?: readonly number[]
 ): void {
   const vis = op2Visible(line, t);
   if (!vis.text) return;
   if (op2FxAny(s)) {
-    drawLineFx(ctx, W, H, u, k, t, line, s, style, ink, scriptCol, vis);
+    drawLineFx(ctx, W, H, u, k, t, line, s, style, ink, scriptCol, vis, hideWords);
     return;
   }
   drawLineText(ctx, W, H, u, k, t, line, s, style, ink, scriptCol, vis);
@@ -987,7 +1091,8 @@ function drawLineFx(
   style: LyricStyleConfig,
   ink: string,
   scriptCol: string,
-  vis: Op2Vis
+  vis: Op2Vis,
+  hideWords?: readonly number[]
 ): void {
   const layer = scratchCanvas('op2-fx-layer', W, H);
   if (!layer) {
@@ -1010,7 +1115,7 @@ function drawLineFx(
     fxCapture = null;
   }
   lc.restore();
-  composeOp2Fx({ ctx, W, H, t, line, s, layer: layer.canvas, runs, ink: color, word: vis.word });
+  composeOp2Fx({ ctx, W, H, t, line, s, layer: layer.canvas, runs, ink: color, word: vis.word, hideWords });
 }
 
 function drawLineText(
@@ -1324,7 +1429,10 @@ function drawBigWord(
   stretching: boolean,
   shadowFor: ShadowFor
 ): { baseline: number; cap: number } | null {
-  const L = bigLayout(ctx, W, H, u, line, vis.word, s, style, t, vis.part);
+  let L = bigLayout(ctx, W, H, u, line, vis.word, s, style, t, vis.part);
+  // v23 Big-word zoom burst (reference clip 1000043261): the word comes in huge and settles to its size
+  const zm = op2ZoomAt(line, vis.word, t, s);
+  if (zm !== 1) L = scaleBigLayout(L, zm, H);
   const { font, sq, px, cap, baseline, full, part } = L;
   const lsKey = L.ls ? `|ls${L.ls.toFixed(2)}` : '';
   const sweep = op2SweepAt(t, framePlan ? op2SweepWindow(framePlan, line, vis.word, s) : null);
@@ -1494,6 +1602,41 @@ function drawSweep(ctx: CanvasRenderingContext2D, W: number, H: number, box: { x
   ctx.restore();
 }
 
+/**
+ * v23 Ghost big word (reference clip 1000043260): the word being typed again in huge dim block
+ * letters behind the line. Its cap height is ghostSize % of the frame height, its letter case
+ * ghostCase, its opacity ghostOpacity % (multiplied by the line's own alpha), in the text colour.
+ * Fitted to the frame's width when it is wider than the frame.
+ */
+function drawGhostWord(ctx: CanvasRenderingContext2D, W: number, H: number, s: Ourplaylist2Settings, style: LyricStyleConfig, line: Op2Line, w: number, ink: string): void {
+  const raw = line.words[w] ?? '';
+  if (!raw) return;
+  const text = shown(op2CaseText(raw, s.ghostCase), 'none', style);
+  if (!text) return;
+  const face = s.bigFont === OP2_BIG_FONT_SAME ? lineFont(ctx, style, s) : opBigFace(ctx, s.bigFont);
+  let cap = H * (s.ghostSize / 100);
+  let px = cap / face.cap;
+  const sq = face.squeeze * (s.bigSqueeze / 100);
+  const fontAt = (p: number) => `${face.weight} ${p.toFixed(2)}px ${face.stack}`;
+  const tw = measure(ctx, fontAt(px), text) * sq;
+  const maxW = W * 0.94;
+  if (tw > maxW) {
+    const f = maxW / tw;
+    px *= f;
+    cap *= f;
+  }
+  ctx.save();
+  ctx.globalAlpha *= s.ghostOpacity / 100;
+  ctx.fillStyle = ink;
+  ctx.font = fontAt(px);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.translate(W / 2, H / 2 + cap / 2);
+  ctx.scale(sq, 1);
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
 /** A normal line (words so far, centred). */
 function drawNormalLine(
   ctx: CanvasRenderingContext2D,
@@ -1512,6 +1655,8 @@ function drawNormalLine(
   shadowFor: ShadowFor
 ): void {
   const maxW = W * OP2_MAX_W;
+  // v23 Ghost big word: the word being typed in huge dim letters behind the line
+  if (s.ghostOn && op2GhostApplies(line, vis.word, s)) drawGhostWord(ctx, W, H, s, style, line, vis.word, ink);
 
   // normal line: words so far, centred (re-centred as it grows), size fixed by the whole line
   const lf = lineFont(ctx, style, s);
@@ -1523,10 +1668,16 @@ function drawNormalLine(
   let font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
   const pxOf = (f: string) => parseFloat(f.replace(/^\d+\s+/, ''));
   const spaceOf = (f: string) => op2WordGap(measure(ctx, f, ' '), pxOf(f), s.wordSpace);
+  // v23 pattern: Text spacing can open normal words too (kind Normal words / Both); each word's
+  // letters spread by op2SpacingEm (the same easing and timing as big words), the line laid out for
+  // the widest spacing so it never re-centres while the letters move
+  const spPeak = op2SpacingPeakEm(s);
+  const spApplies = (i: number) => spPeak > 0 && op2SpacingApplies(line, i, s);
+  const spPeakPx = (f: string, i: number, ws: string[]) => (spApplies(i) ? spPeak * pxOf(f) * Math.max(0, Array.from(ws[i] ?? '').length - 1) : 0);
   const widthOf = (f: string, ws: string[]) => {
     let w = 0;
     ws.forEach((x, i) => {
-      w += measure(ctx, f, x) + (i ? spaceOf(f) : 0);
+      w += measure(ctx, f, x) + (i ? spaceOf(f) : 0) + spPeakPx(f, i, ws);
     });
     return w * sq;
   };
@@ -1556,9 +1707,16 @@ function drawNormalLine(
   const sp = spaceOf(font) * sq;
   // v20 Fade in text: on every Nth normal line each word fades (and rises a touch) in as it shows
   const fading = framePlan !== null && op2FadeApplies(framePlan, line, s);
+  const runLs: number[] = [];
   shownWords.forEach((w, i) => {
     if (i) x += sp;
     const run: Run = { text: w, x };
+    const lsNow = spApplies(i) ? op2SpacingEm(line, i, t, s) * px : 0;
+    if (Math.abs(lsNow) >= 0.005) {
+      const chars = Array.from(w);
+      const offs = op2SpacedOffsets(chars, (q) => (q ? measure(ctx, font, q) : 0), sq, lsNow);
+      run.glyphs = chars.map((ch, j) => ({ ch, dx: offs[j] }));
+    }
     if (fading) {
       const f = op2FadeAt(line, i, t, s, cap);
       if (f.a < 1) {
@@ -1567,22 +1725,24 @@ function drawNormalLine(
       }
     }
     runs.push(run);
-    x += measure(ctx, font, w) * sq;
+    runLs.push(lsNow);
+    x += measure(ctx, font, w) * sq + lsNow * Math.max(0, Array.from(w).length - 1);
   });
   const fadeKey = fading ? runs.map((r) => (r.alpha === undefined ? '' : `${r.alpha.toFixed(2)}/${(r.dy ?? 0).toFixed(1)}`)).join(',') : '';
   const lineBox = { x0: x0 - px * 0.1, x1: x0 + visW + px * 0.1, top: baseline - px * 0.95, bottom: baseline + px * 0.3 };
   const sweep = op2SweepAt(t, framePlan ? op2SweepWindow(framePlan, line, null, s) : null);
   if (fxCapture)
     runs.forEach((r, i) => {
-      const w = measure(ctx, font, r.text) * sq;
+      const lsI = runLs[i] ?? 0;
+      const w = measure(ctx, font, r.text) * sq + lsI * Math.max(0, Array.from(r.text).length - 1);
       // the first word lands stretched (paintStretched: about its own centre and the line's mid-cap)
       const st0 = stretching && i === 0 ? { st: { sx: st.sx, sy: st.sy, cx: r.x + w / 2, cy: baseline - cap / 2 } } : {};
-      fxCapture!.push({ text: r.text, x: r.x, w, baseline, cap, font, sq, ls: 0, word: i, ...st0 });
+      fxCapture!.push({ text: r.text, x: r.x, w, baseline, cap, font, sq, ls: lsI, word: i, ...st0 });
     });
   if (stretching && runs.length) {
     // only the first word stretches; any word already in with it stays as it is
     const r0 = runs[0];
-    const w0 = measure(ctx, font, r0.text) * sq;
+    const w0 = measure(ctx, font, r0.text) * sq + (runLs[0] ?? 0) * Math.max(0, Array.from(r0.text).length - 1);
     const cy = baseline - cap / 2;
     const box0 = stretchBox({ x0: r0.x - px * 0.1, x1: r0.x + w0 + px * 0.1, top: lineBox.top, bottom: lineBox.bottom }, r0.x + w0 / 2, cy, st);
     const box = { x0: Math.min(lineBox.x0, box0.x0), x1: Math.max(lineBox.x1, box0.x1), top: Math.min(lineBox.top, box0.top), bottom: Math.max(lineBox.bottom, box0.bottom) };
@@ -1663,10 +1823,15 @@ function normalLineGeom(ctx: CanvasRenderingContext2D, W: number, H: number, u: 
   let px = cap / lf.cap;
   const sq = lf.squeeze * (s.lineSqueeze / 100);
   let font = `${lf.weight} ${px.toFixed(2)}px ${lf.stack}`;
+  const emPeakN = op2SpacingPeakEm(s);
   const widthOf = (f: string, p: number) => {
     const sp = op2WordGap(measure(ctx, f, ' '), p, s.wordSpace);
     let w = 0;
-    words.forEach((x, i) => (w += measure(ctx, f, x) + (i ? sp : 0)));
+    words.forEach((x, i) => {
+      w += measure(ctx, f, x) + (i ? sp : 0);
+      // v23 Text spacing on normal words: the box covers the widest spacing
+      if (emPeakN > 0 && op2SpacingApplies(line, i, s)) w += emPeakN * p * Math.max(0, Array.from(x).length - 1);
+    });
     return w * sq;
   };
   const fullW = widthOf(font, px);
