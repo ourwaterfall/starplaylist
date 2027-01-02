@@ -62,6 +62,38 @@ export interface FxInput {
   ink: string;
   /** Visible word index (op2Visible). */
   word: number;
+  /**
+   * Word explode (v23 fix, the user: "fix the liquid drops it keeps going when words are exploded"):
+   * the words of this line that are being exploded (0-based). They are left out of the liquid /
+   * pop / extend passes, so no drip ever starts from (or hangs under) a word that is not on screen.
+   */
+  hideWords?: readonly number[];
+}
+
+/** A box of the frame the hidden (exploding) words covered, px. */
+export interface FxHiddenBox {
+  x0: number;
+  x1: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * v23 fix (Word explode + Liquid text v2 / word pop / word extend): the runs with the exploding words
+ * taken out, and the boxes they covered. Pure; the exploding words' letters have left the line, so
+ * nothing that is built from the text still on screen (drips, pop echoes, the extend trail) may come
+ * from them.
+ */
+export function op2FxRunSet(runs: readonly FxRun[], hideWords?: readonly number[]): { runs: FxRun[]; hidden: FxHiddenBox[] } {
+  if (!hideWords || !hideWords.length) return { runs: runs as FxRun[], hidden: [] };
+  const hide = new Set(hideWords);
+  const out: FxRun[] = [];
+  const hidden: FxHiddenBox[] = [];
+  for (const r of runs) {
+    if (hide.has(r.word)) hidden.push({ x0: r.x, x1: r.x + r.w, top: r.baseline - r.cap * 1.15, bottom: r.baseline + r.cap * 0.4 });
+    else out.push(r);
+  }
+  return { runs: out, hidden };
 }
 
 type Ctx = CanvasRenderingContext2D | ScratchCtx;
@@ -405,7 +437,10 @@ function paintGlyph(c: Ctx, r: FxRun, ch: string, x: number) {
 }
 
 export function composeOp2Fx(inp: FxInput): void {
-  const { ctx, W, H, t, line, s, layer, runs, ink } = inp;
+  const { ctx, W, H, t, line, s, layer, ink } = inp;
+  // v23 fix: the words being exploded by Word explode are not on the line any more: no drip, no pop
+  // echo, no extend trail from them (and their pixels are cleared from the text layer)
+  const { runs, hidden } = op2FxRunSet(inp.runs, inp.hideWords);
   if (!runs.length) return;
   const boxes = wordBoxes(runs, W);
   const all = unionBox(boxes)!;
@@ -488,6 +523,11 @@ export function composeOp2Fx(inp: FxInput): void {
         tc.globalAlpha = 1;
       }
     }
+  }
+
+  if (hidden.length) {
+    // the exploding words' letters: not on the line, so nothing of them is laid on the frame
+    for (const b of hidden) tc.clearRect(b.x0 - 2, b.top, b.x1 - b.x0 + 4, b.bottom - b.top);
   }
 
   // -- 1. word extend (v22, rebuilt to the user's clip; timing and shapes in op2LiquidFx.ts): a

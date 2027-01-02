@@ -26,6 +26,36 @@
  */
 
 import { OP2_ELEGANT_IDS, OP2_FONTS_DEFAULT, migrateOp2FontId } from './op2Fonts';
+import {
+  OP2_FX_KINDS,
+  OP2_FX_PATTERN_BOTH,
+  OP2_FX_PATTERN_NORMAL,
+  OP2_FX_PICKS,
+  op2FxKindMatch,
+  op2FxLineApplies,
+  op2FxLineCounts,
+  op2FxPickMatch,
+  op2FxWordApplies,
+  sanitizeOp2FxPattern,
+  sanitizeOp2PickedWords,
+  type Op2FxKind,
+  type Op2FxPattern,
+  type Op2FxPick,
+} from './op2FxPattern';
+
+export { OP2_FX_KINDS, OP2_FX_KIND_LABELS, OP2_FX_PICKS, OP2_FX_PICK_LABELS, OP2_FX_PICK_LABELS_LINE, OP2_FX_PATTERN_DEFAULT, OP2_FX_PATTERN_RANGES, formatOp2PickedWords, parseOp2PickedWords, sanitizeOp2FxPattern, sanitizeOp2PickedWords, op2FxKindMatch, op2FxPickMatch, op2FxLineApplies, op2FxWordApplies, op2FxLineCounts, type Op2FxKind, type Op2FxPattern, type Op2FxPick } from './op2FxPattern';
+
+/** Big-word zoom burst easing (v23): 'out' = fast settle (the reference), 'smooth' = eased both ends, 'snap' = holds huge, then jumps to normal. */
+export type Op2ZoomEase = 'out' | 'smooth' | 'snap';
+export const OP2_ZOOM_EASES: readonly Op2ZoomEase[] = ['out', 'smooth', 'snap'];
+export const OP2_ZOOM_EASE_LABELS: Record<Op2ZoomEase, string> = { out: 'Fast settle', smooth: 'Smooth', snap: 'Snap' };
+/** Band backdrop in / out (v23): the reference cuts the band in and retracts it to the left. */
+export type Op2BandIn = 'cut' | 'open' | 'wipe';
+export const OP2_BAND_INS: readonly Op2BandIn[] = ['cut', 'open', 'wipe'];
+export const OP2_BAND_IN_LABELS: Record<Op2BandIn, string> = { cut: 'Cut in', open: 'Opens from the middle', wipe: 'Wipes left to right' };
+export type Op2BandOut = 'cut' | 'close' | 'wipeLeft' | 'wipeRight';
+export const OP2_BAND_OUTS: readonly Op2BandOut[] = ['cut', 'close', 'wipeLeft', 'wipeRight'];
+export const OP2_BAND_OUT_LABELS: Record<Op2BandOut, string> = { cut: 'Cut out', close: 'Closes to the middle', wipeLeft: 'Retracts to the left', wipeRight: 'Retracts to the right' };
 
 // ---- Settings ----------------------------------------------------------------------------------------
 
@@ -159,6 +189,56 @@ export interface Op2TextFxSettings {
   fadeMs: number;
   /** Rise while fading, % (100 = 12 % of the cap height; 0 = fade only). */
   fadeRise: number;
+  // ---- v23 (2027-01-01): patterns + the four effects of the two new reference clips ----
+  /** 1. Line sweep pattern pick (sweepTarget is its kind, sweepEvery its every Nth). Default 'every' = as before. */
+  sweepPick: Op2FxPick;
+  sweepPicked: number[];
+  /** 2. Text spacing pattern (v23): kind 'big' = big words only (default, as before). */
+  spacingKind: Op2FxKind;
+  spacingPick: Op2FxPick;
+  spacingEvery: number;
+  spacingPicked: number[];
+  /** 4. Fade in text pattern (v23): kind 'normal' + pick 'every' (fadeEvery) = as before. */
+  fadeKind: Op2FxKind;
+  fadePick: Op2FxPick;
+  fadePicked: number[];
+  /** 5. Ghost big word: the whole word in huge dim block letters behind the normal line. */
+  ghostOn: boolean;
+  ghostOpacity: number;
+  /** Cap height, % of the frame height. */
+  ghostSize: number;
+  ghostCase: Op2WordCase;
+  ghostPattern: Op2FxPattern;
+  /** 6. Circle iris: a circle of the current colours grows over the inverted ones across the line. */
+  irisOn: boolean;
+  irisPattern: Op2FxPattern;
+  /** Radius at the start / end, % of the radius that covers the frame. */
+  irisFrom: number;
+  irisTo: number;
+  /** Pace, % of the line's time on screen the growth takes. */
+  irisPace: number;
+  /** Soft edge, % of the radius. */
+  irisSoft: number;
+  irisReverse: boolean;
+  /** 7. Big-word zoom burst: the word comes in huge and snaps down to its own size. */
+  zoomOn: boolean;
+  zoomPattern: Op2FxPattern;
+  /** Size it comes in at, % (100 = its normal size). */
+  zoomFrom: number;
+  zoomMs: number;
+  zoomEase: Op2ZoomEase;
+  /** 8. Band backdrop: a full-width band of the text colour across the frame, the text inside it swapped. */
+  bandOn: boolean;
+  bandPattern: Op2FxPattern;
+  /** Band height, % of the frame height. */
+  bandHeight: number;
+  /** Band centre, % of the frame height from the middle. */
+  bandY: number;
+  /** Wavy edges, % (100 = 3 % of the frame height). */
+  bandWave: number;
+  bandIn: Op2BandIn;
+  bandOut: Op2BandOut;
+  bandMs: number;
 }
 
 export const OP2_TEXTFX_RANGES = {
@@ -177,6 +257,19 @@ export const OP2_TEXTFX_RANGES = {
   fadeEvery: [1, 5],
   fadeMs: [100, 1500],
   fadeRise: [0, 100],
+  spacingEvery: [1, 12],
+  ghostOpacity: [5, 80],
+  ghostSize: [15, 100],
+  irisFrom: [0, 100],
+  irisTo: [10, 150],
+  irisPace: [30, 200],
+  irisSoft: [0, 40],
+  zoomFrom: [100, 500],
+  zoomMs: [30, 600],
+  bandHeight: [20, 100],
+  bandY: [-40, 40],
+  bandWave: [0, 100],
+  bandMs: [60, 800],
 } as const;
 
 // The elegant faces (v21: 50, lazy-loaded): src/utils/op2Fonts.ts
@@ -221,6 +314,42 @@ export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   fadeEvery: 1,
   fadeMs: 450,
   fadeRise: 35,
+  // v23: patterns (defaults keep the v20-v22 look) and the four new effects, all off
+  sweepPick: 'every',
+  sweepPicked: [],
+  spacingKind: 'big',
+  spacingPick: 'all',
+  spacingEvery: 2,
+  spacingPicked: [],
+  fadeKind: 'normal',
+  fadePick: 'every',
+  fadePicked: [],
+  ghostOn: false,
+  ghostOpacity: 22,
+  ghostSize: 44,
+  ghostCase: 'upper',
+  ghostPattern: { ...OP2_FX_PATTERN_NORMAL },
+  irisOn: false,
+  irisPattern: { ...OP2_FX_PATTERN_BOTH },
+  irisFrom: 0,
+  irisTo: 100,
+  irisPace: 100,
+  irisSoft: 0,
+  irisReverse: false,
+  zoomOn: false,
+  // the reference: the first word of each big screen comes in huge
+  zoomPattern: { kind: 'big', pick: 'first', every: 2, picked: [] },
+  zoomFrom: 300,
+  zoomMs: 100,
+  zoomEase: 'out',
+  bandOn: false,
+  bandPattern: { ...OP2_FX_PATTERN_NORMAL },
+  bandHeight: 62,
+  bandY: 0,
+  bandWave: 35,
+  bandIn: 'cut',
+  bandOut: 'wipeLeft',
+  bandMs: 240,
 };
 
 /** The keys that are new in v20 and on by default: an older save gets them off (migrateOp2). */
@@ -302,6 +431,40 @@ export function sanitizeOp2TextFx(r: Record<string, unknown>, D: Op2TextFxSettin
     fadeEvery: int(r.fadeEvery, R.fadeEvery, D.fadeEvery),
     fadeMs: int(r.fadeMs, R.fadeMs, D.fadeMs),
     fadeRise: num(r.fadeRise, R.fadeRise[0], R.fadeRise[1], D.fadeRise),
+    sweepPick: pick(r.sweepPick, OP2_FX_PICKS, D.sweepPick),
+    sweepPicked: sanitizeOp2PickedWords(r.sweepPicked, D.sweepPicked),
+    spacingKind: pick(r.spacingKind, OP2_FX_KINDS, D.spacingKind),
+    spacingPick: pick(r.spacingPick, OP2_FX_PICKS, D.spacingPick),
+    spacingEvery: int(r.spacingEvery, R.spacingEvery, D.spacingEvery),
+    spacingPicked: sanitizeOp2PickedWords(r.spacingPicked, D.spacingPicked),
+    fadeKind: pick(r.fadeKind, OP2_FX_KINDS, D.fadeKind),
+    fadePick: pick(r.fadePick, OP2_FX_PICKS, D.fadePick),
+    fadePicked: sanitizeOp2PickedWords(r.fadePicked, D.fadePicked),
+    ghostOn: bool(r.ghostOn, D.ghostOn),
+    ghostOpacity: num(r.ghostOpacity, R.ghostOpacity[0], R.ghostOpacity[1], D.ghostOpacity),
+    ghostSize: num(r.ghostSize, R.ghostSize[0], R.ghostSize[1], D.ghostSize),
+    ghostCase: pick(r.ghostCase, OP2_WORD_CASES, D.ghostCase),
+    ghostPattern: sanitizeOp2FxPattern(r.ghostPattern, D.ghostPattern),
+    irisOn: bool(r.irisOn, D.irisOn),
+    irisPattern: sanitizeOp2FxPattern(r.irisPattern, D.irisPattern),
+    irisFrom: num(r.irisFrom, R.irisFrom[0], R.irisFrom[1], D.irisFrom),
+    irisTo: num(r.irisTo, R.irisTo[0], R.irisTo[1], D.irisTo),
+    irisPace: num(r.irisPace, R.irisPace[0], R.irisPace[1], D.irisPace),
+    irisSoft: num(r.irisSoft, R.irisSoft[0], R.irisSoft[1], D.irisSoft),
+    irisReverse: bool(r.irisReverse, D.irisReverse),
+    zoomOn: bool(r.zoomOn, D.zoomOn),
+    zoomPattern: sanitizeOp2FxPattern(r.zoomPattern, D.zoomPattern),
+    zoomFrom: num(r.zoomFrom, R.zoomFrom[0], R.zoomFrom[1], D.zoomFrom),
+    zoomMs: int(r.zoomMs, R.zoomMs, D.zoomMs),
+    zoomEase: pick(r.zoomEase, OP2_ZOOM_EASES, D.zoomEase),
+    bandOn: bool(r.bandOn, D.bandOn),
+    bandPattern: sanitizeOp2FxPattern(r.bandPattern, D.bandPattern),
+    bandHeight: num(r.bandHeight, R.bandHeight[0], R.bandHeight[1], D.bandHeight),
+    bandY: num(r.bandY, R.bandY[0], R.bandY[1], D.bandY),
+    bandWave: num(r.bandWave, R.bandWave[0], R.bandWave[1], D.bandWave),
+    bandIn: pick(r.bandIn, OP2_BAND_INS, D.bandIn),
+    bandOut: pick(r.bandOut, OP2_BAND_OUTS, D.bandOut),
+    bandMs: int(r.bandMs, R.bandMs, D.bandMs),
   };
 }
 
@@ -406,21 +569,29 @@ export const OP2_SWEEP_END_GAP = 0.15;
  * word it starts before the text is complete (as late as still fits, never before it shows). When not
  * even the shortest sweep fits in the time on screen, there is none.
  */
-export function op2SweepWindow(plan: FxPlan, line: FxLine, word: number | null, s: Pick<Op2TextFxSettings, 'sweepOn' | 'sweepTarget' | 'sweepEvery' | 'sweepMs'>): SweepWindow | null {
+export function op2SweepWindow(
+  plan: FxPlan,
+  line: FxLine,
+  word: number | null,
+  s: Pick<Op2TextFxSettings, 'sweepOn' | 'sweepTarget' | 'sweepEvery' | 'sweepMs'> & Partial<Pick<Op2TextFxSettings, 'sweepPick' | 'sweepPicked'>>,
+): SweepWindow | null {
   if (!s.sweepOn) return null;
   const big = line.big;
   if (big ? s.sweepTarget === 'normal' : s.sweepTarget === 'big') return null;
+  // v23 pattern pick: the sweep counts over the song (every Nth normal line / big word by default)
+  const pat = { pick: s.sweepPick ?? 'every', every: s.sweepEvery, picked: s.sweepPicked ?? [] };
+  const counts = op2FxLineCounts(plan);
   let from: number;
   let until: number;
   let earliest: number;
   if (big) {
     if (word === null || word < 0 || word >= line.words.length) return null;
-    if (!op2EveryNth(line.bigWordBase + word, s.sweepEvery)) return null;
+    if (!op2FxPickMatch(pat, line.bigWordBase + word + 1, counts.bigWords)) return null;
     from = op2WordDoneAt(line, word);
     until = op2WordGoneAt(line, word);
     earliest = op2WordShownAt(line, word);
   } else {
-    if (!op2EveryNth(op2NormalOrdinal(plan, line), s.sweepEvery)) return null;
+    if (!op2FxPickMatch(pat, op2NormalOrdinal(plan, line) + 1, counts.normal)) return null;
     from = line.doneAt;
     until = line.end;
     earliest = line.start;
@@ -520,13 +691,35 @@ export function op2SpacingDur(line: FxLine, w: number, pace: number): number {
  * start, soft landing). Before the word shows it reads as the start value, after the animation as
  * the end value.
  */
-export function op2SpacingEm(line: FxLine, w: number, t: number, s: Pick<Op2TextFxSettings, 'spacingOn' | 'spacingIntensity' | 'spacingDir' | 'spacingPace'>): number {
+export function op2SpacingEm(
+  line: FxLine,
+  w: number,
+  t: number,
+  s: Pick<Op2TextFxSettings, 'spacingOn' | 'spacingIntensity' | 'spacingDir' | 'spacingPace'> & Partial<Pick<Op2TextFxSettings, 'spacingKind' | 'spacingPick' | 'spacingEvery' | 'spacingPicked'>>,
+): number {
   const max = op2SpacingMaxEm(s);
-  if (max <= 0 || !line.big) return 0;
+  if (max <= 0) return 0;
+  // v23 pattern: 'big' (default) = the big words only, as before; 'normal' / 'both' also opens normal words
+  if (!op2FxWordApplies(op2SpacingPattern(s), line.big, w, line.words.length)) return 0;
   const dir = op2SpacingDirOf(s.spacingDir, line.bigWordBase + w);
   const t0 = op2WordShownAt(line, w);
   const x = (t - t0) / op2SpacingDur(line, w, s.spacingPace);
   return dir === 'out' ? max * easeInOutSine(x) : max * (1 - easeOutCubic(x));
+}
+
+/** Text spacing's pattern (v23): kind 'big' + pick 'all' by default = the big words only, as before. */
+export function op2SpacingPattern(s: Partial<Pick<Op2TextFxSettings, 'spacingKind' | 'spacingPick' | 'spacingEvery' | 'spacingPicked'>>): Op2FxPattern {
+  return {
+    kind: s.spacingKind ?? 'big',
+    pick: s.spacingPick ?? 'all',
+    every: s.spacingEvery ?? 2,
+    picked: s.spacingPicked ?? [],
+  };
+}
+/** Does Text spacing take word `w` (0-based) of `line` at all (its pattern; the amount still animates)? */
+export function op2SpacingApplies(line: FxLine, w: number, s: Partial<Pick<Op2TextFxSettings, 'spacingOn' | 'spacingKind' | 'spacingPick' | 'spacingEvery' | 'spacingPicked'>>): boolean {
+  if (!s.spacingOn || op2SpacingMaxEm(s as Pick<Op2TextFxSettings, 'spacingOn' | 'spacingIntensity'>) <= 0) return false;
+  return op2FxWordApplies(op2SpacingPattern(s), line.big, w, line.words.length);
 }
 
 /** The widest spacing big word `w` reaches, em (its layout is sized for it, so it never resizes). */
@@ -694,8 +887,18 @@ export function op2FaceSizeOf(
 // ---- 4. Fade in text (normal lines) ---------------------------------------------------------------------
 
 /** Does normal line `line` fade in? (every Nth normal line) */
-export function op2FadeApplies(plan: FxPlan, line: FxLine, s: Pick<Op2TextFxSettings, 'fadeOn' | 'fadeEvery'>): boolean {
-  return s.fadeOn && !line.big && op2EveryNth(op2NormalOrdinal(plan, line), s.fadeEvery);
+export function op2FadeApplies(
+  plan: FxPlan,
+  line: FxLine,
+  s: Pick<Op2TextFxSettings, 'fadeOn' | 'fadeEvery'> & Partial<Pick<Op2TextFxSettings, 'fadeKind' | 'fadePick' | 'fadePicked'>>,
+): boolean {
+  if (!s.fadeOn) return false;
+  // v23 pattern: kind 'normal' + pick 'every' (fadeEvery) by default = as before
+  return op2FxLineApplies(op2FadePattern(s), plan, line);
+}
+/** Fade in text's pattern (v23): the normal lines, every fadeEvery-th by default (as before). */
+export function op2FadePattern(s: Partial<Pick<Op2TextFxSettings, 'fadeKind' | 'fadePick' | 'fadeEvery' | 'fadePicked'>>): Op2FxPattern {
+  return { kind: s.fadeKind ?? 'normal', pick: s.fadePick ?? 'every', every: s.fadeEvery ?? 1, picked: s.fadePicked ?? [] };
 }
 
 /**
@@ -712,16 +915,161 @@ export function op2FadeAt(line: FxLine, w: number, t: number, s: Pick<Op2TextFxS
 // ---- Previews (Style panel rows) ----------------------------------------------------------------------------
 
 /** Settings an effect's preview lays over the saved ones: the effect on, on every line / word. */
-export function op2TextFxPreviewPatch(id: 'sweep' | 'spacing' | 'font' | 'fade'): Partial<Op2TextFxSettings> {
+export type Op2TextFxPreviewId = 'sweep' | 'spacing' | 'font' | 'fade' | 'ghost' | 'iris' | 'zoom' | 'band';
+export function op2TextFxPreviewPatch(id: Op2TextFxPreviewId): Partial<Op2TextFxSettings> {
   switch (id) {
     case 'sweep':
-      return { sweepOn: true, sweepEvery: 1 };
+      return { sweepOn: true, sweepPick: 'all', sweepEvery: 1 };
     case 'spacing':
-      return { spacingOn: true };
+      return { spacingOn: true, spacingKind: 'big', spacingPick: 'all' };
     case 'font':
       // the selected faces in turn, so the preview shows the variety of the selection
       return { fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'cycle' };
     case 'fade':
-      return { fadeOn: true, fadeEvery: 1 };
+      return { fadeOn: true, fadeKind: 'normal', fadePick: 'all', fadeEvery: 1 };
+    case 'ghost':
+      return { ghostOn: true, ghostPattern: { ...OP2_FX_PATTERN_NORMAL } };
+    case 'iris':
+      return { irisOn: true, irisPattern: { ...OP2_FX_PATTERN_BOTH } };
+    case 'zoom':
+      return { zoomOn: true, zoomPattern: { kind: 'big', pick: 'all', every: 1, picked: [] } };
+    case 'band':
+      return { bandOn: true, bandPattern: { ...OP2_FX_PATTERN_NORMAL } };
   }
+}
+
+// ---- 5. Ghost big word (v23, reference clip 1000043260) ------------------------------------------------------
+/**
+ * The ghost word's look at all: is word `w` of `line` ghosted? (pattern; the default takes every normal word)
+ * The ghost is the whole word in huge dim block letters behind the normal line (see the renderer).
+ */
+export function op2GhostApplies(line: FxLine, w: number, s: Pick<Op2TextFxSettings, 'ghostOn' | 'ghostPattern'>): boolean {
+  return s.ghostOn && op2FxWordApplies(s.ghostPattern, line.big, w, line.words.length);
+}
+
+// ---- 6. Circle iris (v23, reference clip 1000043260) ---------------------------------------------------------
+/**
+ * The circle iris at `t`: a circle of the current colours (bg / ink) grows over the inverted ones
+ * (the other colour of the combo) across the line. Null when the effect is off, the line takes no
+ * iris (pattern) or `t` is outside the line.
+ *
+ *  - progress x = (t - line.start) / ((line.end - line.start) * irisPace / 100), clamped 0..1,
+ *    reversed when irisReverse: the circle starts at irisFrom % of the frame-covering radius and
+ *    reaches irisTo % over that time (linear: a steady growth, like the reference).
+ *  - soft: the feathered edge, % of the radius (0 = a hard edge).
+ *  - cover: the radius reaches the corner of the frame, so nothing of the inverted colours is left.
+ */
+export interface IrisCircle {
+  cx: number;
+  cy: number;
+  r: number;
+  rMax: number;
+  soft: number;
+  cover: boolean;
+}
+export function op2IrisAt(
+  plan: FxPlan,
+  line: FxLine,
+  t: number,
+  s: Pick<Op2TextFxSettings, 'irisOn' | 'irisPattern' | 'irisFrom' | 'irisTo' | 'irisPace' | 'irisSoft' | 'irisReverse'>,
+  W: number,
+  H: number,
+): IrisCircle | null {
+  if (!s.irisOn) return null;
+  if (!op2FxLineApplies(s.irisPattern, plan, line)) return null;
+  if (t < line.start || t >= line.end) return null;
+  const span = Math.max(1e-3, (line.end - line.start) * Math.max(0.01, s.irisPace / 100));
+  let x = clamp01((t - line.start) / span);
+  if (s.irisReverse) x = 1 - x;
+  const rMax = Math.hypot(W / 2, H / 2);
+  const r = rMax * ((s.irisFrom + (s.irisTo - s.irisFrom) * x) / 100);
+  const soft = Math.max(0, r * (s.irisSoft / 100));
+  return { cx: W / 2, cy: H / 2, r, rMax, soft, cover: r - soft * 0.5 >= rMax };
+}
+
+// ---- 7. Big-word zoom burst (v23, reference clip 1000043261) -------------------------------------------------
+/**
+ * The zoom burst's scale of word `w` at `t`: 1 (its own size) unless the effect is on, the word is a
+ * big word its pattern takes, and it is within zoomMs of first showing. Then it comes in at zoomFrom %
+ * and settles to 100 %: 'out' = fast settle (ease-out cubic, the reference), 'smooth' = eased both
+ * ends, 'snap' = holds huge and jumps to its own size at the half-way point.
+ */
+export function op2ZoomAt(
+  line: FxLine,
+  w: number,
+  t: number,
+  s: Pick<Op2TextFxSettings, 'zoomOn' | 'zoomPattern' | 'zoomFrom' | 'zoomMs' | 'zoomEase'>,
+): number {
+  if (!s.zoomOn || !line.big) return 1;
+  if (!op2FxWordApplies(s.zoomPattern, true, w, line.words.length)) return 1;
+  const dur = Math.max(0.02, s.zoomMs / 1000);
+  const x = (t - op2WordShownAt(line, w)) / dur;
+  if (!(x >= 0) || x >= 1) return 1;
+  const from = Math.max(1, s.zoomFrom / 100);
+  const e = s.zoomEase === 'snap' ? (x < 0.5 ? 0 : 1) : s.zoomEase === 'smooth' ? easeInOutCubic(x) : easeOutCubic(x);
+  return 1 + (from - 1) * (1 - e);
+}
+
+// ---- 8. Band backdrop (v23, reference clip 1000043261) -------------------------------------------------------
+/**
+ * The band backdrop at `t`: a full-width band of the text colour across the frame, the text inside it
+ * swapped to the background colour (and everything else keeps the normal colours). Null when the
+ * effect is off, the line takes no band (pattern), or `t` is outside the line.
+ *
+ * Geometry: the band is bandHeight % of the frame height, centred bandY % from the middle; its top
+ * and bottom edges wave by up to 3 % of the frame height (bandWave 100) so it reads hand-cut. In and
+ * out run over bandMs: 'cut' = on at once, 'open' / 'close' = the band opens from / closes to its
+ * centre line, 'wipe' / 'wipeLeft' / 'wipeRight' = it is wiped in from the left / retracted to the
+ * left / retracted to the right.
+ */
+export interface BandRect {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  /** Wavy-edge amplitude, px (0 = straight edges). */
+  wave: number;
+}
+export function op2BandAt(
+  plan: FxPlan,
+  line: FxLine,
+  t: number,
+  s: Pick<Op2TextFxSettings, 'bandOn' | 'bandPattern' | 'bandHeight' | 'bandY' | 'bandWave' | 'bandIn' | 'bandOut' | 'bandMs'>,
+  W: number,
+  H: number,
+): BandRect | null {
+  if (!s.bandOn) return null;
+  if (!op2FxLineApplies(s.bandPattern, plan, line)) return null;
+  if (t < line.start || t >= line.end) return null;
+  const dur = Math.max(0.03, s.bandMs / 1000);
+  const h = (H * Math.min(100, Math.max(1, s.bandHeight))) / 100;
+  const cy = H / 2 + (H * s.bandY) / 100;
+  let x0 = 0;
+  let x1 = W;
+  let y0 = cy - h / 2;
+  let y1 = cy + h / 2;
+  // in
+  const pin = clamp01((t - line.start) / dur);
+  if (s.bandIn === 'open') {
+    const e = easeOutCubic(pin);
+    y0 = cy - (h / 2) * e;
+    y1 = cy + (h / 2) * e;
+  } else if (s.bandIn === 'wipe') {
+    x1 = W * easeOutCubic(pin);
+  }
+  // out (over the last dur of the line)
+  const pout = clamp01((t - (line.end - dur)) / dur);
+  if (pout > 0) {
+    const e = easeInOutCubic(pout);
+    if (s.bandOut === 'close') {
+      y0 = cy - ((cy - y0) * (1 - e));
+      y1 = cy + ((y1 - cy) * (1 - e));
+    } else if (s.bandOut === 'wipeLeft') {
+      x1 = Math.min(x1, W * (1 - e));
+    } else if (s.bandOut === 'wipeRight') {
+      x0 = Math.max(x0, W * e);
+    }
+  }
+  if (x1 - x0 < 1 || y1 - y0 < 1) return null;
+  return { x0, x1, y0, y1, wave: H * 0.03 * (Math.max(0, s.bandWave) / 100) };
 }
