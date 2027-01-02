@@ -573,8 +573,9 @@ test('fade: every Nth normal line; each word eases in from its first step, clean
 // ---- previews --------------------------------------------------------------------------------------------
 
 test('previews: each effect on (on every line / word), only in the live player, never in an export, saved settings untouched', () => {
-  assert.deepEqual(op2TextFxPreviewPatch('sweep'), { sweepOn: true, sweepPick: 'all', sweepEvery: 1 });
-  assert.deepEqual(op2TextFxPreviewPatch('fade'), { fadeOn: true, fadeKind: 'normal', fadePick: 'all', fadeEvery: 1 });
+  // 2027-01-02: a preview turns the Effects pattern off, so the effect shows its own pattern
+  assert.deepEqual(op2TextFxPreviewPatch('sweep'), { sweepOn: true, sweepPick: 'all', sweepEvery: 1, fxOrderOn: false });
+  assert.deepEqual(op2TextFxPreviewPatch('fade'), { fadeOn: true, fadeKind: 'normal', fadePick: 'all', fadeEvery: 1, fxOrderOn: false });
   assert.equal(op2PreviewApplies({ livePreview: true }), true);
   assert.equal(op2PreviewApplies({ livePreview: true, exporting: true }), false);
   assert.equal(op2PreviewApplies({}), false);

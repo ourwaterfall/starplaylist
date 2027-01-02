@@ -403,11 +403,12 @@ test('v23 band backdrop: a full-width band of the text colour, its height / posi
 // ---- previews ----------------------------------------------------------------------------------------------
 
 test('v23 previews: each new effect on, on every line / word', () => {
-  assert.deepEqual(op2TextFxPreviewPatch('ghost'), { ghostOn: true, ghostPattern: { kind: 'normal', pick: 'all', every: 2, picked: [] } });
-  assert.deepEqual(op2TextFxPreviewPatch('iris'), { irisOn: true, irisPattern: { kind: 'both', pick: 'all', every: 2, picked: [] } });
-  assert.deepEqual(op2TextFxPreviewPatch('zoom'), { zoomOn: true, zoomPattern: { kind: 'big', pick: 'all', every: 1, picked: [] } });
-  assert.deepEqual(op2TextFxPreviewPatch('band'), { bandOn: true, bandPattern: { kind: 'normal', pick: 'all', every: 2, picked: [] } });
+  // 2027-01-02: a preview turns the Effects pattern off, so the effect shows its own pattern (not its step in the order)
+  assert.deepEqual(op2TextFxPreviewPatch('ghost'), { ghostOn: true, ghostPattern: { kind: 'normal', pick: 'all', every: 2, picked: [] }, fxOrderOn: false });
+  assert.deepEqual(op2TextFxPreviewPatch('iris'), { irisOn: true, irisPattern: { kind: 'both', pick: 'all', every: 2, picked: [] }, fxOrderOn: false });
+  assert.deepEqual(op2TextFxPreviewPatch('zoom'), { zoomOn: true, zoomPattern: { kind: 'big', pick: 'all', every: 1, picked: [] }, fxOrderOn: false });
+  assert.deepEqual(op2TextFxPreviewPatch('band'), { bandOn: true, bandPattern: { kind: 'normal', pick: 'all', every: 2, picked: [] }, fxOrderOn: false });
   // the v20 previews now lay their pattern over the saved one (every line / word, as before)
-  assert.deepEqual(op2TextFxPreviewPatch('spacing'), { spacingOn: true, spacingKind: 'big', spacingPick: 'all' });
-  assert.deepEqual(op2TextFxPreviewPatch('sweep'), { sweepOn: true, sweepPick: 'all', sweepEvery: 1 });
+  assert.deepEqual(op2TextFxPreviewPatch('spacing'), { spacingOn: true, spacingKind: 'big', spacingPick: 'all', fxOrderOn: false });
+  assert.deepEqual(op2TextFxPreviewPatch('sweep'), { sweepOn: true, sweepPick: 'all', sweepEvery: 1, fxOrderOn: false });
 });

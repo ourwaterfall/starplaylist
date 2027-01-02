@@ -113,7 +113,8 @@ test('explode fix: the ourplaylist v2 renderer feeds Word explode\'s hidden word
   // the words hidden by Word explode are collected next to the clip-out rects
   assert.match(src, /explodeWords\.push\(h\.word\)/);
   // both drawLine calls (plain and inverted / cut-out frame) hand them over
-  const calls = src.match(/drawLine\(c, W, H, u, k, t, line, s, style, [^;]+\);/g) ?? [];
+  // (2027-01-02: the settings handed over are the line's own, `lineS`, when the Effects pattern is on)
+  const calls = src.match(/drawLine\(c, W, H, u, k, t, line, (?:s|lineS), style, [^;]+\);/g) ?? [];
   assert.ok(calls.length >= 2);
   for (const c of calls) assert.ok(/explodeWords\);$/.test(c.trim()), `drawLine call misses the explode words: ${c}`);
   // drawLine → drawLineFx → composeOp2Fx: hideWords is carried all the way

@@ -42,6 +42,40 @@ import {
   type Op2FxPattern,
   type Op2FxPick,
 } from './op2FxPattern';
+import {
+  OP2_FX_ORDER_DEFAULTS,
+  sanitizeOp2FxOrder,
+  type Op2FxOrderMode,
+  type Op2FxOrderSettings,
+  type Op2FxOrderStep,
+} from './op2FxOrder';
+
+export {
+  OP2_FX_ORDER_DEFAULTS,
+  OP2_FX_ORDER_DEFAULT_STEPS,
+  OP2_FX_ORDER_EFFECTS,
+  OP2_FX_ORDER_EFFECT_KINDS,
+  OP2_FX_ORDER_EFFECT_LABELS,
+  OP2_FX_ORDER_MODES,
+  OP2_FX_ORDER_MODE_LABELS,
+  OP2_FX_ORDER_RANGES,
+  op2FxOrderAssignments,
+  op2FxOrderLineSettings,
+  op2FxOrderMentioned,
+  op2FxOrderStepAt,
+  op2FxOrderStepIndex,
+  op2FxOrderTakes,
+  sanitizeOp2FxOrder,
+  sanitizeOp2FxOrderStep,
+  sanitizeOp2FxOrderSteps,
+  type Op2FxOrderEffect,
+  type Op2FxOrderEffectKeys,
+  type Op2FxOrderLine,
+  type Op2FxOrderMode,
+  type Op2FxOrderPlan,
+  type Op2FxOrderSettings,
+  type Op2FxOrderStep,
+} from './op2FxOrder';
 
 export { OP2_FX_KINDS, OP2_FX_KIND_LABELS, OP2_FX_PICKS, OP2_FX_PICK_LABELS, OP2_FX_PICK_LABELS_LINE, OP2_FX_PATTERN_DEFAULT, OP2_FX_PATTERN_RANGES, formatOp2PickedWords, parseOp2PickedWords, sanitizeOp2FxPattern, sanitizeOp2PickedWords, op2FxKindMatch, op2FxPickMatch, op2FxLineApplies, op2FxWordApplies, op2FxLineCounts, type Op2FxKind, type Op2FxPattern, type Op2FxPick } from './op2FxPattern';
 
@@ -239,6 +273,16 @@ export interface Op2TextFxSettings {
   bandIn: Op2BandIn;
   bandOut: Op2BandOut;
   bandMs: number;
+  // ---- Effects pattern (2027-01-02): the text effects in order (op2FxOrder.ts); off by default ----
+  fxOrderOn: boolean;
+  fxOrderMode: Op2FxOrderMode;
+  /** The step the sequence starts on, 1-based. */
+  fxOrderStart: number;
+  fxOrderSteps: Op2FxOrderStep[];
+  /** Also keep the effects' own Patterns (the step's effect is added on its lines). */
+  fxOrderAlso: boolean;
+  /** Seed of the random order. */
+  fxOrderSeed: number;
 }
 
 export const OP2_TEXTFX_RANGES = {
@@ -350,6 +394,13 @@ export const OP2_TEXTFX_DEFAULTS: Op2TextFxSettings = {
   bandIn: 'cut',
   bandOut: 'wipeLeft',
   bandMs: 240,
+  // Effects pattern: off by default (a save without it looks exactly as before)
+  fxOrderOn: OP2_FX_ORDER_DEFAULTS.fxOrderOn,
+  fxOrderMode: OP2_FX_ORDER_DEFAULTS.fxOrderMode,
+  fxOrderStart: OP2_FX_ORDER_DEFAULTS.fxOrderStart,
+  fxOrderSteps: OP2_FX_ORDER_DEFAULTS.fxOrderSteps.map((s) => ({ ...s })),
+  fxOrderAlso: OP2_FX_ORDER_DEFAULTS.fxOrderAlso,
+  fxOrderSeed: OP2_FX_ORDER_DEFAULTS.fxOrderSeed,
 };
 
 /** The keys that are new in v20 and on by default: an older save gets them off (migrateOp2). */
@@ -465,6 +516,7 @@ export function sanitizeOp2TextFx(r: Record<string, unknown>, D: Op2TextFxSettin
     bandIn: pick(r.bandIn, OP2_BAND_INS, D.bandIn),
     bandOut: pick(r.bandOut, OP2_BAND_OUTS, D.bandOut),
     bandMs: int(r.bandMs, R.bandMs, D.bandMs),
+    ...sanitizeOp2FxOrder(r, D),
   };
 }
 
@@ -773,23 +825,28 @@ const fontCache = new WeakMap<object, { key: string; map: Map<string, string> }>
  */
 export function op2FontChoices(
   plan: FxPlan,
-  s: Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery' | 'fontRandList' | 'fontRandPick' | 'fontRandAltA' | 'fontRandAltB' | 'fontRandAltStart'>,
-  seed: number
+  s: Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery' | 'fontRandList' | 'fontRandPick' | 'fontRandAltA' | 'fontRandAltB' | 'fontRandAltStart'> &
+    Partial<Pick<Op2TextFxSettings, 'fxOrderOn' | 'fxOrderMode' | 'fxOrderStart' | 'fxOrderSteps' | 'fxOrderAlso' | 'fxOrderSeed'>>,
+  seed: number,
+  /** Effects pattern (op2FxOrder.ts): the settings for one line (which may switch Font changer on / off for it). */
+  lineS?: (line: FxLine) => Pick<Op2TextFxSettings, 'fontRandOn' | 'fontRandApply' | 'fontRandEvery' | 'fontRandPick' | 'fontRandList' | 'fontRandAltA' | 'fontRandAltB' | 'fontRandAltStart'>
 ): Map<string, string> {
-  const key = [s.fontRandOn, s.fontRandApply, s.fontRandEvery, s.fontRandList.join(','), s.fontRandPick, s.fontRandAltA, s.fontRandAltB, s.fontRandAltStart, seed].join('|');
+  const orderKey = s.fxOrderOn ? `|o${s.fxOrderMode}|${s.fxOrderStart}|${s.fxOrderAlso}|${s.fxOrderSeed}|${(s.fxOrderSteps ?? []).map((st) => `${st.effect}/${st.target}/${st.count}`).join(',')}` : '';
+  const key = [s.fontRandOn, s.fontRandApply, s.fontRandEvery, s.fontRandList.join(','), s.fontRandPick, s.fontRandAltA, s.fontRandAltB, s.fontRandAltStart, seed].join('|') + orderKey;
   const hit = fontCache.get(plan);
   if (hit && hit.key === key) return hit.map;
   const map = new Map<string, string>();
   const list = s.fontRandList.filter((id) => OP2_ELEGANT_IDS.includes(id));
   const alt = op2FontAltFaces(s);
   const faces = s.fontRandPick === 'alternate' ? alt : list;
-  if (s.fontRandOn && faces.length) {
+  if ((s.fontRandOn || (s.fxOrderOn && lineS)) && faces.length) {
     let prev = -1;
     let n = 0;
     for (const line of plan.lines) {
       if (!line.big) continue;
+      const ls = lineS ? lineS(line) : s;
       for (let w = 0; w < line.words.length; w++) {
-        if (!op2FontRandApplies(line, w, s)) continue;
+        if (!op2FontRandApplies(line, w, ls)) continue;
         let i: number;
         if (faces.length === 1) i = 0;
         else if (s.fontRandPick === 'alternate') i = (n + (s.fontRandAltStart === 'b' ? 1 : 0)) % 2;
@@ -919,22 +976,23 @@ export type Op2TextFxPreviewId = 'sweep' | 'spacing' | 'font' | 'fade' | 'ghost'
 export function op2TextFxPreviewPatch(id: Op2TextFxPreviewId): Partial<Op2TextFxSettings> {
   switch (id) {
     case 'sweep':
-      return { sweepOn: true, sweepPick: 'all', sweepEvery: 1 };
+      // a single-effect preview shows that effect itself: the Effects pattern is switched off in the preview patch
+      return { sweepOn: true, sweepPick: 'all', sweepEvery: 1, fxOrderOn: false };
     case 'spacing':
-      return { spacingOn: true, spacingKind: 'big', spacingPick: 'all' };
+      return { spacingOn: true, spacingKind: 'big', spacingPick: 'all', fxOrderOn: false };
     case 'font':
       // the selected faces in turn, so the preview shows the variety of the selection
-      return { fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'cycle' };
+      return { fontRandOn: true, fontRandApply: 'every', fontRandEvery: 1, fontRandPick: 'cycle', fxOrderOn: false };
     case 'fade':
-      return { fadeOn: true, fadeKind: 'normal', fadePick: 'all', fadeEvery: 1 };
+      return { fadeOn: true, fadeKind: 'normal', fadePick: 'all', fadeEvery: 1, fxOrderOn: false };
     case 'ghost':
-      return { ghostOn: true, ghostPattern: { ...OP2_FX_PATTERN_NORMAL } };
+      return { ghostOn: true, ghostPattern: { ...OP2_FX_PATTERN_NORMAL }, fxOrderOn: false };
     case 'iris':
-      return { irisOn: true, irisPattern: { ...OP2_FX_PATTERN_BOTH } };
+      return { irisOn: true, irisPattern: { ...OP2_FX_PATTERN_BOTH }, fxOrderOn: false };
     case 'zoom':
-      return { zoomOn: true, zoomPattern: { kind: 'big', pick: 'all', every: 1, picked: [] } };
+      return { zoomOn: true, zoomPattern: { kind: 'big', pick: 'all', every: 1, picked: [] }, fxOrderOn: false };
     case 'band':
-      return { bandOn: true, bandPattern: { ...OP2_FX_PATTERN_NORMAL } };
+      return { bandOn: true, bandPattern: { ...OP2_FX_PATTERN_NORMAL }, fxOrderOn: false };
   }
 }
 
