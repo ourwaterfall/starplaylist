@@ -16,7 +16,9 @@ import {
   OP2_FX_ORDER_MODES,
   OP2_FX_ORDER_MODE_LABELS,
   OP2_FX_ORDER_RANGES,
+  op2FxOrderAddStep,
   op2FxOrderAssignments,
+  op2FxOrderCanTarget,
   op2FxOrderChoices,
   op2FxOrderEffectEnabled,
   op2FxOrderEnablePatch,
@@ -26,6 +28,8 @@ import {
   op2FxOrderOffInSteps,
   op2FxOrderStepAt,
   op2FxOrderStepIndex,
+  op2FxOrderTargetNote,
+  op2FxOrderTargets,
   op2FxOrderTakes,
   sanitizeOp2FxOrder,
   sanitizeOp2FxOrderStep,
@@ -35,6 +39,7 @@ import {
   type Op2FxOrderSettings,
   type Op2FxOrderStep,
 } from './op2FxOrder';
+import { OP2_FX_KIND_LABELS } from './op2FxPattern';
 import { OP2_TEXTFX_DEFAULTS, op2FontChoices, sanitizeOp2TextFx } from './op2TextFx';
 
 // ---- helpers -------------------------------------------------------------------------------------------
@@ -300,6 +305,65 @@ test('Add step: the first effect switched on that no step uses yet (Plain when n
     'every switched-on effect is in a step: Plain'
   );
   assert.deepEqual(op2FxOrderNewStep([], op2FxOrderChoices({ ...OP2_TEXTFX_DEFAULTS, ...FX_OFF })), st('none', 'normal', 1), 'nothing switched on: Plain');
+});
+
+// ---- 5c. One-tap picker: targets per effect (2027-01-02 v3) ------------------------------------------------
+test('targets: every effect can be picked for every kind it runs on, and the one-kind rule is named', () => {
+  for (const fx of OP2_FX_ORDER_EFFECTS) {
+    const kinds = op2FxOrderTargets(fx);
+    assert.deepEqual(kinds, [...OP2_FX_ORDER_EFFECT_KINDS[fx]], fx);
+    assert.ok(kinds.length > 0, fx);
+    for (const k of ['normal', 'big', 'both'] as const) assert.equal(op2FxOrderCanTarget(fx, k), (kinds as readonly string[]).includes(k), `${fx} ${k}`);
+    // Both is only offered when the effect runs on normal and big words alike
+    if (kinds.includes('both')) assert.ok(kinds.includes('normal') && kinds.includes('big'), `${fx}: Both needs both kinds`);
+    assert.equal(op2FxOrderTargetNote(fx), kinds.length === 1 ? `${OP2_FX_KIND_LABELS[kinds[0]]} only` : null, `${fx} note`);
+  }
+  // the renderer's rule: Font changer and zoom burst only on big words, fade and ghost only on normal words
+  assert.equal(op2FxOrderTargetNote('font'), 'Big words only');
+  assert.equal(op2FxOrderTargetNote('zoom'), 'Big words only');
+  assert.equal(op2FxOrderTargetNote('fade'), 'Normal words only');
+  assert.equal(op2FxOrderTargetNote('ghost'), 'Normal words only');
+  assert.equal(op2FxOrderTargetNote('sweep'), null);
+  assert.equal(op2FxOrderTargetNote('none'), null);
+  // anything that runs on normal words can be a Normal words step, anything on big words a Big words step
+  assert.equal(op2FxOrderCanTarget('font', 'normal'), false);
+  assert.equal(op2FxOrderCanTarget('zoom', 'big'), true);
+  assert.equal(op2FxOrderCanTarget('fade', 'normal'), true);
+  assert.equal(op2FxOrderCanTarget('ghost', 'normal'), true);
+  for (const fx of ['none', 'sweep', 'spacing', 'iris', 'band'] as const) assert.deepEqual(op2FxOrderTargets(fx), ['normal', 'big', 'both'], fx);
+});
+test('one-tap add: appends the tapped effect + target as 1 line; refuses a kind the effect cannot take or a full list', () => {
+  const base: Op2FxOrderStep[] = [st('sweep', 'normal')];
+  assert.deepEqual(op2FxOrderAddStep(base, 'fade', 'normal'), [...base, st('fade', 'normal', 1)]);
+  assert.deepEqual(op2FxOrderAddStep([], 'ghost', 'normal'), [st('ghost', 'normal', 1)]);
+  assert.deepEqual(op2FxOrderAddStep([], 'zoom', 'big'), [st('zoom', 'big', 1)]);
+  assert.deepEqual(op2FxOrderAddStep([], 'font', 'big'), [st('font', 'big', 1)]);
+  assert.deepEqual(op2FxOrderAddStep([], 'sweep', 'both'), [st('sweep', 'both', 1)]);
+  assert.deepEqual(op2FxOrderAddStep([], 'none', 'normal'), [st('none', 'normal', 1)]);
+  assert.deepEqual(base, [st('sweep', 'normal')], 'the input list is not changed');
+  // the kinds each one-kind effect cannot run on: nothing is added
+  assert.equal(op2FxOrderAddStep(base, 'font', 'normal'), base, 'Font changer cannot be Normal words');
+  assert.equal(op2FxOrderAddStep(base, 'font', 'both'), base);
+  assert.equal(op2FxOrderAddStep(base, 'zoom', 'normal'), base);
+  assert.equal(op2FxOrderAddStep(base, 'fade', 'big'), base);
+  assert.equal(op2FxOrderAddStep(base, 'ghost', 'big'), base);
+  assert.equal(op2FxOrderAddStep(base, 'ghost', 'both'), base);
+  // every effect can be added for each kind it allows, and for no other
+  for (const fx of OP2_FX_ORDER_EFFECTS) {
+    for (const k of ['normal', 'big', 'both'] as const) {
+      const added = op2FxOrderAddStep([], fx, k);
+      assert.equal(added.length, op2FxOrderCanTarget(fx, k) ? 1 : 0, `${fx} ${k}`);
+      if (added.length) assert.deepEqual(added[0], { effect: fx, target: k, count: 1 });
+    }
+  }
+  // count clamps to 1 - 8 and rounds
+  assert.deepEqual(op2FxOrderAddStep([], 'sweep', 'normal', 0), [st('sweep', 'normal', 1)]);
+  assert.deepEqual(op2FxOrderAddStep([], 'sweep', 'normal', 99), [st('sweep', 'normal', 8)]);
+  assert.deepEqual(op2FxOrderAddStep([], 'sweep', 'normal', 2.6), [st('sweep', 'normal', 3)]);
+  // at the 6-step limit nothing is added; the 6th step still fits
+  const six = Array.from({ length: 6 }, () => st('sweep', 'normal'));
+  assert.equal(op2FxOrderAddStep(six, 'fade', 'normal'), six, '6 steps is the most');
+  assert.equal(op2FxOrderAddStep(six.slice(0, 5), 'fade', 'normal').length, 6);
 });
 
 // ---- 6. Driving the effects' settings ---------------------------------------------------------------------
