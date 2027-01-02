@@ -5,8 +5,8 @@
  * "Show all settings" / "Choose settings" (top of the Style tab) can hide the settings she does not
  * use; every control here is picked by its label (shared controls) or a PickItem (custom ones).
  */
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, Plus, Shuffle, Trash2 } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, Minus, Plus, Shuffle, Trash2 } from 'lucide-react';
 import type { AspectRatio, LyricStyleConfig, TextCaseMode } from '../types/studio';
 import { OP2_INTENSITY_RANGE, OP2_MIN_ADJUSTED_CONTRAST, OP2_PALETTES, OP2_STROBE_BURST_MAX, OP2_STROBE_BURST_MIN, OP2_STROBE_RATE_MAX, OP2_STROBE_RATE_MIN, op2ApplyIntensity, op2ColorInfo, ourplaylist2Settings, type Op2BigRule, type Op2BlackWhere, type Op2StrobeMode, type Op2LineCase, type Op2BigCase, OP2_BIG_CASES, OP2_BIG_CASE_LABELS, type Op2Reveal, type Op2WmPlace, type Op2WmMode, type Op2WmTarget, type Op2Wm2Place, type Op2WmAnim, OP2_BIG_FONT_SAME, type Op2ScriptLines, type Op2ScriptWords, type Op2ScriptColorMode, OP2_WM_ANIMS, OP2_WM_ANIM_LABELS, type Ourplaylist2Settings } from '../utils/ourplaylist2Style';
 import { OP_FILL_SWATCHES, OP_SYMBOL_MAX_SIZE, type OpColorMode, type OpFillMode, type OpUnfilled } from '../utils/ourplaylistShared';
@@ -57,10 +57,13 @@ import {
 } from '../utils/op2FxPattern';
 import {
   OP2_FX_ORDER_DEFAULTS,
-  OP2_FX_ORDER_EFFECTS,
   OP2_FX_ORDER_EFFECT_KINDS,
   OP2_FX_ORDER_EFFECT_LABELS,
   OP2_FX_ORDER_RANGES,
+  op2FxOrderChoices,
+  op2FxOrderEnablePatch,
+  op2FxOrderNewStep,
+  op2FxOrderOffInSteps,
   type Op2FxOrderEffect,
   type Op2FxOrderMode,
   type Op2FxOrderStep,
@@ -70,7 +73,7 @@ import { op2ThumbRenderer, type Op2ThumbRender } from '../utils/op2PreviewThumb'
 import { getLivePreview, startLivePreview, stopLivePreview, subscribeLivePreview } from '../utils/livePreview';
 import { thumbSize } from '../utils/effectPicker';
 import { applyTextShadowPreset } from '../utils/textShadow';
-import { EffectPicker, type PickerRow } from './EffectPicker';
+import { EffectPicker, EffectThumb, type PickerRow } from './EffectPicker';
 import { Op2FontPicker } from './Op2FontPicker';
 import { WordFxControls } from './WordFxControls';
 import { SizeAltControls } from './SizeAltControls';
@@ -244,12 +247,36 @@ function PatternPicker(p: { label: string; pattern: Op2FxPattern; onChange: (v: 
   );
 }
 
+/** An effect a step can run (everything but Plain) — the keys of the preview thumbnails. */
+type FxOrderEffectId = Exclude<Op2FxOrderEffect, 'none'>;
+const fxOrderIconBtn =
+  'h-7 w-7 shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] inline-flex items-center justify-center disabled:opacity-35';
+
 /**
- * Effects pattern (2027-01-02): the ordered list of steps. Each step is one effect on Normal words /
- * Big words / Both for a number of lines; up / down move it in the list, the bin removes it, "Add
- * step" adds a Plain step at the end. Phone-first: one card per step, three controls.
+ * Effects pattern (2027-01-02; reworked the same day: "make sure I can only select the current enabled
+ * effects, make sure I can see the preview of the effects, and add up to 6 effects in order, more
+ * organized and easier"): the ordered list of steps, at most 6. Each card is one step — its number, a
+ * live preview of its effect and the effect's name, the order buttons (up / down / delete) and two
+ * dropdowns (Applies to / Lasts). Tapping the preview opens the effect picker: only Plain and the
+ * effects switched on in the Effects list are offered, each with its own preview. A step whose effect
+ * is switched off afterwards stays where it is, says so in amber and offers a one-tap "Turn on".
  */
-function FxOrderSteps(p: { steps: Op2FxOrderStep[]; onChange: (v: Op2FxOrderStep[]) => void }) {
+export function FxOrderSteps(p: {
+  steps: Op2FxOrderStep[];
+  onChange: (v: Op2FxOrderStep[]) => void;
+  /** What a step can pick: Plain, then the effects switched on in the Effects list. */
+  choices: Op2FxOrderEffect[];
+  /** The preview thumbnail of each effect (the same ones the Effects list draws). */
+  thumbs: Partial<Record<FxOrderEffectId, Op2ThumbRender>>;
+  thumb: { w: number; h: number };
+  /** Switches an effect on in the Effects list (for a step that uses a switched-off effect). */
+  onEnable: (fx: FxOrderEffectId) => void;
+  /** Opens one step's effect picker straight away (tests). */
+  openStep?: number;
+}) {
+  const uid = useId();
+  const [open, setOpen] = useState<number | null>(p.openStep ?? null);
+  const openAt = open !== null && open >= 0 && open < p.steps.length ? open : null;
   const set = (i: number, patch: Partial<Op2FxOrderStep>) => p.onChange(p.steps.map((st, j) => (j === i ? { ...st, ...patch } : st)));
   const move = (i: number, d: -1 | 1) => {
     const j = i + d;
@@ -258,91 +285,165 @@ function FxOrderSteps(p: { steps: Op2FxOrderStep[]; onChange: (v: Op2FxOrderStep
     [next[i], next[j]] = [next[j], next[i]];
     p.onChange(next);
   };
+  const choose = (i: number, effect: Op2FxOrderEffect) => {
+    const allowed = OP2_FX_ORDER_EFFECT_KINDS[effect];
+    const st = p.steps[i];
+    set(i, { effect, target: (allowed as readonly string[]).includes(st.target) ? st.target : allowed[0] });
+    setOpen(null);
+  };
   const counts = Array.from({ length: OP2_FX_ORDER_RANGES.count[1] - OP2_FX_ORDER_RANGES.count[0] + 1 }, (_, i) => OP2_FX_ORDER_RANGES.count[0] + i);
+  // the picker's previews are a little bigger than the row's, but never wider than a third of the card
+  const tileScale = Math.min(1.25, 80 / p.thumb.w);
+  const tile = { w: Math.round(p.thumb.w * tileScale), h: Math.round(p.thumb.h * tileScale) };
+  const atMax = p.steps.length >= OP2_FX_ORDER_RANGES.stepsMax;
   return (
     <div className="space-y-2" data-testid="op2-fx-order-steps">
-      {p.steps.map((st, i) => (
-        <div key={i} data-testid={`op2-fx-order-step-${i}`} className="rounded-md border border-[var(--border-subtle)] p-2 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-[var(--text-secondary)]">Step {i + 1}</span>
-            <div className="flex items-center gap-1">
-              <button type="button" aria-label={`Move step ${i + 1} up`} title="Move up" data-testid={`op2-fx-order-up-${i}`} className={panelBtn} disabled={i === 0} onClick={() => move(i, -1)}>
-                <ArrowUp className="w-3 h-3" />
+      {p.steps.map((st, i) => {
+        const label = st.effect === 'none' ? 'Plain' : OP2_FX_ORDER_EFFECT_LABELS[st.effect];
+        const off = st.effect !== 'none' && !p.choices.includes(st.effect);
+        const preview = st.effect === 'none' ? undefined : p.thumbs[st.effect];
+        return (
+          <div key={i} data-testid={`op2-fx-order-step-${i}`} className={`rounded-lg border bg-[var(--bg-input)]/30 overflow-hidden ${off ? 'border-amber-500/50' : 'border-[var(--border-subtle)]'}`}>
+            <div className="flex items-start gap-1.5 p-2">
+              <button
+                type="button"
+                aria-expanded={openAt === i}
+                aria-controls={`${uid}-pick-${i}`}
+                aria-label={`Step ${i + 1} effect: ${label}. Change effect`}
+                data-testid={`op2-fx-order-effect-${i}`}
+                onClick={() => setOpen(openAt === i ? null : i)}
+                className="flex-1 min-w-0 flex items-start gap-2 text-left"
+              >
+                <span className={`shrink-0 block ${off ? 'opacity-40' : ''}`}>
+                  {st.effect === 'none' ? (
+                    <span className="flex items-center justify-center rounded-[5px] bg-black/40 text-[var(--text-muted)]" style={{ width: p.thumb.w, height: p.thumb.h }} aria-hidden="true">
+                      <Minus className="w-4 h-4" />
+                    </span>
+                  ) : preview ? (
+                    <EffectThumb render={preview} w={p.thumb.w} h={p.thumb.h} label={label} />
+                  ) : (
+                    <span className="block rounded-[5px] bg-black/40" style={{ width: p.thumb.w, height: p.thumb.h }} aria-hidden="true" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1 pt-0.5">
+                  <span className="block text-[10px] uppercase tracking-wide text-[var(--text-muted)]">Step {i + 1}</span>
+                  <span className={`block text-[12px] font-semibold leading-tight break-words ${off ? 'text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}`}>{label}</span>
+                  <span className="block text-[10.5px] leading-snug text-[var(--text-muted)] mt-0.5">{OP2_FX_KIND_LABELS[st.target]}</span>
+                </span>
+                <ChevronDown className={`w-3.5 h-3.5 mt-1 shrink-0 text-[var(--text-muted)] transition-transform ${openAt === i ? '' : '-rotate-90'}`} aria-hidden="true" />
               </button>
-              <button type="button" aria-label={`Move step ${i + 1} down`} title="Move down" data-testid={`op2-fx-order-down-${i}`} className={panelBtn} disabled={i === p.steps.length - 1} onClick={() => move(i, 1)}>
-                <ArrowDown className="w-3 h-3" />
-              </button>
-              <button type="button" aria-label={`Delete step ${i + 1}`} title="Delete step" data-testid={`op2-fx-order-del-${i}`} className={panelBtn} onClick={() => p.onChange(p.steps.filter((_, j) => j !== i))}>
-                <Trash2 className="w-3 h-3" />
-              </button>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button type="button" aria-label={`Move step ${i + 1} up`} title="Move up" data-testid={`op2-fx-order-up-${i}`} className={fxOrderIconBtn} disabled={i === 0} onClick={() => move(i, -1)}>
+                  <ArrowUp className="w-3 h-3" />
+                </button>
+                <button type="button" aria-label={`Move step ${i + 1} down`} title="Move down" data-testid={`op2-fx-order-down-${i}`} className={fxOrderIconBtn} disabled={i === p.steps.length - 1} onClick={() => move(i, 1)}>
+                  <ArrowDown className="w-3 h-3" />
+                </button>
+                <button type="button" aria-label={`Delete step ${i + 1}`} title="Delete step" data-testid={`op2-fx-order-del-${i}`} className={fxOrderIconBtn} onClick={() => p.onChange(p.steps.filter((_, j) => j !== i))}>
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+            {off && (
+              <div className="flex items-center justify-between gap-2 px-2 pb-2 -mt-1">
+                <span className="text-[10.5px] leading-snug text-amber-500 min-w-0">Switched off in Effects — this step does not run.</span>
+                <button type="button" data-testid={`op2-fx-order-enable-${i}`} className={`${panelBtn} shrink-0`} onClick={() => p.onEnable(st.effect as FxOrderEffectId)}>
+                  Turn on
+                </button>
+              </div>
+            )}
+            {openAt === i && (
+              <div id={`${uid}-pick-${i}`} data-testid={`op2-fx-order-picker-${i}`} className="mx-2 mb-2 rounded-md border border-[var(--accent)]/40 bg-[var(--bg-input)]/40 p-2 space-y-1.5">
+                <span className="block text-[10px] uppercase tracking-wide text-[var(--text-muted)]">Switched on in Effects</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {p.choices.map((fx) => {
+                    const sel = fx === st.effect;
+                    const tileLabel = fx === 'none' ? 'Plain' : OP2_FX_ORDER_EFFECT_LABELS[fx];
+                    const tileThumb = fx === 'none' ? undefined : p.thumbs[fx];
+                    return (
+                      <button
+                        key={fx}
+                        type="button"
+                        aria-pressed={sel}
+                        aria-label={`Step ${i + 1}: ${tileLabel}`}
+                        data-testid={`op2-fx-order-pick-${i}-${fx}`}
+                        onClick={() => choose(i, fx)}
+                        className={`flex flex-col items-center gap-1 rounded-md border p-1.5 min-w-0 ${sel ? 'border-[var(--accent)] bg-[var(--accent)]/10' : 'border-[var(--border-subtle)]'}`}
+                      >
+                        {fx === 'none' ? (
+                          <span className="flex items-center justify-center rounded-[5px] bg-black/40 text-[var(--text-muted)]" style={{ width: tile.w, height: tile.h }} aria-hidden="true">
+                            <Minus className="w-4 h-4" />
+                          </span>
+                        ) : tileThumb ? (
+                          <EffectThumb render={tileThumb} w={tile.w} h={tile.h} label={tileLabel} />
+                        ) : (
+                          <span className="block rounded-[5px] bg-black/40" style={{ width: tile.w, height: tile.h }} aria-hidden="true" />
+                        )}
+                        <span className={`block w-full text-center text-[10px] leading-tight line-clamp-2 ${sel ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-secondary)]'}`}>{tileLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {p.choices.length === 1 && <p className={panelHint}>No effect is switched on yet: turn one on in Effects (below) to pick it here.</p>}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2 px-2 pb-2">
+              <label className="block min-w-0 space-y-1">
+                <span className="block text-[10.5px] text-[var(--text-muted)]">Applies to</span>
+                <select
+                  aria-label={`Step ${i + 1} applies to`}
+                  data-testid={`op2-fx-order-target-${i}`}
+                  className={`${panelInput} w-full`}
+                  value={st.target}
+                  onChange={(e) => set(i, { target: e.target.value as Op2FxKind })}
+                >
+                  {OP2_FX_ORDER_EFFECT_KINDS[st.effect].map((k) => (
+                    <option key={k} value={k}>
+                      {OP2_FX_KIND_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block min-w-0 space-y-1">
+                <span className="block text-[10.5px] text-[var(--text-muted)]">Lasts</span>
+                <select
+                  aria-label={`Step ${i + 1} lasts`}
+                  data-testid={`op2-fx-order-count-${i}`}
+                  className={`${panelInput} w-full`}
+                  value={st.count}
+                  onChange={(e) => set(i, { count: Number(e.target.value) })}
+                >
+                  {counts.map((n) => (
+                    <option key={n} value={n}>
+                      {n === 1 ? '1 line' : `${n} lines`}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           </div>
-          <label className="block min-w-0 space-y-1">
-            <span className="block text-[11px] text-[var(--text-muted)]">Effect</span>
-            <select
-              aria-label={`Step ${i + 1} effect`}
-              data-testid={`op2-fx-order-effect-${i}`}
-              className={`${panelInput} w-full`}
-              value={st.effect}
-              onChange={(e) => {
-                const effect = e.target.value as Op2FxOrderEffect;
-                const allowed = OP2_FX_ORDER_EFFECT_KINDS[effect];
-                set(i, { effect, target: (allowed as readonly string[]).includes(st.target) ? st.target : allowed[0] });
-              }}
-            >
-              {OP2_FX_ORDER_EFFECTS.map((fx) => (
-                <option key={fx} value={fx}>
-                  {OP2_FX_ORDER_EFFECT_LABELS[fx]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block min-w-0 space-y-1">
-              <span className="block text-[11px] text-[var(--text-muted)]">Applies to</span>
-              <select
-                aria-label={`Step ${i + 1} applies to`}
-                data-testid={`op2-fx-order-target-${i}`}
-                className={`${panelInput} w-full`}
-                value={st.target}
-                onChange={(e) => set(i, { target: e.target.value as Op2FxKind })}
-              >
-                {OP2_FX_ORDER_EFFECT_KINDS[st.effect].map((k) => (
-                  <option key={k} value={k}>
-                    {OP2_FX_KIND_LABELS[k]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block min-w-0 space-y-1">
-              <span className="block text-[11px] text-[var(--text-muted)]">Lasts</span>
-              <select
-                aria-label={`Step ${i + 1} lasts`}
-                data-testid={`op2-fx-order-count-${i}`}
-                className={`${panelInput} w-full`}
-                value={st.count}
-                onChange={(e) => set(i, { count: Number(e.target.value) })}
-              >
-                {counts.map((n) => (
-                  <option key={n} value={n}>
-                    {n === 1 ? '1 line' : `${n} lines`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </div>
-      ))}
+        );
+      })}
       {p.steps.length === 0 && <p className={panelHint}>No steps yet: add one to put an effect in the order.</p>}
-      <button
-        type="button"
-        data-testid="op2-fx-order-add"
-        className={panelBtn}
-        disabled={p.steps.length >= OP2_FX_ORDER_RANGES.stepsMax}
-        onClick={() => p.onChange([...p.steps, { effect: 'none', target: 'normal', count: 1 }])}
-      >
-        <Plus className="w-3 h-3" /> Add step
-      </button>
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          data-testid="op2-fx-order-add"
+          className={panelBtn}
+          disabled={atMax}
+          onClick={() => p.onChange([...p.steps, op2FxOrderNewStep(p.steps, p.choices)])}
+        >
+          <Plus className="w-3 h-3" /> Add step
+        </button>
+        <span className="text-[10.5px] text-[var(--text-muted)]" data-testid="op2-fx-order-total">
+          {p.steps.length} of {OP2_FX_ORDER_RANGES.stepsMax} steps
+        </span>
+      </div>
+      {atMax && (
+        <p className={panelHint} data-testid="op2-fx-order-max">
+          {OP2_FX_ORDER_RANGES.stepsMax} steps is the most: delete one to add another.
+        </p>
+      )}
     </div>
   );
 }
@@ -1082,6 +1183,23 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
     onPreview: () => (previewKey === id ? stopLivePreview() : startLivePreview(OP2_PREVIEW_SCOPE, id, op2EffectPreview(id, s))),
   }));
 
+  // Effects pattern (2027-01-02): a step can only pick an effect switched on in the Effects list (or
+  // Plain), its preview is the same thumbnail the Effects list draws, and the list holds at most 6
+  // steps. Steps whose effect is switched off are listed so the panel can say so and switch it on.
+  const fxOrderChoices = op2FxOrderChoices(s);
+  const fxOrderOff = op2FxOrderOffInSteps(s);
+  const fxOrderStart = Math.min(Math.max(1, s.fxOrderStart), Math.max(1, s.fxOrderSteps.length));
+  const fxOrderThumbs: Partial<Record<FxOrderEffectId, Op2ThumbRender>> = {
+    sweep: thumbs.sweep,
+    spacing: thumbs.spacing,
+    font: thumbs.font,
+    fade: thumbs.fade,
+    ghost: thumbs.ghost,
+    iris: thumbs.iris,
+    zoom: thumbs.zoom,
+    band: thumbs.band,
+  };
+
   return (
     <div data-testid="ourplaylist2-section" className="contents">
       <PSection group="colours" testId="op2-colours">
@@ -1221,7 +1339,7 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
       <PSection group="effects" title="Effects pattern" order={9} testId="op2-fx-order" keywords="effects pattern order sequence steps in order random order start step normal words big words both line sweep text spacing font changer fade in ghost iris zoom burst band last lines">
         <PToggle
           label="Effects pattern"
-          hint="Plays one effect after another: each step is an effect on Normal words, Big words or Both, lasting its number of lines of that kind."
+          hint="Plays one effect after another: each step is an effect on Normal words, Big words or Both, lasting its number of lines of that kind. Only effects switched on in Effects can be used, up to 6 steps."
           checked={s.fxOrderOn}
           onChange={(v) => set({ fxOrderOn: v })}
           featureReset={{
@@ -1246,18 +1364,6 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
             ]}
             onChange={(v) => set({ fxOrderMode: v })}
           />
-          <PSlider
-            label="Start step"
-            value={Math.min(s.fxOrderStart, Math.max(1, s.fxOrderSteps.length))}
-            min={1}
-            max={Math.max(1, s.fxOrderSteps.length)}
-            unit=""
-            onChange={(v) => set({ fxOrderStart: v })}
-          />
-          <FxOrderSteps
-            steps={s.fxOrderSteps}
-            onChange={(steps) => set({ fxOrderSteps: steps, fxOrderStart: Math.min(Math.max(1, s.fxOrderStart), Math.max(1, steps.length)) })}
-          />
           {s.fxOrderMode === 'random' && (
             <div className="flex items-center justify-between gap-2">
               <span className={panelHint}>Random order shuffles the steps (the same every play and export); Shuffle picks a new sequence.</span>
@@ -1266,8 +1372,54 @@ export const Ourplaylist2Panel: React.FC<Props> = ({ style, onUpdateStyle, userF
               </button>
             </div>
           )}
+          {s.fxOrderSteps.length > 1 && (
+            <PickItem label="Start step">
+              <div className="space-y-1" role="group" aria-label="Start step" data-testid="op2-fx-order-start">
+                <span className="block text-[11px] text-[var(--text-muted)]">Starts at step</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {s.fxOrderSteps.map((st, i) => {
+                    const on = fxOrderStart === i + 1;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        aria-label={`Start at step ${i + 1}`}
+                        aria-pressed={on}
+                        title={OP2_FX_ORDER_EFFECT_LABELS[st.effect]}
+                        data-testid={`op2-fx-order-start-${i + 1}`}
+                        onClick={() => set({ fxOrderStart: i + 1 })}
+                        className={`w-9 h-9 rounded-md border text-[12px] font-semibold transition-colors ${
+                          on ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]' : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {i + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </PickItem>
+          )}
+          {fxOrderOff.length > 0 && (
+            <div data-testid="op2-fx-order-off-note" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 space-y-1.5">
+              <p className="text-[11px] leading-snug text-amber-500">
+                Switched off in Effects, so {fxOrderOff.length === 1 ? 'this step does' : 'these steps do'} not run: {fxOrderOff.map((fx) => OP2_FX_ORDER_EFFECT_LABELS[fx]).join(', ')}.
+              </p>
+              <button type="button" data-testid="op2-fx-order-enable-all" className={panelBtn} onClick={() => set(op2FxOrderEnablePatch(fxOrderOff))}>
+                Turn {fxOrderOff.length === 1 ? 'it' : 'them'} on
+              </button>
+            </div>
+          )}
+          <FxOrderSteps
+            steps={s.fxOrderSteps}
+            choices={fxOrderChoices}
+            thumbs={fxOrderThumbs}
+            thumb={thumb}
+            onEnable={(fx) => set(op2FxOrderEnablePatch([fx]))}
+            onChange={(steps) => set({ fxOrderSteps: steps, fxOrderStart: Math.min(Math.max(1, s.fxOrderStart), Math.max(1, steps.length)) })}
+          />
           <PToggle label="Also keep the effects' own patterns" checked={s.fxOrderAlso} onChange={(v) => set({ fxOrderAlso: v })} />
-          <p className={panelHint}>On, the pattern takes over: each line takes the next step in turn, that step's effect runs on it, and the other effects named in the steps wait for their turn. A line of the other kind stays plain while a step waits for its own kind. Off, every effect keeps its own targeting and pattern. "Also keep" adds each step's effect on top of the effects' own patterns instead of replacing them.</p>
+          <p className={panelHint}>On, the pattern takes over: each line takes the next step in turn and runs that step's effect; the other stepped effects wait their turn, and a line of the other kind stays plain while its step waits. Only effects switched on in Effects can be picked; a step whose effect is switched off stays listed but does not run until you turn it on. Off, every effect keeps its own targeting and pattern. "Also keep" adds each step's effect on top of the effects' own patterns.</p>
         </PToggle>
       </PSection>
 
