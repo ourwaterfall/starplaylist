@@ -90,6 +90,7 @@ import { op2FxAny } from './op2LiquidFx';
 import { composeOp2Fx, type FxRun } from './op2LiquidFxRender';
 import {
   op2BandAt,
+  op2FxOrderLineSettings,
   op2ElegantFont,
   op2CaseText,
   op2FadeApplies,
@@ -542,7 +543,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   // explosion would not fit (op2RoomLyrics; display only)
   const plan = ourplaylist2Plan(op2RoomLyrics(input.lyrics, s, dur, fin, input.beats ?? null), s, dur, fin, input.beats ?? null, biS.beatOn);
   framePlan = plan;
-  frameFonts = op2FontChoices(plan, s, s.seed);
+  // Effects pattern (op2FxOrder.ts): each line's step drives which text effect applies there
+  frameFonts = op2FontChoices(plan, s, s.seed, (l) => op2FxOrderLineSettings(s, plan, l));
   const u = op2Unit(W, H);
   const k = u / 720;
   // v10: exactly two colours that invert - light text on the dark screens, dark text on the light
@@ -563,6 +565,8 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   frameBg = bg;
   frameInk = ink;
   const line = op2LineAt(plan, t);
+  // Effects pattern: the settings for the line on screen (the active step's effect on, the other stepped effects off)
+  const lineS = line ? op2FxOrderLineSettings(s, plan, line) : s;
   // v23 Circle iris (reference clip 1000043260): a circle of the current colours grows over the
   // inverted ones across the line. Band backdrop (1000043261): a full-width band of the text colour
   // across the frame. Both change the screen the line sits on: the inverted colours (the other colour
@@ -571,9 +575,9 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   const other = op2ToneColors(col, tone === 'light' ? 'dark' : 'light');
   const otherBg = op2DipColor(other.bg, dipF);
   const otherInk = op2DipColor(other.ink, dipF);
-  const iris = line && s.irisOn ? op2IrisAt(plan, line, t, s, W, H) : null;
+  const iris = line && lineS.irisOn ? op2IrisAt(plan, line, t, lineS, W, H) : null;
   const irisCut = iris && !iris.cover ? iris : null;
-  const band = line && s.bandOn ? op2BandAt(plan, line, t, s, W, H) : null;
+  const band = line && lineS.bandOn ? op2BandAt(plan, line, t, lineS, W, H) : null;
   const cutBg = Boolean(irisCut || band);
   ctx.fillStyle = cutBg ? otherBg : bg;
   ctx.fillRect(0, 0, W, H);
@@ -686,7 +690,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
         c.save();
         clipOutRects(c, W, H, explodeHide);
       }
-      drawLine(c, W, H, u, k, t, line, s, style, col, op2ScriptColor(s, col, inv), explodeWords);
+      drawLine(c, W, H, u, k, t, line, lineS, style, col, op2ScriptColor(s, col, inv), explodeWords);
       if (explodeHide.length) c.restore();
     };
     if (cutBg) {
@@ -763,7 +767,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
             c.save();
             clipOutRects(c, W, H, explodeHide);
           }
-          drawLine(c, W, H, u, k, t, line, s, style, bg, op2ScriptColor(s, bg, !inverted), explodeWords);
+          drawLine(c, W, H, u, k, t, line, lineS, style, bg, op2ScriptColor(s, bg, !inverted), explodeWords);
           if (explodeHide.length) c.restore();
           drawWatermarks(c, W, H, u, t, plan, line, s, style, bg, bar);
         }
@@ -800,7 +804,7 @@ export function renderOurplaylist2Frame(input: Ourplaylist2FrameInput): Op2BarsJ
   // 2026-12-27 Star border / Electric / Fire / Electric border / Fluid glass / Lightning / Metallic paint round the picked elements (op2EdgeFxRender.ts): each element is
   // painted again, white, into a mask by the same code as above (no shadow / sweep / liquid / grunge)
   if (s.starBorder.on || s.electric.on || s.fire.on || s.electricBorder.on || s.fluidGlass.on || s.lightning.on || s.metallic.on) {
-    const m: Ourplaylist2Settings = { ...s, textShadow: { ...s.textShadow, lyrics: false, watermark: false }, sweepOn: false, liq2On: false, grunge: 0, symbolOpacity: 100, symbolGlow: 0, decoOpacity: 100, decoGlow: 0 };
+    const m: Ourplaylist2Settings = { ...lineS, textShadow: { ...lineS.textShadow, lyrics: false, watermark: false }, sweepOn: false, liq2On: false, grunge: 0, symbolOpacity: 100, symbolGlow: 0, decoOpacity: 100, decoGlow: 0 };
     const shows = line !== null && op2Visible(line, t).text;
     drawOp2EdgeFx({
       ctx,
